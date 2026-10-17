@@ -1,0 +1,290 @@
+// Abnormal statuses from client effectDes (kind=2).
+// Batch 0.6: 1–10, 12. Batch 0.7: 11, 13–25 + more inflict SideEffects.
+// Timing follows effectDes text; still needs live-log calibration.
+
+export const STATUS_DEFS = {
+  1:  {id:1,  name:'中毒', tab:2, control:false},
+  2:  {id:2,  name:'冻伤', tab:2, control:false},
+  3:  {id:3,  name:'烧伤', tab:2, control:false},
+  4:  {id:4,  name:'流血', tab:2, control:false},
+  5:  {id:5,  name:'麻痹', tab:1, control:true},
+  6:  {id:6,  name:'疲惫', tab:1, control:true},
+  7:  {id:7,  name:'害怕', tab:1, control:true},
+  8:  {id:8,  name:'睡眠', tab:1, control:true},
+  9:  {id:9,  name:'石化', tab:1, control:true},
+  10: {id:10, name:'混乱', tab:2, control:false},
+  11: {id:11, name:'衰弱', tab:2, control:false},
+  12: {id:12, name:'寄生', tab:2, control:false},
+  13: {id:13, name:'感染', tab:1, control:true, onEnd:'infect'},
+  14: {id:14, name:'束缚', tab:2, control:false, onEnd:'bind', blocksPriority:true},
+  15: {id:15, name:'失神', tab:2, control:false},
+  16: {id:16, name:'冰封', tab:1, control:true, onEnd:'ice'},
+  17: {id:17, name:'瘫痪', tab:1, control:true},
+  18: {id:18, name:'失明', tab:2, control:false},
+  19: {id:19, name:'易燃', tab:2, control:false},
+  20: {id:20, name:'焚烬', tab:1, control:true, onEnd:'ash'},
+  21: {id:21, name:'诅咒', tab:1, control:true, onEnd:'curse'},
+  22: {id:22, name:'烈焰诅咒', tab:3, control:false, roundEndDot:true},
+  23: {id:23, name:'致命诅咒', tab:3, control:false},
+  24: {id:24, name:'虚弱诅咒', tab:3, control:false},
+  25: {id:25, name:'沉默', tab:2, control:false, roundEndDot:true, blocksFifth:true},
+};
+
+const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
+function weaknessTakenMultiplier(turns) {
+  if (!turns || turns < 1) return 1;
+  if (turns >= 5) return 6;
+  return WEAKNESS_TAKEN[turns];
+}
+
+// SideEffect id -> how to inflict a status.
+export const STATUS_INFLICT = {
+  10:  {statusId:5,  target:'opponent', chanceIndex:0},
+  11:  {statusId:1,  target:'opponent', chanceIndex:0},
+  12:  {statusId:3,  target:'opponent', chanceIndex:0},
+  14:  {statusId:2,  target:'opponent', chanceIndex:0},
+  15:  {statusId:7,  target:'opponent', chanceIndex:0},
+  16:  {statusId:8,  target:'opponent', chanceIndex:0},
+  20:  {statusId:6,  target:'self', chanceIndex:0, turnsIndex:1},
+  22:  {statusId:6,  target:'opponent', chanceIndex:0, turnsIndex:1},
+  94:  {statusId:9,  target:'opponent', chanceIndex:0},
+  99:  {statusId:10, target:'opponent', chanceIndex:0},
+  103: {statusId:11, target:'opponent', chanceIndex:0, stack:true},
+  114: {statusId:19, target:'opponent', chanceIndex:0},
+  641: {statusId:4,  target:'opponent', chanceIndex:0},
+};
+
+export function hasStatusImmunity(fighter) {
+  return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
+}
+
+export function isControlled(fighter) {
+  return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.control);
+}
+
+export function hasPriorityBlock(fighter) {
+  return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksPriority);
+}
+
+export function blocksFifthSkill(fighter) {
+  return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksFifth);
+}
+
+export function describeStatus(status) {
+  const name = STATUS_DEFS[status.id]?.name || `异常${status.id}`;
+  return status.turns == null ? name : `${name}（剩余 ${status.turns} 回合）`;
+}
+
+export function applyStatus(fighter, statusId, turns, log) {
+  const def = STATUS_DEFS[statusId];
+  if (!def) throw Error(`未建模异常 ${statusId}`);
+  if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+  if (hasStatusImmunity(fighter)) {
+    log(`${fighter.name} 免疫异常，${def.name}未生效`);
+    return false;
+  }
+  const existing = fighter.statuses.find((s) => s.id === statusId);
+  if (existing && turns == null && existing.turns == null) {
+    log(`${fighter.name} 已处于${def.name}`);
+    return true;
+  }
+  fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
+  const entry = {id: statusId, turns: turns == null ? null : turns};
+  fighter.statuses.push(entry);
+  log(`${fighter.name} 陷入${describeStatus(entry)}`);
+  return true;
+}
+
+export function addWeaknessLayer(fighter, log) {
+  if (hasStatusImmunity(fighter)) {
+    log(`${fighter.name} 免疫异常，衰弱未生效`);
+    return false;
+  }
+  if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+  const existing = fighter.statuses.find((s) => s.id === 11);
+  const turns = (existing?.turns || 0) + 1;
+  fighter.statuses = fighter.statuses.filter((s) => s.id !== 11);
+  fighter.statuses.push({id: 11, turns});
+  log(`${fighter.name} 陷入衰弱（剩余 ${turns} 回合）`);
+  return true;
+}
+
+export function clearStatus(fighter, statusId) {
+  if (!fighter.statuses?.length) return false;
+  const before = fighter.statuses.length;
+  fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
+  return fighter.statuses.length !== before;
+}
+
+export function isFireMove(move, data) {
+  const type = data?.types?.find((t) => t.id === move.Type);
+  if (!type) return move.Type === 3;
+  const en = type.en;
+  if (Array.isArray(en)) return en.includes('fire');
+  return typeof en === 'string' && en.split(/[_\s]/).includes('fire');
+}
+
+export function modifyAccuracyForStatus(fighter, move, accuracy) {
+  let value = accuracy;
+  const statuses = fighter.statuses || [];
+  if ([1, 2].includes(move.Category) && statuses.some((s) => s.id === 10)) value *= 0.2;
+  if ([1, 2].includes(move.Category) && statuses.some((s) => s.id === 19)) value *= 0.7;
+  return value;
+}
+
+export function modifyOutgoingPowerForStatus(fighter, move, power) {
+  let value = power;
+  const statuses = fighter.statuses || [];
+  if ([1, 2].includes(move.Category) && statuses.some((s) => s.id === 3)) value *= 0.5;
+  if ([1, 2].includes(move.Category) && statuses.some((s) => s.id === 24)) value *= 0.5;
+  return value;
+}
+
+export function modifyIncomingAttackForStatus(fighter, amount, moveCategory) {
+  if (![1, 2].includes(moveCategory)) return amount;
+  let value = amount;
+  const weakness = (fighter.statuses || []).find((s) => s.id === 11);
+  if (weakness) value *= weaknessTakenMultiplier(weakness.turns);
+  if ((fighter.statuses || []).some((s) => s.id === 23)) value *= 1.5;
+  return value;
+}
+
+/** Blind (18): after normal hit check, may still negate the attack. Returns true if cancelled. */
+export function blindCancelsAttack(fighter, move, random, log) {
+  if (!(fighter.statuses || []).some((s) => s.id === 18)) return false;
+  if (![1, 2].includes(move.Category)) return false;
+  if (random() * 100 >= 50) return false;
+  if (move.MustHit) log(`${fighter.name} 因失明，必中效果失效且未造成攻击伤害`);
+  else log(`${fighter.name} 因失明攻击未命中`);
+  return true;
+}
+
+/** 失神 (15): status moves may fail. */
+export function shishenCancelsStatusMove(fighter, move, random, log) {
+  if (move.Category !== 4) return false;
+  if (!(fighter.statuses || []).some((s) => s.id === 15)) return false;
+  if (random() * 100 >= 50) return false;
+  log(`${fighter.name} 因失神，属性技能无效`);
+  return true;
+}
+
+/** Called when fighter `actor` begins an action: tick DOTs on the other side. */
+export function tickStatusesOnOpponentActionStart(holder, opponent, {damage, heal, random, log}) {
+  if (!holder.statuses?.length || holder.hp <= 0) return;
+  for (const status of [...holder.statuses]) {
+    const name = STATUS_DEFS[status.id]?.name || `异常${status.id}`;
+    if ([1, 2, 3].includes(status.id)) {
+      const lost = damage(holder, holder.maxHp / 8);
+      log(`${holder.name} 因${name}失去 ${lost} 点体力`);
+    } else if (status.id === 4) {
+      const lost = damage(holder, 80);
+      log(`${holder.name} 因流血失去 ${lost} 点体力`);
+    } else if (status.id === 10) {
+      if (random() * 100 < 5) {
+        const lost = damage(holder, 50);
+        log(`${holder.name} 因混乱失去 ${lost} 点体力`);
+      }
+    } else if (status.id === 12) {
+      const lost = damage(holder, holder.maxHp / 8);
+      const gained = heal(opponent, lost);
+      log(`${holder.name} 因寄生失去 ${lost} 点体力，${opponent.name} 恢复 ${gained} 点`);
+    }
+  }
+}
+
+export function tickStatusesOnRoundEnd(fighters, {damage, log}) {
+  for (const fighter of fighters) {
+    if (!fighter.statuses?.length || fighter.hp <= 0) continue;
+    for (const status of [...fighter.statuses]) {
+      if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
+      const name = STATUS_DEFS[status.id].name;
+      const lost = damage(fighter, fighter.maxHp / 8);
+      log(`${fighter.name} 因${name}在回合结束时失去 ${lost} 点体力`);
+    }
+  }
+}
+
+export function maybeWakeFromSleep(target, move, log) {
+  if (![1, 2].includes(move.Category)) return;
+  if (!target.statuses?.some((s) => s.id === 8)) return;
+  if (clearStatus(target, 8)) log(`${target.name} 的睡眠被攻击解除`);
+}
+
+export function maybeConvertFlammable(target, move, data, log) {
+  if (!(target.statuses || []).some((s) => s.id === 19)) return;
+  if (![1, 2].includes(move.Category)) return;
+  if (!isFireMove(move, data)) return;
+  clearStatus(target, 19);
+  log(`${target.name} 的易燃转化为烧伤`);
+  applyStatus(target, 3, null, log);
+}
+
+function dropStage(fighter, key, log) {
+  fighter.stages[key] = Math.max(-6, Math.min(6, (fighter.stages[key] || 0) - 1));
+  const names = {atk:'攻击', spAtk:'特攻', spd:'速度', accuracy:'命中'};
+  log(`${fighter.name} ${names[key] || key}等级变为 ${fighter.stages[key]}`);
+}
+
+function resolveStatusEnd(fighter, status, ctx) {
+  const {damage, random, log} = ctx;
+  const kind = STATUS_DEFS[status.id]?.onEnd;
+  if (!kind) {
+    log(`${fighter.name} 的${STATUS_DEFS[status.id]?.name || `异常${status.id}`}结束`);
+    return;
+  }
+  if (kind === 'infect') {
+    log(`${fighter.name} 的感染结束，转化为中毒`);
+    applyStatus(fighter, 1, null, log);
+    dropStage(fighter, 'atk', log);
+    dropStage(fighter, 'spAtk', log);
+  } else if (kind === 'bind') {
+    const lost = damage(fighter, fighter.maxHp / 8);
+    log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
+  } else if (kind === 'ice') {
+    log(`${fighter.name} 的冰封结束，转化为冻伤`);
+    applyStatus(fighter, 2, null, log);
+    dropStage(fighter, 'spd', log);
+  } else if (kind === 'ash') {
+    log(`${fighter.name} 的焚烬结束，转化为烧伤`);
+    applyStatus(fighter, 3, null, log);
+    dropStage(fighter, 'accuracy', log);
+  } else if (kind === 'curse') {
+    const pick = [22, 23, 24][Math.floor(random() * 3)];
+    log(`${fighter.name} 的诅咒结束，转化为${STATUS_DEFS[pick].name}`);
+    applyStatus(fighter, pick, null, log);
+  }
+}
+
+export function tickStatusDurations(fighters, ctx) {
+  for (const fighter of fighters) {
+    if (!fighter.statuses?.length) continue;
+    const pending = [...fighter.statuses];
+    const remain = [];
+    const ended = [];
+    for (const status of pending) {
+      if (status.turns == null) { remain.push(status); continue; }
+      const turns = status.turns - 1;
+      if (turns <= 0) ended.push(status);
+      else remain.push({...status, turns});
+    }
+    fighter.statuses = remain;
+    for (const status of ended) resolveStatusEnd(fighter, status, ctx);
+  }
+}
+
+export function tryInflictFromEffect(effect, self, target, random, log) {
+  const spec = STATUS_INFLICT[effect.id];
+  if (!spec) return false;
+  if (random() * 100 >= effect.args[spec.chanceIndex]) {
+    log(`${STATUS_DEFS[spec.statusId].name}未触发`);
+    return true;
+  }
+  const victim = spec.target === 'self' ? self : target;
+  if (spec.stack && spec.statusId === 11) {
+    addWeaknessLayer(victim, log);
+    return true;
+  }
+  const turns = spec.turnsIndex == null ? null : effect.args[spec.turnsIndex];
+  applyStatus(victim, spec.statusId, turns, log);
+  return true;
+}

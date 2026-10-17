@@ -113,8 +113,9 @@ test('experimental mode allows unsupported status skills and explicitly records 
   delete c.mode;assert.throws(()=>createBattle(c,data),/未支持/);
 });
 test('unknown effect with known width does not shift later supported effect parameters',()=>{
-  const move={...data.moves[0],SideEffect:[12,4],SideEffectArg:[100,0,100,2]};
-  const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[{id:4,args:[0,100,2]}]);assert.ok(plan.warnings.some(s=>s.includes('12')));
+  // 13 仍有已知 argsNum=1 但未接入引擎；其后的 4 必须还能正确切片参数。
+  const move={...data.moves[0],SideEffect:[13,4],SideEffectArg:[3,0,100,2]};
+  const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[{id:4,args:[0,100,2]}]);assert.ok(plan.warnings.some(s=>s.includes('13')));
 });
 test('unknown parameter width skips subsequent effects instead of guessing',()=>{
   const move={...data.moves[0],SideEffect:[31,4],SideEffectArg:[2,5,0,100,2]};
