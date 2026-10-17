@@ -1,0 +1,1 @@
+{"name":"seer-fight-lab","private":true,"type":"module","scripts":{"start":"node simulator/server.mjs","test":"node --test simulator/engine.test.mjs simulator/strategy.test.mjs","audit":"node simulator/audit-coverage.mjs"}}

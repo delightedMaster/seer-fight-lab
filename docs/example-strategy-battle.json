@@ -1,0 +1,454 @@
+{
+  "rules": "base-lab-0.4",
+  "mode": "experimental",
+  "notice": "基础规则试验；魂印、暴击等未启用；实验模式跳过的效果见 limitations，未实战校准",
+  "limitations": [],
+  "initial": {
+    "mode": "experimental",
+    "seed": 20261009,
+    "fighters": [
+      {
+        "monsterId": 3,
+        "stats": {
+          "hp": 331,
+          "atk": 254,
+          "def": 246,
+          "spAtk": 186,
+          "spDef": 206,
+          "spd": 148
+        },
+        "level": 100,
+        "moveIds": [
+          10017,
+          10043,
+          10014,
+          10015
+        ]
+      },
+      {
+        "monsterId": 6,
+        "stats": {
+          "hp": 309,
+          "atk": 208,
+          "def": 212,
+          "spAtk": 258,
+          "spDef": 238,
+          "spd": 166
+        },
+        "level": 100,
+        "moveIds": [
+          10027,
+          10046,
+          10021,
+          10023
+        ]
+      }
+    ]
+  },
+  "actions": [
+    [
+      10015,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10014,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10043,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10017,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10015,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10015,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10015,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      {
+        "type": "item",
+        "item": "pp"
+      },
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10015,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ],
+    [
+      10043,
+      {
+        "type": "item",
+        "item": "hp"
+      }
+    ]
+  ],
+  "battle": {
+    "rules": "base-lab-0.4",
+    "mode": "experimental",
+    "limitations": [],
+    "round": 10,
+    "rng": 1028167561,
+    "result": "A",
+    "fighters": [
+      {
+        "monsterId": 3,
+        "name": "布布花",
+        "type": 1,
+        "experimental": true,
+        "level": 100,
+        "stats": {
+          "hp": 331,
+          "atk": 254,
+          "def": 246,
+          "spAtk": 186,
+          "spDef": 206,
+          "spd": 148
+        },
+        "hp": 196,
+        "maxHp": 331,
+        "stages": {
+          "atk": 0,
+          "def": 0,
+          "spAtk": -1,
+          "spDef": 0,
+          "accuracy": 0,
+          "spd": 0
+        },
+        "moves": [
+          {
+            "id": 10017,
+            "pp": 5,
+            "fifth": false
+          },
+          {
+            "id": 10043,
+            "pp": 14,
+            "fifth": false
+          },
+          {
+            "id": 10014,
+            "pp": 10,
+            "fifth": false
+          },
+          {
+            "id": 10015,
+            "pp": 14,
+            "fifth": false
+          }
+        ]
+      },
+      {
+        "monsterId": 6,
+        "name": "巴鲁斯",
+        "type": 2,
+        "experimental": true,
+        "level": 100,
+        "stats": {
+          "hp": 309,
+          "atk": 208,
+          "def": 212,
+          "spAtk": 258,
+          "spDef": 238,
+          "spd": 166
+        },
+        "hp": 0,
+        "maxHp": 309,
+        "stages": {
+          "atk": 0,
+          "def": -4,
+          "spAtk": 0,
+          "spDef": 0,
+          "accuracy": 0,
+          "spd": 0
+        },
+        "moves": [
+          {
+            "id": 10027,
+            "pp": 10,
+            "fifth": false
+          },
+          {
+            "id": 10046,
+            "pp": 20,
+            "fifth": false
+          },
+          {
+            "id": 10021,
+            "pp": 20,
+            "fifth": false
+          },
+          {
+            "id": 10023,
+            "pp": 10,
+            "fifth": false
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "round": 1,
+        "text": "巴鲁斯 使用体力药，恢复 0 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 1,
+        "text": "布布花 使用「咬碎」",
+        "side": 0,
+        "moveId": 10015
+      },
+      {
+        "round": 1,
+        "text": "巴鲁斯 受到 93 点伤害（克制 ×1）",
+        "damage": 93,
+        "factor": 1,
+        "roll": 0.9137254901960784
+      },
+      {
+        "round": 1,
+        "text": "巴鲁斯 防御等级变为 -2"
+      },
+      {
+        "round": 2,
+        "text": "巴鲁斯 使用体力药，恢复 93 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 2,
+        "text": "布布花 使用「地震」",
+        "side": 0,
+        "moveId": 10014
+      },
+      {
+        "round": 2,
+        "text": "巴鲁斯 受到 191 点伤害（克制 ×1）",
+        "damage": 191,
+        "factor": 1,
+        "roll": 0.9411764705882353
+      },
+      {
+        "round": 3,
+        "text": "巴鲁斯 使用体力药，恢复 191 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 3,
+        "text": "布布花 使用「舍身撞击」",
+        "side": 0,
+        "moveId": 10043
+      },
+      {
+        "round": 3,
+        "text": "巴鲁斯 受到 235 点伤害（克制 ×1）",
+        "damage": 235,
+        "factor": 1,
+        "roll": 0.9686274509803922
+      },
+      {
+        "round": 3,
+        "text": "布布花 受到 58 点反伤"
+      },
+      {
+        "round": 4,
+        "text": "巴鲁斯 使用体力药，恢复 235 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 4,
+        "text": "布布花 使用「飞叶风暴」",
+        "side": 0,
+        "moveId": 10017
+      },
+      {
+        "round": 4,
+        "text": "巴鲁斯 受到 254 点伤害（克制 ×2）",
+        "damage": 254,
+        "factor": 2,
+        "roll": 0.9019607843137255
+      },
+      {
+        "round": 4,
+        "text": "布布花 特攻等级变为 -1"
+      },
+      {
+        "round": 5,
+        "text": "巴鲁斯 使用体力药，恢复 250 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 5,
+        "text": "布布花 使用「咬碎」",
+        "side": 0,
+        "moveId": 10015
+      },
+      {
+        "round": 5,
+        "text": "巴鲁斯 受到 184 点伤害（克制 ×1）",
+        "damage": 184,
+        "factor": 1,
+        "roll": 0.9098039215686274
+      },
+      {
+        "round": 6,
+        "text": "巴鲁斯 使用体力药，恢复 188 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 6,
+        "text": "布布花 使用「咬碎」",
+        "side": 0,
+        "moveId": 10015
+      },
+      {
+        "round": 6,
+        "text": "巴鲁斯 受到 177 点伤害（克制 ×1）",
+        "damage": 177,
+        "factor": 1,
+        "roll": 0.8745098039215686
+      },
+      {
+        "round": 7,
+        "text": "巴鲁斯 使用体力药，恢复 177 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 7,
+        "text": "布布花 使用「咬碎」",
+        "side": 0,
+        "moveId": 10015
+      },
+      {
+        "round": 7,
+        "text": "巴鲁斯 受到 180 点伤害（克制 ×1）",
+        "damage": 180,
+        "factor": 1,
+        "roll": 0.8901960784313725
+      },
+      {
+        "round": 8,
+        "text": "布布花 使用 PP 药，全部携带技能各恢复最多 20 PP（本回合不出招）",
+        "side": 0,
+        "item": "pp",
+        "restored": [
+          {
+            "moveId": 10017,
+            "amount": 1
+          },
+          {
+            "moveId": 10043,
+            "amount": 1
+          },
+          {
+            "moveId": 10014,
+            "amount": 1
+          },
+          {
+            "moveId": 10015,
+            "amount": 4
+          }
+        ]
+      },
+      {
+        "round": 8,
+        "text": "巴鲁斯 使用体力药，恢复 180 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 9,
+        "text": "巴鲁斯 使用体力药，恢复 0 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 9,
+        "text": "布布花 使用「咬碎」",
+        "side": 0,
+        "moveId": 10015
+      },
+      {
+        "round": 9,
+        "text": "巴鲁斯 受到 177 点伤害（克制 ×1）",
+        "damage": 177,
+        "factor": 1,
+        "roll": 0.8745098039215686
+      },
+      {
+        "round": 9,
+        "text": "巴鲁斯 防御等级变为 -4"
+      },
+      {
+        "round": 10,
+        "text": "巴鲁斯 使用体力药，恢复 177 HP（本回合不出招）",
+        "side": 1,
+        "item": "hp"
+      },
+      {
+        "round": 10,
+        "text": "布布花 使用「舍身撞击」",
+        "side": 0,
+        "moveId": 10043
+      },
+      {
+        "round": 10,
+        "text": "巴鲁斯 受到 309 点伤害（克制 ×1）",
+        "damage": 309,
+        "factor": 1,
+        "roll": 0.9568627450980393
+      },
+      {
+        "round": 10,
+        "text": "布布花 受到 77 点反伤"
+      },
+      {
+        "round": 10,
+        "text": "对局结束：A 方获胜"
+      }
+    ]
+  }
+}
