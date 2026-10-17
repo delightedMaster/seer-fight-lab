@@ -1,10 +1,9 @@
 # 用户下载的游戏客户端，仅用于本地研究。
 /Seer/
-/data/client-extracted/
-/data/client-code/
-/data/client-decoded/
-/data/mw-effects/
 /repair/python-packages/
+
+# 客户端提取与解码数据存放在独立的私密数据仓库 seer-data-lab，不作为本项目源码提交。
+/data/
 
 # 本地环境与运行产物。
 *.log
