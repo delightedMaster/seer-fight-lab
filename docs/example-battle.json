@@ -1,0 +1,230 @@
+{
+  "rules": "base-lab-0.2",
+  "initial": {
+    "seed": 20261009,
+    "fighters": [
+      {
+        "monsterId": 2321,
+        "stats": {
+          "hp": 1000,
+          "atk": 190,
+          "def": 216,
+          "spAtk": 266,
+          "spDef": 214,
+          "spd": 250
+        },
+        "moveIds": [
+          15668,
+          15667,
+          15669,
+          10054,
+          15685
+        ]
+      },
+      {
+        "monsterId": 6,
+        "stats": {
+          "hp": 1000,
+          "atk": 208,
+          "def": 212,
+          "spAtk": 258,
+          "spDef": 238,
+          "spd": 166
+        },
+        "moveIds": [
+          10027,
+          10046,
+          10021,
+          10023
+        ]
+      }
+    ]
+  },
+  "actions": [
+    [
+      15685,
+      10027
+    ],
+    [
+      {
+        "type": "item",
+        "item": "hp"
+      },
+      {
+        "type": "item",
+        "item": "pp"
+      }
+    ]
+  ],
+  "battle": {
+    "rules": "base-lab-0.2",
+    "round": 2,
+    "rng": 2419721295,
+    "result": null,
+    "fighters": [
+      {
+        "monsterId": 2321,
+        "name": "洛奇亚",
+        "type": 4,
+        "level": 100,
+        "stats": {
+          "hp": 1000,
+          "atk": 190,
+          "def": 216,
+          "spAtk": 266,
+          "spDef": 214,
+          "spd": 250
+        },
+        "hp": 1000,
+        "maxHp": 1000,
+        "stages": {
+          "atk": 0,
+          "def": 0,
+          "spAtk": 0,
+          "spDef": 0,
+          "accuracy": 1,
+          "spd": 0
+        },
+        "moves": [
+          {
+            "id": 15668,
+            "pp": 10,
+            "fifth": false
+          },
+          {
+            "id": 15667,
+            "pp": 10,
+            "fifth": false
+          },
+          {
+            "id": 15669,
+            "pp": 20,
+            "fifth": false
+          },
+          {
+            "id": 10054,
+            "pp": 35,
+            "fifth": false
+          },
+          {
+            "id": 15685,
+            "pp": 4,
+            "fifth": true
+          }
+        ]
+      },
+      {
+        "monsterId": 6,
+        "name": "巴鲁斯",
+        "type": 2,
+        "level": 100,
+        "stats": {
+          "hp": 1000,
+          "atk": 208,
+          "def": 212,
+          "spAtk": 258,
+          "spDef": 238,
+          "spd": 166
+        },
+        "hp": 792,
+        "maxHp": 1000,
+        "stages": {
+          "atk": 0,
+          "def": 0,
+          "spAtk": 0,
+          "spDef": -1,
+          "accuracy": 0,
+          "spd": 0
+        },
+        "moves": [
+          {
+            "id": 10027,
+            "pp": 10,
+            "fifth": false
+          },
+          {
+            "id": 10046,
+            "pp": 20,
+            "fifth": false
+          },
+          {
+            "id": 10021,
+            "pp": 20,
+            "fifth": false
+          },
+          {
+            "id": 10023,
+            "pp": 10,
+            "fifth": false
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "round": 1,
+        "text": "洛奇亚 使用「闪耀翼之星」",
+        "side": 0,
+        "moveId": 15685
+      },
+      {
+        "round": 1,
+        "text": "巴鲁斯 受到 208 点伤害（克制 ×1）",
+        "damage": 208,
+        "factor": 1,
+        "roll": 0.9137254901960784
+      },
+      {
+        "round": 1,
+        "text": "洛奇亚 命中等级变为 1"
+      },
+      {
+        "round": 1,
+        "text": "巴鲁斯 特防等级变为 -1"
+      },
+      {
+        "round": 1,
+        "text": "巴鲁斯 使用「高压水枪」",
+        "side": 1,
+        "moveId": 10027
+      },
+      {
+        "round": 1,
+        "text": "洛奇亚 受到 159 点伤害（克制 ×1）",
+        "damage": 159,
+        "factor": 1,
+        "roll": 0.8627450980392157
+      },
+      {
+        "round": 2,
+        "text": "洛奇亚 使用体力药，恢复 159 HP（本回合不出招）",
+        "side": 0,
+        "item": "hp"
+      },
+      {
+        "round": 2,
+        "text": "巴鲁斯 使用 PP 药，全部携带技能各恢复最多 20 PP（本回合不出招）",
+        "side": 1,
+        "item": "pp",
+        "restored": [
+          {
+            "moveId": 10027,
+            "amount": 1
+          },
+          {
+            "moveId": 10046,
+            "amount": 0
+          },
+          {
+            "moveId": 10021,
+            "amount": 0
+          },
+          {
+            "moveId": 10023,
+            "amount": 0
+          }
+        ]
+      }
+    ]
+  }
+}
