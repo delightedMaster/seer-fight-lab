@@ -1,0 +1,7 @@
+{
+  "types": 138,
+  "pairs": 19044,
+  "mismatches": 0,
+  "oracle": "Interpreted extracted TypeXMLInfo.getRelationsPow and getDivisor IL",
+  "scope": "Type effectiveness only; damage formula and STAB are not validated by this check"
+}

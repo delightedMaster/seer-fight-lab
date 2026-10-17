@@ -1,0 +1,17 @@
+# 用户下载的游戏客户端，仅用于本地研究。
+/Seer/
+/data/client-extracted/
+/data/client-code/
+/data/client-decoded/
+/data/mw-effects/
+/repair/python-packages/
+
+# 本地环境与运行产物。
+*.log
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
