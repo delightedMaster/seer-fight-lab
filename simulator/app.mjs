@@ -1,4 +1,4 @@
-import {createBattle,stepBattle,STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
+﻿import {createBattle,stepBattle,STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData} from '/strategy.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
@@ -40,6 +40,16 @@ function renderBattle(){
     const panel=el('div',undefined,'card '+(i?'b':'a'));panel.append(el('div',(i?'B':'A')+' 方','side'),el('h2',f.name));
     const bar=el('div',undefined,'hp'),fill=el('div');fill.style.width=(100*f.hp/f.maxHp)+'%';bar.append(fill);panel.append(bar);
     const hp=el('div',undefined,'hp-text');hp.append(el('span',`体力 ${f.hp} / ${f.maxHp}`),el('span',data.types.find(t=>t.id===f.type)?.cn+'系'));panel.append(hp);
+    const guards=[];
+    if(f.shield>0)guards.push(`护盾 ${f.shield}`);
+    if(f.barrier>0)guards.push(`护罩 ${f.barrier}`);
+    if(f.attackImmuneHits>0)guards.push(`免疫攻击 ${f.attackImmuneHits}次`);
+    if(f.attackImmuneTurns>0)guards.push(`免疫攻击 ${f.attackImmuneTurns}回合`);
+    if(f.attackDamageImmuneHits>0)guards.push(`免疫攻击伤害 ${f.attackDamageImmuneHits}次`);
+    if(f.attackDamageImmuneTurns>0)guards.push(`免疫攻击伤害 ${f.attackDamageImmuneTurns}回合`);
+    if(f.mustCritHits>0)guards.push(`必暴 ${f.mustCritHits}次`);
+    if(f.mustCritTurns>0)guards.push(`必暴 ${f.mustCritTurns}回合`);
+    if(guards.length)panel.append(el('p',guards.join(' · ')));
     panel.append(el('p',Object.entries(f.stages).filter(([,v])=>v).map(([k,v])=>`${statLabels[k]||'命中'} ${v>0?'+':''}${v}`).join(' · ')||'能力等级无变化'));
     if(!actions[i]?.item&&!f.moves.some(s=>s.id===actions[i]&&s.pp>0))actions[i]=f.moves.find(s=>s.pp>0)?.id??null;
     for(const slot of f.moves){const move=data.moves.find(m=>m.ID===slot.id),warnings=f.experimental?experimentalPlan(move,data).warnings:[],button=el('button',move.Name+(slot.fifth?' · 第五技能':'')+(warnings.length?' · 实验':''),'move-button'+(slot.id===actions[i]?' active':''));button.append(el('small',`PP ${slot.pp} / ${move.MaxPP}`));button.title=[effectsText(move),...warnings].join('；');button.disabled=slot.pp===0||!!battle.result;button.addEventListener('click',()=>{actions[i]=slot.id;renderBattle();});panel.append(button);}
@@ -121,5 +131,5 @@ $('experimental').addEventListener('change',example);
 $('start').addEventListener('click',()=>{try{initial={mode:mode(),seed:Number($('seed').value),fighters:structuredClone(config)};battle=createBattle(initial,data);cancelStrategy();history=[];actions=[null,null];$('setup').hidden=true;$('arena').hidden=false;error();renderBattle();}catch(e){error(e);}});
 $('step').addEventListener('click',()=>{try{cancelStrategy();advance(structuredClone(actions));}catch(e){error(e);}});
 $('reset').addEventListener('click',()=>{cancelStrategy();$('setup').hidden=false;$('arena').hidden=true;error();});
-$('export').addEventListener('click',()=>{const report={rules:RULE_VERSION,mode:battle.mode,notice:'基础规则试验；魂印、暴击等未启用；实验模式跳过的效果见 limitations，未实战校准',limitations:battle.limitations,initial,actions:history,battle};const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a');a.href=url;a.download='seer-battle-record.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+$('export').addEventListener('click',()=>{const report={rules:RULE_VERSION,mode:battle.mode,notice:'基础规则试验；护盾/护罩/真伤/粉伤/免疫与致命一击已接入简化模型；魂印与抗性等未启用；实验模式跳过的效果见 limitations，未实战校准',limitations:battle.limitations,initial,actions:history,battle};const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a');a.href=url;a.download='seer-battle-record.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 try{data=await fetch('/api/catalog').then(r=>{if(!r.ok)throw Error('配置加载失败');return r.json();});example();}catch(e){error(e);$('start').disabled=true;}
