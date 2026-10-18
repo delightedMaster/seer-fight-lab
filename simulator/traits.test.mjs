@@ -240,7 +240,7 @@ test('trait primitives, predicates, conditionals, and durations run from the bat
   assert.ok(texts(healed).includes('精灵1 因特性恢复 15 点体力'));
   const ordered = play({traits: [null, [{hook: 'priority', op: 'addPriority', n: 1}]]});
   assert.equal(texts(ordered)[0], '精灵2 使用「技能2」');
-  const burned = play({traits: [[{hook: 'afterAttack', op: 'inflict', status: '烧伤', chance: 100}]]});
+  const burned = play({traits: [[{hook: 'afterSkill', op: 'inflict', status: '烧伤', chance: 100}]]});
   assert.equal(burned.fighters[1].statuses[0].id, 3);
   const spared = play({moves: [{ID: 1, SideEffect: [12], SideEffectArg: [100]}], traits: [null, [{op: 'immuneStatus', status: 3}]]});
   assert.deepEqual(spared.fighters[1].statuses, []);
@@ -248,16 +248,16 @@ test('trait primitives, predicates, conditionals, and durations run from the bat
   const staged = play({traits: [[{hook: 'turnStart', op: 'stage', stat: 'bothDefenses', delta: 1}]]});
   assert.equal(staged.fighters[0].stages.def, 1);
   assert.equal(staged.fighters[0].stages.spDef, 1);
-  const chipped = play({hp: [300, 200], traits: [[{hook: 'afterAttack', op: 'dealDamage', fixed: 25}]]});
+  const chipped = play({hp: [300, 200], traits: [[{hook: 'afterSkill', op: 'dealDamage', fixed: 25}]]});
   assert.equal(chipped.fighters[1].hp, 175);
-  const drained = play({hp: [100, 80], traits: [[{hook: 'afterAttack', op: 'drain', flat: 30}]]});
+  const drained = play({hp: [100, 80], traits: [[{hook: 'afterSkill', op: 'drain', flat: 30}]]});
   assert.equal(drained.fighters[1].hp, 50);
   assert.equal(drained.fighters[0].hp, 130);
-  const guarded = play({traits: [[{hook: 'afterAttack', op: 'shield', points: 40}]]});
+  const guarded = play({traits: [[{hook: 'afterSkill', op: 'shield', points: 40}]]});
   assert.equal(guarded.fighters[0].shield, 40);
   const crit = play({category: 1, power: 40, seed: 11, traits: [[{op: 'mustCrit', chancePercent: 100}]]});
   assert.ok(texts(crit).some(text => text.includes('致命一击')));
-  const cleared = lab({traits: [[{hook: 'afterAttack', op: 'clearEffect', what: 'turnEffect', target: 'foe'}]]});
+  const cleared = lab({traits: [[{hook: 'afterSkill', op: 'clearEffect', what: 'turnEffect', target: 'foe'}]]});
   cleared.state.fighters[1].effects = [{id: 44, kind: 'round', turns: 2, hits: null, shield: null}];
   const wiped = stepBattle(cleared.state, [1, 2], cleared.data);
   assert.equal(wiped.fighters[1].effects.some(effect => effect.id === 44), false);
@@ -284,19 +284,19 @@ test('trait primitives, predicates, conditionals, and durations run from the bat
   marked.state.fighters[1].statuses = [{id: 3, turns: null}];
   assert.equal(stepBattle(marked.state, [1, 2], marked.data).fighters[0].hp, 102);
   const lead = play({hp: [100, 100], traits: [
-    [{hook: 'afterAttack', if: [{op: 'movedFirst', value: true}], then: [{op: 'heal', flat: 6}]}],
-    [{hook: 'afterAttack', if: [{op: 'movedFirst', value: true}], then: [{op: 'heal', flat: 6}]}],
+    [{hook: 'afterSkill', if: [{op: 'movedFirst', value: true}], then: [{op: 'heal', flat: 6}]}],
+    [{hook: 'afterSkill', if: [{op: 'movedFirst', value: true}], then: [{op: 'heal', flat: 6}]}],
   ]});
   assert.equal(lead.fighters[0].hp, 106);
   assert.equal(lead.fighters[1].hp, 100);
   const backup = play({hp: [100, 100], traits: [[
-    {hook: 'afterAttack', op: 'inflict', status: 3, chance: 0},
-    {hook: 'afterAttack', if: [{op: 'untriggered'}], then: [{op: 'heal', flat: 7}]},
+    {hook: 'afterSkill', op: 'inflict', status: 3, chance: 0},
+    {hook: 'afterSkill', if: [{op: 'untriggered'}], then: [{op: 'heal', flat: 7}]},
   ]]});
   assert.equal(backup.fighters[0].hp, 107);
   assert.deepEqual(backup.fighters[1].statuses, []);
 
-  const repeating = {hp: [100, 100], traits: [[{hook: 'afterAttack', duration: 'thisTurn', actions: [{hook: 'turnEnd', op: 'heal', flat: 9}]}]]};
+  const repeating = {hp: [100, 100], traits: [[{hook: 'afterSkill', duration: 'thisTurn', actions: [{hook: 'turnEnd', op: 'heal', flat: 9}]}]]};
   const once = play(repeating);
   assert.equal(once.fighters[0].hp, 109);
   const twice = stepBattle(once, [1, 2], lab(repeating).data);
@@ -306,7 +306,7 @@ test('trait primitives, predicates, conditionals, and durations run from the bat
   assert.equal(opened.fighters[0].hp, 106);
   const closed = stepBattle(opened, [1, 2], lab(windowed).data);
   assert.equal(closed.fighters[0].hp, 106);
-  const counted = {hp: [100, 100], traits: [[{hook: 'afterAttack', duration: {kind: 'nTimes', n: 1}, actions: [{op: 'heal', flat: 3}]}]]};
+  const counted = {hp: [100, 100], traits: [[{hook: 'afterSkill', duration: {kind: 'nTimes', n: 1}, actions: [{op: 'heal', flat: 3}]}]]};
   const spent = play(counted);
   assert.equal(spent.fighters[0].hp, 103);
   assert.equal(stepBattle(spent, [1, 2], lab(counted).data).fighters[0].hp, 103);
@@ -320,7 +320,7 @@ test('trait primitives, predicates, conditionals, and durations run from the bat
 });
 
 test('clones share trait definitions and copy trait state', () => {
-  const built = lab({traits: [[{hook: 'afterAttack', duration: 'thisTurn', actions: [{hook: 'turnEnd', op: 'heal', flat: 1}]}]]});
+  const built = lab({traits: [[{hook: 'afterSkill', duration: 'thisTurn', actions: [{hook: 'turnEnd', op: 'heal', flat: 1}]}]]});
   const played = stepBattle(built.state, [1, 2], built.data);
   const fast = cloneBattleState(played);
   assert.equal(fast.fighters[0].traits, played.fighters[0].traits);
@@ -333,7 +333,7 @@ test('clones share trait definitions and copy trait state', () => {
 test('effect-icon map loads skill effects and primitives without living in this repo', () => {
   const map = {entries: [
     {effectIconId: 7, hook: 'onEntry', op: 'shield', points: 12},
-    {effectIconId: 8, hook: 'afterAttack', effectId: 466, args: [5]},
+    {effectIconId: 8, hook: 'afterSkill', effectId: 466, args: [5]},
   ]};
   assert.equal(traitsForIcons(map, [7, 8]).length, 2);
   const healed = play({map, icons: [[7]]});
@@ -354,7 +354,7 @@ test('approximate continuation reads only damage, priority, and heal primitives'
   assert.equal(traitApprox(fighter, foe, 'turnStart', {round: 1}).heal, 25);
   fighter.traits = [{hook: 'priority', op: 'addPriority', n: 2}];
   assert.equal(traitApprox(fighter, foe, 'priority', {round: 1}).priorityAdd, 2);
-  fighter.traits = [{hook: 'afterAttack', op: 'inflict', status: 3, chance: 100}];
+  fighter.traits = [{hook: 'afterSkill', op: 'inflict', status: 3, chance: 100}];
   const ignored = traitApprox(fighter, foe, 'afterAttack', {round: 1});
   assert.equal(ignored.heal, 0);
   assert.equal(ignored.outgoingMul, 1);
@@ -373,3 +373,4 @@ test('approximate continuation reads only damage, priority, and heal primitives'
   assert.equal(boosted.state.fighters[0].hp, before);
   assert.equal(boosted.state.rng, plain.state.rng);
 });
+
