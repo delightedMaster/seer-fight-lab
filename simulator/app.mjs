@@ -13,7 +13,7 @@ function renderConfig(i,id){
   const panel=$('config'+i);panel.replaceChildren();const side=i?'B':'A';panel.append(el('div',side+' 方 · 选择精灵','side'));
   const search=el('input');search.placeholder='搜索精灵名称或编号';search.setAttribute('aria-label',side+' 方精灵搜索');
   const select=el('select');select.setAttribute('aria-label',side+' 方精灵');panel.append(search,select);
-  const selectable=data.monsters.filter(m=>(canUseExperimental(m.ID,mode())||data.types.find(t=>t.id===m.Type)?.en.length===1) && m.moveIds.length);
+  const selectable=data.monsters.filter(m=>(canUseExperimental(m.ID,mode())||data.types.find(t=>t.id===m.Type)) && m.moveIds.length);
   function options(q=''){select.replaceChildren();for(const m of selectable.filter(m=>m.ID===id||m.DefName.includes(q)||String(m.ID)===q)){const o=el('option',`${m.DefName} · #${m.ID}`);o.value=m.ID;select.append(o);}select.value=id;}
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
   const m=data.monsters.find(m=>m.ID===id);config[i]={monsterId:id,stats:{...m.stats},level:100,moveIds:[]};

@@ -121,10 +121,13 @@ test('unknown parameter width skips subsequent effects instead of guessing',()=>
   const move={...data.moves[0],SideEffect:[31,4],SideEffectArg:[2,5,0,100,2]};
   const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[]);assert.ok(plan.warnings.some(s=>s.includes('效果 4 未结算')));
 });
-test('experimental dual type creatures use recovered effectiveness and flag uncertain STAB',()=>{
+test('dual type creatures keep recovered effectiveness and no longer warn that STAB is unknown',()=>{
   const d=structuredClone(data),m=d.monsters.find(m=>m.ID===3);m.Type=21;
-  const c=config();c.mode='experimental';const s=createBattle(c,d);assert.ok(s.limitations.some(e=>e.name===m.DefName));
-  const next=stepBattle(s,[10014,10004],d);assert.ok(next.events.some(e=>e.damage!==undefined&&e.factor===effectiveness(data.moves.find(m=>m.ID===10004).Type,21,d)));assert.ok(!next.events.some(e=>e.text.includes('克制暂按')));
+  const c=config();c.mode='experimental';const s=createBattle(c,d);
+  assert.ok(!s.limitations.some(e=>JSON.stringify(e).includes('本系加成尚未确认')));
+  const next=stepBattle(s,[10014,10004],d);assert.ok(next.events.some(e=>e.damage!==undefined&&e.factor===effectiveness(data.moves.find(m=>m.ID===10004).Type,21,d)));
+  assert.ok(!next.events.some(e=>e.text.includes('本系加成尚未确认')||e.text.includes('克制暂按')));
+  delete c.mode;assert.doesNotThrow(()=>createBattle(c,d));
 });
 test('experimental admission stops before ID 3000 and retains four normal slots',()=>{
   const d=structuredClone(data);d.monsters=d.monsters.filter(m=>m.ID!==3000);d.monsters.push({...d.monsters.find(m=>m.ID===3),ID:3000});
