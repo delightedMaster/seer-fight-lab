@@ -65,7 +65,9 @@ export function addStage(fighter, key, delta) {
 }
 
 export function resolveStageKey(stat) {
+  if (stat === 'all') return [...STAT_KEYS];
   if (stat === 'bothDefenses' || stat === 'both defenses') return ['def', 'spDef'];
   if (!STAT_KEYS.includes(stat)) throw Error(`能力项无效：${stat}`);
   return [stat];
 }
+

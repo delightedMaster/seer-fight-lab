@@ -31,7 +31,17 @@ function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;l
 function sample(probabilities,random){let r=random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
 export function compactData(state,data){
   const ids=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.id))),moves=data.moves.filter(m=>ids.has(m.ID)),effects=new Set(moves.flatMap(m=>m.SideEffect||[]));
-  return {...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id))};
+  const visit=nodes=>{for(const n of nodes||[]){if(n.effectId!=null)effects.add(n.effectId);visit(n.then);visit(n.else);visit(n.actions);}};
+  state.fighters.forEach(f=>visit(f.traits));
+  const compact={...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id))};
+  if(data.soulCatalog)compact.soulCatalog={...data.soulCatalog,definitions:data.soulCatalog.definitions.filter(d=>state.fighters.some(f=>f.monsterId===d.monsterId&&f.soul?.id===d.id))};
+  return compact;
+}
+// Until the closed-form evaluator supports every soul rule, use the standard
+// continuation for soul battles rather than silently omitting their mechanics.
+export function strategyMode(state, approximate) {
+  const fallback=Boolean(approximate && state.fighters.some(f=>f.traits?.length));
+  return {approximate:Boolean(approximate)&&!fallback, fallback};
 }
 const outcome=s=>s.result==='A'?1:s.result==='B'?0:0.5;
 function tacticalValue(s){
@@ -205,7 +215,8 @@ export async function rolloutCells(state,source,{samples=16,seed=20261009,pairs=
   const cells=a.map(()=>b.map(()=>({win:0,draw:0,loss:0}))),total=selected.length*samples;let completed=0;
   // Common random numbers compare different first actions under the same random seeds.
   const seeds=Array.from({length:samples},()=>Math.floor(random()*0x100000000));
-  const choose=approximate?continuationExpected:(s,d,r)=>continuation(s,d,r,clone);
+  const effective=strategyMode(state,approximate);
+  const choose=effective.approximate?continuationExpected:(s,d,r)=>continuation(s,d,r,clone);
   for(const [i,j] of selected){
     for(const trial of seeds){
       const rollRandom=rng(trial);let simulated=cleanStep({...state,rng:trial,events:[]},[a[i],b[j]],data,clone);
@@ -225,7 +236,12 @@ export function assembleStrategy(state,actions,cells,{samples,seed,iterations=40
     value:solution.value,lower:solution.lower,upper:solution.upper,gap:solution.gap,
     continuation:'后续回合按单回合战术评分计算双方混合策略；评分包含体力、能力等级与可用 PP。',
     limitations:state.limitations||[],notice:'这是当前引擎与后续战术策略下的采样估计，不是完整十回合最优解或真实游戏胜率。矩阵求解差距不包含采样误差。'};
-  if(approximate){
+  const effective=strategyMode(state,approximate);
+  if(effective.fallback){
+    report.approximate=false;report.approximateRequested=true;report.fallbackReason='当前对局启用了魂印，已回退标准续算，避免近似评分遗漏魂印机制。';
+  }
+  if(state.fighters.some(f=>f.soul)) report.souls=state.fighters.map(f=>f.soul??null);
+  if(effective.approximate){
     report.approximate=true;
     report.continuation='后续回合用期望伤害的闭式估计选择行动（不逐步模拟后续对局，也不做多轮遗憾匹配）。这是近似，和标准分析的结果不同。';
     report.notice='快速近似模式：后续回合没有逐步模拟。下面的比例和胜率与标准分析不同，不是完整十回合最优解或真实游戏胜率。';
@@ -236,3 +252,4 @@ export async function analyzeStrategy(state,source,{samples=16,seed=20261009,ite
   const evaluated=await rolloutCells(state,source,{samples,seed,onProgress,yieldControl,clone,approximate});
   return assembleStrategy(state,evaluated.actions,evaluated.cells,{samples,seed,iterations,approximate});
 }
+
