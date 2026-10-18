@@ -19,12 +19,16 @@ function renderConfig(i,id){
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
   const m=data.monsters.find(m=>m.ID===id);config[i]={monsterId:id,stats:{...m.stats},level:100,moveIds:[]};
   panel.append(el('p',`${data.types.find(t=>t.id===m.Type)?.cn}系 · #${id}`));
+  const genderLabel=el('label','性别'),genderSelect=el('select');genderSelect.setAttribute('aria-label',side+' 方性别');
+  for(const [value,name] of [['','未设置（相关条件不触发）'],['male','雄性'],['female','雌性']]){const o=el('option',name);o.value=value;genderSelect.append(o);}
+  genderSelect.addEventListener('change',()=>{if(genderSelect.value)config[i].gender=genderSelect.value;else delete config[i].gender;});
+  genderLabel.append(genderSelect);panel.append(genderLabel);
   const soulLabel=el('label','魂印版本'),soulSelect=el('select');soulSelect.setAttribute('aria-label',side+' 方魂印版本');
   const off=el('option','关闭魂印');off.value='';soulSelect.append(off);
   for(const soul of m.souls||[]){const o=el('option',`#${soul.effectIconId} · ${soul.support==='complete'?'已实现':'待支持'} · ${soul.description.slice(0,45)}`);o.value=soul.id;o.disabled=soul.support!=='complete';soulSelect.append(o);}
   const soulInfo=el('p',undefined,'warning');
   const updateSoul=()=>{const soul=(m.souls||[]).find(s=>s.id===soulSelect.value);config[i].soul=soul?{mode:'complete',id:soul.id}:{mode:'off'};
-    soulInfo.textContent=soul?`${soul.description}（按说明实现，尚未实战校准）`:data.soulCatalog?.available?'本局不模拟该精灵的魂印；待支持版本不能启用。':data.soulCatalog?.reason||'魂印数据未加载';};
+    soulInfo.textContent=soul?`${soul.description}（按说明实现，尚未实战校准）${soul.requirements?.includes('foe.gender')?'；需设置对手性别，未设置时相关条件不触发。':''}`:data.soulCatalog?.available?'本局不模拟该精灵的魂印；待支持版本不能启用。':data.soulCatalog?.reason||'魂印数据未加载';};
   const supported=(m.souls||[]).filter(s=>s.support==='complete');if(supported.length===1)soulSelect.value=supported[0].id;
   soulSelect.addEventListener('change',updateSoul);updateSoul();soulLabel.append(soulSelect);panel.append(soulLabel,soulInfo);
   if(m.souls?.length){const details=el('details'),summary=el('summary',`魂印说明与支持范围（${m.souls.length} 个版本）`);details.append(summary);
