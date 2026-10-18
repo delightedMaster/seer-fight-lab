@@ -10,9 +10,50 @@ export const EFFECT_ARGS = new Map([
   // Trait sentences that map onto one skill effect. Widths follow the public effect pages.
   [102,0],[466,1],[471,1],[499,1],[505,1],[521,0],[583,1],[626,2],[691,1],[699,0],
   [846,2],[870,1],[963,1],[977,2],[1005,1],[1145,1],[1148,2],[1254,0],[1925,1],[1938,1],[2181,0],[2183,1],
+  // N 回合包装、先制/伤害光环、嵌套、多段，以及新技能里常见的直接效果。
+  [9,2],[31,2],[57,2],[60,2],[77,2],[85,0],[93,2],[101,1],[164,3],[191,1],
+  [433,7],[440,2],[447,1],[450,2],[456,1],[481,2],[532,2],[585,6],[597,2],[598,2],
+  [679,1],[683,2],[693,2],[697,0],[707,3],[749,2],[776,1],[797,1],[843,2],[881,0],
+  [885,1],[925,1],[946,1],[962,1],[986,1],[1001,1],[1048,1],[1084,1],[1220,1],
 ]);
 
 const POSITIVE_INT_EFFECTS = new Set([58,436,514,570,831,847,906,972,1204,1315,1342,1528,1844,2301]);
+
+function validateNested(id, values) {
+  const childId = id === 433 ? values[1] : values[0];
+  const start = id === 433 ? 2 : 1;
+  if (!Number.isInteger(childId) || !EFFECT_ARGS.has(childId)) throw Error(`未支持嵌套效果 ${childId}`);
+  const width = EFFECT_ARGS.get(childId);
+  if (start + width > values.length) throw Error('嵌套效果参数超出包装宽度');
+  parseEffects({SideEffect: [childId], SideEffectArg: values.slice(start, start + width)});
+}
+
+function validateBatch(id, values) {
+  const turnsFirst = [57, 60, 77, 164, 191, 433, 440, 481, 532, 597, 679, 693, 707, 776, 797, 843];
+  if (turnsFirst.includes(id) && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('回合类效果参数无效');
+  if ([57, 532, 597].includes(id) && !(values[1] > 0)) throw Error('效果分母无效');
+  if (id === 707 && (!(values[1] > 0) || !(values[2] > 0))) throw Error('效果分母无效');
+  if (id === 77 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('效果参数无效');
+  if (id === 60 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('固定伤害无效');
+  if ([843, 481].includes(id) && !Number.isInteger(values[1])) throw Error('先制参数无效');
+  if (id === 693 && !(values[1] >= 0)) throw Error('伤害比例无效');
+  if (id === 440 && (!Number.isInteger(values[1]) || values[1] <= 0)) throw Error('PP 倍数无效');
+  if (id === 164 && (values[1] < 0 || values[1] > 100 || !Number.isInteger(values[2]) || values[2] < 0)) throw Error('受击反制参数无效');
+  if (id === 9 && (!Number.isInteger(values[0]) || values[0] < 0 || !Number.isInteger(values[1]) || values[1] <= 0)) throw Error('威力参数无效');
+  if (id === 31 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[0] < 1 || values[1] < values[0])) throw Error('攻击次数无效');
+  if ([683, 450].includes(id) && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1] < values[0] || values[0] < 0)) throw Error('区间无效');
+  if (id === 456 && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('效果参数无效');
+  if (id === 447 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('效果参数无效');
+  if (id === 749 && (values[0] < 0 || values[0] > 100 || !Number.isInteger(values[1]))) throw Error('能力变化参数超出范围');
+  if ([93, 598].includes(id) && (values[0] < 0 || values[0] > 100)) throw Error('概率无效');
+  if (id === 93 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('固定伤害无效');
+  if (id === 598 && (!Number.isInteger(values[1]) || values[1] <= 0)) throw Error('效果参数无效');
+  if ([1001, 946, 885, 962].includes(id) && !Number.isInteger(values[0])) throw Error('能力变化参数超出范围');
+  if (id === 1220 && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('回合类效果参数无效');
+  if ([101, 1048, 925, 986].includes(id) && !(values[0] >= 0)) throw Error('伤害比例无效');
+  if (id === 1084 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('固定伤害无效');
+  if (id === 585 || id === 433) validateNested(id, values);
+}
 
 export function parseEffects(move) {
   const args = move.SideEffectArg || []; let offset=0; const effects=[];
@@ -30,6 +71,7 @@ export function parseEffects(move) {
     if(id===846 && (!Number.isInteger(values[1]) || values[1]<=0)) throw Error('异常个数无效');
     if(id===626 && (!Number.isInteger(values[0]) || values[0]<=0 || values[0]>6 || !Number.isInteger(values[1]))) throw Error('能力变化参数超出范围');
     if(id===1148 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1]<values[0] || values[0]<0)) throw Error('吸取区间无效');
+    validateBatch(id, values);
     if(id===505 && (values[0]<0 || values[0]>1000)) throw Error('吸取比例无效');
     if([44,46,47,48,49,50,821].includes(id) && (!Number.isInteger(values[0]) || values[0]<=0)) throw Error('回合类效果参数无效');
     if([10,11,12,14,15,16,94,99,103,114,641].includes(id) && (values[0]<0 || values[0]>100)) throw Error('异常概率无效');
