@@ -6,7 +6,11 @@ import {
   modifyIncomingAttackForStatus, blindCancelsAttack, shishenCancelsStatusMove,
 } from './statuses.mjs';
 import {STAT_KEYS, STAT_NAMES} from './effects/ops.mjs';
-import {SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance} from './effects/registry.mjs';
+import {
+  SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
+  beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
+  auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, skillHitCount, attackDamageFloor, turnEffectLabel,
+} from './effects/registry.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 
@@ -26,8 +30,17 @@ const ARGS = new Map([
   // Trait sentences that map onto one skill effect. Widths follow the public effect pages.
   [102,0],[466,1],[471,1],[499,1],[505,1],[521,0],[583,1],[626,2],[691,1],[699,0],
   [846,2],[870,1],[963,1],[977,2],[1005,1],[1145,1],[1148,2],[1254,0],[1925,1],[1938,1],[2181,0],[2183,1],
+  // N 回合包装、先制/伤害光环、嵌套、多段，以及新技能里常见的直接效果。
+  [9,2],[31,2],[57,2],[60,2],[77,2],[85,0],[93,2],[101,1],[164,3],[191,1],
+  [433,7],[440,2],[447,1],[450,2],[456,1],[481,2],[532,2],[585,6],[597,2],[598,2],
+  [679,1],[683,2],[693,2],[697,0],[707,3],[749,2],[776,1],[797,1],[843,2],[881,0],
+  [885,1],[925,1],[946,1],[962,1],[986,1],[1001,1],[1048,1],[1084,1],[1220,1],
 ]);
-for (const id of ARGS.keys()) if (!SKILL_EFFECTS.has(id)) throw Error(`效果 ${id} 未注册`);
+for (const [id, width] of ARGS) {
+  const def = SKILL_EFFECTS.get(id);
+  if (!def) throw Error(`效果 ${id} 未注册`);
+  def.width = width;
+}
 const ROUND_CLASS_IDS = new Set([44,46,47,48,49,50,821]);
 const ROUND_EFFECT_LABEL = {
   44: '特攻伤害减半',
@@ -39,6 +52,42 @@ const ROUND_EFFECT_LABEL = {
   821: '回合类效果不可消除',
 };
 const POSITIVE_INT_EFFECTS = new Set([58,436,514,570,831,847,906,972,1204,1315,1342,1528,1844,2301]);
+
+function validateNested(id, values) {
+  const childId = id === 433 ? values[1] : values[0];
+  const start = id === 433 ? 2 : 1;
+  if (!Number.isInteger(childId) || !ARGS.has(childId)) throw Error(`未支持嵌套效果 ${childId}`);
+  const width = ARGS.get(childId);
+  if (start + width > values.length) throw Error('嵌套效果参数超出包装宽度');
+  parseEffects({SideEffect: [childId], SideEffectArg: values.slice(start, start + width)});
+}
+
+function validateBatch(id, values) {
+  const turnsFirst = [57, 60, 77, 164, 191, 433, 440, 481, 532, 597, 679, 693, 707, 776, 797, 843];
+  if (turnsFirst.includes(id) && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('回合类效果参数无效');
+  if ([57, 532, 597].includes(id) && !(values[1] > 0)) throw Error('效果分母无效');
+  if (id === 707 && (!(values[1] > 0) || !(values[2] > 0))) throw Error('效果分母无效');
+  if (id === 77 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('效果参数无效');
+  if (id === 60 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('固定伤害无效');
+  if ([843, 481].includes(id) && !Number.isInteger(values[1])) throw Error('先制参数无效');
+  if (id === 693 && !(values[1] >= 0)) throw Error('伤害比例无效');
+  if (id === 440 && (!Number.isInteger(values[1]) || values[1] <= 0)) throw Error('PP 倍数无效');
+  if (id === 164 && (values[1] < 0 || values[1] > 100 || !Number.isInteger(values[2]) || values[2] < 0)) throw Error('受击反制参数无效');
+  if (id === 9 && (!Number.isInteger(values[0]) || values[0] < 0 || !Number.isInteger(values[1]) || values[1] <= 0)) throw Error('威力参数无效');
+  if (id === 31 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[0] < 1 || values[1] < values[0])) throw Error('攻击次数无效');
+  if ([683, 450].includes(id) && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1] < values[0] || values[0] < 0)) throw Error('区间无效');
+  if (id === 456 && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('效果参数无效');
+  if (id === 447 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('效果参数无效');
+  if (id === 749 && (values[0] < 0 || values[0] > 100 || !Number.isInteger(values[1]))) throw Error('能力变化参数超出范围');
+  if ([93, 598].includes(id) && (values[0] < 0 || values[0] > 100)) throw Error('概率无效');
+  if (id === 93 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('固定伤害无效');
+  if (id === 598 && (!Number.isInteger(values[1]) || values[1] <= 0)) throw Error('效果参数无效');
+  if ([1001, 946, 885, 962].includes(id) && !Number.isInteger(values[0])) throw Error('能力变化参数超出范围');
+  if (id === 1220 && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('回合类效果参数无效');
+  if ([101, 1048, 925, 986].includes(id) && !(values[0] >= 0)) throw Error('伤害比例无效');
+  if (id === 1084 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('固定伤害无效');
+  if (id === 585 || id === 433) validateNested(id, values);
+}
 
 export function parseEffects(move) {
   const args = move.SideEffectArg || []; let offset=0; const effects=[];
@@ -56,6 +105,7 @@ export function parseEffects(move) {
     if(id===846 && (!Number.isInteger(values[1]) || values[1]<=0)) throw Error('异常个数无效');
     if(id===626 && (!Number.isInteger(values[0]) || values[0]<=0 || values[0]>6 || !Number.isInteger(values[1]))) throw Error('能力变化参数超出范围');
     if(id===1148 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1]<values[0] || values[0]<0)) throw Error('吸取区间无效');
+    validateBatch(id, values);
     if(id===505 && (values[0]<0 || values[0]>1000)) throw Error('吸取比例无效');
     if([44,46,47,48,49,50,821].includes(id) && (!Number.isInteger(values[0]) || values[0]<=0)) throw Error('回合类效果参数无效');
     if([10,11,12,14,15,16,94,99,103,114,641].includes(id) && (values[0]<0 || values[0]>100)) throw Error('异常概率无效');
@@ -78,8 +128,9 @@ export function support(move, data) {
     if(![1,2,4].includes(move.Category)) throw Error(`未支持技能分类 ${move.Category}`);
     if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
     for(const key of ['FriendSideEffect','FriendSideEffectArg']) if(move[key]?.length) throw Error('队友效果尚未实现');
-    const specialNames={AtkNum:'特殊攻击次数',AtkType:'技能目标选择',ordinary:'特殊技能模式'};
+    const specialNames={AtkType:'技能目标选择',ordinary:'特殊技能模式'};
     for(const key of Object.keys(specialNames)) if(move[key]) throw Error(`${specialNames[key]}尚未实现`);
+    if(move.AtkNum!=null && move.AtkNum!==0 && (!Number.isInteger(move.AtkNum) || move.AtkNum<1)) throw Error('特殊攻击次数无效');
     if(move.CritRate!=null && (!Number.isFinite(Number(move.CritRate)) || Number(move.CritRate)<0)) throw Error('致命一击参数无效');
     parseEffects(move); return {ok:true,reasons:[]};
   } catch(e) {return {ok:false,reasons:[e.message]};}
@@ -90,7 +141,7 @@ export function experimentalPlan(move,data) {
   const warnings=[],effects=[];
   if(![1,2,4].includes(move.Category)) warnings.push('未知技能类别：不计算基础伤害');
   if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
-  const fields={AtkNum:'特殊攻击次数：仅计算一次基础攻击',AtkType:'特殊目标选择：仅按效果文字中的自身/对手处理',ordinary:'特殊技能模式：只执行基础规则'};
+  const fields={AtkType:'特殊目标选择：仅按效果文字中的自身/对手处理',ordinary:'特殊技能模式：只执行基础规则'};
   for(const [key,label] of Object.entries(fields)) if(move[key]) warnings.push(label);
   if(move.FriendSideEffect?.length||move.FriendSideEffectArg?.length) warnings.push('队友效果：未结算');
   const args=move.SideEffectArg||[];let offset=0,positionKnown=true;
@@ -162,6 +213,13 @@ export function tickRoundEffects(fighters, log) {
   for (const fighter of fighters) {
     const next = [];
     for (const effect of fighter.effects) {
+      if (effect.kind === 'turn') {
+        if (effect.delay || effect.turns == null) { next.push(effect); continue; }
+        const turns = effect.turns - 1;
+        if (turns <= 0) log(`${fighter.name} 的${turnEffectLabel(effect.id)}结束`);
+        else next.push({...effect, turns});
+        continue;
+      }
       if (effect.kind !== 'round' || effect.turns == null) { next.push(effect); continue; }
       const turns = effect.turns - 1;
       if (turns <= 0) log(`${fighter.name} 的${ROUND_EFFECT_LABEL[effect.id] || `效果${effect.id}`}结束`);
@@ -495,7 +553,16 @@ export function cloneBattleState(state) {
     const f=src[i],stats=f.stats,stages=f.stages,srcMoves=f.moves,srcEffects=f.effects||[],srcStatuses=f.statuses||[];
     const moves=new Array(srcMoves.length),effects=new Array(srcEffects.length),statuses=new Array(srcStatuses.length);
     for(let m=0;m<srcMoves.length;m++){const mv=srcMoves[m];moves[m]={id:mv.id,pp:mv.pp,fifth:mv.fifth};}
-    for(let e=0;e<srcEffects.length;e++){const fx=srcEffects[e];effects[e]={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};}
+    for(let e=0;e<srcEffects.length;e++){
+      const fx=srcEffects[e];
+      const copy={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
+      if(fx.spec) copy.spec=copyEffectSpec(fx.spec);
+      if(fx.delay) copy.delay=fx.delay;
+      if(fx.gate) copy.gate=fx.gate;
+      if(fx.born!=null) copy.born=fx.born;
+      if(fx.reflectStatus) copy.reflectStatus=true;
+      effects[e]=copy;
+    }
     for(let s=0;s<srcStatuses.length;s++){const st=srcStatuses[s];statuses[s]={id:st.id,turns:st.turns};}
     fighters[i]={
       monsterId:f.monsterId,name:f.name,type:f.type,experimental:f.experimental,level:f.level,
@@ -513,9 +580,18 @@ export function cloneBattleState(state) {
     if(f.gender!=null) fighters[i].gender=f.gender;
     if(f.isAdv!=null) fighters[i].isAdv=f.isAdv;
     if(f.nextPriority) fighters[i].nextPriority=f.nextPriority;
+    if(f.moveStreak) fighters[i].moveStreak={id:f.moveStreak.id,n:f.moveStreak.n};
   }
   const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
   if(state.boss!=null) copy.boss=state.boss;
+  return copy;
+}
+function copyEffectSpec(spec) {
+  const copy={};
+  for(const key of ['op','a','b','c','attacksOnly','childId','childArgs']){
+    if(spec[key]==null) continue;
+    copy[key]=key==='childArgs'?spec.childArgs.slice():spec[key];
+  }
   return copy;
 }
 function hurt(f,n){const actual=Math.min(f.hp,Math.max(0,Math.floor(n)));f.hp-=actual;return actual;}
@@ -527,6 +603,7 @@ function effectContext(state, log, damage, self, target, extra) {
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:extra.turnIndex??0,
     move:extra.move??null, dealt:extra.dealt??0, hit:extra.hit??false, crit:extra.crit??false,
+    targetHpBefore:extra.targetHpBefore,
     movedFirst:extra.movedFirst??false, power:extra.power??0,
     outgoingMul:1, incomingMul:1, priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
@@ -575,6 +652,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   function heal(f,n){return restore(f,n);}
   beginTraitTurn(fs);
   for(const f of fs) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+  beginRoundAuras(fs, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
   // Items occupy the whole action and resolve before skills; two items resolve in side order.
   let order=[0,1];
   const priority=selected.map((m,i)=>{
@@ -582,6 +660,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (m && hasPriorityBlock(fs[i])) return -999;
     let value=m?.Priority ?? -999;
     if(m && fs[i].nextPriority){value+=fs[i].nextPriority; delete fs[i].nextPriority;}
+    if(m && !m.item){
+      const bonus=auraPriority(fs[i], m);
+      if(bonus) value+=bonus;
+      if(moveHasPriorityHook(m)){
+        const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
+        const fromMove=movePriorityAdd(m, ctx);
+        if(fromMove) value+=fromMove;
+      }
+    }
     if(m && fs[i].traits?.length){
       const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
       emit('priority', ctx, fs[i].traits);
@@ -613,18 +700,27 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       log(`${self.name} 处于沉默，第五技能无法使用`);
       continue;
     }
-    slot.pp--;
+    const cost = ppCost(target);
+    if (cost === 1) slot.pp--;
+    else slot.pp = Math.max(0, slot.pp - cost);
     log(`${self.name} 使用「${move.Name}」`,{side:i,moveId:move.ID});
     const plan=self.experimental?experimentalPlan(move,data):{effects:parseEffects(move),warnings:[]};
+    const effects=plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
+    if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
+      procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i}));
+    if (hasSkillAura(self))
+      procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+    if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => random(state), log)) continue;
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * scale(self.stages.accuracy)));
     if(!move.MustHit && random(state)*100>=hitChance) {log('未命中');continue;}
     if (blindCancelsAttack(self, move, () => random(state), log)) continue;
-    const effects=plan.effects;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
     applySkillHook('power', effects, strike);
     applySkillHook('outgoing', effects, strike);
+    const auraMul = auraOutgoingMul(self, move);
+    if (auraMul !== 1) strike.outgoingMul *= auraMul;
     if(self.traits?.length) emit('modifyOutgoing', strike, self.traits);
     const power=strike.power;
     const outgoingMul=strike.outgoingMul;
@@ -633,7 +729,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     let attackResolved=false;
     const ignoreShield = skillEffectIgnoresShield(effects);
     const ignoreAttackImmune = skillEffectIgnoresAttack(effects);
-    if([1,2].includes(move.Category)&&power>0) {
+    const hpBeforeHit = target.hp;
+    const striking = [1,2].includes(move.Category) && power>0;
+    const hitCount = striking ? skillHitCount(move, effects, ()=>random(state)) : 1;
+    if(striking && hitCount===1) {
       const factor=effectiveness(move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
       const atk=stat(self,move.Category===1?'atk':'spAtk'),def=stat(target,move.Category===1?'def':'spDef');
@@ -664,18 +763,63 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         incoming = Math.floor(incoming * 2);
         log(`${self.name} 打出致命一击`);
       }
+      const floorN = attackDamageFloor(effects);
+      if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
       dealt = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
       if (critHit) applyCritDefenseBreak(target, move.Category, log);
+    } else if (striking) {
+      const factor=effectiveness(move.Type,target.type,data);
+      const same=stabMultiplier(self.type,move.Type,data);
+      const atk=stat(self,move.Category===1?'atk':'spAtk'),def=stat(target,move.Category===1?'def':'spDef');
+      const floorN = attackDamageFloor(effects);
+      for (let hit = 0; hit < hitCount && target.hp > 0; hit++) {
+        const roll=(217+Math.floor(random(state)*39))/255;
+        let raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*same*roll;
+        if(outgoingMul!==1) raw*=outgoingMul;
+        let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
+        incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
+        if(target.traits?.length){
+          const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
+          emit('modifyIncoming', incomingCtx, target.traits);
+          if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
+        }
+        let hitCrit = takeMustCrit(self);
+        if (!hitCrit) {
+          let chance = critChance(move, effects);
+          if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
+          if (chance > 0) hitCrit = random(state) < chance;
+        }
+        if (!hitCrit && self.traits?.length) {
+          const forced = traitMustCrit(self, target, state);
+          const noted = strike.mustCritChance;
+          const traitCrit = forced == null ? noted : noted == null ? forced : Math.max(forced, noted);
+          if (traitCrit >= 100) hitCrit = true;
+          else if (traitCrit > 0 && random(state) * 100 < traitCrit) hitCrit = true;
+        }
+        if (hitCrit && incoming > 0) {
+          incoming = Math.floor(incoming * 2);
+          log(`${self.name} 打出致命一击`);
+        }
+        if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
+        const part = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune}));
+        dealt += part;
+        if (hitCrit) critHit = true;
+        log(`${target.name} 受到 ${part} 点伤害（克制 ×${factor}${hitCrit?' · 致命一击':''} · 第 ${hit + 1}/${hitCount} 段）`,{damage:part,factor,roll,crit:hitCrit});
+        if (hitCrit) applyCritDefenseBreak(target, move.Category, log);
+      }
+      attackResolved = true;
     } else if ([1, 2].includes(move.Category)) {
       attackResolved = true;
     }
+    if (attackResolved && [1, 2].includes(move.Category) && hasOnHitAura(target))
+      procOnHit(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}));
     if (attackResolved) {
       maybeWakeFromSleep(target, move, log);
       maybeConvertFlammable(target, move, data, log);
     }
-    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i});
+    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
     applySkillHook('afterAttack', effects, actx);
     if(self.traits?.length) emit('afterAttack', actx, self.traits);
   }

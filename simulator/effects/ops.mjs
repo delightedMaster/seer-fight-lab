@@ -47,6 +47,10 @@ export function hasStatUp(fighter) {
   return STAT_KEYS.some(key => fighter.stages[key] > 0);
 }
 
+export function hasStatDown(fighter) {
+  return STAT_KEYS.some(key => fighter.stages[key] < 0);
+}
+
 export function clearStageSign(fighter, direction) {
   let changed = false;
   for (const key of STAT_KEYS) {

@@ -54,7 +54,8 @@ export const PRIMITIVES = {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
-    return applyStatus(victim, id, node.turns ?? null, ctx.log);
+    const source = victim === ctx.self ? ctx.foe : ctx.self;
+    return applyStatus(victim, id, node.turns ?? null, ctx.log, source);
   },
   immuneStatus() {
     return false;
