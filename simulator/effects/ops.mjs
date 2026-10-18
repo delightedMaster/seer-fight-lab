@@ -1,0 +1,73 @@
+// Shared mechanics for skill SideEffects and trait primitives.
+// Logging stays with the caller so skill text can stay byte-for-byte.
+
+export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
+export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
+
+export function healAmount(fighter, spec, dealt = 0) {
+  if (spec.full) return fighter.maxHp - fighter.hp;
+  if (spec.flat != null) return spec.flat;
+  if (spec.fraction != null) return fighter.maxHp / spec.fraction;
+  if (spec.percentMax != null) return fighter.maxHp * spec.percentMax / 100;
+  if (spec.ofDamage != null) return dealt * spec.ofDamage / 100;
+  throw Error('治疗参数无效');
+}
+
+export function damageAmount(self, target, spec, dealt = 0) {
+  if (spec.fixed != null) return spec.fixed;
+  if (spec.percentMax != null) {
+    const base = spec.of === 'self' ? self.maxHp : target.maxHp;
+    return base * spec.percentMax / 100;
+  }
+  if (spec.percentLost != null) {
+    const who = spec.of === 'self' ? self : target;
+    return (who.maxHp - who.hp) * spec.percentLost / 100;
+  }
+  if (spec.ofDamage != null) return dealt * spec.ofDamage / 100;
+  if (spec.fractionOfDamage != null) return dealt / spec.fractionOfDamage;
+  if (spec.fractionOfMax != null) return target.maxHp / spec.fractionOfMax;
+  throw Error('伤害参数无效');
+}
+
+// direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
+export function applyChanneledDamage(ctx, target, amount, channel) {
+  if (channel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount));
+  if (channel === 'direct') return ctx.damage(target, amount);
+  return ctx.damage(target, ctx.applyPink(target, amount));
+}
+
+// Drain removes HP directly and heals the attacker by the HP actually removed.
+export function drainFrom(ctx, target, amount) {
+  const removed = applyChanneledDamage(ctx, target, amount, 'direct');
+  const gained = ctx.heal(ctx.self, removed);
+  return {removed, gained};
+}
+
+export function hasStatUp(fighter) {
+  return STAT_KEYS.some(key => fighter.stages[key] > 0);
+}
+
+export function clearStageSign(fighter, direction) {
+  let changed = false;
+  for (const key of STAT_KEYS) {
+    const drop = direction === 'down' ? fighter.stages[key] < 0 : fighter.stages[key] > 0;
+    if (drop) {
+      fighter.stages[key] = 0;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function addStage(fighter, key, delta) {
+  fighter.stages[key] = Math.max(-6, Math.min(6, fighter.stages[key] + delta));
+  return fighter.stages[key];
+}
+
+export function resolveStageKey(stat) {
+  if (stat === 'all') return [...STAT_KEYS];
+  if (stat === 'bothDefenses' || stat === 'both defenses') return ['def', 'spDef'];
+  if (!STAT_KEYS.includes(stat)) throw Error(`能力项无效：${stat}`);
+  return [stat];
+}
+
