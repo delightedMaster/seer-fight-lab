@@ -3,6 +3,8 @@
 import {validateTraits} from '../traits/index.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
+export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
+export const ORDER_ASSUMPTION = '先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。';
 const statNames = {攻击:'atk',防御:'def',特攻:'spAtk',特防:'spDef',速度:'spd',命中:'accuracy',双防:'bothDefenses',全属性:'all'};
 const timings = new Map([
   ['登场时','onEntry'],['出场时','onEntry'],['出战时','onEntry'],
@@ -75,6 +77,9 @@ function atom(text, inheritedHook) {
     return {family:'attack-status',rules:[{hook:'afterAttack',op:'inflict',target:'foe',status:m[2],chance:Number(m[1])}]};
   if((m=text.match(/^(\d+)%(?:概率)?打出致命一击$/)))
     return {family:'critical-chance',rules:[{op:'mustCrit',chancePercent:Number(m[1])}]};
+  if((m=text.match(/^(攻击造成的伤害|造成伤害)的(\d+)%恢复自身体力$/)))
+    return {family:'attack-damage-heal',rules:[{hook:'afterAttackDamage',op:'heal',ofDamage:Number(m[2])}],
+      assumptions:m[1]==='造成伤害'?[DAMAGE_HEAL_ASSUMPTION]:[]};
   if(!hook)return null;
   let actions=stageActions(text,hook);
   if(actions)return {family:'timed-stage',rules:actions};
@@ -109,7 +114,12 @@ function clause(text, inheritedHook) {
   for(const [word,value] of [...timings].sort((a,b)=>b[0].length-a[0].length))if(text.startsWith(word)){
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
   }
-  let m;
+  let m, ordered=false;
+  if((m=text.match(/^(先|后)出手时(.+)$/))){
+    if(hook)return null;
+    ordered=true;hook='afterSkill';predicates.push({op:'movedFirst',value:m[1]==='先'});text=m[2];
+    // Only explicit effects with this timing are allowed, not permanent modifiers.
+  }
   if((m=text.match(/^(?:自身)?满体力时(.+)$/))){predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];}
   else if((m=text.match(/^(?:自身)?体力(?:低于|小于)(?:最大体力的)?1\/(\d+)时(.+)$/))){predicates.push({op:'hpBelow',fraction:Number(m[1]),compare:'lt'});text=m[2];}
   else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
@@ -117,7 +127,7 @@ function clause(text, inheritedHook) {
   if(!parsed)return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
   if(hook&&parsed.rules.some(n=>n.hook!==hook))return null;
-  return {...parsed,rules:parsed.rules.map(node=>conditional(node,predicates))};
+  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[])],rules:parsed.rules.map(node=>conditional(node,predicates))};
 }
 
 export function compileSoulText(source) {
@@ -127,16 +137,16 @@ export function compileSoulText(source) {
   if(/组合加成|限定|首次|下回合|当回合|回合内|下\d+次|层|复活|重生|替换|未触发/.test(text))
     return {supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
   const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时))/g,';').split(/[;；。|\n]+/).filter(Boolean);
-  const rules=[],families=new Set();let inheritedHook=null;
+  const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
     const parsed=clause(part,inheritedHook);
     if(!parsed)return {supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
-    rules.push(...parsed.rules);families.add(parsed.family);
+    rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
   if(!rules.length)return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
   try{validateTraits(rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-  return {supported:true,rules,families:[...families]};
+  return {supported:true,rules,families:[...families],assumptions:[...assumptions]};
 }
 
 function canonical(value) {
