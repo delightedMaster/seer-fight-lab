@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBattle, stepBattle, cloneBattleState, parseEffects, support, experimentalPlan} from './engine.mjs';
-import {applySkillHook} from './effects/registry.mjs';
+import {applySkillHook, invokeSkillEffect} from './effects/registry.mjs';
+import {applyStatusResult} from './statuses.mjs';
 
 function lab(opts = {}) {
   const moves = [1, 2, 3, 4].map(ID => ({
@@ -293,4 +294,152 @@ test('stat transfer, conditional buffs, pp restore and the damage-cap marker', (
   const removed = stepBattle(guarded.state, [1, 2], guarded.data);
   assert.equal(removed.fighters[1].effects.some(effect => effect.id === 44), false);
   assert.equal(removed.fighters[1].effects.some(effect => effect.spec?.op === 'healBlock'), true);
+});
+
+function effectFighter(extra = {}) {
+  return {
+    name: extra.name ?? 'A',
+    hp: extra.hp ?? 100,
+    maxHp: extra.maxHp ?? 300,
+    effects: [],
+    statuses: extra.statuses ? extra.statuses.map(status => ({...status})) : [],
+    stages: {atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0, ...(extra.stages ?? {})},
+    moves: (extra.moves ?? [{id: 1, pp: 5}]).map(slot => ({...slot})),
+    moveStreak: extra.moveStreak,
+  };
+}
+
+function effectCtx(extra = {}) {
+  const self = effectFighter({name: 'A', ...(extra.self ?? {})});
+  const target = effectFighter({name: 'B', hp: 200, ...(extra.target ?? {})});
+  const ctx = {
+    self, target, foe: target, round: 1, side: 0,
+    hook: extra.hook, move: extra.move ?? {ID: 1, Category: 1},
+    dealt: extra.dealt ?? 40, power: extra.power ?? 40, outgoingMul: 1, priorityAdd: 0,
+    movedFirst: extra.movedFirst ?? false, targetHpBefore: extra.targetHpBefore ?? target.hp,
+    random: extra.random ?? (() => 0),
+    canStage: () => extra.canStage ?? true,
+    blocksStatDown: () => extra.blockDown ?? false,
+    clearRound: extra.clearRound ?? (() => ({cleared: 0, blocked: false, removed: []})),
+    grantMustCrit(fighter, spec) { fighter.mustCritTurns = spec.turns; },
+    log() {},
+    heal(fighter, amount) {
+      const gained = Math.min(fighter.maxHp - fighter.hp, Math.max(0, Math.floor(amount)));
+      fighter.hp += gained;
+      return gained;
+    },
+    damage(fighter, amount) {
+      const lost = Math.min(fighter.hp, Math.max(0, Math.floor(amount)));
+      fighter.hp -= lost;
+      return lost;
+    },
+  };
+  ctx.applyPink = (_fighter, amount) => Math.max(0, Math.floor(amount));
+  ctx.applyTrue = (_fighter, amount) => Math.max(0, Math.floor(amount));
+  return ctx;
+}
+
+function reported(id, args, extra) {
+  return invokeSkillEffect(id, args, effectCtx(extra));
+}
+
+test('new effects report boolean success for soul chaining', () => {
+  const ids = [9, 31, 57, 60, 77, 85, 93, 101, 164, 191, 433, 440, 447, 450, 456, 481, 532, 585, 597, 598, 679, 683, 693, 697, 707, 749, 776, 797, 843, 881, 885, 925, 946, 962, 986, 1001, 1048, 1084, 1220];
+  const happy = {
+    9: [[5, 100], {hook: 'onUse'}],
+    31: [[2, 4]],
+    57: [[2, 2], {self: {hp: 300, maxHp: 300}}],
+    60: [[2, 40]],
+    77: [[1, 25]],
+    85: [[], {target: {stages: {atk: 2}}}],
+    93: [[100, 15]],
+    101: [[50]],
+    164: [[2, 100, 1]],
+    191: [[2]],
+    433: [[2, 29, 10, 0, 0, 0, 0]],
+    440: [[2, 2]],
+    447: [[10]],
+    450: [[10, 20]],
+    456: [[80], {targetHpBefore: 40}],
+    481: [[2, 1]],
+    532: [[1, 2]],
+    585: [[29, 20, 0, 0, 0, 0]],
+    597: [[1, 4]],
+    598: [[100, 5]],
+    679: [[2]],
+    683: [[10, 20]],
+    693: [[2, 50]],
+    697: [[]],
+    707: [[1, 3, 2]],
+    749: [[100, 1]],
+    776: [[2]],
+    797: [[2], {clearRound: () => ({cleared: 1, blocked: false, removed: []})}],
+    843: [[2, 1]],
+    881: [[], {self: {stages: {atk: -1}}}],
+    885: [[1], {self: {hp: 250}, target: {hp: 100}}],
+    925: [[50], {self: {hp: 300, maxHp: 300}}],
+    946: [[1], {self: {hp: 100}, target: {hp: 250}}],
+    962: [[1]],
+    986: [[50], {movedFirst: true}],
+    1001: [[1], {target: {statuses: [{id: 5, turns: null}]}}],
+    1048: [[50], {target: {statuses: [{id: 5, turns: null}]}}],
+    1084: [[15]],
+    1220: [[2], {target: {stages: {def: 3}}}],
+  };
+  assert.deepEqual(Object.keys(happy).map(Number).sort((a, b) => a - b), ids);
+  for (const id of ids) {
+    const [args, extra] = happy[id];
+    const result = reported(id, args, extra);
+    assert.equal(typeof result.succeeded, 'boolean', String(id));
+    assert.notEqual(result.reason, 'unreported', String(id));
+    if (id !== 697) assert.equal(result.succeeded, true, String(id));
+  }
+  assert.equal(reported(697, []).succeeded, false);
+  assert.equal(reported(697, []).reason, 'no-effect');
+
+  const fullHeal = reported(57, [2, 2], {self: {hp: 300, maxHp: 300}});
+  assert.equal(fullHeal.succeeded, true);
+  assert.equal(fullHeal.reason, 'applied');
+  const streak = effectCtx({hook: 'onUse', move: {ID: 7}});
+  assert.equal(invokeSkillEffect(9, [5, 40], streak).succeeded, true);
+  assert.equal(invokeSkillEffect(9, [5, 40], streak).succeeded, true);
+  streak.hook = 'power';
+  streak.power = 10;
+  assert.equal(invokeSkillEffect(9, [5, 40], streak).succeeded, true);
+  assert.equal(streak.power, 15);
+  const idle = effectCtx({self: {moveStreak: {id: 1, n: 1}}, power: 10});
+  assert.equal(invokeSkillEffect(9, [5, 40], idle).succeeded, false);
+  assert.equal(idle.power, 10);
+
+  assert.equal(reported(31, [1, 1]).succeeded, false);
+  assert.equal(reported(447, [0]).succeeded, false);
+  assert.equal(reported(101, [50], {self: {hp: 300, maxHp: 300}, dealt: 40}).succeeded, false);
+  assert.equal(reported(450, [10, 20], {self: {hp: 300, maxHp: 300}}).succeeded, false);
+  assert.equal(reported(93, [100, 15], {random: () => 1}).succeeded, false);
+  assert.equal(reported(93, [100, 0]).succeeded, false);
+  assert.equal(reported(456, [50], {targetHpBefore: 80}).succeeded, false);
+  assert.equal(reported(683, [0, 0]).succeeded, false);
+  assert.equal(reported(1084, [0]).succeeded, false);
+  assert.equal(reported(85, []).succeeded, false);
+  assert.equal(reported(749, [100, 1], {random: () => 1}).succeeded, false);
+  assert.equal(reported(749, [100, 1], {blockDown: true}).succeeded, false);
+  assert.equal(reported(1220, [2]).succeeded, false);
+  assert.equal(reported(797, [2]).succeeded, false);
+  assert.equal(reported(598, [100, 5], {random: () => 1}).succeeded, false);
+  assert.equal(reported(598, [100, 5], {self: {moves: []}}).succeeded, false);
+  assert.equal(reported(925, [50], {self: {hp: 100, maxHp: 300}}).succeeded, false);
+  assert.equal(reported(986, [50], {movedFirst: false}).succeeded, false);
+  assert.equal(reported(1048, [50]).succeeded, false);
+  assert.equal(reported(881, []).succeeded, false);
+  assert.equal(reported(885, [0], {self: {hp: 250}, target: {hp: 100}}).succeeded, false);
+
+  const nested = reported(585, [12, 0, 0, 0, 0, 0]);
+  assert.equal(nested.succeeded, false);
+  assert.equal(nested.reason, 'chance');
+  const mirror = effectCtx();
+  mirror.target.effects.push({id: 191, kind: 'turn', turns: 2, reflectStatus: true});
+  const bounced = invokeSkillEffect(11, [100], mirror);
+  assert.equal(bounced.succeeded, false);
+  assert.equal(bounced.reason, 'reflected');
+  assert.equal(applyStatusResult(mirror.target, 1, null, () => {}, mirror.self).reason, 'reflected');
 });
