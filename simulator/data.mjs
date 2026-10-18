@@ -1,12 +1,23 @@
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {MAX_MONSTER_ID} from './engine.mjs';
-const root = fileURLToPath(new URL('../data/client-decoded/', import.meta.url));
-const read = name => JSON.parse(fs.readFileSync(root + name + '.json', 'utf8')).data;
-export function loadData() {
-  const supplementalPath=fileURLToPath(new URL('../data/mw-effects/supplemental-effects.json',import.meta.url));
+import path from 'node:path';
+import {buildSoulCatalog, SOUL_RULE_VERSION} from './souls/catalog.mjs';
+const local = fileURLToPath(new URL('../data/', import.meta.url));
+const sibling = fileURLToPath(new URL('../../seer-data-lab/', import.meta.url));
+export function defaultDataRoot() {return process.env.SEER_DATA_DIR || (fs.existsSync(local) ? local : sibling);}
+export function loadSoulData(root = defaultDataRoot()) {
+  const files = ['effectIcon', 'petEffectIcon'].map(n => path.join(root, 'client-decoded', n + '.json'));
+  if (!files.every(f => fs.existsSync(f))) return {version: SOUL_RULE_VERSION, available: false, definitions: [], reason: '魂印数据缺失，请连接 seer-data-lab'};
+  return buildSoulCatalog(JSON.parse(fs.readFileSync(files[0], 'utf8')).data.root.effect,
+    JSON.parse(fs.readFileSync(files[1], 'utf8')).data.data);
+}
+export function loadData({dataRoot = defaultDataRoot()} = {}) {
+  const read = name => JSON.parse(fs.readFileSync(path.join(dataRoot, 'client-decoded', name + '.json'), 'utf8')).data;
+  const supplementalPath=path.join(dataRoot, 'mw-effects/supplemental-effects.json');
   const supplemental=fs.existsSync(supplementalPath)?JSON.parse(fs.readFileSync(supplementalPath,'utf8')):null;
   return {monsters:read('monsters').Monsters.Monster.filter(m=>m.ID>=1 && m.ID<=MAX_MONSTER_ID), moves:read('moves').MovesTbl.Moves.Move,
     types:read('skillTypes').root.item, relations:read('typesRelation').Root.Relation,
-    effects:read('skill_effect').data, supplemental};
+    effects:read('skill_effect').data, supplemental, soulCatalog:loadSoulData(dataRoot)};
 }
+

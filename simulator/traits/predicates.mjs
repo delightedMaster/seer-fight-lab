@@ -74,3 +74,23 @@ export function testPredicate(node, ctx) {
   if (!fn) throw Error(`未知特性谓词 ${node.op}`);
   return fn(node, ctx);
 }
+
+export function validatePredicate(node) {
+  if (!node || !Object.hasOwn(PREDICATES,node.op)) throw Error('魂印谓词无效');
+  if (node.who!=null&&!['self','foe'].includes(node.who)) throw Error('魂印条件对象无效');
+  if (['hpBelow','hpCompare'].includes(node.op)) {
+    if (!['lt','gt','eq','lte','gte'].includes(relation(node))) throw Error('魂印比较符无效');
+    if(node.fraction!=null&&(!Number.isFinite(node.fraction)||node.fraction<=0))throw Error('魂印条件分母无效');
+    if(node.op==='hpBelow'&&node.fraction==null&&(!Number.isFinite(node.percent)||node.percent<0))throw Error('魂印体力条件无效');
+  }
+  if(node.op==='turnAtLeast'&&(!Number.isInteger(node.n)||node.n<0))throw Error('魂印回合条件无效');
+  if(node.op==='gender'&&!['male','female'].includes(node.value))throw Error('魂印性别条件无效');
+  if(node.op==='isAdv'&&![0,1].includes(node.value))throw Error('魂印进阶条件无效');
+  if(node.op==='affectedBoss'&&![0,1,2].includes(node.value))throw Error('魂印 BOSS 条件无效');
+  if(node.op==='movedFirst'&&typeof node.value!=='boolean')throw Error('魂印先手条件无效');
+  if(node.op==='hasStatus') {
+    if(node.stat!=null&&!STAT_KEYS.includes(node.stat))throw Error('魂印能力条件无效');
+    if(node.present!=null&&typeof node.present!=='boolean')throw Error('魂印状态条件无效');
+  }
+}
+

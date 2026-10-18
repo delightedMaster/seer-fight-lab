@@ -1,5 +1,6 @@
 ﻿import {createBattle,stepBattle,STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
+import {makeBattleRecord} from '/records.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0;
@@ -18,6 +19,20 @@ function renderConfig(i,id){
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
   const m=data.monsters.find(m=>m.ID===id);config[i]={monsterId:id,stats:{...m.stats},level:100,moveIds:[]};
   panel.append(el('p',`${data.types.find(t=>t.id===m.Type)?.cn}系 · #${id}`));
+  const genderLabel=el('label','性别'),genderSelect=el('select');genderSelect.setAttribute('aria-label',side+' 方性别');
+  for(const [value,name] of [['','未设置（相关条件不触发）'],['male','雄性'],['female','雌性']]){const o=el('option',name);o.value=value;genderSelect.append(o);}
+  genderSelect.addEventListener('change',()=>{if(genderSelect.value)config[i].gender=genderSelect.value;else delete config[i].gender;});
+  genderLabel.append(genderSelect);panel.append(genderLabel);
+  const soulLabel=el('label','魂印版本'),soulSelect=el('select');soulSelect.setAttribute('aria-label',side+' 方魂印版本');
+  const off=el('option','关闭魂印');off.value='';soulSelect.append(off);
+  for(const soul of m.souls||[]){const o=el('option',`#${soul.effectIconId} · ${soul.support==='complete'?'已实现':'待支持'} · ${soul.description.slice(0,45)}`);o.value=soul.id;o.disabled=soul.support!=='complete';soulSelect.append(o);}
+  const soulInfo=el('p',undefined,'warning');
+  const updateSoul=()=>{const soul=(m.souls||[]).find(s=>s.id===soulSelect.value);config[i].soul=soul?{mode:'complete',id:soul.id}:{mode:'off'};
+    soulInfo.textContent=soul?`${soul.description}（按说明实现，尚未实战校准）${soul.requirements?.includes('foe.gender')?'；需设置对手性别，未设置时相关条件不触发。':''}`:data.soulCatalog?.available?'本局不模拟该精灵的魂印；待支持版本不能启用。':data.soulCatalog?.reason||'魂印数据未加载';};
+  const supported=(m.souls||[]).filter(s=>s.support==='complete');if(supported.length===1)soulSelect.value=supported[0].id;
+  soulSelect.addEventListener('change',updateSoul);updateSoul();soulLabel.append(soulSelect);panel.append(soulLabel,soulInfo);
+  if(m.souls?.length){const details=el('details'),summary=el('summary',`魂印说明与支持范围（${m.souls.length} 个版本）`);details.append(summary);
+    for(const soul of m.souls)details.append(el('p',`#${soul.effectIconId}：${soul.description} · ${soul.support==='complete'?'已实现，未实战校准':soul.reason}`));panel.append(details);}
   const stats=el('div',undefined,'stats');
   for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;input.value=m.stats[key];input.addEventListener('input',()=>config[i].stats[key]=Number(input.value));label.append(input);stats.append(label);}panel.append(stats);
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
@@ -34,10 +49,11 @@ function renderConfig(i,id){
 }
 function renderBattle(){
   $('battle-mode').textContent=battle.mode==='experimental'?'实验模式：未实现效果会跳过，胜负仅代表这个简化模型。':'严格模式：仅允许当前引擎已支持的技能。';
-  $('limitations').replaceChildren();if(battle.limitations.length){const details=el('details'),summary=el('summary',`查看本次对局的未结算效果与简化规则（${battle.limitations.length} 项技能 / 精灵）`);details.append(summary);for(const entry of battle.limitations)details.append(el('p',`${entry.side?'B':'A'} 方「${entry.name}」：${entry.warnings.join('；')}`));$('limitations').append(details);}
+  $('limitations').replaceChildren();if(battle.limitations.length){const details=el('details'),summary=el('summary',`查看规则限制与校准说明（${battle.limitations.length} 项）`);details.append(summary);for(const entry of battle.limitations)details.append(el('p',`${entry.side?'B':'A'} 方「${entry.name}」：${entry.warnings.join('；')}`));$('limitations').append(details);}
   $('fighters').replaceChildren();$('round').textContent=battle.result?`第 ${battle.round} 回合 · 对局结束`:`第 ${battle.round+1} 回合 / 10`;
   battle.fighters.forEach((f,i)=>{
     const panel=el('div',undefined,'card '+(i?'b':'a'));panel.append(el('div',(i?'B':'A')+' 方','side'),el('h2',f.name));
+    if(f.soul)panel.append(el('p',f.soul.mode==='complete'?`魂印：${f.soul.description}`:'魂印：已关闭'));
     const bar=el('div',undefined,'hp'),fill=el('div');fill.style.width=(100*f.hp/f.maxHp)+'%';bar.append(fill);panel.append(bar);
     const hp=el('div',undefined,'hp-text');hp.append(el('span',`体力 ${f.hp} / ${f.maxHp}`),el('span',data.types.find(t=>t.id===f.type)?.cn+'系'));panel.append(hp);
     const guards=[];
@@ -85,9 +101,10 @@ function renderStrategy(result){
   const summary=el('div',undefined,'strategy-summary');
   summary.append(el('strong',`预估结果：A 胜 ${percent(result.outcomes.win)} · 战平 ${percent(result.outcomes.draw)} · B 胜 ${percent(result.outcomes.loss)}`));
   if(result.approximate)summary.append(el('p','快速近似：后续回合按期望伤害估计，没有逐步模拟。下面的比例和胜率与标准分析不同。','warning'));
+  if(result.fallbackReason)summary.append(el('p',result.fallbackReason,'warning'));
   summary.append(el('p',`完成 ${result.simulations.toLocaleString()} 次对局模拟，每组 ${result.samples} 次。双方均采用下面的混合策略。`));
   summary.append(el('p',result.notice,'warning'));output.append(summary);
-  if(result.limitations.length)output.append(el('p',`本次对局有 ${result.limitations.length} 项技能 / 精灵包含未结算效果，详情见上方对局限制。`,'warning'));
+  if(result.limitations.length)output.append(el('p',`本次对局有 ${result.limitations.length} 项规则限制或校准说明，详情见上方对局限制。`,'warning'));
   if(Math.max(...result.matrix.flat())-Math.min(...result.matrix.flat())<0.000001)output.append(el('p','所有行动组合的采样得分相同，目前无法区分优劣；下面给出均匀使用比例。','warning'));
   const columns=el('div',undefined,'columns');
   result.actions.forEach((choices,side)=>{
@@ -153,5 +170,6 @@ $('experimental').addEventListener('change',example);
 $('start').addEventListener('click',()=>{try{initial={mode:mode(),seed:Number($('seed').value),fighters:structuredClone(config)};battle=createBattle(initial,data);cancelStrategy();history=[];actions=[null,null];$('setup').hidden=true;$('arena').hidden=false;error();renderBattle();}catch(e){error(e);}});
 $('step').addEventListener('click',()=>{try{cancelStrategy();advance(structuredClone(actions));}catch(e){error(e);}});
 $('reset').addEventListener('click',()=>{cancelStrategy();$('setup').hidden=false;$('arena').hidden=true;error();});
-$('export').addEventListener('click',()=>{const report={rules:RULE_VERSION,mode:battle.mode,notice:'基础规则试验；护盾/护罩/真伤/粉伤/免疫与致命一击已接入简化模型；魂印与抗性等未启用；实验模式跳过的效果见 limitations，未实战校准',limitations:battle.limitations,initial,actions:history,battle};const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a');a.href=url;a.download='seer-battle-record.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+$('export').addEventListener('click',()=>downloadJson(makeBattleRecord(initial,history,battle,data),'seer-battle-record.json'));
 try{data=await fetch('/api/catalog').then(r=>{if(!r.ok)throw Error('配置加载失败');return r.json();});example();}catch(e){error(e);$('start').disabled=true;}
+
