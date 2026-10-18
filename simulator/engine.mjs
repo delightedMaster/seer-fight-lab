@@ -61,7 +61,6 @@ export function support(move, data) {
   try {
     if(![1,2,4].includes(move.Category)) throw Error(`未支持技能分类 ${move.Category}`);
     if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
-    if(data.types.find(t=>t.id===move.Type).en.length!==1) throw Error('双属性招式的本系加成尚未确认');
     for(const key of ['FriendSideEffect','FriendSideEffectArg']) if(move[key]?.length) throw Error('队友效果尚未实现');
     const specialNames={AtkNum:'特殊攻击次数',AtkType:'技能目标选择',ordinary:'特殊技能模式'};
     for(const key of Object.keys(specialNames)) if(move[key]) throw Error(`${specialNames[key]}尚未实现`);
@@ -75,7 +74,6 @@ export function experimentalPlan(move,data) {
   const warnings=[],effects=[];
   if(![1,2,4].includes(move.Category)) warnings.push('未知技能类别：不计算基础伤害');
   if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
-  if(data.types.find(t=>t.id===move.Type).en.length!==1) warnings.push('双属性招式的本系加成尚未确认：暂按 ×1');
   const fields={AtkNum:'特殊攻击次数：仅计算一次基础攻击',AtkType:'特殊目标选择：仅按效果文字中的自身/对手处理',ordinary:'特殊技能模式：只执行基础规则'};
   for(const [key,label] of Object.entries(fields)) if(move[key]) warnings.push(label);
   if(move.FriendSideEffect?.length||move.FriendSideEffectArg?.length) warnings.push('队友效果：未结算');
@@ -373,7 +371,6 @@ function fighter(config,data,mode) {
   if(!monster) throw Error('精灵不存在');
   const experimental=canUseExperimental(monster.ID,mode);
   if(!data.types.find(t=>t.id===monster.Type)) throw Error('精灵属性未知');
-  if(!experimental&&data.types.find(t=>t.id===monster.Type).en.length!==1) throw Error('双属性精灵的本系加成尚未确认，需使用实验模式');
   const stats=config.stats || defaultStats(monster);
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
   const level=config.level ?? 100;
@@ -403,28 +400,39 @@ export function createBattle(config,data) {
   if(!Number.isInteger(config.seed)||config.seed<0||config.seed>0xffffffff) throw Error('种子需为 0–4294967295 的整数');
   const mode=config.mode??'strict';if(!['strict','experimental'].includes(mode)) throw Error('模拟模式无效');
   const fighters=config.fighters.map(c=>fighter(c,data,mode));
-  const limitations=fighters.flatMap((f,side)=>{
-    const warnings=[];
-    if(f.experimental&&data.types.find(t=>t.id===f.type)?.en.length!==1) warnings.push({side,name:f.name,warnings:['双属性精灵的本系加成尚未确认：暂按 ×1']});
-    return [...warnings,...f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];})];
-  });
+  const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
   return {rules:RULE_VERSION,mode,limitations,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
 }
 function random(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t=state.rng; t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;}
 const scale=n=>n>=0?(2+n)/2:2/(2-n);
 const stat=(f,k)=>f.stats[k]*scale(f.stages[k]);
-// Recovered from Unity TypeXMLInfo.getRelationsPow/getDivisor; cross-checked with MW.
+// Unity TypeXMLInfo.getRelationsPow / getDivisor, same branches as MW TypeRelationTool.
+// Both 2 → 4; any 0 → (x+y)/4; otherwise (x+y)/2.
+// 赛尔号手游 wiki averages the attacker components first for dual-vs-dual. Do not swap:
+// that turns 圣灵·超能 vs 电·火 from 1.5 into 2.5.
+export function combineRelation(x,y) {
+  if(x===2&&y===2) return 4;
+  if(x===0||y===0) return (x+y)/4;
+  return (x+y)/2;
+}
 export function effectiveness(attackType,defendType,data) {
   const a=data.types.find(t=>t.id===attackType),b=data.types.find(t=>t.id===defendType);
   if(!a||!b||![1,2].includes(a.en.length)||![1,2].includes(b.en.length)) throw Error('属性数据缺失或无效');
   const relation=(x,y)=>{const factor=data.relations.find(r=>r.type===x)?.Opponent.find(o=>o.type===y)?.multiple;
     if(!Number.isFinite(factor)) throw Error('克制关系缺失');return factor;};
-  const combine=(x,y)=>(x+y)/(x===2&&y===2?1:x===0||y===0?4:2);
   if(a.en.length===1&&b.en.length===1) return relation(a.en[0],b.en[0]);
-  if(a.en.length===1) return combine(relation(a.en[0],b.en[0]),relation(a.en[0],b.en[1]));
-  // For dual vs dual, combine the attack components for each defence component first.
-  const against=y=>combine(relation(a.en[0],y),relation(a.en[1],y));
+  if(a.en.length===1) return combineRelation(relation(a.en[0],b.en[0]),relation(a.en[0],b.en[1]));
+  const against=y=>combineRelation(relation(a.en[0],y),relation(a.en[1],y));
   return b.en.length===1?against(b.en[0]):(against(b.en[0])+against(b.en[1]))/2;
+}
+// 1.5 when the move is the pet's own type, or a dual pet uses either component single type.
+// A single-type pet does not get STAB from a dual move that merely contains its type.
+export function stabMultiplier(attackerType,moveType,data) {
+  const pet=data.types.find(t=>t.id===attackerType),move=data.types.find(t=>t.id===moveType);
+  if(!pet||!move||![1,2].includes(pet.en.length)||![1,2].includes(move.en.length)) throw Error('属性数据缺失或无效');
+  if(attackerType===moveType) return 1.5;
+  if(pet.en.length===2&&move.en.length===1&&pet.en.includes(move.en[0])) return 1.5;
+  return 1;
 }
 // Hand-written copy of the battle graph. structuredClone of this state was most of stepBattle.
 // Effects and statuses are flat records; events get a new array because the engine only appends.
@@ -521,8 +529,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const ignoreShield = effects.some(e => e.id === 1568);
     if([1,2].includes(move.Category)&&power>0) {
       const factor=effectiveness(move.Type,target.type,data);
-      const same=data.types.find(t=>t.id===self.type)?.en.length===1&&move.Type===self.type?1.5:1;
-      if(data.types.find(t=>t.id===self.type)?.en.length!==1 && data.types.find(t=>t.id===move.Type)?.en.length===1) log('实验限制：双属性精灵的本系加成尚未确认，暂按 ×1',{kind:'limitation',side:i,moveId:move.ID});
+      const same=stabMultiplier(self.type,move.Type,data);
       const atk=stat(self,move.Category===1?'atk':'spAtk'),def=stat(target,move.Category===1?'def':'spDef');
       const roll=(217+Math.floor(random(state)*39))/255;
       const raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*same*roll;
