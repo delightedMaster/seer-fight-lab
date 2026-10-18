@@ -319,6 +319,20 @@ test('trait primitives, predicates, conditionals, and durations run from the bat
   assert.throws(() => lab({traits: [[{op: 'heal', flat: 1}]]}), /缺少时点/);
 });
 
+test('a failed new effect lets the soul else-branch run, and an attached one does not', () => {
+  const backup = play({hp: [100, 100], traits: [[
+    {hook: 'afterSkill', effectId: 697, args: []},
+    {hook: 'afterSkill', if: [{op: 'untriggered'}], then: [{op: 'heal', flat: 7}]},
+  ]]});
+  assert.equal(backup.fighters[0].hp, 107);
+  const attached = play({hp: [100, 100], traits: [[
+    {hook: 'afterSkill', effectId: 191, args: [2]},
+    {hook: 'afterSkill', if: [{op: 'untriggered'}], then: [{op: 'heal', flat: 7}]},
+  ]]});
+  assert.equal(attached.fighters[0].hp, 100);
+  assert.equal(attached.fighters[0].effects.some(effect => effect.id === 191 && effect.reflectStatus), true);
+});
+
 test('clones share trait definitions and copy trait state', () => {
   const built = lab({traits: [[{hook: 'afterSkill', duration: 'thisTurn', actions: [{hook: 'turnEnd', op: 'heal', flat: 1}]}]]});
   const played = stepBattle(built.state, [1, 2], built.data);
