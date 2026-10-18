@@ -1,12 +1,13 @@
 // Trait interpreter. Skill effect ids dispatch into the skill registry; primitives stay generic.
 import {SKILL_EFFECTS, invokeSkillEffect} from '../effects/registry.mjs';
-import {testPredicate, PREDICATES} from './predicates.mjs';
-import {PRIMITIVES, knownPrimitive} from './primitives.mjs';
+import {testPredicate, PREDICATES, validatePredicate} from './predicates.mjs';
+import {PRIMITIVES, knownPrimitive, validatePrimitive} from './primitives.mjs';
+import {parseEffects} from '../effects/validation.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterAttack', 'turnEnd', 'onKo'];
+export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo'];
 
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nTurns: 'turns', nTimes: 'times'};
 
@@ -26,6 +27,7 @@ function isConditional(node) {
 }
 
 function isPassive(node) {
+  if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
   return node.op === 'immuneStatus' || node.op === 'mustCrit';
 }
 
@@ -44,6 +46,7 @@ function validateNode(node, label, root) {
     if (!node.if.length) throw Error(`${label}的条件为空`);
     for (const pred of node.if) {
       if (!PREDICATES[pred?.op]) throw Error(`${label}的谓词无效`);
+      validatePredicate(pred);
     }
     validateList(node.then, `${label}.then`);
     if (node.else) validateList(node.else, `${label}.else`);
@@ -59,9 +62,11 @@ function validateNode(node, label, root) {
   if (node.effectId != null) {
     if (!SKILL_EFFECTS.has(node.effectId)) throw Error(`${label}的技能效果 ${node.effectId} 未注册`);
     if (node.args != null && !Array.isArray(node.args)) throw Error(`${label}的效果参数无效`);
+    parseEffects({SideEffect: [node.effectId], SideEffectArg: node.args ?? []});
     return;
   }
   if (!knownPrimitive(node.op)) throw Error(`${label}的原语无效`);
+  validatePrimitive(node);
 }
 
 function validateList(nodes, label) {
@@ -102,6 +107,7 @@ function runList(nodes, ctx, prefix) {
   let previous = null;
   let any = false;
   for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].hook && nodes[i].hook !== ctx.hook && !hasActiveUnder(ctx.self, nodePath(prefix,i))) continue;
     ctx.lastTriggered = previous;
     const triggered = visit(nodes[i], ctx, nodePath(prefix, i));
     previous = triggered;
@@ -178,8 +184,7 @@ function visit(node, ctx, path) {
   if (!hookOk) return false;
   if (node.effectId != null) {
     if (ctx.approx) return false;
-    invokeSkillEffect(node.effectId, node.args ?? [], ctx);
-    return true;
+    return invokeSkillEffect(node.effectId, node.args ?? [], ctx).succeeded;
   }
   const fn = PRIMITIVES[node.op];
   if (!fn) throw Error(`未知特性原语 ${node.op}`);
@@ -255,6 +260,9 @@ function scan(fighter, foe, battle, visitNode) {
         walk(node.actions, `${path}/a`);
         continue;
       }
+      // Hooked actions are not permanent passives. An active duration may contain
+      // unhooked passive nodes, but a future timed condition is not active yet.
+      if (node.hook) continue;
       if (isConditional(node)) {
         const ok = node.if.every(pred => testPredicate(pred, ctx));
         walk(ok ? node.then : node.else, `${path}/${ok ? 't' : 'e'}`);
@@ -309,3 +317,4 @@ export function traitApprox(fighter, foe, hook, battle) {
   emit(hook, ctx, fighter.traits);
   return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal};
 }
+

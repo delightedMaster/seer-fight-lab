@@ -1,9 +1,10 @@
 // Generic trait actions. Skill effects with the same math call effects/ops.mjs too.
 import {healAmount, damageAmount, applyChanneledDamage, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
-import {applyStatus, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
+import {applyStatusResult, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
 
 function who(ctx, target) {
   if (target === 'foe') return ctx.foe;
+  if (target != null && target !== 'self') throw Error('魂印目标无效');
   return ctx.self;
 }
 
@@ -54,7 +55,7 @@ export const PRIMITIVES = {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
-    return applyStatus(victim, id, node.turns ?? null, ctx.log);
+    return applyStatusResult(victim, id, node.turns ?? null, ctx.log).succeeded;
   },
   immuneStatus() {
     return false;
@@ -67,10 +68,11 @@ export const PRIMITIVES = {
       ctx.log(`${fighter.name} 免疫能力下降，特性未生效`);
       return false;
     }
-    for (const key of keys) addStage(fighter, key, node.delta);
+    let changed = false;
+    for (const key of keys) { const before=fighter.stages[key]; changed = addStage(fighter, key, node.delta)!==before || changed; }
     const label = keys.map(key => STAT_NAMES[STAT_KEYS.indexOf(key)]).join('、');
     ctx.log(`${fighter.name} 的${label}等级变化 ${node.delta > 0 ? '+' : ''}${node.delta}`);
-    return true;
+    return changed;
   },
   dealDamage(node, ctx) {
     if (ctx.approx) return false;
@@ -122,7 +124,8 @@ export const PRIMITIVES = {
   },
   shield(node, ctx) {
     if (ctx.approx) return false;
-    ctx.addShield(ctx.self, node.points);
+    if (node.kind === 'barrier') ctx.addBarrier(ctx.self, node.points);
+    else ctx.addShield(ctx.self, node.points);
     return node.points > 0;
   },
 };
@@ -131,6 +134,41 @@ export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);
 }
 
+export function validatePrimitive(node) {
+  if (node.target != null && !['self', 'foe'].includes(node.target)) throw Error('魂印目标无效');
+  const finite = (n, min = 0) => { if (!Number.isFinite(n) || n < min) throw Error('魂印参数无效'); };
+  const integer = (n, min = 0) => { finite(n,min); if (!Number.isInteger(n)) throw Error('魂印整数参数无效'); };
+  const amount = keys => {
+    const present=keys.filter(k => node[k]!=null);
+    if(present.length!==1) throw Error('魂印数值参数须且只能指定一项');
+    const k=present[0];
+    if(k==='full') {if(node.full!==true) throw Error('恢复全部体力参数无效');}
+    else finite(node[k], k==='fraction' ? Number.MIN_VALUE : 0);
+  };
+  if (['mulOutgoing','mulIncoming'].includes(node.op)) finite(node.pct,-100);
+  if (node.op==='addPriority') integer(node.n,-10000);
+  if (node.op==='heal') amount(['flat','fraction','percentMax','full','ofDamage']);
+  if (node.op==='drain') amount(['flat','fraction']);
+  if (node.op==='dealDamage') {
+    amount(['fixed','percentMax','ofDamage']);
+    if(node.channel!=null&&!['fixed','percent','trueDamage','direct'].includes(node.channel)) throw Error('伤害类型无效');
+  }
+  if (node.op==='stage') {resolveStageKey(node.stat);integer(node.delta,-10000);}
+  if (node.op==='inflict') {
+    const id=statusId(node.status); if(!STATUS_DEFS[id]) throw Error('异常状态无效');
+    if(node.chance!=null) {finite(node.chance); if(node.chance>100) throw Error('异常概率无效');}
+    if(node.turns!=null) integer(node.turns,1);
+  }
+  if (node.op==='mustCrit') {finite(node.chancePercent);if(node.chancePercent>100)throw Error('致命概率无效');}
+  if (node.op==='immuneStatus') {
+    if(node.kind!=null&&node.kind!=='statDown') throw Error('免疫类别无效');
+    if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
+  }
+  if (node.op==='shield') {integer(node.points);if(node.kind!=null&&!['shield','barrier'].includes(node.kind))throw Error('护盾类型无效');}
+  if (node.op==='clearEffect'&&!['statUp','statDown','status','turnEffect','shield','barrier'].includes(node.what)) throw Error('清除类别无效');
+}
+
 export function statKeyList() {
   return STAT_KEYS;
 }
+

@@ -1,5 +1,5 @@
-// Loader for the data repo's derived/trait-skill-effect-map.json.
-// The file is not in this repository yet. Callers pass the parsed object.
+// Only explicitly reviewed, executable entries are accepted here.
+// Data-repo derived/*.json files are NLP candidates, not executable rules.
 
 function nodeFromEntry(entry) {
   const hook = entry.hook;
@@ -15,7 +15,8 @@ function nodeFromEntry(entry) {
 
 export function indexTraitEffectMap(json) {
   const byIcon = new Map();
-  const entries = json?.entries ?? [];
+  if (!Array.isArray(json?.entries)) throw Error('特性映射格式无效：需要经核对的 entries，不能直接执行文本候选');
+  const entries = json.entries;
   for (const entry of entries) {
     const id = entry.effectIconId;
     if (id == null) throw Error('特性映射缺少 effectIconId');
@@ -29,6 +30,12 @@ export function traitsForIcons(mapOrJson, effectIconIds) {
   if (!effectIconIds?.length) return [];
   const index = mapOrJson instanceof Map ? mapOrJson : indexTraitEffectMap(mapOrJson);
   const nodes = [];
-  for (const id of effectIconIds) nodes.push(...(index.get(id) ?? index.get(Number(id)) ?? []));
+  if (new Set(effectIconIds.map(Number)).size !== effectIconIds.length) throw Error('特性图标重复');
+  for (const id of effectIconIds) {
+    const found = index.get(id) ?? index.get(Number(id));
+    if (!found) throw Error(`特性图标 ${id} 没有可执行规则`);
+    nodes.push(...found);
+  }
   return nodes;
 }
+
