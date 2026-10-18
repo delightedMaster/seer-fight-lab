@@ -426,11 +426,36 @@ export function effectiveness(attackType,defendType,data) {
   const against=y=>combine(relation(a.en[0],y),relation(a.en[1],y));
   return b.en.length===1?against(b.en[0]):(against(b.en[0])+against(b.en[1]))/2;
 }
-export function stepBattle(previous,actions,data) {
+// Hand-written copy of the battle graph. structuredClone of this state was most of stepBattle.
+// Effects and statuses are flat records; events get a new array because the engine only appends.
+export function cloneBattleState(state) {
+  const src=state.fighters,fighters=new Array(src.length);
+  for(let i=0;i<src.length;i++){
+    const f=src[i],stats=f.stats,stages=f.stages,srcMoves=f.moves,srcEffects=f.effects||[],srcStatuses=f.statuses||[];
+    const moves=new Array(srcMoves.length),effects=new Array(srcEffects.length),statuses=new Array(srcStatuses.length);
+    for(let m=0;m<srcMoves.length;m++){const mv=srcMoves[m];moves[m]={id:mv.id,pp:mv.pp,fifth:mv.fifth};}
+    for(let e=0;e<srcEffects.length;e++){const fx=srcEffects[e];effects[e]={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};}
+    for(let s=0;s<srcStatuses.length;s++){const st=srcStatuses[s];statuses[s]={id:st.id,turns:st.turns};}
+    fighters[i]={
+      monsterId:f.monsterId,name:f.name,type:f.type,experimental:f.experimental,level:f.level,
+      stats:{hp:stats.hp,atk:stats.atk,def:stats.def,spAtk:stats.spAtk,spDef:stats.spDef,spd:stats.spd},
+      hp:f.hp,maxHp:f.maxHp,
+      stages:{atk:stages.atk,def:stages.def,spAtk:stages.spAtk,spDef:stages.spDef,accuracy:stages.accuracy,spd:stages.spd},
+      moves,effects,statuses,
+      shield:f.shield,barrier:f.barrier,
+      attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
+      attackDamageImmuneHits:f.attackDamageImmuneHits,attackDamageImmuneTurns:f.attackDamageImmuneTurns,
+      mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,
+    };
+  }
+  return {rules:state.rules,mode:state.mode,limitations:state.limitations,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
+}
+// `clone` defaults to the fast copy. Pass structuredClone to reproduce the previous stepBattle byte-for-byte.
+export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   if(previous.fighters.some(f=>f.monsterId>MAX_MONSTER_ID)) throw Error('对局包含序号大于 5000 的精灵，请重新配置');
   if(previous.result) throw Error('对局已经结束');
   if(previous.fighters.length!==2) throw Error('需要双方配置');
-  const state=structuredClone(previous),fs=state.fighters;
+  const state=clone(previous),fs=state.fighters;
   for (const f of fs) {
     if (!Array.isArray(f.effects)) f.effects = [];
     if (!Array.isArray(f.statuses)) f.statuses = [];
