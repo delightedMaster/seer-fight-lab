@@ -1,0 +1,311 @@
+// Trait interpreter. Skill effect ids dispatch into the skill registry; primitives stay generic.
+import {SKILL_EFFECTS, invokeSkillEffect} from '../effects/registry.mjs';
+import {testPredicate, PREDICATES} from './predicates.mjs';
+import {PRIMITIVES, knownPrimitive} from './primitives.mjs';
+export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
+export {PREDICATES} from './predicates.mjs';
+export {PRIMITIVES} from './primitives.mjs';
+
+export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterAttack', 'turnEnd', 'onKo'];
+
+const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nTurns: 'turns', nTimes: 'times'};
+
+function nodePath(prefix, index) {
+  return prefix ? `${prefix}/${index}` : String(index);
+}
+
+function durationOf(node) {
+  const raw = node.duration;
+  if (typeof raw === 'string') return {kind: raw, n: node.n};
+  if (raw && typeof raw === 'object') return {kind: raw.kind || raw.type, n: raw.n ?? node.n};
+  return null;
+}
+
+function isConditional(node) {
+  return Array.isArray(node.if);
+}
+
+function isPassive(node) {
+  return node.op === 'immuneStatus' || node.op === 'mustCrit';
+}
+
+export function validateTraits(traits, prefix = '特性') {
+  if (!Array.isArray(traits)) throw Error(`${prefix}须为数组`);
+  traits.forEach((node, index) => validateNode(node, `${prefix}[${index}]`, true));
+}
+
+function validateNode(node, label, root) {
+  if (!node || typeof node !== 'object') throw Error(`${label}无效`);
+  if (node.hook != null && !HOOKS.includes(node.hook)) throw Error(`${label}的时点无效`);
+  const forms = [isConditional(node), Boolean(durationOf(node)), node.op != null, node.effectId != null].filter(Boolean);
+  if (forms.length !== 1) throw Error(`${label}须是条件、持续、原语或技能效果之一`);
+  if (root && !node.hook && !isPassive(node)) throw Error(`${label}缺少时点`);
+  if (isConditional(node)) {
+    if (!node.if.length) throw Error(`${label}的条件为空`);
+    for (const pred of node.if) {
+      if (!PREDICATES[pred?.op]) throw Error(`${label}的谓词无效`);
+    }
+    validateList(node.then, `${label}.then`);
+    if (node.else) validateList(node.else, `${label}.else`);
+    return;
+  }
+  const duration = durationOf(node);
+  if (duration) {
+    if (!DURATION_KIND[duration.kind]) throw Error(`${label}的持续类型无效`);
+    if ((duration.kind === 'nTurns' || duration.kind === 'nTimes') && (!Number.isInteger(duration.n) || duration.n <= 0)) throw Error(`${label}的持续次数无效`);
+    validateList(node.actions, `${label}.actions`);
+    return;
+  }
+  if (node.effectId != null) {
+    if (!SKILL_EFFECTS.has(node.effectId)) throw Error(`${label}的技能效果 ${node.effectId} 未注册`);
+    if (node.args != null && !Array.isArray(node.args)) throw Error(`${label}的效果参数无效`);
+    return;
+  }
+  if (!knownPrimitive(node.op)) throw Error(`${label}的原语无效`);
+}
+
+function validateList(nodes, label) {
+  if (!Array.isArray(nodes)) throw Error(`${label}须为数组`);
+  nodes.forEach((node, index) => validateNode(node, `${label}[${index}]`, false));
+}
+
+function ensureState(fighter) {
+  if (!fighter.traitState) fighter.traitState = {};
+  return fighter.traitState;
+}
+
+function startDuration(node, ctx, path) {
+  const duration = durationOf(node);
+  const kind = DURATION_KIND[duration.kind];
+  const record = {k: kind, a: 1, p: 0, l: duration.n ?? 1, b: ctx.state?.round ?? 0, e: ctx.hook === 'turnEnd' ? 1 : 0};
+  if (kind === 'next') {
+    record.a = 0;
+    record.p = 1;
+    record.l = 1;
+  }
+  ensureState(ctx.self)[path] = record;
+  return record;
+}
+
+function hasActiveUnder(fighter, path) {
+  const state = fighter.traitState;
+  if (!state) return false;
+  if (state[path]?.a) return true;
+  const prefix = `${path}/`;
+  for (const key of Object.keys(state)) if (state[key].a && key.startsWith(prefix)) return true;
+  return false;
+}
+
+function runList(nodes, ctx, prefix) {
+  if (!nodes?.length) return false;
+  const saved = ctx.lastTriggered;
+  let previous = null;
+  let any = false;
+  for (let i = 0; i < nodes.length; i++) {
+    ctx.lastTriggered = previous;
+    const triggered = visit(nodes[i], ctx, nodePath(prefix, i));
+    previous = triggered;
+    any = any || triggered;
+  }
+  ctx.lastTriggered = saved;
+  return any;
+}
+
+function walkForHook(nodes, ctx, prefix) {
+  if (!nodes?.length) return false;
+  const saved = ctx.lastTriggered;
+  let previous = null;
+  let any = false;
+  for (let i = 0; i < nodes.length; i++) {
+    const path = nodePath(prefix, i);
+    const node = nodes[i];
+    if (node.hook !== ctx.hook && !hasActiveUnder(ctx.self, path)) continue;
+    ctx.lastTriggered = previous;
+    const triggered = visit(node, ctx, path);
+    previous = triggered;
+    any = any || triggered;
+  }
+  ctx.lastTriggered = saved;
+  return any;
+}
+
+function descendActive(nodes, ctx, prefix) {
+  if (!nodes?.length) return false;
+  const saved = ctx.lastTriggered;
+  let previous = null;
+  let any = false;
+  for (let i = 0; i < nodes.length; i++) {
+    const path = nodePath(prefix, i);
+    if (!hasActiveUnder(ctx.self, path)) continue;
+    ctx.lastTriggered = previous;
+    const triggered = visit(nodes[i], ctx, path);
+    previous = triggered;
+    any = any || triggered;
+  }
+  ctx.lastTriggered = saved;
+  return any;
+}
+
+function visit(node, ctx, path) {
+  const hookOk = !node.hook || node.hook === ctx.hook;
+  const duration = durationOf(node);
+  if (duration) {
+    if (ctx.approx) {
+      if (ctx.self.traitState?.[path]?.a !== 1) return false;
+      return runList(node.actions, ctx, `${path}/a`);
+    }
+    let record = ctx.self.traitState?.[path];
+    const renewable = duration.kind === 'thisTurn' || duration.kind === 'nextTurn';
+    if (hookOk && (!record || (renewable && record.a !== 1 && record.p !== 1))) record = startDuration(node, ctx, path);
+    if (record?.a !== 1) return false;
+    const ran = hookOk ? runList(node.actions, ctx, `${path}/a`) : walkForHook(node.actions, ctx, `${path}/a`);
+    if (duration.kind === 'nTimes' && ran) {
+      record.l -= 1;
+      if (record.l <= 0) record.a = 0;
+    }
+    return ran;
+  }
+  if (isConditional(node)) {
+      if (!hookOk) {
+        if (!hasActiveUnder(ctx.self, path)) return false;
+        const thenRan = descendActive(node.then, ctx, `${path}/t`);
+        const elseRan = descendActive(node.else, ctx, `${path}/e`);
+        return thenRan || elseRan;
+      }
+    const ok = node.if.every(pred => testPredicate(pred, ctx));
+    return runList(ok ? node.then : node.else, ctx, `${path}/${ok ? 't' : 'e'}`);
+  }
+  if (!hookOk) return false;
+  if (node.effectId != null) {
+    if (ctx.approx) return false;
+    invokeSkillEffect(node.effectId, node.args ?? [], ctx);
+    return true;
+  }
+  const fn = PRIMITIVES[node.op];
+  if (!fn) throw Error(`未知特性原语 ${node.op}`);
+  return fn(node, ctx);
+}
+
+export function emit(hook, ctx, traits) {
+  if (!traits?.length) return ctx;
+  ctx.hook = hook;
+  ctx.lastTriggered = null;
+  runList(traits, ctx, '');
+  return ctx;
+}
+
+export function beginTraitTurn(fighters) {
+  for (const fighter of fighters) {
+    const state = fighter.traitState;
+    if (!state) continue;
+    for (const record of Object.values(state)) {
+      if (record.p && record.k === 'next') {
+        record.p = 0;
+        record.a = 1;
+      }
+    }
+  }
+}
+
+export function endTraitTurn(fighters, round) {
+  for (const fighter of fighters) {
+    const state = fighter.traitState;
+    if (!state) continue;
+    for (const record of Object.values(state)) {
+      if (!record.a || record.p) continue;
+      if (record.e && record.b === round) continue;
+      if (record.k === 'this' || record.k === 'turns' || record.k === 'next') {
+        record.l -= 1;
+        if (record.l <= 0) record.a = 0;
+      }
+    }
+  }
+}
+
+export function cloneTraitState(state) {
+  if (!state) return state;
+  const copy = {};
+  for (const key of Object.keys(state)) {
+    const record = state[key];
+    copy[key] = {k: record.k, a: record.a, p: record.p, l: record.l, b: record.b, e: record.e};
+  }
+  return copy;
+}
+
+function scan(fighter, foe, battle, visitNode) {
+  if (!fighter?.traits?.length) return null;
+  const ctx = {
+    self: fighter,
+    foe,
+    state: battle,
+    boss: battle?.boss ?? 0,
+    round: battle?.round ?? 0,
+    lastTriggered: null,
+    movedFirst: false,
+  };
+  let found = null;
+  const walk = (nodes, prefix) => {
+    if (!nodes) return;
+    for (let i = 0; i < nodes.length; i++) {
+      const path = nodePath(prefix, i);
+      const node = nodes[i];
+      const duration = durationOf(node);
+      if (duration) {
+        if (fighter.traitState?.[path]?.a !== 1) continue;
+        walk(node.actions, `${path}/a`);
+        continue;
+      }
+      if (isConditional(node)) {
+        const ok = node.if.every(pred => testPredicate(pred, ctx));
+        walk(ok ? node.then : node.else, `${path}/${ok ? 't' : 'e'}`);
+        continue;
+      }
+      const value = visitNode(node);
+      if (value != null) found = value;
+    }
+  };
+  walk(fighter.traits, '');
+  return found;
+}
+
+export function traitBlocks(fighter, foe, battle, kind, id) {
+  if (!fighter?.traits?.length) return false;
+  return scan(fighter, foe, battle, node => {
+    if (node.op !== 'immuneStatus') return null;
+    if (node.kind === 'statDown' || node.status === 'statDown') return kind === 'statDown' ? true : null;
+    if (kind !== 'status') return null;
+    if (node.status == null) return true;
+    return node.status === id ? true : null;
+  }) === true;
+}
+
+export function traitMustCrit(fighter, foe, battle) {
+  if (!fighter?.traits?.length) return null;
+  let best = null;
+  scan(fighter, foe, battle, node => {
+    if (node.op !== 'mustCrit') return null;
+    best = best == null ? node.chancePercent : Math.max(best, node.chancePercent);
+    return null;
+  });
+  return best;
+}
+
+export function traitApprox(fighter, foe, hook, battle) {
+  const ctx = {
+    self: fighter,
+    foe,
+    state: battle,
+    boss: battle?.boss ?? 0,
+    round: battle?.round ?? 0,
+    dealt: 0,
+    movedFirst: false,
+    outgoingMul: 1,
+    incomingMul: 1,
+    priorityAdd: 0,
+    healTotal: 0,
+    approx: true,
+    lastTriggered: null,
+  };
+  emit(hook, ctx, fighter.traits);
+  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal};
+}

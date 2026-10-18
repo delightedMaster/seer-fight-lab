@@ -1,5 +1,6 @@
 import {stepBattle, effectiveness, parseEffects, stabMultiplier} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill} from './statuses.mjs';
+import {traitApprox} from './traits/index.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
 export function legalActions(state,side){
@@ -60,13 +61,20 @@ function spendsPp(fighter,action){
   const slot=fighter.moves.find(m=>m.id===action);
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
-function expectedDamage(self,target,move,data){
+function expectedDamage(self,target,move,data,state){
   if(!move||isControlled(self))return {dealt:0,heal:0};
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0};
   const effects=knownEffects(move);
   let power=move.Power||0;
   if(target.hp<target.maxHp/2&&effects.some(e=>e.id===2))power*=2;
+  let outgoingMul=1,incomingMul=1,traitHeal=0;
+  if(state&&self.traits?.length){
+    const out=traitApprox(self,target,'modifyOutgoing',state);
+    outgoingMul=out.outgoingMul;
+    traitHeal+=out.heal+traitApprox(self,target,'afterAttack',state).heal;
+  }
+  if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
   let dealt=0;
   if([1,2].includes(move.Category)&&power>0){
     if(target.attackImmuneHits>0||target.attackImmuneTurns>0)dealt=0;
@@ -75,8 +83,10 @@ function expectedDamage(self,target,move,data){
       if(factor!==0){
         const stab=stabMultiplier(self.type,move.Type,data);
         const atk=statOf(self,move.Category===1?'atk':'spAtk'),def=statOf(target,move.Category===1?'def':'spDef');
-        const raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*stab*(236/255);
+        let raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*stab*(236/255);
+        if(outgoingMul!==1) raw*=outgoingMul;
         dealt=Math.max(1,raw);
+        if(incomingMul!==1) dealt=Math.max(0,dealt*incomingMul);
         if(!move.MustHit)dealt*=Math.min(1,Math.max(0,move.Accuracy*scale(self.stages.accuracy||0)/100));
         if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))dealt*=0.5;
         if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))dealt*=0.5;
@@ -100,16 +110,26 @@ function expectedDamage(self,target,move,data){
     else if(e.id===43)heal+=self.maxHp/a[0];
   }
   if(target.barrier>0)pink=Math.max(0,pink-target.barrier);
-  return {dealt:Math.max(0,dealt+pink),heal};
+  return {dealt:Math.max(0,dealt+pink),heal:heal+traitHeal};
 }
 function projectedScore(state,data,actionA,actionB){
   const hp=[state.fighters[0].hp,state.fighters[1].hp];
+  for(let i=0;i<2;i++){
+    const fighter=state.fighters[i];
+    if(!fighter.traits?.length) continue;
+    const gained=traitApprox(fighter,state.fighters[1-i],'turnStart',state).heal;
+    if(gained) hp[i]=Math.min(fighter.maxHp,hp[i]+gained);
+  }
   const heal=[0,0];
   const actions=[actionA,actionB];
   const priority=actions.map((action,i)=>{
     if(action?.item)return Infinity;
     if(Number.isInteger(action)&&hasPriorityBlock(state.fighters[i]))return -999;
-    return Number.isInteger(action)?(moveById(data,action)?.Priority??-999):-999;
+    let value=Number.isInteger(action)?(moveById(data,action)?.Priority??-999):-999;
+    const fighter=state.fighters[i];
+    if(Number.isInteger(action)&&fighter.nextPriority) value+=fighter.nextPriority;
+    if(Number.isInteger(action)&&fighter.traits?.length) value+=traitApprox(fighter,state.fighters[1-i],'priority',state).priorityAdd;
+    return value;
   });
   let order=[0,1];
   const bothItems=actions.every(action=>action?.item);
@@ -122,7 +142,7 @@ function projectedScore(state,data,actionA,actionB){
     if(action.item==='pp')continue;
     const move=moveById(data,action);
     if(!move)continue;
-    const blow=expectedDamage(self,state.fighters[foe],move,data);
+    const blow=expectedDamage(self,state.fighters[foe],move,data,state);
     hp[foe]=Math.max(0,hp[foe]-blow.dealt);
     heal[i]+=blow.heal;
   }
