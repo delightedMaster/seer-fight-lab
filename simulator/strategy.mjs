@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, parseEffects} from './engine.mjs';
+import {stepBattle, effectiveness, parseEffects, stabMultiplier} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill} from './statuses.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
@@ -73,7 +73,7 @@ function expectedDamage(self,target,move,data){
     else {
       const factor=effectiveness(move.Type,target.type,data);
       if(factor!==0){
-        const stab=data.types.find(t=>t.id===self.type)?.en.length===1&&move.Type===self.type?1.5:1;
+        const stab=stabMultiplier(self.type,move.Type,data);
         const atk=statOf(self,move.Category===1?'atk':'spAtk'),def=statOf(target,move.Category===1?'def':'spDef');
         const raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*stab*(236/255);
         dealt=Math.max(1,raw);
