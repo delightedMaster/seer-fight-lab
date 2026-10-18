@@ -1,0 +1,170 @@
+// Closed, whole-description grammar. Every clause must match; no NLP candidate
+// or unmatched remainder is executable. All numbers remain literal parameters.
+import {validateTraits} from '../traits/index.mjs';
+
+const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
+const statNames = {攻击:'atk',防御:'def',特攻:'spAtk',特防:'spDef',速度:'spd',命中:'accuracy',双防:'bothDefenses',全属性:'all'};
+const timings = new Map([
+  ['登场时','onEntry'],['出场时','onEntry'],['出战时','onEntry'],
+  ['回合开始时','turnStart'],['每回合开始时','turnStart'],['每个回合开始时','turnStart'],
+  ['回合结束时','turnEnd'],['每回合结束时','turnEnd'],['每个回合结束时','turnEnd'],
+  ['战斗阶段结束时','turnEnd'],['每个战斗阶段结束时','turnEnd'],['战阶结束时','turnEnd'],
+]);
+const headers = new Map([
+  ['常驻效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
+  ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],
+]);
+
+export function normalizeSoulText(text) {
+  return String(text??'').replace(/<[^>]*>/g,'')
+    .replace(/\[\/?(?:color|b|sprite)[^\]]*\]/g,'')
+    .replace(/[{}]/g,'').replace(/\r/g,'').replace(/[\t \u3000]/g,'')
+    .replace(/％/g,'%').replace(/＋/g,'+').replace(/[−－]/g,'-')
+    .replace(/BOSS/gi,'boss').replace(/\(/g,'（').replace(/\)/g,'）').trim();
+}
+
+function conditional(node, predicates) {
+  if(!predicates.length)return node;
+  const {hook,...body}=node;
+  return {...(hook?{hook}:{}),if:predicates,then:[body]};
+}
+
+function stageActions(text, hook) {
+  if(!hook)return null;
+  const targetMatch=text.match(/^(?:(?:令|使)?(自身|对手))?(.+)$/);
+  const target=targetMatch[1]==='对手'?'foe':'self';
+  const body=targetMatch[2];
+  let parts=body.split(/[，、,]/),last=parts.at(-1).match(/([+-]\d+)$/);
+  if(!last)return null;
+  // A shared sign applies to a plain attribute list, not to arbitrary prose.
+  const shared=parts.slice(0,-1).every(p=>Object.hasOwn(statNames,p));
+  if(shared)parts=parts.map(p=>Object.hasOwn(statNames,p)?p+last[1]:p);
+  const rules=[];
+  for(const part of parts){
+    const m=part.match(/^(攻击|防御|特攻|特防|速度|命中|双防|全属性)([+-]\d+)$/);
+    if(!m)return null;
+    rules.push({hook,op:'stage',target,stat:statNames[m[1]],delta:Number(m[2])});
+  }
+  return rules;
+}
+
+function atom(text, inheritedHook) {
+  let hook=inheritedHook;
+  for(const [word,value] of [...timings].sort((a,b)=>b[0].length-a[0].length))if(text.startsWith(word)){
+    hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
+  }
+  let m;
+  if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
+    return {family:'attack-reduction',rules:[{hook:'modifyIncoming',op:'mulIncoming',pct:-Number(m[1])}]};
+  if((m=text.match(/^减少(\d+)%来自(雄性|雌性)精灵的攻击伤害$/)))
+    return {family:'gender-attack-reduction',rules:[conditional({hook:'modifyIncoming',op:'mulIncoming',pct:-Number(m[1])},[{op:'gender',value:m[2]==='雄性'?'male':'female'}])]};
+  if((m=text.match(/^(?:自身)?(?:造成的)?攻击伤害(?:提升|提高|增加)(\d+)%$/)))
+    return {family:'attack-increase',rules:[{hook:'modifyOutgoing',op:'mulOutgoing',pct:Number(m[1])}]};
+  // 100% immunity is deterministic. Lower percentages require a separate
+  // attempt-time random-immunity mechanic and must not become unconditional.
+  text=text.replace(/^100%(?:概率)?(?=免疫)/,'');
+  if(/^(?:天生)?免疫(?:受到的|所有)?异常状态和(?:所有)?能力下降状态$/.test(text))
+    return {family:'combined-immunity',rules:[{op:'immuneStatus'},{op:'immuneStatus',kind:'statDown'}]};
+  if(/^(?:天生)?免疫(?:所有|受到的)?能力下降(?:状态)?$/.test(text))
+    return {family:'stage-immunity',rules:[{op:'immuneStatus',kind:'statDown'}]};
+  if(/^(?:天生)?免疫(?:所有|受到的)?异常状态$/.test(text))
+    return {family:'status-immunity',rules:[{op:'immuneStatus'}]};
+  if((m=text.match(/^(?:天生)?免疫(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)(?:状态)?$/)))
+    return {family:'status-immunity',rules:[{op:'immuneStatus',status:statusNames.indexOf(m[1])+1}]};
+  if((m=text.match(/^(?:每次攻击|使用攻击技能)(\d+)%(?:的概率)?(?:令|使)对手(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)$/)))
+    return {family:'attack-status',rules:[{hook:'afterAttack',op:'inflict',target:'foe',status:m[2],chance:Number(m[1])}]};
+  if((m=text.match(/^(\d+)%(?:概率)?打出致命一击$/)))
+    return {family:'critical-chance',rules:[{op:'mustCrit',chancePercent:Number(m[1])}]};
+  if(!hook)return null;
+  let actions=stageActions(text,hook);
+  if(actions)return {family:'timed-stage',rules:actions};
+  if((m=text.match(/^恢复(?:自身)?(?:最大体力的?1\/(\d+)|(\d+)点体力|最大体力的?(\d+)%)$/))){
+    const spec=m[1]?{fraction:Number(m[1])}:m[2]?{flat:Number(m[2])}:{percentMax:Number(m[3])};
+    return {family:'timed-heal',rules:[{hook,op:'heal',...spec}]};
+  }
+  if(text==='恢复自身全部体力')return {family:'timed-heal',rules:[{hook,op:'heal',full:true}]};
+  if((m=text.match(/^吸取对手(?:(\d+)点体力|最大体力的?1\/(\d+))$/)))
+    return {family:'timed-drain',rules:[{hook,op:'drain',...(m[1]?{flat:Number(m[1])}:{fraction:Number(m[2])})}]};
+  if((m=text.match(/^(?:令|使)?对手(\d+)%(?:概率)?(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)$/)))
+    return {family:'timed-status',rules:[{hook,op:'inflict',target:'foe',status:m[2],chance:Number(m[1])}]};
+  if((m=text.match(/^(\d+)%(?:概率)?(?:令|使)对手(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)$/)))
+    return {family:'timed-status',rules:[{hook,op:'inflict',target:'foe',status:m[2],chance:Number(m[1])}]};
+  if((m=text.match(/^(?:获得|为自身附加)(\d+)点(护盾|护罩)$/)))
+    return {family:'timed-shield',rules:[{hook,op:'shield',points:Number(m[1]),kind:m[2]==='护罩'?'barrier':'shield'}]};
+  if((m=text.match(/^(消除|解除)(对手|自身)(回合类效果|能力提升状态|能力下降状态|异常状态|护盾|护罩)$/))){
+    const what={'回合类效果':'turnEffect','能力提升状态':'statUp','能力下降状态':'statDown','异常状态':'status','护盾':'shield','护罩':'barrier'}[m[3]];
+    return {family:'timed-clear',rules:[{hook,op:'clearEffect',target:m[2]==='对手'?'foe':'self',what}]};
+  }
+  if((m=text.match(/^附加(\d+)点固定伤害$/)))return {family:'timed-fixed-damage',rules:[{hook,op:'dealDamage',fixed:Number(m[1]),channel:'fixed',target:'foe'}]};
+  if((m=text.match(/^附加对手最大体力的?(?:(\d+)%|1\/(\d+))的?百分比伤害$/)))
+    return {family:'timed-percent-damage',rules:[{hook,op:'dealDamage',percentMax:m[1]?Number(m[1]):100/Number(m[2]),channel:'percent',target:'foe'}]};
+  return null;
+}
+
+function clause(text, inheritedHook) {
+  const predicates=[];
+  const boss=text.match(/（boss(无效|有效)）$/);
+  if(boss){text=text.slice(0,-boss[0].length);if(boss[1]==='无效')predicates.push({op:'affectedBoss',value:0});}
+  let hook=inheritedHook;
+  for(const [word,value] of [...timings].sort((a,b)=>b[0].length-a[0].length))if(text.startsWith(word)){
+    hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
+  }
+  let m;
+  if((m=text.match(/^(?:自身)?满体力时(.+)$/))){predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];}
+  else if((m=text.match(/^(?:自身)?体力(?:低于|小于)(?:最大体力的)?1\/(\d+)时(.+)$/))){predicates.push({op:'hpBelow',fraction:Number(m[1]),compare:'lt'});text=m[2];}
+  else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
+  const parsed=atom(text,hook);
+  if(!parsed)return null;
+  // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
+  if(hook&&parsed.rules.some(n=>n.hook!==hook))return null;
+  return {...parsed,rules:parsed.rules.map(node=>conditional(node,predicates))};
+}
+
+export function compileSoulText(source) {
+  const text=normalizeSoulText(source);
+  if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
+  // These markers change scope/activation. Never discard them as formatting.
+  if(/组合加成|限定|首次|下回合|当回合|回合内|下\d+次|层|复活|重生|替换|未触发/.test(text))
+    return {supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
+  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时))/g,';').split(/[;；。|\n]+/).filter(Boolean);
+  const rules=[],families=new Set();let inheritedHook=null;
+  for(const part of parts){
+    if(headers.has(part)){inheritedHook=headers.get(part);continue;}
+    const parsed=clause(part,inheritedHook);
+    if(!parsed)return {supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
+    rules.push(...parsed.rules);families.add(parsed.family);
+  }
+  if(!rules.length)return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
+  try{validateTraits(rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
+  return {supported:true,rules,families:[...families]};
+}
+
+function canonical(value) {
+  if(Array.isArray(value))return value.map(canonical);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));
+  return value;
+}
+export function sameRules(a,b) {return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}
+
+export function compatibleDescriptions(primary, secondary) {
+  if(sameRules(primary,secondary))return true;
+  // Long display text may omit a BOSS qualifier present in the primary source.
+  // Keep the primary qualifier; never remove HP, gender or activation conditions.
+  const withoutBoss=node=>{
+    if(Array.isArray(node))return node.map(withoutBoss);
+    if(!node||typeof node!=='object')return node;
+    if(node.if){
+      const predicates=node.if.filter(p=>p.op!=='affectedBoss');
+      if(!predicates.length&&!node.else&&node.then.length===1)return {...(node.hook?{hook:node.hook}:{}),...withoutBoss(node.then[0])};
+      return {...node,if:predicates,then:withoutBoss(node.then),...(node.else?{else:withoutBoss(node.else)}:{})};
+    }
+    return node;
+  };
+  return sameRules(withoutBoss(primary),secondary);
+}
+
+export function ruleRequirements(nodes) {
+  const found=new Set();
+  const walk=list=>{for(const n of list){if(n.if?.some(p=>p.op==='gender'))found.add('foe.gender');for(const key of ['then','else','actions'])if(n[key])walk(n[key]);}};
+  walk(nodes);return [...found];
+}
