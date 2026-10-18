@@ -9,7 +9,8 @@
 <section id="arena" hidden><div class="section-title"><div><p class="eyebrow">SIMULTANEOUS TURNS</p><h2 id="round">准备交锋</h2></div><div><button id="export" class="quiet">导出记录</button> <button id="reset" class="quiet">重新配置</button></div></div>
 <p id="battle-mode" class="warning"></p><div id="limitations" class="notice"></div><div id="fighters" class="columns"></div><div class="controls"><p>选定双方行动后，一起结算。药品在技能前使用；吃药占用整回合行动。<br>两种药不限次数，回复不超过上限。技能按先制、速度决定顺序。</p><button id="step">结算本回合 →</button></div>
 <section class="strategy-panel" aria-labelledby="strategy-heading"><div class="section-title"><div><p class="eyebrow">STRATEGY SIMULATOR</p><h2 id="strategy-heading">策略模拟</h2></div><span id="strategy-status" role="status" aria-live="polite">等待分析</span></div>
-<p>比较双方全部技能与药品组合，模拟到十回合结束。后续回合采用战术策略；推荐仅针对当前已实现规则。</p>
+<p>比较双方全部技能与药品组合，模拟到十回合结束。后续回合采用战术策略；推荐仅针对当前已实现规则。标准分析会把首回合的每一种行动分到多个线程，合并方式固定，线程数量不影响结果。</p>
+<label class="mode-choice"><input id="strategy-approximate" type="checkbox"> 近似模式（默认关闭）：后续回合用期望伤害闭式估计，不再逐步模拟。结果与标准分析不同，只适合粗看。</label>
 <div class="controls"><label>分析精度<select id="strategy-samples"><option value="8">快速 · 每组 8 次</option><option value="32" selected>标准 · 每组 32 次</option><option value="128">细致 · 每组 128 次</option></select></label><label>分析种子<input id="strategy-seed" type="number" min="0" max="4294967295" step="1" value="20261009"></label><button id="analyze">分析当前局面</button><button id="auto-play" class="quiet">双方按策略打完</button><button id="strategy-stop" class="quiet" hidden>停止</button></div>
 <div id="strategy-output"></div></section>
 <div class="section-title"><h2>交锋记录</h2><span id="result"></span></div><ol id="log"></ol></section>
