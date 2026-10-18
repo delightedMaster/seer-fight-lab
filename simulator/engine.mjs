@@ -13,7 +13,7 @@ import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTra
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.10';
+export const RULE_VERSION = 'base-lab-0.11';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
 export const EXPERIMENTAL_MONSTER_LIMIT = 3000;
@@ -406,6 +406,8 @@ export function createBattle(config,data) {
   const battle={rules:RULE_VERSION,mode,limitations,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
   fighters.forEach((f,side)=>{
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:[f.soul.mode==='off'?'本局关闭魂印':`魂印已按说明实现，尚未实战校准：${f.soul.description}`]});
+    if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
+      limitations.push({side,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
   });
   if(config.boss!=null){
     if(![0,1,2].includes(config.boss)) throw Error('affectedBoss 无效');
