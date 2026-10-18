@@ -4,7 +4,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {loadData} from './data.mjs';
 import {buildCatalog} from './catalog.mjs';
 const files=new Map([['/','index.html'],['/app.mjs','app.mjs'],['/style.css','style.css'],['/engine.mjs','engine.mjs'],['/statuses.mjs','statuses.mjs'],['/strategy.mjs','strategy.mjs'],['/strategy-worker.mjs','strategy-worker.mjs'],['/effects/ops.mjs','effects/ops.mjs'],['/effects/registry.mjs','effects/registry.mjs'],['/traits/index.mjs','traits/index.mjs'],['/traits/primitives.mjs','traits/primitives.mjs'],['/traits/predicates.mjs','traits/predicates.mjs'],['/traits/effect-map.mjs','traits/effect-map.mjs']]);
-for(const file of ['effects/validation.mjs','souls/catalog.mjs','records.mjs']) files.set('/'+file,file);
+for(const file of ['effects/validation.mjs','souls/catalog.mjs','souls/compile.mjs','records.mjs']) files.set('/'+file,file);
 export function createLabServer(data) {
   const payload=JSON.stringify(buildCatalog(data));
   return http.createServer((req,res)=>{

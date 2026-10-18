@@ -21,6 +21,7 @@ const icons = [
   {Id:1684,petId:[4475],tips:'回合开始时令自身全属性+1，战斗阶段结束时令对手全属性-1（boss无效）',isAdv:0,intensify:0,to:0},
   {Id:23,petId:[2479],tips:'减少20%来自雄性精灵的攻击伤害',isAdv:0,intensify:0,to:24},
   {Id:24,petId:[2479],tips:'减少25%来自雄性精灵的攻击伤害',isAdv:0,intensify:1,to:0},
+  {Id:25,petId:[2496],tips:'50%概率免疫异常状态',isAdv:0,intensify:0,to:0},
 ];
 const long = [{id:892,petid:4475,effecticonid:1684,isAdv:0,
   Desc:'回合开始效果：\r\n回合开始时令自身全属性+1\r\n\r\n战阶结束效果：\r\n战斗阶段结束时令对手全属性-1'}];
@@ -30,7 +31,7 @@ function fixture(a=4475,b=2766,{souls=true}={}) {
   const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Category:ID===1?1:4,Type:1,MaxPP:20,Power:ID===1?40:0,Priority:0,MustHit:1,Accuracy:100,CritRate:0,
     SideEffect:ID===2?[5]:ID===4?[180]:[],SideEffectArg:ID===2?[0,100,-1]:[]}));
   const data={moves,effects:[],types:[{id:1,en:['normal']}],relations:[{type:'normal',Opponent:[{type:'normal',multiple:1}]}],
-    monsters:[2419,2766,4475,2479].map(ID=>({ID,DefName:String(ID),Type:1,stats,regularMoveIds:[1,2,3,4],fifthMoveIds:[]})),
+    monsters:[2419,2766,4475,2479,2496].map(ID=>({ID,DefName:String(ID),Type:1,stats,regularMoveIds:[1,2,3,4],fifthMoveIds:[]})),
     soulCatalog:buildSoulCatalog(icons,long)};
   const initial={seed:11,fighters:[a,b].map((monsterId,i)=>({monsterId,moveIds:[1,2,3,4],stats:{...stats,spd:i===0?40:50},
     ...(souls?{soul:{mode:'complete',id:'effectIcon:'+({2419:1,2766:147,4475:1684}[monsterId])}}:{})}))};
@@ -41,13 +42,13 @@ test('real source joins keep one soul per variant, deduplicate long text, and qu
   const catalog=buildSoulCatalog(icons,long);
   const ami=catalog.definitions.filter(d=>d.monsterId===4475);
   assert.equal(ami.length,1);assert.equal(ami[0].sources.length,2);assert.equal(ami[0].rules.length,2);
-  assert.equal(catalog.definitions.filter(d=>d.support==='complete').length,3);
+  assert.equal(catalog.definitions.filter(d=>d.support==='complete').length,5);
   assert.equal(catalog.definitions.filter(d=>d.monsterId===2479).length,2);
-  assert.ok(catalog.definitions.filter(d=>d.monsterId===2479).every(d=>d.support==='unsupported'));
+  assert.ok(catalog.definitions.filter(d=>d.monsterId===2479).every(d=>d.support==='complete'));
   const conflict=buildSoulCatalog(icons,[{...long[0],petid:999}]);
   assert.match(conflict.definitions.find(d=>d.monsterId===999).reason,/冲突/);
   const changed=buildSoulCatalog(icons.map(r=>r.Id===1?{...r,tips:'受到的所有攻击伤害减少20%'}:r),long);
-  assert.equal(changed.definitions.find(d=>d.id==='effectIcon:1').support,'unsupported');
+  assert.equal(changed.definitions.find(d=>d.id==='effectIcon:1').rules[0].pct,-20);
   assert.throws(()=>traitsForIcons({traits:[{source:'effectIcon',id:1,sentences:[]}]},[1]),/文本候选/);
   assert.throws(()=>traitsForIcons({entries:[]},[1]),/没有可执行规则/);
 });
@@ -81,8 +82,8 @@ test('soul selection rejects foreign/unsupported variants and records explicit o
   const {data,initial}=fixture();
   const invalid=structuredClone(initial);invalid.fighters[0].soul.id='effectIcon:147';
   assert.throws(()=>createBattle(invalid,data),/没有所选/);
-  invalid.fighters[0].monsterId=2479;invalid.fighters[0].soul.id='effectIcon:23';
-  assert.throws(()=>createBattle(invalid,data),/尚未结算/);
+  invalid.fighters[0].monsterId=2496;invalid.fighters[0].soul.id='effectIcon:25';
+  assert.throws(()=>createBattle(invalid,data),/未完整解析/);
   const off=structuredClone(initial);off.fighters.forEach(f=>f.soul={mode:'off'});
   const state=createBattle(off,data);assert.equal(state.fighters[0].traits,undefined);
   assert.ok(state.limitations.every(l=>l.warnings[0].includes('关闭')));
