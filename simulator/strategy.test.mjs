@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBattle} from './engine.mjs';
-import {legalActions,solveMatrix,analyzeStrategy} from './strategy.mjs';
+import {Worker} from 'node:worker_threads';
+import {createBattle, stepBattle, cloneBattleState} from './engine.mjs';
+import {legalActions, solveMatrix, analyzeStrategy, rolloutCells, partitionCells, mergeCells, assembleStrategy} from './strategy.mjs';
 function fixture(){
   const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Category:4,Type:1,MaxPP:10,Power:0,Priority:0,MustHit:true,Accuracy:100,SideEffect:ID===1?[29]:[],SideEffectArg:ID===1?[120]:[]}));
   const stats={hp:100,atk:100,def:100,spAtk:100,spDef:100,spd:100};
@@ -42,4 +43,100 @@ test('analysis reproduces full rollouts, reports progress and carries experiment
   assert.ok(Math.abs(Object.values(a.outcomes).reduce((s,x)=>s+x,0)-1)<1e-8);
   assert.ok(a.policies.every(p=>Math.abs(p.reduce((s,x)=>s+x,0)-1)<1e-8));
   await assert.rejects(analyzeStrategy({...state,result:'draw'},data));await assert.rejects(analyzeStrategy(state,data,{samples:0}));
+});
+function longFixture(){
+  const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Category:ID===3?4:ID===2?2:1,Type:1,MaxPP:12,Power:ID===3?0:48,Priority:ID===4?1:0,MustHit:ID!==4,Accuracy:85,SideEffect:ID===1?[29,11]:ID===3?[4,44]:[],SideEffectArg:ID===1?[18,100]:ID===3?[0,100,1,2]:[]}));
+  const stats={hp:260,atk:160,def:130,spAtk:150,spDef:140,spd:150};
+  const data={moves,effects:[{id:29,argsNum:1,info:'固定'},{id:11,argsNum:1,info:'中毒'},{id:4,argsNum:3,info:'能力'},{id:44,argsNum:1,info:'减半'}],types:[{id:1,en:['normal']}],relations:[{type:'normal',Opponent:[{type:'normal',multiple:1}]}],monsters:[1,2].map(ID=>({ID,DefName:'精灵'+ID,Type:1,stats,regularMoveIds:[1,2,3,4],fifthMoveIds:[]}))};
+  const state=createBattle({seed:3,mode:'experimental',fighters:[{monsterId:1,moveIds:[1,2,3,4],stats},{monsterId:2,moveIds:[1,2,3,4],stats:{...stats,spd:90,hp:240}}]},data);
+  state.limitations=[{name:'测试',warnings:['未结算'],rawEffects:{ids:[29],args:[18]}}];
+  state.fighters[0].effects=[{id:44,kind:'round',turns:2,hits:null,shield:null},{id:49,kind:'round',turns:null,hits:null,shield:25}];
+  state.fighters[1].statuses=[{id:1,turns:null},{id:6,turns:2}];
+  state.fighters[0].stages.atk=1;state.fighters[1].stages.def=-1;state.fighters[0].shield=15;state.fighters[1].barrier=10;
+  state.events=[{round:0,text:'开局',side:0,restored:[{moveId:1,amount:0}]}];
+  return {state,data};
+}
+test('fast battle clone matches structuredClone values and does not share mutated records',()=>{
+  const {state,data}=longFixture();
+  const played=stepBattle(state,[3,1],data);
+  const fast=cloneBattleState(played),legacy=structuredClone(played);
+  assert.deepEqual(fast,legacy);
+  assert.notEqual(fast.fighters,played.fighters);assert.notEqual(fast.fighters[0],played.fighters[0]);
+  assert.notEqual(fast.fighters[0].stats,played.fighters[0].stats);assert.notEqual(fast.fighters[0].stages,played.fighters[0].stages);
+  assert.notEqual(fast.fighters[0].moves,played.fighters[0].moves);assert.notEqual(fast.fighters[0].moves[0],played.fighters[0].moves[0]);
+  assert.notEqual(fast.fighters[0].effects,played.fighters[0].effects);assert.notEqual(fast.fighters[0].effects[0],played.fighters[0].effects[0]);
+  assert.notEqual(fast.fighters[1].statuses,played.fighters[1].statuses);assert.notEqual(fast.fighters[1].statuses[0],played.fighters[1].statuses[0]);
+  assert.notEqual(fast.events,played.events);
+  const before=structuredClone(played);
+  fast.fighters[0].hp=1;fast.fighters[0].stats.atk=1;fast.fighters[0].stages.atk=6;fast.fighters[0].moves[0].pp=0;
+  fast.fighters[0].effects[0].turns=9;fast.fighters[1].statuses[0].turns=9;fast.fighters[0].shield=99;fast.events.push({round:2,text:'新'});
+  assert.deepEqual(played,before);
+});
+test('default strategy path matches the structuredClone implementation bit for bit',async()=>{
+  const {state,data}=longFixture();
+  const options={samples:1,seed:20261009,iterations:400};
+  const modern=await analyzeStrategy(state,data,options);
+  const legacy=await analyzeStrategy(state,data,{...options,clone:structuredClone});
+  assert.deepEqual(modern,legacy);
+  assert.equal(modern.approximate,undefined);
+  assert.equal(modern.continuation,'后续回合按单回合战术评分计算双方混合策略；评分包含体力、能力等级与可用 PP。');
+  let fast=state,old=state;
+  for(let turn=0;turn<4&&!fast.result;turn++){
+    const action=[legalActions(fast,0)[0],legalActions(fast,1)[1]];
+    const nextFast=stepBattle(fast,action,data),nextOld=stepBattle(old,action,data,structuredClone);
+    assert.deepEqual(nextFast,nextOld);fast=nextFast;old=nextOld;
+  }
+});
+test('merged cell partitions match the full analysis for every worker count',async()=>{
+  const {state,data}=longFixture();
+  const options={samples:1,seed:99,iterations:300};
+  const full=await analyzeStrategy(state,data,options);
+  for(const workers of [1,2,3,8]){
+    const chunks=partitionCells(full.actions[0].length,full.actions[1].length,workers);
+    assert.equal(chunks.length,Math.min(workers,full.actions[0].length*full.actions[1].length));
+    const partials=await Promise.all(chunks.map(pairs=>rolloutCells(state,data,{samples:options.samples,seed:options.seed,pairs})));
+    const merged=assembleStrategy(state,full.actions,mergeCells(full.actions,partials),options);
+    assert.deepEqual(merged,full);
+  }
+});
+function analyzeWithWorkers(state,data,workers,options){
+  const actions=[legalActions(state,0),legalActions(state,1)];
+  const chunks=partitionCells(actions[0].length,actions[1].length,workers);
+  return new Promise((resolve,reject)=>{
+    const partials=new Array(chunks.length);let pending=chunks.length;
+    for(let index=0;index<chunks.length;index++){
+      const worker=new Worker(new URL('./strategy-worker.mjs',import.meta.url));
+      const payload={id:index+1,state,data,options,pairs:chunks[index]};
+      worker.on('message',message=>{
+        if(message.ready){worker.postMessage(payload);return;}
+        if(message.progress)return;
+        worker.terminate();
+        if(message.error){reject(new Error(message.error));return;}
+        partials[index]=message.partial;
+        if(--pending===0)resolve(assembleStrategy(state,actions,mergeCells(actions,partials),options));
+      });
+      worker.on('error',reject);
+    }
+  });
+}
+test('worker pool results do not depend on the worker count',async()=>{
+  const {state,data}=longFixture();
+  const options={samples:1,seed:99,iterations:300};
+  const direct=await analyzeStrategy(state,data,options);
+  const one=await analyzeWithWorkers(state,data,1,options);
+  const three=await analyzeWithWorkers(state,data,3,options);
+  assert.deepEqual(one,direct);assert.deepEqual(three,direct);
+});
+test('approximate continuation is opt-in, deterministic, and labeled as a different result',async()=>{
+  const {state,data}=longFixture();
+  const options={samples:1,seed:11,iterations:200};
+  const exact=await analyzeStrategy(state,data,options);
+  const approx=await analyzeStrategy(state,data,{...options,approximate:true});
+  const again=await analyzeStrategy(state,data,{...options,approximate:true});
+  assert.deepEqual(approx,again);
+  assert.equal(approx.approximate,true);
+  assert.notEqual(approx.continuation,exact.continuation);
+  assert.match(approx.notice,/快速近似/);
+  assert.notDeepEqual(approx.matrix,exact.matrix);
+  assert.ok(approx.policies.every(p=>Math.abs(p.reduce((s,x)=>s+x,0)-1)<1e-8));
 });
