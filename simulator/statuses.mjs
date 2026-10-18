@@ -123,6 +123,16 @@ export function addWeaknessLayer(fighter, log, source, reflected) {
   return true;
 }
 
+export function applyStatusResult(fighter, id, turns, log, source) {
+  const existing=fighter.statuses?.find(s=>s.id===id);
+  const unchanged=Boolean(existing && (turns==null ? existing.turns==null : existing.turns===turns));
+  const reflected=!hasStatusImmunity(fighter) && source && source!==fighter && reflectsIncomingStatus(fighter);
+  const applied=applyStatus(fighter,id,turns,log,source);
+  if (reflected) return {processed:true, succeeded:false, reason:'reflected'};
+  return {processed:true,succeeded:applied&&!unchanged,
+    reason:!applied?'immune':unchanged?'already-present':existing?'refreshed':'applied'};
+}
+
 export function clearStatus(fighter, statusId) {
   if (!fighter.statuses?.length) return false;
   const before = fighter.statuses.length;
@@ -224,16 +234,20 @@ export function maybeWakeFromSleep(target, move, log) {
   if (clearStatus(target, 8)) log(`${target.name} 的睡眠被攻击解除`);
 }
 
-export function maybeConvertFlammable(target, move, data, log) {
+export function maybeConvertFlammable(target, move, data, log, {blocksStatus} = {}) {
   if (!(target.statuses || []).some((s) => s.id === 19)) return;
   if (![1, 2].includes(move.Category)) return;
   if (!isFireMove(move, data)) return;
   clearStatus(target, 19);
   log(`${target.name} 的易燃转化为烧伤`);
-  applyStatus(target, 3, null, log);
+  if (!blocksStatus?.(target, 3)) applyStatus(target, 3, null, log);
 }
 
-function dropStage(fighter, key, log) {
+function dropStage(fighter, key, log, ctx) {
+  if (ctx.canStage && !ctx.canStage(fighter, -1)) {
+    log(`${fighter.name} 免疫能力下降，变化未生效`);
+    return;
+  }
   fighter.stages[key] = Math.max(-6, Math.min(6, (fighter.stages[key] || 0) - 1));
   const names = {atk:'攻击', spAtk:'特攻', spd:'速度', accuracy:'命中'};
   log(`${fighter.name} ${names[key] || key}等级变为 ${fighter.stages[key]}`);
@@ -248,24 +262,24 @@ function resolveStatusEnd(fighter, status, ctx) {
   }
   if (kind === 'infect') {
     log(`${fighter.name} 的感染结束，转化为中毒`);
-    applyStatus(fighter, 1, null, log);
-    dropStage(fighter, 'atk', log);
-    dropStage(fighter, 'spAtk', log);
+    if (!ctx.blocksStatus?.(fighter, 1)) applyStatus(fighter, 1, null, log);
+    dropStage(fighter, 'atk', log, ctx);
+    dropStage(fighter, 'spAtk', log, ctx);
   } else if (kind === 'bind') {
     const lost = damage(fighter, fighter.maxHp / 8);
     log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
   } else if (kind === 'ice') {
     log(`${fighter.name} 的冰封结束，转化为冻伤`);
-    applyStatus(fighter, 2, null, log);
-    dropStage(fighter, 'spd', log);
+    if (!ctx.blocksStatus?.(fighter, 2)) applyStatus(fighter, 2, null, log);
+    dropStage(fighter, 'spd', log, ctx);
   } else if (kind === 'ash') {
     log(`${fighter.name} 的焚烬结束，转化为烧伤`);
-    applyStatus(fighter, 3, null, log);
-    dropStage(fighter, 'accuracy', log);
+    if (!ctx.blocksStatus?.(fighter, 3)) applyStatus(fighter, 3, null, log);
+    dropStage(fighter, 'accuracy', log, ctx);
   } else if (kind === 'curse') {
     const pick = [22, 23, 24][Math.floor(random() * 3)];
     log(`${fighter.name} 的诅咒结束，转化为${STATUS_DEFS[pick].name}`);
-    applyStatus(fighter, pick, null, log);
+    if (!ctx.blocksStatus?.(fighter, pick)) applyStatus(fighter, pick, null, log);
   }
 }
 
@@ -291,15 +305,16 @@ export function tryInflictFromEffect(effect, self, target, random, log) {
   if (!spec) return false;
   if (random() * 100 >= effect.args[spec.chanceIndex]) {
     log(`${STATUS_DEFS[spec.statusId].name}未触发`);
-    return true;
+    return {processed: true, succeeded: false, reason: 'chance'};
   }
   const victim = spec.target === 'self' ? self : target;
+  const source = victim === self ? target : self;
   if (spec.stack && spec.statusId === 11) {
-    addWeaknessLayer(victim, log, victim === self ? target : self);
-    return true;
+    const succeeded = addWeaknessLayer(victim, log, source);
+    const reflected = !succeeded && !hasStatusImmunity(victim) && reflectsIncomingStatus(victim);
+    return {processed: true, succeeded, reason: succeeded ? 'applied' : reflected ? 'reflected' : 'immune'};
   }
   const turns = spec.turnsIndex == null ? null : effect.args[spec.turnsIndex];
-  const source = victim === self ? target : self;
-  applyStatus(victim, spec.statusId, turns, log, source);
-  return true;
+  return applyStatusResult(victim, spec.statusId, turns, log, source);
 }
+
