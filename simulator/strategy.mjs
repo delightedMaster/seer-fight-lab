@@ -1,5 +1,6 @@
 import {stepBattle, effectiveness, parseEffects, stabMultiplier} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill} from './statuses.mjs';
+import {traitApprox} from './traits/index.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
 export function legalActions(state,side){
@@ -30,7 +31,17 @@ function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;l
 function sample(probabilities,random){let r=random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
 export function compactData(state,data){
   const ids=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.id))),moves=data.moves.filter(m=>ids.has(m.ID)),effects=new Set(moves.flatMap(m=>m.SideEffect||[]));
-  return {...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id))};
+  const visit=nodes=>{for(const n of nodes||[]){if(n.effectId!=null)effects.add(n.effectId);visit(n.then);visit(n.else);visit(n.actions);}};
+  state.fighters.forEach(f=>visit(f.traits));
+  const compact={...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id))};
+  if(data.soulCatalog)compact.soulCatalog={...data.soulCatalog,definitions:data.soulCatalog.definitions.filter(d=>state.fighters.some(f=>f.monsterId===d.monsterId&&f.soul?.id===d.id))};
+  return compact;
+}
+// Until the closed-form evaluator supports every soul rule, use the standard
+// continuation for soul battles rather than silently omitting their mechanics.
+export function strategyMode(state, approximate) {
+  const fallback=Boolean(approximate && state.fighters.some(f=>f.traits?.length));
+  return {approximate:Boolean(approximate)&&!fallback, fallback};
 }
 const outcome=s=>s.result==='A'?1:s.result==='B'?0:0.5;
 function tacticalValue(s){
@@ -60,13 +71,20 @@ function spendsPp(fighter,action){
   const slot=fighter.moves.find(m=>m.id===action);
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
-function expectedDamage(self,target,move,data){
+function expectedDamage(self,target,move,data,state){
   if(!move||isControlled(self))return {dealt:0,heal:0};
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0};
   const effects=knownEffects(move);
   let power=move.Power||0;
   if(target.hp<target.maxHp/2&&effects.some(e=>e.id===2))power*=2;
+  let outgoingMul=1,incomingMul=1,traitHeal=0;
+  if(state&&self.traits?.length){
+    const out=traitApprox(self,target,'modifyOutgoing',state);
+    outgoingMul=out.outgoingMul;
+    traitHeal+=out.heal+traitApprox(self,target,'afterAttack',state).heal;
+  }
+  if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
   let dealt=0;
   if([1,2].includes(move.Category)&&power>0){
     if(target.attackImmuneHits>0||target.attackImmuneTurns>0)dealt=0;
@@ -75,8 +93,10 @@ function expectedDamage(self,target,move,data){
       if(factor!==0){
         const stab=stabMultiplier(self.type,move.Type,data);
         const atk=statOf(self,move.Category===1?'atk':'spAtk'),def=statOf(target,move.Category===1?'def':'spDef');
-        const raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*stab*(236/255);
+        let raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*stab*(236/255);
+        if(outgoingMul!==1) raw*=outgoingMul;
         dealt=Math.max(1,raw);
+        if(incomingMul!==1) dealt=Math.max(0,dealt*incomingMul);
         if(!move.MustHit)dealt*=Math.min(1,Math.max(0,move.Accuracy*scale(self.stages.accuracy||0)/100));
         if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))dealt*=0.5;
         if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))dealt*=0.5;
@@ -100,16 +120,26 @@ function expectedDamage(self,target,move,data){
     else if(e.id===43)heal+=self.maxHp/a[0];
   }
   if(target.barrier>0)pink=Math.max(0,pink-target.barrier);
-  return {dealt:Math.max(0,dealt+pink),heal};
+  return {dealt:Math.max(0,dealt+pink),heal:heal+traitHeal};
 }
 function projectedScore(state,data,actionA,actionB){
   const hp=[state.fighters[0].hp,state.fighters[1].hp];
+  for(let i=0;i<2;i++){
+    const fighter=state.fighters[i];
+    if(!fighter.traits?.length) continue;
+    const gained=traitApprox(fighter,state.fighters[1-i],'turnStart',state).heal;
+    if(gained) hp[i]=Math.min(fighter.maxHp,hp[i]+gained);
+  }
   const heal=[0,0];
   const actions=[actionA,actionB];
   const priority=actions.map((action,i)=>{
     if(action?.item)return Infinity;
     if(Number.isInteger(action)&&hasPriorityBlock(state.fighters[i]))return -999;
-    return Number.isInteger(action)?(moveById(data,action)?.Priority??-999):-999;
+    let value=Number.isInteger(action)?(moveById(data,action)?.Priority??-999):-999;
+    const fighter=state.fighters[i];
+    if(Number.isInteger(action)&&fighter.nextPriority) value+=fighter.nextPriority;
+    if(Number.isInteger(action)&&fighter.traits?.length) value+=traitApprox(fighter,state.fighters[1-i],'priority',state).priorityAdd;
+    return value;
   });
   let order=[0,1];
   const bothItems=actions.every(action=>action?.item);
@@ -122,7 +152,7 @@ function projectedScore(state,data,actionA,actionB){
     if(action.item==='pp')continue;
     const move=moveById(data,action);
     if(!move)continue;
-    const blow=expectedDamage(self,state.fighters[foe],move,data);
+    const blow=expectedDamage(self,state.fighters[foe],move,data,state);
     hp[foe]=Math.max(0,hp[foe]-blow.dealt);
     heal[i]+=blow.heal;
   }
@@ -185,7 +215,8 @@ export async function rolloutCells(state,source,{samples=16,seed=20261009,pairs=
   const cells=a.map(()=>b.map(()=>({win:0,draw:0,loss:0}))),total=selected.length*samples;let completed=0;
   // Common random numbers compare different first actions under the same random seeds.
   const seeds=Array.from({length:samples},()=>Math.floor(random()*0x100000000));
-  const choose=approximate?continuationExpected:(s,d,r)=>continuation(s,d,r,clone);
+  const effective=strategyMode(state,approximate);
+  const choose=effective.approximate?continuationExpected:(s,d,r)=>continuation(s,d,r,clone);
   for(const [i,j] of selected){
     for(const trial of seeds){
       const rollRandom=rng(trial);let simulated=cleanStep({...state,rng:trial,events:[]},[a[i],b[j]],data,clone);
@@ -205,7 +236,12 @@ export function assembleStrategy(state,actions,cells,{samples,seed,iterations=40
     value:solution.value,lower:solution.lower,upper:solution.upper,gap:solution.gap,
     continuation:'后续回合按单回合战术评分计算双方混合策略；评分包含体力、能力等级与可用 PP。',
     limitations:state.limitations||[],notice:'这是当前引擎与后续战术策略下的采样估计，不是完整十回合最优解或真实游戏胜率。矩阵求解差距不包含采样误差。'};
-  if(approximate){
+  const effective=strategyMode(state,approximate);
+  if(effective.fallback){
+    report.approximate=false;report.approximateRequested=true;report.fallbackReason='当前对局启用了魂印，已回退标准续算，避免近似评分遗漏魂印机制。';
+  }
+  if(state.fighters.some(f=>f.soul)) report.souls=state.fighters.map(f=>f.soul??null);
+  if(effective.approximate){
     report.approximate=true;
     report.continuation='后续回合用期望伤害的闭式估计选择行动（不逐步模拟后续对局，也不做多轮遗憾匹配）。这是近似，和标准分析的结果不同。';
     report.notice='快速近似模式：后续回合没有逐步模拟。下面的比例和胜率与标准分析不同，不是完整十回合最优解或真实游戏胜率。';
@@ -216,3 +252,4 @@ export async function analyzeStrategy(state,source,{samples=16,seed=20261009,ite
   const evaluated=await rolloutCells(state,source,{samples,seed,onProgress,yieldControl,clone,approximate});
   return assembleStrategy(state,evaluated.actions,evaluated.cells,{samples,seed,iterations,approximate});
 }
+
