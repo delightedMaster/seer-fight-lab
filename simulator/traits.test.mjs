@@ -7,8 +7,8 @@ import {traitApprox, traitsForIcons} from './traits/index.mjs';
 import {testPredicate} from './traits/predicates.mjs';
 
 const MIGRATED = [10, 11, 12, 14, 15, 16, 29, 33, 43, 94, 180, 570, 641, 831, 847, 1315, 1342];
-const ADDED = [102, 466, 471, 499, 505, 521, 583, 626, 691, 699, 846, 870, 963, 977, 1005, 1145, 1148, 1254, 1925, 1938, 2181, 2183];
-const MISSING = [749, 978, 1902, 1955, 2061, 2082, 2323, 2340];
+const ADDED = [102, 466, 471, 499, 505, 521, 583, 626, 691, 699, 749, 846, 870, 963, 977, 1005, 1145, 1148, 1254, 1925, 1938, 2181, 2183];
+const MISSING = [978, 1902, 1955, 2061, 2082, 2323, 2340];
 
 function lab(opts = {}) {
   const moves = [1, 2, 3, 4].map(ID => ({
@@ -54,7 +54,7 @@ test('the 47 trait-mapped skill effects are registered exactly where the wiki ar
   assert.equal(MIGRATED.length + ADDED.length + MISSING.length, 47);
   const sliced = parseEffects({SideEffect: [43, 466, 1925, 870, 977], SideEffectArg: [4, 25, 3, 40, 5, 2]});
   assert.deepEqual(sliced.map(effect => effect.args), [[4], [25], [3], [40], [5, 2]]);
-  assert.throws(() => parseEffects({SideEffect: [749], SideEffectArg: []}), /未支持效果 749/);
+  assert.deepEqual(parseEffects({SideEffect: [749], SideEffectArg: [100, 1]}), [{id: 749, args: [100, 1]}]);
   assert.throws(() => invokeSkillEffect(978, [], {}), /未注册技能效果 978/);
 });
 

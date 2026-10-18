@@ -58,6 +58,10 @@ export function hasStatusImmunity(fighter) {
   return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
 
+function reflectsIncomingStatus(fighter) {
+  return (fighter.effects || []).some((e) => e.reflectStatus && !e.delay && (e.turns == null || e.turns > 0));
+}
+
 export function isControlled(fighter) {
   return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.control);
 }
@@ -75,12 +79,17 @@ export function describeStatus(status) {
   return status.turns == null ? name : `${name}（剩余 ${status.turns} 回合）`;
 }
 
-export function applyStatus(fighter, statusId, turns, log) {
+export function applyStatus(fighter, statusId, turns, log, source, reflected) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
   if (hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，${def.name}未生效`);
+    return false;
+  }
+  if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
+    log(`${fighter.name} 免疫并反弹${def.name}`);
+    applyStatus(source, statusId, turns, log, fighter, true);
     return false;
   }
   const existing = fighter.statuses.find((s) => s.id === statusId);
@@ -95,9 +104,14 @@ export function applyStatus(fighter, statusId, turns, log) {
   return true;
 }
 
-export function addWeaknessLayer(fighter, log) {
+export function addWeaknessLayer(fighter, log, source, reflected) {
   if (hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，衰弱未生效`);
+    return false;
+  }
+  if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
+    log(`${fighter.name} 免疫并反弹衰弱`);
+    addWeaknessLayer(source, log, fighter, true);
     return false;
   }
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
@@ -281,10 +295,11 @@ export function tryInflictFromEffect(effect, self, target, random, log) {
   }
   const victim = spec.target === 'self' ? self : target;
   if (spec.stack && spec.statusId === 11) {
-    addWeaknessLayer(victim, log);
+    addWeaknessLayer(victim, log, victim === self ? target : self);
     return true;
   }
   const turns = spec.turnsIndex == null ? null : effect.args[spec.turnsIndex];
-  applyStatus(victim, spec.statusId, turns, log);
+  const source = victim === self ? target : self;
+  applyStatus(victim, spec.statusId, turns, log, source);
   return true;
 }
