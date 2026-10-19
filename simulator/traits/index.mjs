@@ -7,7 +7,7 @@ export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo'];
+export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo'];
 
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nTurns: 'turns', nTimes: 'times'};
 

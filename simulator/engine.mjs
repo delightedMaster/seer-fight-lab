@@ -17,7 +17,7 @@ import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTra
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.11';
+export const RULE_VERSION = 'base-lab-0.12';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
 export const EXPERIMENTAL_MONSTER_LIMIT = 3000;
@@ -421,7 +421,7 @@ export function createBattle(config,data) {
   const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
   const battle={rules:RULE_VERSION,mode,limitations,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
   fighters.forEach((f,side)=>{
-    if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:[f.soul.mode==='off'?'本局关闭魂印':`魂印已按说明实现，尚未实战校准：${f.soul.description}`]});
+    if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
       limitations.push({side,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
   });
@@ -740,6 +740,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     } else if ([1, 2].includes(move.Category)) {
       attackResolved = true;
     }
+    // Damage-based recovery uses actual attack HP loss, before skill side effects.
+    // No shield absorption/overkill/pink/true/DoT amounts enter this event.
+    // A multi-hit move emits once, with the sum of HP removed by every hit that landed.
+    if(dealt>0 && self.hp>0 && self.traits?.length)
+      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:turn,move,side:i,dealt,crit:critHit,hit:true,movedFirst:order[0]===i}),self.traits);
     if (attackResolved && [1, 2].includes(move.Category) && hasOnHitAura(target))
       procOnHit(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}));
     if (attackResolved) {
@@ -748,7 +753,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
     applySkillHook('afterAttack', effects, actx);
-    if(self.traits?.length) {
+    if(self.hp>0 && self.traits?.length) {
       emit('afterSkill', actx, self.traits);
       if(attackResolved) emit('afterAttack', actx, self.traits);
     }
