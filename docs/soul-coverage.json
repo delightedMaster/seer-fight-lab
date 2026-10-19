@@ -1,6 +1,6 @@
 {
-  "schema": "soul-coverage-1",
-  "rulesVersion": "soul-rules-2",
+  "schema": "soul-coverage-2",
+  "rulesVersion": "soul-rules-3",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -10,7 +10,9 @@
   "inRange": 2258,
   "supportedVariants": 16,
   "supportedPets": 14,
-  "unsupportedVariants": 2242,
+  "modelVariants": 4,
+  "modelPets": 4,
+  "unsupportedVariants": 2238,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
@@ -23,10 +25,87 @@
     "timed-stage": 1
   },
   "reasons": {
-    "未完整解析": 921,
+    "未完整解析": 917,
     "含未支持的限定、持续、组合或专属机制": 1318,
     "短长说明的精灵关联冲突，待核对": 3
   },
+  "model": [
+    {
+      "monsterId": 2866,
+      "id": "effectIcon:205",
+      "description": "50%概率打出致命一击;造成伤害的40%恢复自身体力",
+      "families": [
+        "critical-chance",
+        "attack-damage-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 205
+        }
+      ],
+      "assumptions": [
+        "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
+      ]
+    },
+    {
+      "monsterId": 3032,
+      "id": "effectIcon:392",
+      "description": "先出手时30%使对手害怕（boss无效）;后出手时附加150点固定伤害",
+      "families": [
+        "timed-status",
+        "timed-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 392
+        }
+      ],
+      "assumptions": [
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 3059,
+      "id": "effectIcon:413",
+      "description": "造成伤害的40%恢复自身体力",
+      "families": [
+        "attack-damage-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 413
+        }
+      ],
+      "assumptions": [
+        "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
+      ]
+    },
+    {
+      "monsterId": 3088,
+      "id": "effectIcon:429",
+      "description": "先出手时攻击+2，速度+2；后出手时消除对手回合类效果（boss无效）",
+      "families": [
+        "timed-stage",
+        "timed-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 429
+        }
+      ],
+      "assumptions": [
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    }
+  ],
   "supported": [
     {
       "monsterId": 2419,

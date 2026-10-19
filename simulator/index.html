@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>赛尔号 · 战斗实验室</title><link rel="stylesheet" href="/style.css"></head>
 <body><main>
-<header><div><p class="eyebrow">SEER / BATTLE LAB</p><h1>战斗实验室<span>基础版 0.11</span></h1><p>搭配技能，观察交锋，用每一回合校准规则。</p></div><div class="badge">本地客户端数据 · 离线结算</div></header>
-<aside class="notice"><strong>基础规则试验</strong>　单/双属性克制已按客户端规则修正；魂印按版本标记已实现或待支持，可查看说明并选择启用；异常、回合效果与暴击仍有简化。实验模式允许序号 1–2999 的精灵使用未完整支持的技能，逐项显示未结算效果。结果尚未与真实对战校准。</aside>
+<header><div><p class="eyebrow">SEER / BATTLE LAB</p><h1>战斗实验室<span>基础版 0.12</span></h1><p>搭配技能，观察交锋，用每一回合校准规则。</p></div><div class="badge">本地客户端数据 · 离线结算</div></header>
+<aside class="notice"><strong>基础规则试验</strong>　单/双属性克制已按客户端规则修正；魂印按版本标记已实现、实验或待支持，可查看说明并选择启用；异常、回合效果与暴击仍有简化。实验模式允许序号 1–2999 的精灵使用未完整支持的技能，逐项显示未结算效果。结果尚未与真实对战校准。</aside>
 <section id="setup"><div class="section-title"><h2>配置双方</h2><button id="example" class="quiet">恢复示例对局</button></div><label class="mode-choice"><input id="experimental" type="checkbox" checked> 实验模式：开放序号 3000 之前的全部技能，未实现效果会跳过。取消勾选使用严格模式；切换会恢复示例配置。</label><div id="configs" class="columns"></div>
 <div class="controls"><label>随机种子<input id="seed" type="number" min="0" max="4294967295" step="1" value="20261009"></label><p>四个普通技能 + 可选第五技能 · 十回合存活判平<br>默认面板：100 级、31 个体、无学习力 / 性格 / 装备加成，可直接修改。</p><button id="start">开始对局 →</button></div></section>
 <p id="error" role="alert"></p>
@@ -14,6 +14,6 @@
 <div class="controls"><label>分析精度<select id="strategy-samples"><option value="8">快速 · 每组 8 次</option><option value="32" selected>标准 · 每组 32 次</option><option value="128">细致 · 每组 128 次</option></select></label><label>分析种子<input id="strategy-seed" type="number" min="0" max="4294967295" step="1" value="20261009"></label><button id="analyze">分析当前局面</button><button id="auto-play" class="quiet">双方按策略打完</button><button id="strategy-stop" class="quiet" hidden>停止</button></div>
 <div id="strategy-output"></div></section>
 <div class="section-title"><h2>交锋记录</h2><span id="result"></span></div><ol id="log"></ol></section>
-<footer>规则版本 base-lab-0.11 · 固定种子可重现 · 策略模拟为采样估计</footer>
+<footer>规则版本 base-lab-0.12 · 固定种子可重现 · 策略模拟为采样估计</footer>
 </main><script type="module" src="/app.mjs"></script></body></html>
 

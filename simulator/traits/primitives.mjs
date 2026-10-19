@@ -50,6 +50,7 @@ export const PRIMITIVES = {
     if (chance <= 0) return false;
     if (chance < 100 && ctx.random() * 100 >= chance) return false;
     const victim = who(ctx, node.target ?? 'foe');
+    if(victim.hp<=0)return false;
     const id = statusId(node.status);
     if (ctx.blocksStatus?.(victim, id) || hasStatusImmunity(victim)) {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
