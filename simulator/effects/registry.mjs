@@ -1,5 +1,5 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, healAmount, damageAmount, applyChanneledDamage, drainFrom, clearStageSign, addStage, hasStatUp} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 
@@ -10,8 +10,26 @@ function reg(id, def) {
   SKILL_EFFECTS.set(id, def);
 }
 
+function skillHealBlocked(fighter) {
+  return (fighter.effects || []).some(effect => effect.spec?.op === 'healBlock' && !effect.delay && (effect.turns == null || effect.turns > 0));
+}
+
+function skillHeal(ctx, fighter, amount) {
+  if (fighter === ctx.self && skillHealBlocked(fighter)) {
+    ctx.log(`${fighter.name} 无法通过自身技能恢复体力`);
+    return 0;
+  }
+  return ctx.heal(fighter, amount);
+}
+
 function healed(ctx, fighter, spec) {
-  return ctx.heal(fighter, healAmount(fighter, spec, ctx.dealt));
+  return skillHeal(ctx, fighter, healAmount(fighter, spec, ctx.dealt));
+}
+
+function skillDrain(ctx, target, amount) {
+  const removed = applyChanneledDamage(ctx, target, amount, 'direct');
+  const gained = skillHeal(ctx, ctx.self, removed);
+  return {removed, gained};
 }
 
 function hurt(ctx, target, spec, channel) {
@@ -196,7 +214,7 @@ reg(102, {hooks: ['power'], apply(ctx) {
 }});
 
 reg(466, {hooks: ['afterAttack'], apply(ctx, args) {
-  const n=ctx.heal(ctx.self,args[0]);
+  const n = skillHeal(ctx, ctx.self, args[0]);
   ctx.log(`${ctx.self.name} 恢复 ${n} 点体力`); return n>0;
 }});
 
@@ -213,7 +231,7 @@ reg(499, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(505, {hooks: ['afterAttack'], apply(ctx, args) {
   if (!ctx.crit) return false;
-  const gained = ctx.heal(ctx.self, ctx.dealt * args[0] / 100);
+  const gained = skillHeal(ctx, ctx.self, ctx.dealt * args[0] / 100);
   ctx.log(`${ctx.self.name} 因致命一击恢复 ${gained} 点体力`); return gained>0;
 }});
 
@@ -282,13 +300,13 @@ reg(846, {hooks: ['afterAttack'], apply(ctx, args) {
       ctx.log(`${ctx.target.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       continue;
     }
-    changed=applyStatus(ctx.target, id, null, ctx.log)||changed;
+    changed = applyStatus(ctx.target, id, null, ctx.log, ctx.self) || changed;
   }
   return changed;
 }});
 
 reg(870, {hooks: ['afterAttack'], apply(ctx, args) {
-  const {removed, gained} = drainFrom(ctx, ctx.target, args[0]);
+  const {removed, gained} = skillDrain(ctx, ctx.target, args[0]);
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
@@ -297,20 +315,20 @@ reg(963, {hooks: ['afterAttack'], apply(ctx, args) {
     ctx.log(`${ctx.self.name} 未处于能力提升，吸取未生效`);
     return false;
   }
-  const {removed, gained} = drainFrom(ctx, ctx.target, ctx.target.maxHp / args[0]);
+  const {removed, gained} = skillDrain(ctx, ctx.target, ctx.target.maxHp / args[0]);
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
 reg(977, {hooks: ['afterAttack'], apply(ctx, args) {
   let amount = ctx.target.maxHp / args[0];
   if (ctx.self.hp < ctx.self.maxHp / args[1]) amount *= 2;
-  const {removed, gained} = drainFrom(ctx, ctx.target, amount);
+  const {removed, gained} = skillDrain(ctx, ctx.target, amount);
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
 reg(1005, {hooks: ['afterAttack'], apply(ctx, args) {
   const amount = ctx.self.maxHp / args[0];
-  const gained=ctx.heal(ctx.self, amount);
+  const gained = skillHeal(ctx, ctx.self, amount);
   ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
   const n = applyChanneledDamage(ctx, ctx.target, amount, 'percent');
   ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（最大体力）`); return n>0 || gained>0;
@@ -328,7 +346,7 @@ reg(1145, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(1148, {hooks: ['afterAttack'], apply(ctx, args) {
   const amount = args[0] + Math.floor(ctx.random() * (args[1] - args[0] + 1));
-  const {removed, gained} = drainFrom(ctx, ctx.target, amount);
+  const {removed, gained} = skillDrain(ctx, ctx.target, amount);
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
@@ -338,7 +356,7 @@ reg(1254, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(1925, {hooks: ['afterAttack'], apply(ctx, args) {
-  const {removed, gained} = drainFrom(ctx, ctx.target, ctx.target.maxHp / args[0]);
+  const {removed, gained} = skillDrain(ctx, ctx.target, ctx.target.maxHp / args[0]);
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
@@ -356,11 +374,429 @@ reg(2183, {hooks: ['outgoing'], apply(ctx, args) {
   if (hasStatUp(ctx.self)) {ctx.outgoingMul *= 1 + args[0] / 100;return true;} return false;
 }});
 
+const TURN_LABEL = {
+  57: '技能恢复',
+  60: '每回合固定伤害',
+  77: '技能恢复',
+  164: '受击反制',
+  191: '免疫并反弹异常',
+  433: '每回合触发',
+  440: '对手 PP 消耗提高',
+  481: '攻击先制提升',
+  532: '技能恢复并造成百分比伤害',
+  597: '技能吸取',
+  679: '禁疗',
+  693: '攻击伤害提升',
+  707: '技能恢复',
+  776: '攻击伤害翻倍',
+  797: '禁疗',
+  843: '全技能先制提升',
+};
+
+export function turnEffectLabel(id) {
+  return TURN_LABEL[id] || `效果${id}`;
+}
+
+function replaceEffect(fighter, effect) {
+  fighter.effects = (fighter.effects || []).filter(entry => entry.id !== effect.id);
+  fighter.effects.push(effect);
+}
+
+function grantTurn(fighter, id, turns, fields = {}) {
+  const effect = {id, kind: 'turn', turns, hits: null, shield: null};
+  if (fields.delay) effect.delay = fields.delay;
+  if (fields.gate) effect.gate = fields.gate;
+  if (fields.born != null) effect.born = fields.born;
+  if (fields.spec) effect.spec = fields.spec;
+  if (fields.reflectStatus) effect.reflectStatus = true;
+  replaceEffect(fighter, effect);
+  return effect;
+}
+
+function announceTurn(ctx, fighter, id, turns, delayed) {
+  const label = turnEffectLabel(id);
+  ctx.log(delayed
+    ? `${fighter.name} 下 ${turns} 回合${label}`
+    : `${fighter.name} 获得${label}（剩余 ${turns} 回合）`);
+}
+
+function activeTurn(effect) {
+  return effect.kind === 'turn' && !effect.delay && (effect.turns == null || effect.turns > 0);
+}
+
+function childArgsOf(childId, args, start) {
+  const def = SKILL_EFFECTS.get(childId);
+  if (!def || def.width == null) return null;
+  return args.slice(start, start + def.width);
+}
+
+function invokeSkillChild(id, args, ctx) {
+  const def = SKILL_EFFECTS.get(id);
+  if (!def || def.width == null || (args?.length ?? 0) < def.width) {
+    ctx.log(`实验限制：嵌套效果 ${id} 未结算`, {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
+    return false;
+  }
+  return def.apply(ctx, args.slice(0, def.width));
+}
+
+function resolveHitChild(spec, ctx) {
+  const id = spec.childId;
+  if (STATUS_DEFS[id]) {
+    if (ctx.blocksStatus?.(ctx.target, id)) {
+      ctx.log(`${ctx.target.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
+      return;
+    }
+    applyStatus(ctx.target, id, null, ctx.log, ctx.self);
+    return;
+  }
+  const def = SKILL_EFFECTS.get(id);
+  if (def && def.width === 0) {
+    def.apply(ctx, []);
+    return;
+  }
+  ctx.log(`实验限制：效果 164 的嵌套 ${id} 未结算`, {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
+}
+
+function runSpec(spec, ctx) {
+  if (!spec) return;
+  if (spec.op === 'healFrac') {
+    const gained = skillHeal(ctx, ctx.self, ctx.self.maxHp / spec.a);
+    ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
+  } else if (spec.op === 'healFlat') {
+    const gained = skillHeal(ctx, ctx.self, spec.a);
+    ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
+  } else if (spec.op === 'healFracPink') {
+    const amount = ctx.self.maxHp / spec.a;
+    const gained = skillHeal(ctx, ctx.self, amount);
+    ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
+    const n = applyChanneledDamage(ctx, ctx.target, amount, 'percent');
+    ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（最大体力）`);
+  } else if (spec.op === 'drainFrac') {
+    const {removed, gained} = skillDrain(ctx, ctx.target, ctx.target.maxHp / spec.a);
+    logDrain(ctx, removed, gained);
+  } else if (spec.op === 'fixed') {
+    const n = hurt(ctx, ctx.target, {fixed: spec.a}, 'fixed');
+    ctx.log(`${ctx.target.name} 受到 ${n} 点固定伤害`);
+  } else if (spec.op === 'healFracLow') {
+    let amount = ctx.self.maxHp / spec.a;
+    if (ctx.self.hp < ctx.self.maxHp / spec.b) amount *= 2;
+    const gained = skillHeal(ctx, ctx.self, amount);
+    ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
+  } else if (spec.op === 'child') {
+    invokeSkillChild(spec.childId, spec.childArgs || [], ctx);
+  }
+}
+
+function skillGate(ctx, id, turns, spec) {
+  const effect = grantTurn(ctx.self, id, turns, {gate: 'skill', born: ctx.round, spec});
+  announceTurn(ctx, ctx.self, id, turns);
+  runSpec(effect.spec, ctx);
+  return true;
+}
+
+function turnGate(ctx, id, turns, spec) {
+  const effect = grantTurn(ctx.self, id, turns, {gate: 'turn', born: ctx.round, spec});
+  announceTurn(ctx, ctx.self, id, turns);
+  runSpec(effect.spec, ctx);
+  return true;
+}
+
+function delayedAura(ctx, id, turns, spec) {
+  grantTurn(ctx.self, id, turns, {delay: 1, spec});
+  announceTurn(ctx, ctx.self, id, turns, true);
+  return true;
+}
+
+function buffAll(ctx, base) {
+  let delta = base;
+  if (!Number.isInteger(delta) || delta === 0) {
+    ctx.log(`${ctx.self.name} 全属性没有变化`);
+    return false;
+  }
+  if (delta < 0 && (!ctx.canStage(ctx.self, delta) || ctx.blocksStatDown?.(ctx.self))) {
+    ctx.log(`${ctx.self.name} 免疫能力下降，全属性变化未生效`);
+    return false;
+  }
+  let changed = false;
+  for (const key of STAT_KEYS) {
+    const before = ctx.self.stages[key];
+    changed = addStage(ctx.self, key, delta) !== before || changed;
+  }
+  ctx.log(`${ctx.self.name} 全属性变化 ${delta > 0 ? '+' : ''}${delta}`);
+  return changed;
+}
+
+reg(9, {hooks: ['onUse', 'power'], apply(ctx, args) {
+  if (ctx.hook === 'onUse') {
+    const prev = ctx.self.moveStreak;
+    ctx.self.moveStreak = prev?.id === ctx.move.ID ? {id: ctx.move.ID, n: prev.n + 1} : {id: ctx.move.ID, n: 1};
+    return true;
+  }
+  const n = ctx.self.moveStreak?.id === ctx.move.ID ? ctx.self.moveStreak.n : 1;
+  const before = ctx.power;
+  ctx.power = Math.min(args[1], ctx.power + (n - 1) * args[0]);
+  return ctx.power !== before;
+}});
+
+reg(31, {hooks: [], hitCount(args, random) {
+  return args[0] + Math.floor(random() * (args[1] - args[0] + 1));
+}, apply(_ctx, args) { return args[1] > 1; }});
+
+reg(57, {hooks: ['afterAttack'], apply(ctx, args) {
+  return skillGate(ctx, 57, args[0], {op: 'healFrac', a: args[1]});
+}});
+
+reg(60, {hooks: ['afterAttack'], apply(ctx, args) {
+  return turnGate(ctx, 60, args[0], {op: 'fixed', a: args[1]});
+}});
+
+reg(77, {hooks: ['afterAttack'], apply(ctx, args) {
+  return skillGate(ctx, 77, args[0], {op: 'healFlat', a: args[1]});
+}});
+
+reg(85, {hooks: ['afterAttack'], apply(ctx) {
+  let moved = false;
+  for (const key of STAT_KEYS) {
+    const up = ctx.target.stages[key];
+    if (up > 0) {
+      addStage(ctx.self, key, up);
+      ctx.target.stages[key] = 0;
+      moved = true;
+    }
+  }
+  ctx.log(moved ? `${ctx.target.name} 的能力提升转移到 ${ctx.self.name}` : `${ctx.target.name} 没有可转移的能力提升`);
+  return moved;
+}});
+
+reg(93, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) {
+    ctx.log('额外固定伤害未触发');
+    return false;
+  }
+  const n = hurt(ctx, ctx.target, {fixed: args[1]}, 'fixed');
+  ctx.log(`${ctx.target.name} 受到 ${n} 点固定伤害`);
+  return n > 0;
+}});
+
+reg(101, {hooks: ['afterAttack'], apply(ctx, args) {
+  const gained = skillHeal(ctx, ctx.self, ctx.dealt * args[0] / 100);
+  ctx.log(`${ctx.self.name} 吸取恢复 ${gained} 点体力`);
+  return gained > 0;
+}});
+
+reg(164, {hooks: ['afterAttack'], apply(ctx, args) {
+  grantTurn(ctx.self, 164, args[0], {spec: {op: 'onHit', a: args[1], childId: args[2]}});
+  announceTurn(ctx, ctx.self, 164, args[0]);
+  return true;
+}});
+
+reg(191, {hooks: ['afterAttack'], apply(ctx, args) {
+  grantTurn(ctx.self, 191, args[0], {reflectStatus: true, spec: {op: 'reflectStatus'}});
+  announceTurn(ctx, ctx.self, 191, args[0]);
+  return true;
+}});
+
+reg(433, {hooks: ['afterAttack'], apply(ctx, args) {
+  const childArgs = childArgsOf(args[1], args, 2) ?? [];
+  return turnGate(ctx, 433, args[0], {op: 'child', childId: args[1], childArgs});
+}});
+
+reg(440, {hooks: ['afterAttack'], apply(ctx, args) {
+  grantTurn(ctx.self, 440, args[0], {spec: {op: 'ppMul', a: args[1]}});
+  announceTurn(ctx, ctx.self, 440, args[0]);
+  return true;
+}});
+
+reg(447, {hooks: [], damageFloor(args) { return args[0]; }, apply(_ctx, args) { return args[0] > 0; }});
+
+reg(450, {hooks: ['afterAttack'], apply(ctx, args) {
+  const amount = args[0] + Math.floor(ctx.random() * (args[1] - args[0] + 1));
+  const gained = skillHeal(ctx, ctx.self, amount);
+  ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
+  return gained > 0;
+}});
+
+reg(456, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.targetHpBefore == null || !(ctx.targetHpBefore < args[0])) {
+    ctx.log(`${ctx.target.name} 体力不低于 ${args[0]}，秒杀未生效`);
+    return false;
+  }
+  const n = applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage');
+  ctx.log(`${ctx.target.name} 被秒杀，失去 ${n} 点体力`);
+  return n > 0;
+}});
+
+reg(481, {hooks: ['afterAttack'], apply(ctx, args) {
+  return delayedAura(ctx, 481, args[0], {op: 'priority', a: args[1], attacksOnly: true});
+}});
+
+reg(532, {hooks: ['afterAttack'], apply(ctx, args) {
+  return skillGate(ctx, 532, args[0], {op: 'healFracPink', a: args[1]});
+}});
+
+reg(585, {hooks: ['afterAttack'], apply(ctx, args) {
+  const applied = invokeSkillChild(args[0], childArgsOf(args[0], args, 1) ?? [], ctx);
+  if (applied && typeof applied === 'object') return applied;
+  return applied === true;
+}});
+
+reg(597, {hooks: ['afterAttack'], apply(ctx, args) {
+  return skillGate(ctx, 597, args[0], {op: 'drainFrac', a: args[1]});
+}});
+
+reg(598, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) {
+    ctx.log('PP 恢复未触发');
+    return false;
+  }
+  let changed = false;
+  for (const slot of ctx.self.moves) {
+    const before = slot.pp;
+    slot.pp += args[1];
+    changed = slot.pp !== before || changed;
+  }
+  ctx.log(`${ctx.self.name} 的技能 PP 各恢复 ${args[1]}`);
+  return changed;
+}});
+
+reg(679, {hooks: ['afterAttack'], apply(ctx, args) {
+  grantTurn(ctx.target, 679, args[0], {spec: {op: 'healBlock'}});
+  announceTurn(ctx, ctx.target, 679, args[0]);
+  return true;
+}});
+
+reg(683, {hooks: ['afterAttack'], apply(ctx, args) {
+  const amount = args[0] + Math.floor(ctx.random() * (args[1] - args[0] + 1));
+  const n = hurt(ctx, ctx.target, {fixed: amount}, 'fixed');
+  ctx.log(`${ctx.target.name} 受到 ${n} 点固定伤害`);
+  return n > 0;
+}});
+
+reg(693, {hooks: ['afterAttack'], apply(ctx, args) {
+  return delayedAura(ctx, 693, args[0], {op: 'outgoingMul', a: 1 + args[1] / 100, attacksOnly: true});
+}});
+
+reg(697, {hooks: ['afterAttack'], apply(ctx) {
+  ctx.log('实验限制：效果 697 无视伤害限制，当前没有伤害上限可忽略', {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
+  return false;
+}});
+
+reg(707, {hooks: ['afterAttack'], apply(ctx, args) {
+  return skillGate(ctx, 707, args[0], {op: 'healFracLow', a: args[1], b: args[2]});
+}});
+
+reg(749, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) {
+    ctx.log('全属性下降未触发');
+    return false;
+  }
+  const delta = -Math.abs(args[1]);
+  if (!ctx.canStage(ctx.target, delta) || ctx.blocksStatDown?.(ctx.target)) {
+    ctx.log(`${ctx.target.name} 免疫能力下降，全属性变化未生效`);
+    return false;
+  }
+  let changed = false;
+  for (const key of STAT_KEYS) {
+    const before = ctx.target.stages[key];
+    changed = addStage(ctx.target, key, delta) !== before || changed;
+  }
+  ctx.log(`${ctx.target.name} 全属性变化 ${delta}`);
+  return changed;
+}});
+
+reg(776, {hooks: ['afterAttack'], apply(ctx, args) {
+  return delayedAura(ctx, 776, args[0], {op: 'outgoingMul', a: 2, attacksOnly: true});
+}});
+
+reg(797, {hooks: ['afterAttack'], apply(ctx, args) {
+  const result = ctx.clearRound(ctx.target);
+  if (result.blocked) ctx.log(`${ctx.target.name} 的回合类效果受保护，消除失败`);
+  else if (result.cleared === 0) ctx.log(`${ctx.target.name} 没有可消除的回合类效果`);
+  else {
+    ctx.log(`${ctx.target.name} 的 ${result.cleared} 个回合类效果被消除`);
+    grantTurn(ctx.target, 797, args[0], {spec: {op: 'healBlock'}});
+    announceTurn(ctx, ctx.target, 797, args[0]);
+  }
+  return result.cleared > 0;
+}});
+
+reg(843, {hooks: ['afterAttack'], apply(ctx, args) {
+  return delayedAura(ctx, 843, args[0], {op: 'priority', a: args[1]});
+}});
+
+reg(881, {hooks: ['priority'], apply(ctx) {
+  if (!hasStatDown(ctx.self)) return false;
+  ctx.priorityAdd += 3;
+  return true;
+}});
+
+reg(885, {hooks: ['afterAttack'], apply(ctx, args) {
+  const delta = ctx.self.hp > ctx.target.hp ? args[0] * 2 : args[0];
+  return buffAll(ctx, delta);
+}});
+
+reg(925, {hooks: ['power'], apply(ctx, args) {
+  if (ctx.self.hp !== ctx.self.maxHp) return false;
+  const before = ctx.power;
+  ctx.power *= 1 + args[0] / 100;
+  return ctx.power !== before;
+}});
+
+reg(946, {hooks: ['afterAttack'], apply(ctx, args) {
+  const delta = ctx.self.hp < ctx.target.hp ? args[0] * 2 : args[0];
+  return buffAll(ctx, delta);
+}});
+
+reg(962, {hooks: ['afterAttack'], apply(ctx, args) {
+  const delta = hasStatUp(ctx.self) ? args[0] : args[0] * 2;
+  return buffAll(ctx, delta);
+}});
+
+reg(986, {hooks: ['outgoing'], apply(ctx, args) {
+  if (!ctx.movedFirst) return false;
+  const before = ctx.outgoingMul;
+  ctx.outgoingMul *= 1 + args[0] / 100;
+  return ctx.outgoingMul !== before;
+}});
+
+reg(1001, {hooks: ['afterAttack'], apply(ctx, args) {
+  const delta = ctx.target.statuses?.length ? args[0] * 2 : args[0];
+  return buffAll(ctx, delta);
+}});
+
+reg(1048, {hooks: ['outgoing'], apply(ctx, args) {
+  if (!ctx.target.statuses?.length) return false;
+  const before = ctx.outgoingMul;
+  ctx.outgoingMul *= 1 + args[0] / 100;
+  return ctx.outgoingMul !== before;
+}});
+
+reg(1084, {hooks: ['afterAttack'], apply(ctx, args) {
+  const amount = ctx.target.statuses?.length ? args[0] * 2 : args[0];
+  const n = hurt(ctx, ctx.target, {fixed: amount}, 'fixed');
+  ctx.log(`${ctx.target.name} 受到 ${n} 点固定伤害`);
+  return n > 0;
+}});
+
+reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (!clearStageSign(ctx.target, 'up')) {
+    ctx.log(`${ctx.target.name} 没有可消除的能力提升`);
+    return false;
+  }
+  ctx.log(`${ctx.target.name} 的能力提升被清除`);
+  ctx.grantMustCrit(ctx.self, {turns: args[0]});
+  return true;
+}});
+
 export function applySkillHook(hook, effects, ctx) {
   for (const effect of effects) {
     const def = SKILL_EFFECTS.get(effect.id);
     if (!def) throw Error(`未注册技能效果 ${effect.id}`);
-    if (def.hooks.includes(hook)) def.apply(ctx, effect.args);
+    if (!def.hooks.includes(hook)) continue;
+    const prev = ctx.hook;
+    ctx.hook = hook;
+    def.apply(ctx, effect.args);
+    ctx.hook = prev;
   }
 }
 
@@ -391,3 +827,120 @@ export function skillCritChance(effects) {
   return extra;
 }
 
+export function beginRoundAuras(fighters, round, makeCtx) {
+  for (const fighter of fighters) {
+    const due = [];
+    for (const effect of fighter.effects || []) {
+      if (effect.kind !== 'turn') continue;
+      if (effect.delay) {
+        delete effect.delay;
+        continue;
+      }
+      if (effect.gate === 'turn' && activeTurn(effect) && effect.born !== round) due.push(effect);
+    }
+    if (!due.length || fighter.hp <= 0) continue;
+    const ctx = makeCtx(fighter);
+    for (const effect of due) {
+      if (fighter.hp <= 0) break;
+      runSpec(effect.spec, ctx);
+    }
+  }
+}
+
+export function hasSkillAura(fighter) {
+  return (fighter.effects || []).some(effect => effect.gate === 'skill' && activeTurn(effect));
+}
+
+export function procSkillAuras(fighter, ctx) {
+  for (const effect of fighter.effects || []) {
+    if (effect.gate === 'skill' && activeTurn(effect)) runSpec(effect.spec, ctx);
+  }
+}
+
+export function procOnUse(effects, ctx) {
+  applySkillHook('onUse', effects, ctx);
+}
+
+export function auraPriority(fighter, move) {
+  let bonus = 0;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'priority') continue;
+    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+    bonus += effect.spec.a;
+  }
+  return bonus;
+}
+
+export function moveHasPriorityHook(move) {
+  return (move?.SideEffect || []).some(id => SKILL_EFFECTS.get(id)?.hooks?.includes('priority'));
+}
+
+export function movePriorityAdd(move, ctx) {
+  if (!moveHasPriorityHook(move)) return 0;
+  const args = move.SideEffectArg || [];
+  let offset = 0;
+  const saved = ctx.priorityAdd;
+  ctx.priorityAdd = 0;
+  for (const id of move.SideEffect || []) {
+    const def = SKILL_EFFECTS.get(id);
+    if (def?.width == null) break;
+    const values = args.slice(offset, offset + def.width);
+    offset += def.width;
+    if (def.hooks.includes('priority')) def.apply(ctx, values);
+  }
+  const add = ctx.priorityAdd;
+  ctx.priorityAdd = saved;
+  return add;
+}
+
+export function auraOutgoingMul(fighter, move) {
+  let mul = 1;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul') continue;
+    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+    mul *= effect.spec.a;
+  }
+  return mul;
+}
+
+export function ppCost(foe) {
+  let mul = 1;
+  for (const effect of foe?.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'ppMul') continue;
+    mul *= effect.spec.a;
+  }
+  if (mul === 1) return 1;
+  return Math.max(1, Math.floor(mul));
+}
+
+export function hasOnHitAura(fighter) {
+  return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'onHit');
+}
+
+export function procOnHit(defender, ctx) {
+  for (const effect of defender.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'onHit') continue;
+    if (ctx.random() * 100 >= effect.spec.a) continue;
+    resolveHitChild(effect.spec, ctx);
+  }
+}
+
+export function skillHitCount(move, effects, random) {
+  for (const effect of effects || []) {
+    const read = SKILL_EFFECTS.get(effect.id)?.hitCount;
+    if (read) return Math.max(1, read(effect.args, random));
+  }
+  const n = move?.AtkNum;
+  if (Number.isInteger(n) && n > 1) return n;
+  return 1;
+}
+
+export function attackDamageFloor(effects) {
+  let floor = 0;
+  for (const effect of effects || []) {
+    const read = SKILL_EFFECTS.get(effect.id)?.damageFloor;
+    if (!read) continue;
+    floor = Math.max(floor, read(effect.args));
+  }
+  return floor;
+}
