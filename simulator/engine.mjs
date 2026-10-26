@@ -42,8 +42,10 @@ export function support(move, data) {
     if(![1,2,4].includes(move.Category)) throw Error(`未支持技能分类 ${move.Category}`);
     if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
     for(const key of ['FriendSideEffect','FriendSideEffectArg']) if(move[key]?.length) throw Error('队友效果尚未实现');
-    const specialNames={AtkType:'技能目标选择',ordinary:'特殊技能模式'};
-    for(const key of Object.keys(specialNames)) if(move[key]) throw Error(`${specialNames[key]}尚未实现`);
+    const atkType=move.AtkType??0;
+    if(atkType && !(move.Category===4 && atkType===3)) throw Error('技能目标选择尚未实现');
+    const ordinary=move.ordinary??0;
+    if(ordinary && ordinary!==1) throw Error('特殊技能模式尚未实现');
     if(move.AtkNum!=null && move.AtkNum!==0 && (!Number.isInteger(move.AtkNum) || move.AtkNum<1)) throw Error('特殊攻击次数无效');
     if(move.CritRate!=null && (!Number.isFinite(Number(move.CritRate)) || Number(move.CritRate)<0)) throw Error('致命一击参数无效');
     parseEffects(move); return {ok:true,reasons:[]};
@@ -55,8 +57,15 @@ export function experimentalPlan(move,data) {
   const warnings=[],effects=[];
   if(![1,2,4].includes(move.Category)) warnings.push('未知技能类别：不计算基础伤害');
   if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
-  const fields={AtkType:'特殊目标选择：仅按效果文字中的自身/对手处理',ordinary:'特殊技能模式：只执行基础规则'};
-  for(const [key,label] of Object.entries(fields)) if(move[key]) warnings.push(label);
+  const atkType=move.AtkType??0;
+  if(atkType && !(move.Category===4 && atkType===3)) warnings.push('特殊目标选择：仅按效果文字中的自身/对手处理');
+  const ordinary=move.ordinary??0;
+  if(ordinary && ordinary!==1) warnings.push('特殊技能模式：只执行基础规则');
+  if(move.SideEffect?.includes(42)) {
+    const args=move.SideEffectArg||[]; let off=0; let pair=null;
+    for(const id of move.SideEffect){const w=ARGS.get(id); if(id===42){pair=args.slice(off,off+w); break;} off+=w??0;}
+    if(pair && !(pair[0]===1 && pair[1]===1)) warnings.push(`效果 42 参数 [${pair.join(', ')}] 待核对：仅充电 [1,1] 有游戏内说明，按 ${pair[0]} 回合、电系攻击 ×${pair[1]===1?2:pair[1]} 实验结算`);
+  }
   if(move.FriendSideEffect?.length||move.FriendSideEffectArg?.length) warnings.push('队友效果：未结算');
   const args=move.SideEffectArg||[];let offset=0,positionKnown=true;
   for(const id of move.SideEffect||[]) {
@@ -694,6 +703,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         incoming = Math.floor(incoming * 2);
         log(`${self.name} 打出致命一击`);
       }
+      const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
+      incomingCtx.incoming = incoming;
+      applySkillHook('incoming', effects, incomingCtx);
+      incoming = Math.floor(incoming * incomingCtx.incomingMul);
       const floorN = attackDamageFloor(effects);
       if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
       dealt = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune}));
@@ -729,6 +742,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
           incoming = Math.floor(incoming * 2);
           log(`${self.name} 打出致命一击`);
         }
+        const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
+        incomingCtx.incoming = incoming;
+        applySkillHook('incoming', effects, incomingCtx);
+        incoming = Math.floor(incoming * incomingCtx.incomingMul);
         if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
         const part = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune}));
         dealt += part;
