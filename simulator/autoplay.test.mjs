@@ -99,6 +99,18 @@ test('mainLineActions picks highest policy mass per side', () => {
   assert.deepEqual(main, [1, 3]);
 });
 
+test('mainLineActions keeps highest-mass status move when it tops the policy', () => {
+  const report = {
+    actions: [[1, 2], [3]],
+    policies: [[0.08, 0.92], [1]],
+    matrix: [[0.4], [0.85]],
+    cells: [[[0, 0, 0]], [[0, 0, 0]]],
+    samples: 1,
+  };
+  const main = mainLineActions(report, null, null);
+  assert.equal(main[0], 2);
+});
+
 test('mainLineActions breaks uniform policy ties using damage potential not list order', () => {
   const { state, data } = fixture();
   const report = {
