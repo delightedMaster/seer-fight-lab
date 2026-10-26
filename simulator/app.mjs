@@ -1,6 +1,6 @@
 ﻿import {createBattle,stepBattle,cloneBattleState,STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
-import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,roundActionStats,isBranchingRound,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
+import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
 import {makeBattleRecord} from '/records.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
