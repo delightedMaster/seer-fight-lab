@@ -7,7 +7,7 @@
     "test": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/engine.test.mjs simulator/strategy.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/soul-batch-two.test.mjs",
     "bench": "node simulator/bench-strategy.mjs",
     "audit": "node simulator/audit-coverage.mjs",
-    "test:unit": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/strategy.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/raikou-effects.test.mjs simulator/effect-batch-21-41-174.test.mjs simulator/soul-batch-two.test.mjs",
+    "test:unit": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/strategy.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/raikou-effects.test.mjs simulator/effect-batch-21-41-174.test.mjs simulator/atktype-cat4.test.mjs simulator/soul-batch-two.test.mjs",
     "audit:souls": "node simulator/audit-souls.mjs"
   }
 }

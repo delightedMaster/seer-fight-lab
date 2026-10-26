@@ -1,5 +1,5 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 
@@ -56,13 +56,14 @@ function applyStage(ctx, args, id) {
   const delta = args[2];
   const blocked = !ctx.canStage(fighter, delta) || (delta < 0 && ctx.blocksStatDown?.(fighter));
   if (blocked) {
-    ctx.log(`${fighter.name} 免疫能力下降，${STAT_NAMES[args[0]]}变化未生效`);
+    ctx.log(`${fighter.name} 免疫能力下降，${gameStatName(args[0])}变化未生效`);
     return false;
   }
-  const key = STAT_KEYS[args[0]];
+  const key = gameStatKey(args[0]);
+  if (!key) return false;
   const previous=fighter.stages[key];
   const value = addStage(fighter, key, delta);
-  ctx.log(`${fighter.name} ${STAT_NAMES[args[0]]}等级变为 ${value}`); return value!==previous;
+  ctx.log(`${fighter.name} ${gameStatName(args[0])}等级变为 ${value}`); return value!==previous;
 }
 reg(4, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 4); }});
 reg(5, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 5); }});
@@ -1013,20 +1014,20 @@ export function procStatOnOpponentStatus(holder, move, ctx) {
   for (const effect of holder.effects || []) {
     if (!activeTurn(effect) || effect.spec?.op !== 'statOnOppStatus') continue;
     if (effect.spec.chance < 100 && ctx.random() * 100 >= effect.spec.chance) continue;
-    const key = STAT_KEYS[effect.spec.stat];
+    const key = gameStatKey(effect.spec.stat);
     if (!key) continue;
     const delta = effect.spec.delta;
     if (delta < 0 && ctx.blocksStatDown?.(holder)) {
-      ctx.log(`${holder.name} 免疫能力下降，${STAT_NAMES[effect.spec.stat]}变化未生效`);
+      ctx.log(`${holder.name} 免疫能力下降，${gameStatName(effect.spec.stat)}变化未生效`);
       continue;
     }
     if (!ctx.canStage(holder, delta)) {
-      ctx.log(`${holder.name} 无法提升${STAT_NAMES[effect.spec.stat]}（能力变化被阻止）`);
+      ctx.log(`${holder.name} 无法提升${gameStatName(effect.spec.stat)}（能力变化被阻止）`);
       continue;
     }
     const before = holder.stages[key];
     const value = addStage(holder, key, delta);
-    if (value !== before) ctx.log(`${holder.name} ${STAT_NAMES[effect.spec.stat]}等级变为 ${value}`);
+    if (value !== before) ctx.log(`${holder.name} ${gameStatName(effect.spec.stat)}等级变为 ${value}`);
   }
 }
 
