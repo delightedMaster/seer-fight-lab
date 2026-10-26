@@ -70,9 +70,10 @@ test('effect 37 doubles power when attacker below half HP', () => {
 test('effect 42 charging boosts next electric attack (confirmed [1,1])', () => {
   const data = loadData({ dataRoot: process.env.SEER_DATA_DIR || '/tmp/seer-data-lab' });
   const charge = 20006;
-  const zap = 10170;
+  const zap = 10168;
   const moveIds = [charge, zap, 10166, 10167];
-  const stats = { hp: 300, atk: 200, def: 100, spAtk: 100, spDef: 100, spd: 120 };
+  const stats = { hp: 300, atk: 200, def: 100, spAtk: 200, spDef: 100, spd: 120 };
+  const defStats = { ...stats, def: 200, spDef: 200, spd: 50 };
   const mk = (seed) =>
     createBattle(
       {
@@ -80,7 +81,7 @@ test('effect 42 charging boosts next electric attack (confirmed [1,1])', () => {
         mode: 'experimental',
         fighters: [
           { monsterId: 70, moveIds, stats },
-          { monsterId: 6, moveIds: [10004, 10005, 10018, 10019], stats: { ...stats, spd: 50 } },
+          { monsterId: 6, moveIds: [10004, 10005, 10018, 10019], stats: defStats },
         ],
       },
       data

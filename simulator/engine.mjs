@@ -11,7 +11,8 @@ export {parseEffects} from './effects/validation.mjs';
 import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
-  auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, skillHitCount, attackDamageFloor, turnEffectLabel,
+  auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
+  skillHitCount, attackDamageFloor, turnEffectLabel,
 } from './effects/registry.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
@@ -27,8 +28,9 @@ for (const [id, width] of ARGS) {
   if (!def) throw Error(`效果 ${id} 未注册`);
   def.width = width;
 }
-const ROUND_CLASS_IDS = new Set([44,46,47,48,49,50,821]);
+const ROUND_CLASS_IDS = new Set([41,44,46,47,48,49,50,821]);
 const ROUND_EFFECT_LABEL = {
+  41: '火系伤害减半',
   44: '特攻伤害减半',
   46: '抵挡攻击',
   47: '免疫能力下降',
@@ -37,6 +39,7 @@ const ROUND_EFFECT_LABEL = {
   50: '物攻伤害减半',
   821: '回合类效果不可消除',
 };
+const FIRE_MOVE_TYPE = 3;
 export function support(move, data) {
   try {
     if(![1,2,4].includes(move.Category)) throw Error(`未支持技能分类 ${move.Category}`);
@@ -61,11 +64,6 @@ export function experimentalPlan(move,data) {
   if(atkType && !(move.Category===4 && atkType===3)) warnings.push('特殊目标选择：仅按效果文字中的自身/对手处理');
   const ordinary=move.ordinary??0;
   if(ordinary && ordinary!==1) warnings.push('特殊技能模式：只执行基础规则');
-  if(move.SideEffect?.includes(42)) {
-    const args=move.SideEffectArg||[]; let off=0; let pair=null;
-    for(const id of move.SideEffect){const w=ARGS.get(id); if(id===42){pair=args.slice(off,off+w); break;} off+=w??0;}
-    if(pair && !(pair[0]===1 && pair[1]===1)) warnings.push(`效果 42 参数 [${pair.join(', ')}] 待核对：仅充电 [1,1] 有游戏内说明，按 ${pair[0]} 回合、电系攻击 ×${pair[1]===1?2:pair[1]} 实验结算`);
-  }
   if(move.FriendSideEffect?.length||move.FriendSideEffectArg?.length) warnings.push('队友效果：未结算');
   const args=move.SideEffectArg||[];let offset=0,positionKnown=true;
   for(const id of move.SideEffect||[]) {
@@ -334,6 +332,10 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
     dealt = Math.floor(dealt / 2);
     log(`${target.name} 的物攻减半生效`);
   }
+  if (dealt > 0 && options.moveType === FIRE_MOVE_TYPE && target.effects.some(e => e.id === 41 && e.turns > 0)) {
+    dealt = Math.floor(dealt / 2);
+    log(`${target.name} 的火系伤害减半生效`);
+  }
   const pointGuard = target.effects.find(e => e.id === 49 && e.shield > 0);
   if (pointGuard && dealt > 0) {
     const absorbed = Math.min(pointGuard.shield, dealt);
@@ -530,11 +532,8 @@ export function cloneBattleState(state) {
   return copy;
 }
 function copyEffectSpec(spec) {
-  const copy={};
-  for(const key of ['op','a','b','c','attacksOnly','childId','childArgs']){
-    if(spec[key]==null) continue;
-    copy[key]=key==='childArgs'?spec.childArgs.slice():spec[key];
-  }
+  const copy = {...spec};
+  if (Array.isArray(spec.childArgs)) copy.childArgs = spec.childArgs.slice();
   return copy;
 }
 function hurt(f,n){const actual=Math.min(f.hp,Math.max(0,Math.floor(n)));f.hp-=actual;return actual;}
@@ -709,7 +708,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incoming = Math.floor(incoming * incomingCtx.incomingMul);
       const floorN = attackDamageFloor(effects);
       if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-      dealt = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune}));
+      dealt = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type}));
+      if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
       if (critHit) applyCritDefenseBreak(target, move.Category, log);
@@ -747,7 +747,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         applySkillHook('incoming', effects, incomingCtx);
         incoming = Math.floor(incoming * incomingCtx.incomingMul);
         if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-        const part = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune}));
+        const part = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type}));
+        if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
         dealt += part;
         if (hitCrit) critHit = true;
         log(`${target.name} 受到 ${part} 点伤害（克制 ×${factor}${hitCrit?' · 致命一击':''} · 第 ${hit + 1}/${hitCount} 段）`,{damage:part,factor,roll,crit:hitCrit});
@@ -770,6 +771,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
     applySkillHook('afterAttack', effects, actx);
+    if (Number(move?.Category) === 4 && move.item == null) {
+      const peer = fs[1 - i];
+      procStatOnOpponentStatus(peer, move, effectContext(state, log, damage, peer, self, {turnIndex: turn, move, side: 1 - i}));
+    }
     if(self.hp>0 && self.traits?.length) {
       emit('afterSkill', actx, self.traits);
       if(attackResolved) emit('afterAttack', actx, self.traits);
