@@ -1,6 +1,12 @@
 /** Per-turn auto-play: strategic plan (mixed strategy) vs Monte Carlo outcome averaging. */
 
-import { stepBattle, cloneBattleState, previewTurnOrder } from './engine.mjs';
+import {
+  stepBattle,
+  cloneBattleState,
+  previewTurnOrder,
+  effectiveness,
+  stabMultiplier,
+} from './engine.mjs';
 
 function analysisRng(seed) {
   let value = seed >>> 0;
@@ -39,11 +45,65 @@ export function canReuseStrategyReport(report, battle, { samples, seed, approxim
   );
 }
 
-export function mainLineActions(report) {
+function actionPayoff(report, side, index) {
+  if (side === 0) {
+    return report.matrix[index].reduce((s, v, j) => s + v * report.policies[1][j], 0);
+  }
+  return report.matrix.reduce((s, row, i) => s + row[index] * report.policies[0][i], 0);
+}
+
+function actionTieScore(action, self, opponent, data) {
+  if (action === null) return -1;
+  if (typeof action === 'object') return -1e6;
+  if (!self || !opponent || !data) return 0;
+  const move = data.moves.find((m) => m.ID === action);
+  if (!move) return 0;
+  if (![1, 2].includes(move.Category)) return 0;
+  const eff = effectiveness(move.Type, opponent.type, data);
+  const stab = stabMultiplier(self.type, move.Type, data);
+  return move.Power * eff * stab;
+}
+
+/** Pick argmax policy mass; break ties with matrix payoff then plausible damage (not list order). */
+function mainLineCandidates(choices, pol, self, opponent, data) {
+  const indices = choices.map((_, i) => i);
+  const damaging = indices.filter(
+    (i) => actionTieScore(choices[i], self, opponent, data) > 0
+  );
+  const skills = indices.filter((i) => Number.isInteger(choices[i]));
+  const pool = damaging.length ? damaging : skills.length ? skills : indices;
+  const maxP = Math.max(...pool.map((i) => pol[i]));
+  return pool.filter((i) => pol[i] >= maxP - 1e-9);
+}
+
+export function mainLineActions(report, state, data) {
+  const fighters = state?.fighters;
   return report.actions.map((choices, side) => {
     const pol = report.policies[side];
-    let best = 0;
-    for (let i = 1; i < pol.length; i++) if (pol[i] > pol[best]) best = i;
+    const self = fighters?.[side];
+    const opponent = fighters?.[1 - side];
+    const candidates = mainLineCandidates(choices, pol, self, opponent, data);
+    let best = candidates[0];
+    for (let k = 1; k < candidates.length; k++) {
+      const i = candidates[k];
+      const payI = actionPayoff(report, side, i);
+      const payB = actionPayoff(report, side, best);
+      if (side === 0) {
+        if (payI > payB + 1e-9) best = i;
+        else if (Math.abs(payI - payB) <= 1e-9) {
+          const sI = actionTieScore(choices[i], self, opponent, data);
+          const sB = actionTieScore(choices[best], self, opponent, data);
+          if (sI > sB) best = i;
+        }
+      } else {
+        if (payI < payB - 1e-9) best = i;
+        else if (Math.abs(payI - payB) <= 1e-9) {
+          const sI = actionTieScore(choices[i], self, opponent, data);
+          const sB = actionTieScore(choices[best], self, opponent, data);
+          if (sI > sB) best = i;
+        }
+      }
+    }
     return structuredClone(choices[best]);
   });
 }
@@ -345,7 +405,7 @@ export async function buildStrategicPlan({
     onProgress({ phase: 'plan-analyzing', round: virtual.round + 1 });
     const report = await analyze(virtual);
     if (!shouldContinue()) break;
-    const main = mainLineActions(report);
+    const main = mainLineActions(report, virtual, data);
     const branches = significantPolicyChoices(report, branchMinProb);
     const order = previewTurnOrder(virtual, main, data);
     rounds.push({ round: virtual.round + 1, main, branches, order, report });
