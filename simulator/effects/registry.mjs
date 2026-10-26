@@ -90,6 +90,41 @@ reg(40, {hooks: ['power'], apply(ctx) {
   if (ctx.turnIndex === 0) {ctx.power *= 2; return true;} return false;
 }});
 
+reg(37, {hooks: ['power'], apply(ctx, args) {
+  if (ctx.self.hp < ctx.self.maxHp / args[0]) {
+    ctx.power *= args[1];
+    return true;
+  }
+  return false;
+}});
+
+function electricChargeMultiplier(args) {
+  if (args[0] === 1 && args[1] === 1) return 2;
+  return args[1] === 1 ? 2 : args[1];
+}
+
+reg(42, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  const mult = electricChargeMultiplier(args);
+  const moveType = 8;
+  // Turn counter ticks at round end; +1 so a data「N 回合」buff still applies on later actions this battle.
+  const effect = grantTurn(ctx.self, 42, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'outgoingMul', a: mult, attacksOnly: true, moveType},
+  });
+  announceTurn(ctx, ctx.self, 42, labelTurns);
+  runSpec(effect.spec, ctx);
+  return true;
+}});
+
+reg(88, {hooks: ['incoming'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) return false;
+  ctx.incomingMul *= args[1];
+  ctx.log(`${ctx.self.name} 的技能触发 ${args[0]}% 概率的 ${args[1]} 倍伤害`);
+  return true;
+}});
+
 reg(43, {hooks: ['afterAttack'], apply(ctx, args) {
   const n=healed(ctx, ctx.self, {fraction:args[0]});
   ctx.log(`${ctx.self.name} 恢复 ${n} 点体力`); return n>0;
@@ -391,6 +426,7 @@ const TURN_LABEL = {
   776: '攻击伤害翻倍',
   797: '禁疗',
   843: '全技能先制提升',
+  42: '电系攻击伤害提升',
 };
 
 export function turnEffectLabel(id) {
@@ -898,6 +934,7 @@ export function auraOutgoingMul(fighter, move) {
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul') continue;
     if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+    if (effect.spec.moveType != null && move?.Type !== effect.spec.moveType) continue;
     mul *= effect.spec.a;
   }
   return mul;
