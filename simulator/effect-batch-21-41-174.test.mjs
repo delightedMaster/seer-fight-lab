@@ -111,4 +111,6 @@ test('effect 174 boosts self when opponent uses a status move', () => {
   );
   const after = stepBattle(stepBattle(battle, [21753, wait], data), [wait, 20003], data);
   assert.ok(after.fighters[0].stages.spAtk > 0);
+  assert.equal(after.fighters[0].stages.spd, 0);
 });
+
