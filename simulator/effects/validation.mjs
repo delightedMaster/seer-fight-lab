@@ -1,6 +1,6 @@
 // Parameter widths and validation shared by skills and soul rules.
 export const EFFECT_ARGS = new Map([
-  [1,0],[2,0],[3,0],[4,3],[5,3],[6,1],[29,1],[30,0],[33,0],[37,2],[40,0],[42,2],[43,1],[88,2],
+  [1,0],[2,0],[3,0],[4,3],[5,3],[6,1],[21,3],[29,1],[30,0],[31,2],[33,0],[37,2],[40,0],[41,2],[42,2],[43,1],[88,2],[174,5],
   [10,1],[11,1],[12,1],[14,1],[15,1],[16,1],[20,2],[22,2],
   [94,1],[99,1],[103,1],[114,1],[641,1],
   [44,1],[46,1],[47,1],[48,1],[49,1],[50,1],[180,0],[821,1],[856,1],
@@ -11,7 +11,7 @@ export const EFFECT_ARGS = new Map([
   [102,0],[466,1],[471,1],[499,1],[505,1],[521,0],[583,1],[626,2],[691,1],[699,0],
   [846,2],[870,1],[963,1],[977,2],[1005,1],[1145,1],[1148,2],[1254,0],[1925,1],[1938,1],[2181,0],[2183,1],
   // N 回合包装、先制/伤害光环、嵌套、多段，以及新技能里常见的直接效果。
-  [9,2],[31,2],[57,2],[60,2],[77,2],[85,0],[93,2],[101,1],[164,3],[191,1],
+  [9,2],[57,2],[60,2],[77,2],[85,0],[93,2],[101,1],[164,3],[191,1],
   [433,7],[440,2],[447,1],[450,2],[456,1],[481,2],[532,2],[585,6],[597,2],[598,2],
   [679,1],[683,2],[693,2],[697,0],[707,3],[749,2],[776,1],[797,1],[843,2],[881,0],
   [885,1],[925,1],[946,1],[962,1],[986,1],[1001,1],[1048,1],[1084,1],[1220,1],
@@ -62,7 +62,10 @@ export function parseEffects(move) {
     const count=EFFECT_ARGS.get(id), values=args.slice(offset,offset+count); offset+=count;
     if(values.length!==count || values.some(x=>!Number.isFinite(x))) throw Error('效果参数不完整');
     if(id===37 && (values[0]<=0 || values[1]<=0)) throw Error('威力条件参数无效');
-    if(id===42 && (values[0]<=0 || values[1]<=0)) throw Error('效果参数无效');
+    if(id===42 && (!Number.isInteger(values[1]) || values[1]<=0)) throw Error('效果参数无效');
+    if(id===21 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1]<values[0] || values[0]<=0 || !Number.isInteger(values[2]) || values[2]<=0)) throw Error('反弹参数无效');
+    if(id===41 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1]<values[0] || values[0]<=0)) throw Error('回合参数无效');
+    if(id===174 && (!Number.isInteger(values[0]) || values[0]<=0 || !Number.isInteger(values[1]) || values[1]<0 || values[1]>5 || !Number.isInteger(values[3]) || values[3]<0 || values[3]>100 || !Number.isInteger(values[4]))) throw Error('效果 174 参数无效');
     if(id===88 && (values[0]<0 || values[0]>100 || values[1]<=0)) throw Error('概率或倍率无效');
     if([4,5].includes(id) && (!Number.isInteger(values[0]) || values[0]<0 || values[0]>5 || values[1]<0 || values[1]>100 || !Number.isInteger(values[2]))) throw Error('能力变化参数超出范围');
     if([6,43,856,1925,963,1005].includes(id) && values[0]<=0) throw Error('效果分母无效');
