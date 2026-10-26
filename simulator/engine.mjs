@@ -419,7 +419,9 @@ export function createBattle(config,data) {
   const mode=config.mode??'strict';if(!['strict','experimental'].includes(mode)) throw Error('模拟模式无效');
   const fighters=config.fighters.map(c=>fighter(c,data,mode));
   const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
-  const battle={rules:RULE_VERSION,mode,limitations,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
+  const maxRounds=config.maxRounds??10;
+  if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>99) throw Error('回合上限需为 1–99 的整数');
+  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
   fighters.forEach((f,side)=>{
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
@@ -516,7 +518,7 @@ export function cloneBattleState(state) {
     if(f.nextPriority) fighters[i].nextPriority=f.nextPriority;
     if(f.moveStreak) fighters[i].moveStreak={id:f.moveStreak.id,n:f.moveStreak.n};
   }
-  const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
+  const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,maxRounds:state.maxRounds??10,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
   if(state.boss!=null) copy.boss=state.boss;
   return copy;
 }
@@ -769,7 +771,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   }
   if(fs[0].hp<=0 && fs[1].hp<=0) state.result='draw';
   else if(fs[0].hp<=0) state.result='B'; else if(fs[1].hp<=0) state.result='A';
-  else if(state.round>=10) state.result='draw';
+  else if(state.round>= (state.maxRounds??10)) state.result='draw';
   if(state.result) log(state.result==='draw'?'对局结束：战平':`对局结束：${state.result} 方获胜`);
   state.events.push(...events);return state;
 }

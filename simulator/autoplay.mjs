@@ -441,6 +441,7 @@ export async function runBattleSimulation({
   onProgress = () => {},
   planner = 'global-search',
   searchOptions = {},
+  maxRounds = 10,
 }) {
   const plan = await buildStrategicPlan({
     startState,
@@ -451,6 +452,7 @@ export async function runBattleSimulation({
     onProgress: (p) => onProgress({ ...p, stage: 'plan' }),
     planner,
     searchOptions,
+    maxRounds: searchOptions.maxRounds ?? maxRounds ?? startState.maxRounds ?? 10,
   });
   if (!shouldContinue() || !plan.line.length) return { plan, evaluated: [], display: null };
 
