@@ -10,6 +10,7 @@ import {
   preferredAttackStatIndex,
   pickSelfBuff,
   selfStageBoosts,
+  pickLatestLearned,
 } from './default-moves.mjs';
 
 function miniData(moves, monster) {
@@ -118,6 +119,67 @@ test('self buff slot prefers boost to higher base attack stat', () => {
   );
   assert.equal(preferredAttackStatIndex(monster), 0);
   assert.deepEqual(defaultRegularMoveIds(monster, data), [501, 502, 503]);
+});
+
+test('buff and abnormal slots pick latest-learned among qualifiers, not strongest', () => {
+  const monster = {
+    ID: 22,
+    Type: 1,
+    Atk: 120,
+    SpAtk: 80,
+    LearnableMoves: {
+      Move: [
+        { ID: 701, LearningLv: 1 },
+        { ID: 702, LearningLv: 50 },
+        { ID: 703, LearningLv: 60 },
+        { ID: 704, LearningLv: 70 },
+      ],
+    },
+  };
+  const data = miniData(
+    [
+      { ID: 701, Name: '攻', Category: 1, Power: 40, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      {
+        ID: 702,
+        Name: '弱物攻',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [4],
+        SideEffectArg: [0, 100, 1],
+      },
+      {
+        ID: 703,
+        Name: '强物攻',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [4],
+        SideEffectArg: [0, 100, 3],
+      },
+      {
+        ID: 704,
+        Name: '催眠晚',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [15],
+        SideEffectArg: [100],
+      },
+    ],
+    monster
+  );
+  const ordered = [{ id: 704, level: 70 }, { id: 703, level: 60 }, { id: 702, level: 50 }, { id: 701, level: 1 }];
+  const moves = data.moves;
+  const chosen = new Set([701]);
+  assert.equal(pickSelfBuff(moves, monster, chosen, ordered).ID, 703);
+  assert.equal(pickLatestLearned(moves.filter((m) => inflictsOpponentAbnormal(m)), ordered).ID, 704);
 });
 
 test('self buff falls back to any self boost when preferred stat has none', () => {
