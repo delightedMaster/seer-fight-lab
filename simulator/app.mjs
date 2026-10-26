@@ -2,6 +2,7 @@
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
 import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
 import {makeBattleRecord} from '/records.mjs';
+import {defaultRegularMoveIds} from '/default-moves.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
@@ -38,7 +39,7 @@ function renderConfig(i,id){
   for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;input.value=m.stats[key];input.addEventListener('input',()=>config[i].stats[key]=Number(input.value));label.append(input);stats.append(label);}panel.append(stats);
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
   const moves=m.regularMoveIds.map(id=>data.moves.find(s=>s.ID===id)).filter(Boolean).sort((a,b)=>Number(b.support.ok)-Number(a.support.ok)||b.Power-a.Power||a.ID-b.ID);
-  const defaults=new Set(moves.filter(x=>allowed(x,id)).slice(0,4).map(x=>x.ID));
+  const defaults=new Set(defaultRegularMoveIds(m,data,{allowed:move=>allowed(move,id)}));
   for(const move of moves){const usable=allowed(move,id),warnings=limitations(move,id);const row=el('div',undefined,'skill-row'+(usable?'':' unsupported')),check=el('input');check.type='checkbox';check.id=`skill-${i}-${move.ID}`;check.disabled=!usable;check.checked=defaults.has(move.ID);if(check.checked)config[i].moveIds.push(move.ID);
     const label=el('label',move.Name);label.htmlFor=check.id;label.append(el('small',`${{1:'物理',2:'特殊',4:'属性'}[move.Category]||'未知'} · 威力 ${move.Power} · PP ${move.MaxPP} · 先制 ${move.Priority}`));label.append(el('small',effectsText(move)));if(warnings.length)label.append(el('small',(usable?'实验限制：':'暂不可用：')+warnings.join('；'),'warning'));
     check.addEventListener('change',()=>{if(check.checked&&config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length>=4){check.checked=false;return error(Error('普通技能最多携带四个'));}config[i].moveIds=check.checked?[...config[i].moveIds,move.ID]:config[i].moveIds.filter(id=>id!==move.ID);count.textContent=`普通技能：已选 ${config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length} / 4`;error();});row.append(check,label);list.append(row);

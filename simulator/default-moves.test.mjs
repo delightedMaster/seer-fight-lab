@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadData } from './data.mjs';
+import {
+  defaultRegularMoveIds,
+  hasSelfStatBoost,
+  inflictsOpponentAbnormal,
+  extractLearnable,
+} from './default-moves.mjs';
+
+function miniData(moves, monster) {
+  return {
+    moves,
+    types: [{ id: 1, en: ['grass'] }, { id: 2, en: ['water'] }],
+    relations: [
+      { type: 'grass', Opponent: [{ type: 'water', multiple: 2 }] },
+      { type: 'water', Opponent: [{ type: 'grass', multiple: 0.5 }] },
+    ],
+    effects: [{ id: 4, argsNum: 3, info: '能力' }, { id: 15, argsNum: 1, info: '睡眠' }],
+    monsters: [monster],
+  };
+}
+
+test('hasSelfStatBoost and inflictsOpponentAbnormal detect effect shapes', () => {
+  const boost = { ID: 1, Category: 4, Power: 0, SideEffect: [4], SideEffectArg: [0, 100, 2], MaxPP: 10 };
+  const sleep = { ID: 2, Category: 4, Power: 0, SideEffect: [15], SideEffectArg: [100], MaxPP: 10 };
+  assert.ok(hasSelfStatBoost(boost));
+  assert.ok(!hasSelfStatBoost(sleep));
+  assert.ok(inflictsOpponentAbnormal(sleep));
+});
+
+test('defaultRegularMoveIds fills four role slots on a synthetic kit', () => {
+  const monster = {
+    ID: 1,
+    DefName: '测试',
+    Type: 1,
+    Atk: 120,
+    SpAtk: 80,
+    HP: 100,
+    Def: 80,
+    SpDef: 80,
+    Spd: 100,
+    LearnableMoves: {
+      Move: [
+        { ID: 101, LearningLv: 1 },
+        { ID: 102, LearningLv: 20 },
+        { ID: 103, LearningLv: 30 },
+        { ID: 104, LearningLv: 40 },
+        { ID: 105, LearningLv: 50 },
+        { ID: 106, LearningLv: 60 },
+      ],
+    },
+  };
+  const data = miniData(
+    [
+      { ID: 101, Name: '重击', Category: 1, Power: 90, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      { ID: 102, Name: '强化', Category: 4, Power: 0, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [4], SideEffectArg: [0, 100, 2] },
+      { ID: 103, Name: '催眠', Category: 4, Power: 0, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [15], SideEffectArg: [100] },
+      { ID: 104, Name: '先手', Category: 2, Power: 40, Priority: 1, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      { ID: 105, Name: '备用', Category: 2, Power: 10, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      { ID: 106, Name: '最新', Category: 2, Power: 5, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+    ],
+    monster
+  );
+  const ids = defaultRegularMoveIds(monster, data);
+  assert.deepEqual(ids, [101, 102, 103, 104]);
+});
+
+test('missing slot falls back to highest learning level move', () => {
+  const monster = {
+    ID: 2,
+    DefName: '测试2',
+    Type: 1,
+    Atk: 50,
+    SpAtk: 120,
+    HP: 100,
+    Def: 80,
+    SpDef: 80,
+    Spd: 100,
+    LearnableMoves: { Move: [{ ID: 201, LearningLv: 1 }, { ID: 202, LearningLv: 99 }] },
+  };
+  const data = miniData(
+    [
+      { ID: 201, Name: '特攻', Category: 2, Power: 80, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      { ID: 202, Name: '高等级', Category: 2, Power: 10, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+    ],
+    monster
+  );
+  const ids = defaultRegularMoveIds(monster, data);
+  assert.equal(ids[0], 201);
+  assert.equal(ids[1], 202);
+});
+
+test('real data: 布布花 and 巴鲁斯 default kits', () => {
+  const root = process.env.SEER_DATA_DIR;
+  if (!root) return;
+  const data = loadData({ dataRoot: root });
+  const names = (ids) => ids.map((id) => data.moves.find((m) => m.ID === id).Name);
+  const bubuhua = data.monsters.find((m) => m.ID === 3);
+  const barbus = data.monsters.find((m) => m.ID === 6);
+  const a = defaultRegularMoveIds(bubuhua, data);
+  const b = defaultRegularMoveIds(barbus, data);
+  assert.equal(a.length, 4);
+  assert.equal(b.length, 4);
+  assert.deepEqual(names(a), ['舍身撞击', '诅咒', '齿突', '飞叶风暴']);
+  assert.deepEqual(names(b), ['高压水枪', '虚张声势', '漩涡', '水流喷射']);
+  assert.ok(extractLearnable(bubuhua).length > 0);
+});

@@ -4,10 +4,10 @@
   "type": "module",
   "scripts": {
     "start": "node simulator/server.mjs",
-    "test": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/engine.test.mjs simulator/strategy.test.mjs simulator/autoplay.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/soul-batch-two.test.mjs",
+    "test": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/engine.test.mjs simulator/strategy.test.mjs simulator/autoplay.test.mjs simulator/default-moves.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/soul-batch-two.test.mjs",
     "bench": "node simulator/bench-strategy.mjs",
     "audit": "node simulator/audit-coverage.mjs",
-    "test:unit": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/strategy.test.mjs simulator/autoplay.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/soul-batch-two.test.mjs",
+    "test:unit": "node --test simulator/statuses.test.mjs simulator/round-effects.test.mjs simulator/guards.test.mjs simulator/strategy.test.mjs simulator/autoplay.test.mjs simulator/default-moves.test.mjs simulator/types.test.mjs simulator/traits.test.mjs simulator/souls.test.mjs simulator/soul-families.test.mjs simulator/effects.test.mjs simulator/soul-batch-two.test.mjs",
     "audit:souls": "node simulator/audit-souls.mjs"
   }
 }
