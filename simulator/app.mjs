@@ -3,6 +3,7 @@ import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} fro
 import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
 import {makeBattleRecord} from '/records.mjs';
 import {defaultRegularMoveIds} from '/default-moves.mjs';
+import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
@@ -19,7 +20,19 @@ function renderConfig(i,id){
   const selectable=data.monsters.filter(m=>(canUseExperimental(m.ID,mode())||data.types.find(t=>t.id===m.Type)) && m.moveIds.length);
   function options(q=''){select.replaceChildren();for(const m of selectable.filter(m=>m.ID===id||m.DefName.includes(q)||String(m.ID)===q)){const o=el('option',`${m.DefName} · #${m.ID}`);o.value=m.ID;select.append(o);}select.value=id;}
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
-  const m=data.monsters.find(m=>m.ID===id);config[i]={monsterId:id,stats:{...m.stats},level:100,moveIds:[]};
+  const m=data.monsters.find(m=>m.ID===id);
+  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[]};
+  const applyPresetStats=()=>{
+    const raw=data.monsters.find(x=>x.ID===config[i].monsterId);
+    const base=raw||m;
+    config[i].stats=buildPresetStats(base,{
+      mode:config[i].useStatPreset?'pvp':'plain',
+      mintmarkId:config[i].mintmarkOverride==='auto'?undefined:config[i].mintmarkOverride==='none'?null:config[i].mintmarkOverride,
+      natureId:config[i].natureOverride==='auto'?undefined:config[i].natureOverride==='none'?null:config[i].natureOverride,
+    });
+    for(const [key,input] of statInputs) input.value=config[i].stats[key];
+  };
+  let statInputs=new Map();
   panel.append(el('p',`${data.types.find(t=>t.id===m.Type)?.cn}系 · #${id}`));
   const genderLabel=el('label','性别'),genderSelect=el('select');genderSelect.setAttribute('aria-label',side+' 方性别');
   for(const [value,name] of [['','未设置（相关条件不触发）'],['male','雄性'],['female','雌性']]){const o=el('option',name);o.value=value;genderSelect.append(o);}
@@ -35,8 +48,17 @@ function renderConfig(i,id){
   soulSelect.addEventListener('change',updateSoul);updateSoul();soulLabel.append(soulSelect);panel.append(soulLabel,soulInfo);
   if(m.souls?.length){const details=el('details'),summary=el('summary',`魂印说明与支持范围（${m.souls.length} 个版本）`);details.append(summary);
     for(const soul of m.souls)details.append(el('p',`#${soul.effectIconId}：${soul.description} · ${soul.support==='complete'?'已实现，未实战校准':soul.support==='model'?'实验实现：'+soul.assumptions.join('；'):soul.reason}`));panel.append(details);}
+  const presetLabel=el('label',undefined,'mode-choice'),presetCheck=el('input');presetCheck.type='checkbox';presetCheck.checked=config[i].useStatPreset;presetCheck.addEventListener('change',()=>{config[i].useStatPreset=presetCheck.checked;applyPresetStats();});presetLabel.append(presetCheck,el('span','标准养成（个体31 + 性格 + 圣战α刻印）'));panel.append(presetLabel);
+  const mintLabel=el('label','刻印'),mintSelect=el('select');
+  for(const [value,text] of [['auto',`自动（物攻≥特攻→锋α，否则舞α）`],['none','无刻印'],...Object.values(MINTMARKS_HOLY_WAR_ALPHA).map(x=>[x.id,x.name])]){const o=el('option',text);o.value=value;mintSelect.append(o);}
+  mintSelect.value=config[i].mintmarkOverride;mintSelect.addEventListener('change',()=>{config[i].mintmarkOverride=mintSelect.value;applyPresetStats();});mintLabel.append(mintSelect);panel.append(mintLabel);
+  const natureLabel=el('label','性格'),natureSelect=el('select');
+  for(const [value,text] of [['auto',`自动（+高攻项 -另一攻）`],['none','无性格修正'],...NATURES.map(n=>[n.id,`${n.name} +${statLabels[n.up]} -${statLabels[n.down]}`])]){const o=el('option',text);o.value=value;natureSelect.append(o);}
+  natureSelect.value=config[i].natureOverride;natureSelect.addEventListener('change',()=>{config[i].natureOverride=natureSelect.value;applyPresetStats();});natureLabel.append(natureSelect);panel.append(natureLabel);
   const stats=el('div',undefined,'stats');
-  for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;input.value=m.stats[key];input.addEventListener('input',()=>config[i].stats[key]=Number(input.value));label.append(input);stats.append(label);}panel.append(stats);
+  for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;statInputs.set(key,input);input.addEventListener('input',()=>{config[i].useStatPreset=false;presetCheck.checked=false;config[i].stats[key]=Number(input.value);});label.append(input);stats.append(label);}
+  applyPresetStats();
+  panel.append(stats);
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
   const moves=m.regularMoveIds.map(id=>data.moves.find(s=>s.ID===id)).filter(Boolean).sort((a,b)=>Number(b.support.ok)-Number(a.support.ok)||b.Power-a.Power||a.ID-b.ID);
   const defaults=new Set(defaultRegularMoveIds(m,data,{allowed:move=>allowed(move,id)}));
