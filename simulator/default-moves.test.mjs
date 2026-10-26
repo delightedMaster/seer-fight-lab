@@ -7,6 +7,9 @@ import {
   inflictsOpponentAbnormal,
   extractLearnable,
   LOW_POWER_STATUS_ATTACK_THRESHOLD,
+  preferredAttackStatIndex,
+  pickSelfBuff,
+  selfStageBoosts,
 } from './default-moves.mjs';
 
 function miniData(moves, monster) {
@@ -69,6 +72,99 @@ test('defaultRegularMoveIds fills four role slots on a synthetic kit', () => {
 
 test('LOW_POWER_STATUS_ATTACK_THRESHOLD is 30', () => {
   assert.equal(LOW_POWER_STATUS_ATTACK_THRESHOLD, 30);
+});
+
+test('self buff slot prefers boost to higher base attack stat', () => {
+  const monster = {
+    ID: 20,
+    Type: 1,
+    Atk: 120,
+    SpAtk: 80,
+    LearnableMoves: {
+      Move: [
+        { ID: 501, LearningLv: 1 },
+        { ID: 502, LearningLv: 40 },
+        { ID: 503, LearningLv: 50 },
+      ],
+    },
+  };
+  const data = miniData(
+    [
+      { ID: 501, Name: '攻', Category: 1, Power: 50, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      {
+        ID: 502,
+        Name: '物攻舞',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [4],
+        SideEffectArg: [0, 100, 2],
+      },
+      {
+        ID: 503,
+        Name: '铁壁',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [4],
+        SideEffectArg: [1, 100, 2],
+      },
+    ],
+    monster
+  );
+  assert.equal(preferredAttackStatIndex(monster), 0);
+  assert.deepEqual(defaultRegularMoveIds(monster, data), [501, 502, 503]);
+});
+
+test('self buff falls back to any self boost when preferred stat has none', () => {
+  const monster = {
+    ID: 21,
+    Type: 1,
+    Atk: 80,
+    SpAtk: 120,
+    LearnableMoves: {
+      Move: [
+        { ID: 601, LearningLv: 1 },
+        { ID: 602, LearningLv: 30 },
+        { ID: 603, LearningLv: 40 },
+      ],
+    },
+  };
+  const data = miniData(
+    [
+      { ID: 601, Name: '特攻', Category: 2, Power: 80, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      {
+        ID: 602,
+        Name: '剑舞',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [4],
+        SideEffectArg: [0, 100, 2],
+      },
+      {
+        ID: 603,
+        Name: '虚张',
+        Category: 4,
+        Power: 0,
+        Priority: 0,
+        Type: 1,
+        MaxPP: 10,
+        SideEffect: [4],
+        SideEffectArg: [1, 100, 2],
+      },
+    ],
+    monster
+  );
+  assert.equal(preferredAttackStatIndex(monster), 2);
+  assert.equal(selfStageBoosts(data.moves[1], 2).preferred, 0);
+  assert.deepEqual(defaultRegularMoveIds(monster, data), [601, 603, 602]);
 });
 
 test('abnormal slot prefers status-category inflict over low-power attack', () => {
