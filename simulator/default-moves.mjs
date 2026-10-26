@@ -84,21 +84,23 @@ function rankByLearnLevel(pool, ordered, primaryCompare) {
   return [...pool].sort((a, b) => {
     const c = primaryCompare(a, b);
     if (c !== 0) return c;
-    return learnLevel(b.ID, ordered) - learnLevel(a.ID, ordered);
+    return learnLevel(b.ID, ordered) - learnLevel(a.ID, ordered) || b.ID - a.ID;
   });
+}
+
+/** Among qualifying moves, pick the highest learning level (attack slot uses power first). */
+export function pickLatestLearned(pool, ordered) {
+  if (!pool.length) return null;
+  return rankByLearnLevel(pool, ordered, () => 0)[0];
 }
 
 export function pickSelfBuff(moves, monster, chosen, ordered) {
   const preferStat = preferredAttackStatIndex(monster);
   const eligible = moves.filter((m) => !chosen.has(m.ID) && isNonDamagingStatusMove(m));
   const tier1 = eligible.filter((m) => selfStageBoosts(m, preferStat).preferred > 0);
-  const pickFrom = (pool, scoreFn) =>
-    rankByLearnLevel(pool, ordered, (a, b) => scoreFn(b) - scoreFn(a))[0] ?? null;
-  const scorePreferred = (m) => selfStageBoosts(m, preferStat).preferred;
-  const scoreAny = (m) => selfStageBoosts(m).any;
-  if (tier1.length) return pickFrom(tier1, scorePreferred);
-  const tier2 = eligible.filter((m) => scoreAny(m) > 0);
-  if (tier2.length) return pickFrom(tier2, scoreAny);
+  if (tier1.length) return pickLatestLearned(tier1, ordered);
+  const tier2 = eligible.filter((m) => selfStageBoosts(m).any > 0);
+  if (tier2.length) return pickLatestLearned(tier2, ordered);
   return null;
 }
 
@@ -142,11 +144,10 @@ function isLowPowerAbnormalAttack(move) {
 }
 
 export function pickOpponentAbnormal(moves, chosen, ordered) {
-  const rank = (pool, scoreFn) => rankByLearnLevel(pool, ordered, (a, b) => scoreFn(b) - scoreFn(a));
   const tier1 = moves.filter((m) => !chosen.has(m.ID) && isNonDamagingStatusMove(m) && inflictsOpponentAbnormal(m));
-  if (tier1.length) return rank(tier1, opponentAbnormalInflictScore)[0];
+  if (tier1.length) return pickLatestLearned(tier1, ordered);
   const tier2 = moves.filter((m) => !chosen.has(m.ID) && isLowPowerAbnormalAttack(m));
-  if (tier2.length) return rank(tier2, opponentAbnormalInflictScore)[0];
+  if (tier2.length) return pickLatestLearned(tier2, ordered);
   return null;
 }
 
@@ -163,7 +164,7 @@ function pickAttack(moves, monster, chosen, ordered) {
 
 function pickPositivePriority(moves, chosen, ordered) {
   const pool = moves.filter((m) => !chosen.has(m.ID) && hasPositivePriority(m));
-  return rankByLearnLevel(pool, ordered, (a, b) => (b.Priority ?? 0) - (a.Priority ?? 0))[0] ?? null;
+  return pickLatestLearned(pool, ordered);
 }
 
 function pickLatestFallback(ordered, data, chosen, allowed) {
