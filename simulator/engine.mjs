@@ -777,7 +777,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
 function resolveSubmittedActions(fs, actions, data) {
   return actions.map((id, i) => {
     if (id && typeof id === 'object') {
-      if (id.type !== 'item' || !['hp', 'pp'].includes(id.item) || Object.keys(id).some((k) => !['type', 'item'].includes(k))) throw Error('药品行动无效');
+      if (id.type !== 'item' || !['hp', 'pp'].includes(id.item) || Object.keys(id).some((k) => !['type', 'item'].includes(k))) throw Error('药品行动无效，吃药回合不能同时选择技能');
       return { item: id.item };
     }
     if (id === null) {
