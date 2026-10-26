@@ -566,15 +566,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     ensureGuardFields(f);
   }
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
-  const selected=actions.map((id,i)=>{
-    if(id && typeof id==='object') {
-      if(id.type!=='item'||!['hp','pp'].includes(id.item)||Object.keys(id).some(k=>!['type','item'].includes(k))) throw Error('药品行动无效，吃药回合不能同时选择技能');
-      return {item:id.item};
-    }
-    if(id===null) {if(fs[i].moves.some(m=>m.pp>0)) throw Error('有可用技能时不能等待');return null;}
-    const slot=fs[i].moves.find(m=>m.id===id); if(!slot||slot.pp<=0) throw Error('技能未携带或 PP 不足');
-    const move=data.moves.find(m=>m.ID===id);if(!fs[i].experimental&&!support(move,data).ok) throw Error('技能规则尚未支持');return move;
-  });
+  const selected=resolveSubmittedActions(fs,actions,data);
   state.round++; const events=[];const log=(text,detail={})=>events.push({round:state.round,text,...detail});
   const fainted=new Set();
   function noteKo(f){
@@ -780,5 +772,91 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   else if(state.round>=10) state.result='draw';
   if(state.result) log(state.result==='draw'?'对局结束：战平':`对局结束：${state.result} 方获胜`);
   state.events.push(...events);return state;
+}
+
+function resolveSubmittedActions(fs, actions, data) {
+  return actions.map((id, i) => {
+    if (id && typeof id === 'object') {
+      if (id.type !== 'item' || !['hp', 'pp'].includes(id.item) || Object.keys(id).some((k) => !['type', 'item'].includes(k))) throw Error('药品行动无效');
+      return { item: id.item };
+    }
+    if (id === null) {
+      if (fs[i].moves.some((m) => m.pp > 0)) throw Error('有可用技能时不能等待');
+      return null;
+    }
+    const slot = fs[i].moves.find((m) => m.id === id);
+    if (!slot || slot.pp <= 0) throw Error('技能未携带或 PP 不足');
+    const move = data.moves.find((m) => m.ID === id);
+    if (!fs[i].experimental && !support(move, data).ok) throw Error('技能规则尚未支持');
+    return move;
+  });
+}
+
+/** Preview move order for a turn without advancing battle state or consuming RNG. */
+export function previewTurnOrder(state, actions, data) {
+  const probe = cloneBattleState(state);
+  const fs = probe.fighters;
+  for (const f of fs) ensureGuardFields(f);
+  const selected = resolveSubmittedActions(fs, actions, data);
+  const log = () => {};
+  function damage() {
+    return 0;
+  }
+  const priority = selected.map((m, i) => {
+    if (m?.item) return Infinity;
+    if (m && hasPriorityBlock(fs[i])) return -999;
+    let value = m?.Priority ?? -999;
+    if (m && fs[i].nextPriority) {
+      value += fs[i].nextPriority;
+      delete fs[i].nextPriority;
+    }
+    if (m && !m.item) {
+      const bonus = auraPriority(fs[i], m);
+      if (bonus) value += bonus;
+      if (moveHasPriorityHook(m)) {
+        const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
+        const fromMove = movePriorityAdd(m, ctx);
+        if (fromMove) value += fromMove;
+      }
+    }
+    if (m && fs[i].traits?.length) {
+      const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
+      emit('priority', ctx, fs[i].traits);
+      value += ctx.priorityAdd;
+    }
+    return value;
+  });
+  if (selected.every((m) => m?.item)) {
+    return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
+  }
+  const spd0 = stat(fs[0], 'spd');
+  const spd1 = stat(fs[1], 'spd');
+  if (priority[0] === priority[1] && spd0 === spd1) {
+    return {
+      first: null,
+      second: null,
+      speedTie: true,
+      priorities: [priority[0], priority[1]],
+      label: '先制与速度相同：先手由战斗 RNG 掷硬币决定（各 50%）',
+    };
+  }
+  const bFirst =
+    priority[0] < priority[1] || (priority[0] === priority[1] && spd0 < spd1);
+  if (bFirst) {
+    return {
+      first: 1,
+      second: 0,
+      speedTie: false,
+      priorities: [priority[0], priority[1]],
+      label: `B 先手（先制 ${priority[1]} vs ${priority[0]}，速度 ${Math.round(spd1)} vs ${Math.round(spd0)}）`,
+    };
+  }
+  return {
+    first: 0,
+    second: 1,
+    speedTie: false,
+    priorities: [priority[0], priority[1]],
+    label: `A 先手（先制 ${priority[0]} vs ${priority[1]}，速度 ${Math.round(spd0)} vs ${Math.round(spd1)}）`,
+  };
 }
 

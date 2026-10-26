@@ -1,0 +1,434 @@
+/** Per-turn auto-play: strategic plan (mixed strategy) vs Monte Carlo outcome averaging. */
+
+import { stepBattle, cloneBattleState, previewTurnOrder } from './engine.mjs';
+
+function analysisRng(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function samplePolicyIndex(probabilities, random = Math.random) {
+  let r = random();
+  for (let i = 0; i < probabilities.length; i++) {
+    r -= probabilities[i];
+    if (r <= 0) return i;
+  }
+  return probabilities.length - 1;
+}
+
+export function chooseFromStrategy(result, random = Math.random) {
+  return result.actions.map((choices, side) =>
+    structuredClone(choices[samplePolicyIndex(result.policies[side], random)])
+  );
+}
+
+export function canReuseStrategyReport(report, battle, { samples, seed, approximate }) {
+  if (!report) return false;
+  const analysisSeed = (seed + battle.round) >>> 0;
+  return (
+    report.round === battle.round &&
+    report.samples === samples &&
+    report.seed === analysisSeed &&
+    !!report.approximate === approximate
+  );
+}
+
+export function mainLineActions(report) {
+  return report.actions.map((choices, side) => {
+    const pol = report.policies[side];
+    let best = 0;
+    for (let i = 1; i < pol.length; i++) if (pol[i] > pol[best]) best = i;
+    return structuredClone(choices[best]);
+  });
+}
+
+export function significantPolicyChoices(report, threshold = 0.25) {
+  return report.actions.map((choices, side) =>
+    choices
+      .map((action, i) => ({ action, p: report.policies[side][i], index: i }))
+      .filter((x) => x.p >= threshold)
+      .sort((a, b) => b.p - a.p)
+  );
+}
+
+export function isBranchingRound(report, threshold = 0.25) {
+  const sig = significantPolicyChoices(report, threshold);
+  return sig[0].length >= 2 || sig[1].length >= 2;
+}
+
+export function notableBranches(report, minProb = 0.05) {
+  return significantPolicyChoices(report, minProb);
+}
+
+export function actionsEqual(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null) return a === b;
+  if (typeof a === 'object' && typeof b === 'object') {
+    return a.type === b.type && a.item === b.item;
+  }
+  return a === b;
+}
+
+export function lineKey(line) {
+  return JSON.stringify(line);
+}
+
+export function lineWithDeviation(baseLine, roundIndex, side, action) {
+  const line = baseLine.map((pair) => [structuredClone(pair[0]), structuredClone(pair[1])]);
+  line[roundIndex][side] = structuredClone(action);
+  return line;
+}
+
+/**
+ * Single-round deviations from the main script (later rounds keep main-line actions).
+ * Does not enumerate joint combinations across sides.
+ */
+export function branchLineCandidates(plan, threshold = 0.25) {
+  const candidates = [
+    { id: 'main', kind: 'main', label: '主线', line: plan.line.map((p) => [p[0], p[1]]), mass: 1 },
+  ];
+  const seen = new Set([lineKey(candidates[0].line)]);
+  for (let r = 0; r < plan.rounds.length; r++) {
+    const report = plan.rounds[r].report;
+    if (!isBranchingRound(report, threshold)) continue;
+    const sig = significantPolicyChoices(report, threshold);
+    const mainPair = plan.line[r];
+    for (let side = 0; side < 2; side++) {
+      if (sig[side].length < 2) continue;
+      for (const alt of sig[side]) {
+        if (actionsEqual(alt.action, mainPair[side])) continue;
+        const line = lineWithDeviation(plan.line, r, side, alt.action);
+        const key = lineKey(line);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        candidates.push({
+          id: `deviate-r${r + 1}-s${side}-i${alt.index}`,
+          kind: 'branch',
+          label: `第 ${r + 1} 回合 · ${side ? 'B' : 'A'} 方改为次优行动（约 ${(alt.p * 100).toFixed(0)}%）`,
+          line,
+          mass: alt.p,
+          round: r + 1,
+          side,
+        });
+      }
+    }
+  }
+  return candidates;
+}
+
+export function roundActionStats(report) {
+  const samples = report.samples;
+  const a = report.actions[0].map((action, i) => {
+    let aWin = 0;
+    let draw = 0;
+    let bWin = 0;
+    for (let j = 0; j < report.actions[1].length; j++) {
+      const w = report.policies[1][j];
+      const c = report.cells[i][j];
+      aWin += w * (c.win / samples);
+      draw += w * (c.draw / samples);
+      bWin += w * (c.loss / samples);
+    }
+    return { action, p: report.policies[0][i], aWin, draw, bWin, aScore: aWin + draw * 0.5 };
+  });
+  const b = report.actions[1].map((action, j) => {
+    let aWin = 0;
+    let draw = 0;
+    let bWin = 0;
+    for (let i = 0; i < report.actions[0].length; i++) {
+      const w = report.policies[0][i];
+      const c = report.cells[i][j];
+      aWin += w * (c.win / samples);
+      draw += w * (c.draw / samples);
+      bWin += w * (c.loss / samples);
+    }
+    return { action, p: report.policies[1][j], aWin, draw, bWin, aScore: aWin + draw * 0.5 };
+  });
+  return { a, b };
+}
+
+export function wilsonInterval(successes, n, z = 1.96) {
+  if (!n) return { low: 0, high: 1 };
+  const p = successes / n;
+  const z2 = z * z;
+  const denom = 1 + z2 / n;
+  const center = (p + z2 / (2 * n)) / denom;
+  const margin = (z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / denom;
+  return { low: Math.max(0, center - margin), high: Math.min(1, center + margin) };
+}
+
+export function perspectiveOutcomes(aggregate, side) {
+  if (side === 0) {
+    return {
+      win: aggregate.outcomes.win,
+      draw: aggregate.outcomes.draw,
+      loss: aggregate.outcomes.loss,
+      ciSelf: aggregate.ci.win,
+    };
+  }
+  return {
+    win: aggregate.outcomes.loss,
+    draw: aggregate.outcomes.draw,
+    loss: aggregate.outcomes.win,
+    ciSelf: aggregate.ci.loss,
+  };
+}
+
+export function winIntervalsOverlap(a, b) {
+  return !(a.ci.win.high < b.ci.win.low || b.ci.win.high < a.ci.win.low);
+}
+
+export function perspectiveIntervalsOverlap(aAgg, bAgg, side) {
+  const ca = perspectiveOutcomes(aAgg, side).ciSelf;
+  const cb = perspectiveOutcomes(bAgg, side).ciSelf;
+  return !(ca.high < cb.low || cb.high < ca.low);
+}
+
+/** Merge branch candidates whose A-win Wilson intervals overlap (statistically tied). */
+export function mergeBranchCandidates(evaluatedBranches) {
+  const sorted = [...evaluatedBranches].sort(
+    (x, y) => y.aggregate.outcomes.win - x.aggregate.outcomes.win
+  );
+  const merged = [];
+  for (const entry of sorted) {
+    const bucket = merged.find((m) => winIntervalsOverlap(m.aggregate, entry.aggregate));
+    if (!bucket) {
+      merged.push({
+        ...entry,
+        mergedIds: [entry.id],
+        mergedMass: entry.mass ?? 0,
+      });
+      continue;
+    }
+    bucket.mergedIds.push(entry.id);
+    bucket.mergedMass += entry.mass ?? 0;
+    bucket.label =
+      bucket.mergedIds.length > 1
+        ? `${bucket.label} 等 ${bucket.mergedIds.length} 条相近分支（已合并）`
+        : bucket.label;
+  }
+  return merged;
+}
+
+export function mergeBranchCandidatesForSide(evaluatedBranches, side) {
+  const sorted = [...evaluatedBranches].sort(
+    (x, y) =>
+      perspectiveOutcomes(y.aggregate, side).win - perspectiveOutcomes(x.aggregate, side).win
+  );
+  const merged = [];
+  for (const entry of sorted) {
+    const bucket = merged.find((m) =>
+      perspectiveIntervalsOverlap(m.aggregate, entry.aggregate, side)
+    );
+    if (!bucket) {
+      merged.push({
+        ...entry,
+        mergedIds: [entry.id],
+        mergedMass: entry.mass ?? 0,
+      });
+      continue;
+    }
+    bucket.mergedIds.push(entry.id);
+    bucket.mergedMass += entry.mass ?? 0;
+    bucket.label =
+      bucket.mergedIds.length > 1
+        ? `${bucket.label} 等 ${bucket.mergedIds.length} 条相近分支（已合并）`
+        : bucket.label;
+  }
+  return merged;
+}
+
+export function summarizeBranchDisplay(evaluated, { topN = 3 } = {}) {
+  return summarizeBranchDisplayForSide(evaluated, 0, { topN });
+}
+
+export function summarizeBranchDisplayForSide(evaluated, side, { topN = 3 } = {}) {
+  const main = evaluated.find((c) => c.kind === 'main');
+  const branches = evaluated.filter((c) => c.kind === 'branch' && c.side === side);
+  const merged = mergeBranchCandidatesForSide(branches, side);
+  merged.sort(
+    (a, b) =>
+      perspectiveOutcomes(b.aggregate, side).win - perspectiveOutcomes(a.aggregate, side).win
+  );
+  const top = merged.slice(0, topN);
+  const rest = merged.slice(topN);
+  let restSummary = null;
+  if (rest.length) {
+    const mass = rest.reduce((s, c) => s + (c.mergedMass ?? c.mass ?? 0), 0);
+    const weightSum = rest.reduce((s, c) => s + (c.mergedMass ?? c.mass ?? 1), 0);
+    const avgWin =
+      rest.reduce(
+        (s, c) =>
+          s + perspectiveOutcomes(c.aggregate, side).win * (c.mergedMass ?? c.mass ?? 1),
+        0
+      ) / weightSum;
+    restSummary = { count: rest.length, mass, avgWin };
+  }
+  return { side, main, topBranches: top, restSummary };
+}
+
+/**
+ * Replay a fixed per-round action line with common random numbers across trials.
+ */
+export function simulateActionLine(start, data, line, { repetitions, seed }) {
+  if (!Number.isInteger(repetitions) || repetitions < 1) throw Error('重复次数无效');
+  const random = analysisRng(seed >>> 0);
+  const trialSeeds = Array.from({ length: repetitions }, () => Math.floor(random() * 0x100000000));
+  let win = 0;
+  let draw = 0;
+  let loss = 0;
+  const rounds = line.length;
+  const hpSumA = Array(rounds).fill(0);
+  const hpSumB = Array(rounds).fill(0);
+
+  for (const trial of trialSeeds) {
+    let state = cloneBattleState(start);
+    state.rng = trial;
+    state.events = [];
+    for (let r = 0; r < line.length && !state.result; r++) {
+      state = stepBattle(state, line[r], data);
+      hpSumA[r] += state.fighters[0].hp;
+      hpSumB[r] += state.fighters[1].hp;
+    }
+    if (state.result === 'A') win++;
+    else if (state.result === 'B') loss++;
+    else draw++;
+  }
+
+  return {
+    repetitions,
+    seed: seed >>> 0,
+    trialSeeds,
+    outcomes: { win: win / repetitions, draw: draw / repetitions, loss: loss / repetitions },
+    counts: { win, draw, loss },
+    ci: {
+      win: wilsonInterval(win, repetitions),
+      draw: wilsonInterval(draw, repetitions),
+      loss: wilsonInterval(loss, repetitions),
+    },
+    meanHpPerRound: Array.from({ length: rounds }, (_, r) => ({
+      a: hpSumA[r] / repetitions,
+      b: hpSumB[r] / repetitions,
+      aMax: start.fighters[0].maxHp,
+      bMax: start.fighters[1].maxHp,
+    })),
+  };
+}
+
+export function evaluateLineCatalog(startState, data, candidates, { repetitions, seed }) {
+  return candidates.map((candidate) => ({
+    ...candidate,
+    aggregate: simulateActionLine(startState, data, candidate.line, { repetitions, seed }),
+  }));
+}
+
+export async function buildStrategicPlan({
+  startState,
+  data,
+  analyze,
+  shouldContinue = () => true,
+  maxRounds = 10,
+  branchMinProb = 0.25,
+  onProgress = () => {},
+}) {
+  let virtual = cloneBattleState(startState);
+  const rounds = [];
+  const line = [];
+  while (!virtual.result && virtual.round < maxRounds) {
+    if (!shouldContinue()) break;
+    onProgress({ phase: 'plan-analyzing', round: virtual.round + 1 });
+    const report = await analyze(virtual);
+    if (!shouldContinue()) break;
+    const main = mainLineActions(report);
+    const branches = significantPolicyChoices(report, branchMinProb);
+    const order = previewTurnOrder(virtual, main, data);
+    rounds.push({ round: virtual.round + 1, main, branches, order, report });
+    line.push(main);
+    virtual = stepBattle(virtual, main, data);
+    onProgress({ phase: 'plan-step', round: virtual.round, endResult: virtual.result });
+  }
+  return { rounds, line, endOnMainLine: virtual };
+}
+
+export async function runBattleSimulation({
+  startState,
+  data,
+  analyze,
+  shouldContinue = () => true,
+  repetitions,
+  monteCarloSeed,
+  branchThreshold = 0.25,
+  onProgress = () => {},
+}) {
+  const plan = await buildStrategicPlan({
+    startState,
+    data,
+    analyze,
+    shouldContinue,
+    branchMinProb: branchThreshold,
+    onProgress: (p) => onProgress({ ...p, stage: 'plan' }),
+  });
+  if (!shouldContinue() || !plan.line.length) return { plan, evaluated: [], display: null };
+
+  const candidates = branchLineCandidates(plan, branchThreshold);
+  onProgress({ stage: 'monte-carlo', phase: 'start', total: candidates.length, repetitions });
+  const evaluated = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (!shouldContinue()) break;
+    onProgress({ stage: 'monte-carlo', phase: 'line', index: i + 1, total: candidates.length });
+    evaluated.push({
+      ...candidates[i],
+      aggregate: simulateActionLine(startState, data, candidates[i].line, {
+        repetitions,
+        seed: monteCarloSeed,
+      }),
+    });
+  }
+  onProgress({ stage: 'monte-carlo', phase: 'done' });
+  const displayBySide = [0, 1].map((side) =>
+    summarizeBranchDisplayForSide(evaluated, side, { topN: 3 })
+  );
+  return { plan, evaluated, displayBySide };
+}
+
+export async function runAutoPlayLoop({
+  getBattle,
+  shouldContinue,
+  analyze,
+  step,
+  onProgress = () => {},
+  roundLog: externalLog,
+}) {
+  const roundLog = externalLog ?? [];
+  while (shouldContinue() && !getBattle().result) {
+    const battle = getBattle();
+    const roundIndex = battle.round;
+    onProgress({ phase: 'analyzing', round: roundIndex + 1 });
+    const report = await analyze();
+    if (!shouldContinue()) break;
+    const submitted = chooseFromStrategy(report);
+    roundLog.push({
+      round: roundIndex + 1,
+      submitted,
+      outcomes: { ...report.outcomes },
+      report,
+    });
+    onProgress({ phase: 'settling', round: roundIndex + 1, submitted });
+    step(submitted);
+    if (!shouldContinue()) break;
+  }
+  return { battle: getBattle(), roundLog };
+}
+
+export function estimateRemainingMs({ completedTurnMs, roundsDone, maxRounds = 10 }) {
+  if (!completedTurnMs.length) return null;
+  const avg = completedTurnMs.reduce((s, n) => s + n, 0) / completedTurnMs.length;
+  const remaining = Math.max(0, maxRounds - roundsDone);
+  return Math.round(avg * remaining);
+}
