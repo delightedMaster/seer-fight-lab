@@ -98,23 +98,55 @@ reg(37, {hooks: ['power'], apply(ctx, args) {
   return false;
 }});
 
-function electricChargeMultiplier(args) {
-  if (args[0] === 1 && args[1] === 1) return 2;
-  return args[1] === 1 ? 2 : args[1];
+const ELECTRIC_MOVE_TYPE = 5;
+const FIRE_MOVE_TYPE = 3;
+
+function rollTurns(min, max, random) {
+  if (min === max) return min;
+  return min + Math.floor(random() * (max - min + 1));
 }
 
+reg(21, {hooks: ['afterAttack'], apply(ctx, args) {
+  const turns = rollTurns(args[0], args[1], ctx.random);
+  const effect = grantTurn(ctx.self, 21, turns + 1, {
+    gate: 'turn',
+    born: ctx.round,
+    spec: {op: 'damageReflect', divisor: args[2]},
+  });
+  announceTurn(ctx, ctx.self, 21, turns);
+  return true;
+}});
+
+reg(41, {hooks: ['afterAttack'], apply(ctx, args) {
+  const turns = rollTurns(args[0], args[1], ctx.random);
+  return applyRound(ctx, [turns], 41);
+}});
+
 reg(42, {hooks: ['afterAttack'], apply(ctx, args) {
-  const labelTurns = args[0];
-  const mult = electricChargeMultiplier(args);
-  const moveType = 8;
-  // Turn counter ticks at round end; +1 so a data「N 回合」buff still applies on later actions this battle.
+  const labelTurns = args[1];
   const effect = grantTurn(ctx.self, 42, labelTurns + 1, {
     gate: 'skill',
     born: ctx.round,
-    spec: {op: 'outgoingMul', a: mult, attacksOnly: true, moveType},
+    spec: {op: 'outgoingMul', a: 2, attacksOnly: true, moveType: ELECTRIC_MOVE_TYPE},
   });
   announceTurn(ctx, ctx.self, 42, labelTurns);
   runSpec(effect.spec, ctx);
+  return true;
+}});
+
+reg(174, {hooks: ['afterAttack'], apply(ctx, args) {
+  const turns = args[0];
+  const effect = grantTurn(ctx.self, 174, turns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {
+      op: 'statOnOppStatus',
+      stat: args[1],
+      chance: args[3],
+      delta: args[4],
+    },
+  });
+  announceTurn(ctx, ctx.self, 174, turns);
   return true;
 }});
 
@@ -427,6 +459,8 @@ const TURN_LABEL = {
   797: '禁疗',
   843: '全技能先制提升',
   42: '电系攻击伤害提升',
+  21: '攻击伤害反弹',
+  174: '对手属性技能触发强化',
 };
 
 export function turnEffectLabel(id) {
@@ -959,6 +993,40 @@ export function procOnHit(defender, ctx) {
     if (!activeTurn(effect) || effect.spec?.op !== 'onHit') continue;
     if (ctx.random() * 100 >= effect.spec.a) continue;
     resolveHitChild(effect.spec, ctx);
+  }
+}
+
+export function procDamageReflect(target, attacker, amount, ctx) {
+  if (amount <= 0 || attacker.hp <= 0) return;
+  for (const effect of target.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'damageReflect') continue;
+    const bounced = Math.floor(amount / effect.spec.divisor);
+    if (bounced <= 0) continue;
+    const actual = ctx.damage(attacker, bounced);
+    ctx.log(`${attacker.name} 受到 ${actual} 点反弹伤害`);
+  }
+}
+
+export function procStatOnOpponentStatus(holder, move, ctx) {
+  if (!move || Number(move.Category) !== 4 || holder.hp <= 0) return;
+  if (move.item != null) return;
+  for (const effect of holder.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'statOnOppStatus') continue;
+    if (effect.spec.chance < 100 && ctx.random() * 100 >= effect.spec.chance) continue;
+    const key = STAT_KEYS[effect.spec.stat];
+    if (!key) continue;
+    const delta = effect.spec.delta;
+    if (delta < 0 && ctx.blocksStatDown?.(holder)) {
+      ctx.log(`${holder.name} 免疫能力下降，${STAT_NAMES[effect.spec.stat]}变化未生效`);
+      continue;
+    }
+    if (!ctx.canStage(holder, delta)) {
+      ctx.log(`${holder.name} 无法提升${STAT_NAMES[effect.spec.stat]}（能力变化被阻止）`);
+      continue;
+    }
+    const before = holder.stages[key];
+    const value = addStage(holder, key, delta);
+    if (value !== before) ctx.log(`${holder.name} ${STAT_NAMES[effect.spec.stat]}等级变为 ${value}`);
   }
 }
 
