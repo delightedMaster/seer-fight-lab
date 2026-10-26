@@ -86,6 +86,7 @@ function updateStrategyControls(){
   $('auto-play').disabled=analysisBusy||autoPlaying||!!battle?.result;
   $('strategy-samples').disabled=analysisBusy||autoPlaying;$('strategy-seed').disabled=analysisBusy||autoPlaying;
   $('strategy-approximate').disabled=analysisBusy||autoPlaying;
+  $('strategy-legacy-planner').disabled=analysisBusy||autoPlaying;
   $('auto-play-reps').disabled=analysisBusy||autoPlaying;$('auto-play-branch-threshold').disabled=analysisBusy||autoPlaying;
   $('strategy-stop').hidden=!analysisBusy&&!autoPlaying;
 }
@@ -97,6 +98,7 @@ function cancelStrategy(clear=true){
   $('strategy-status').textContent=battle?.result?'对局已结束':'等待分析';updateStrategyControls();
 }
 function strategyOptions(){return{samples:Number($('strategy-samples').value),seed:Number($('strategy-seed').value),approximate:$('strategy-approximate').checked};}
+function plannerOptions(){return{planner:$('strategy-legacy-planner').checked?'legacy-rollout':'global-search',searchOptions:{seed:Number($('strategy-seed').value)};};}
 function formatEta(ms){if(ms==null)return'';if(ms<1000)return`约 ${ms} 秒剩余`;const s=Math.round(ms/1000);return s<60?`约 ${s} 秒剩余`:`约 ${Math.ceil(s/60)} 分钟剩余`;}
 function setAutoPlayPanelVisible(show){$('auto-play-panel').hidden=!show;}
 function renderAutoPlayProgress({round,phase,analysisText,etaMs}){
@@ -279,6 +281,7 @@ $('auto-play').addEventListener('click',async()=>{
   try{
     error();
     const opts=strategyOptions();
+    const {planner,searchOptions}=plannerOptions();
     const result=await runBattleSimulation({
       startState,
       data,
@@ -286,6 +289,8 @@ $('auto-play').addEventListener('click',async()=>{
       repetitions,
       monteCarloSeed,
       branchThreshold,
+      planner,
+      searchOptions,
       analyze:async virtual=>{
         const prefix=`第 ${virtual.round+1} 回合 · `;
         const reusable=canReuseStrategyReport(lastStrategy,virtual,opts);

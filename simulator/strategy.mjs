@@ -71,7 +71,7 @@ function spendsPp(fighter,action){
   const slot=fighter.moves.find(m=>m.id===action);
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
-function expectedDamage(self,target,move,data,state){
+export function expectedDamage(self,target,move,data,state){
   if(!move||isControlled(self))return {dealt:0,heal:0};
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0};
@@ -122,7 +122,7 @@ function expectedDamage(self,target,move,data,state){
   if(target.barrier>0)pink=Math.max(0,pink-target.barrier);
   return {dealt:Math.max(0,dealt+pink),heal:heal+traitHeal};
 }
-function projectedScore(state,data,actionA,actionB){
+export function projectedScore(state,data,actionA,actionB){
   const hp=[state.fighters[0].hp,state.fighters[1].hp];
   for(let i=0;i<2;i++){
     const fighter=state.fighters[i];
