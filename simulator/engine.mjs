@@ -1,4 +1,5 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
+import { buildPresetStats } from './stat-presets.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
@@ -88,11 +89,10 @@ export function skillPools(monster) {
   const regular=collect([monster.LearnableMoves,monster.Move]).filter(id=>!fifth.includes(id));
   return {regular,fifth};
 }
-export function defaultStats(monster) {
-  if(monster.stats) return {...monster.stats};
-  // Level 100, IV 31, no EV/nature/equipment; this is a suggested editable panel.
-  return {hp:2*monster.HP+141,atk:2*monster.Atk+36,def:2*monster.Def+36,
-    spAtk:2*monster.SpAtk+36,spDef:2*monster.SpDef+36,spd:2*monster.Spd+36};
+export function defaultStats(monster, options = {}) {
+  if (monster.stats) return { ...monster.stats };
+  const mode = options.mode ?? 'pvp';
+  return buildPresetStats(monster, { mode, ...options });
 }
 
 function describeRoundEffect(effect) {
