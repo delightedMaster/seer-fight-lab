@@ -1,6 +1,6 @@
 // Parameter widths and validation shared by skills and soul rules.
 export const EFFECT_ARGS = new Map([
-  [1,0],[2,0],[3,0],[4,3],[5,3],[6,1],[21,3],[29,1],[30,0],[31,2],[33,0],[37,2],[40,0],[41,2],[42,2],[43,1],[88,2],[174,5],
+  [1,0],[2,0],[3,0],[4,3],[5,3],[6,1],[21,3],[29,1],[30,0],[31,2],[32,1],[33,0],[35,0],[37,2],[39,2],[40,0],[41,2],[42,2],[43,1],[52,1],[53,2],[54,2],[88,2],[174,5],
   [10,1],[11,1],[12,1],[14,1],[15,1],[16,1],[20,2],[22,2],
   [94,1],[99,1],[103,1],[114,1],[641,1],
   [44,1],[46,1],[47,1],[48,1],[49,1],[50,1],[180,0],[821,1],[856,1],
@@ -67,6 +67,11 @@ export function parseEffects(move) {
     if(id===41 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1]<values[0] || values[0]<=0)) throw Error('回合参数无效');
     if(id===174 && (!Number.isInteger(values[0]) || values[0]<=0 || !Number.isInteger(values[1]) || values[1]<0 || values[1]>5 || !Number.isInteger(values[3]) || values[3]<0 || values[3]>100 || !Number.isInteger(values[4]))) throw Error('效果 174 参数无效');
     if(id===88 && (values[0]<0 || values[0]>100 || values[1]<=0)) throw Error('概率或倍率无效');
+    if(id===32 && (!Number.isInteger(values[0]) || values[0]<=0)) throw Error('回合类效果参数无效');
+    if(id===52 && (!Number.isInteger(values[0]) || values[0]<=0)) throw Error('回合类效果参数无效');
+    if(id===53 && (!Number.isInteger(values[0]) || values[0]<=0 || values[1]<=0)) throw Error('伤害倍率参数无效');
+    if(id===54 && (!Number.isInteger(values[0]) || values[0]<=0 || values[1]<=0)) throw Error('伤害倍率参数无效');
+    if(id===39 && (values[0]<0 || values[0]>100 || !Number.isInteger(values[1]) || values[1]<=0)) throw Error('PP 干扰参数无效');
     if([4,5].includes(id) && (!Number.isInteger(values[0]) || values[0]<0 || values[0]>5 || values[1]<0 || values[1]>100 || !Number.isInteger(values[2]))) throw Error('能力变化参数超出范围');
     if([6,43,856,1925,963,1005].includes(id) && values[0]<=0) throw Error('效果分母无效');
     if(id===977 && (values[0]<=0 || values[1]<=0)) throw Error('效果分母无效');
