@@ -6,6 +6,7 @@ import {
   hasSelfStatBoost,
   inflictsOpponentAbnormal,
   extractLearnable,
+  LOW_POWER_STATUS_ATTACK_THRESHOLD,
 } from './default-moves.mjs';
 
 function miniData(moves, monster) {
@@ -66,6 +67,62 @@ test('defaultRegularMoveIds fills four role slots on a synthetic kit', () => {
   assert.deepEqual(ids, [101, 102, 103, 104]);
 });
 
+test('LOW_POWER_STATUS_ATTACK_THRESHOLD is 30', () => {
+  assert.equal(LOW_POWER_STATUS_ATTACK_THRESHOLD, 30);
+});
+
+test('abnormal slot prefers status-category inflict over low-power attack', () => {
+  const monster = {
+    ID: 10,
+    Type: 1,
+    Atk: 100,
+    SpAtk: 80,
+    LearnableMoves: {
+      Move: [
+        { ID: 301, LearningLv: 1 },
+        { ID: 302, LearningLv: 10 },
+        { ID: 303, LearningLv: 20 },
+        { ID: 304, LearningLv: 30 },
+      ],
+    },
+  };
+  const data = miniData(
+    [
+      { ID: 301, Name: '攻', Category: 1, Power: 50, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      { ID: 302, Name: '强', Category: 4, Power: 0, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [4], SideEffectArg: [0, 100, 2] },
+      { ID: 303, Name: '催眠', Category: 4, Power: 0, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [15], SideEffectArg: [100] },
+      { ID: 304, Name: '弱异常', Category: 2, Power: 15, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [15], SideEffectArg: [30] },
+    ],
+    monster
+  );
+  assert.deepEqual(defaultRegularMoveIds(monster, data), [301, 302, 303, 304]);
+});
+
+test('abnormal slot skips high-power inflict and uses latest-learned fallback', () => {
+  const monster = {
+    ID: 11,
+    Type: 1,
+    Atk: 100,
+    SpAtk: 80,
+    LearnableMoves: {
+      Move: [
+        { ID: 401, LearningLv: 1 },
+        { ID: 402, LearningLv: 50 },
+        { ID: 403, LearningLv: 60 },
+      ],
+    },
+  };
+  const data = miniData(
+    [
+      { ID: 401, Name: '攻', Category: 1, Power: 90, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+      { ID: 402, Name: '齿突类', Category: 1, Power: 60, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [15], SideEffectArg: [5] },
+      { ID: 403, Name: '补位', Category: 2, Power: 10, Priority: 0, Type: 1, MaxPP: 10, SideEffect: [], SideEffectArg: [] },
+    ],
+    monster
+  );
+  assert.deepEqual(defaultRegularMoveIds(monster, data), [401, 403, 402]);
+});
+
 test('missing slot falls back to highest learning level move', () => {
   const monster = {
     ID: 2,
@@ -102,7 +159,7 @@ test('real data: 布布花 and 巴鲁斯 default kits', () => {
   const b = defaultRegularMoveIds(barbus, data);
   assert.equal(a.length, 4);
   assert.equal(b.length, 4);
-  assert.deepEqual(names(a), ['舍身撞击', '诅咒', '齿突', '飞叶风暴']);
+  assert.deepEqual(names(a), ['舍身撞击', '诅咒', '飞叶风暴', '超级吸取']);
   assert.deepEqual(names(b), ['高压水枪', '虚张声势', '漩涡', '水流喷射']);
   assert.ok(extractLearnable(bubuhua).length > 0);
 });

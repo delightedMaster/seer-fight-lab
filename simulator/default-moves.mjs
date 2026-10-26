@@ -1,9 +1,12 @@
 import { skillPools, defaultStats, parseEffects } from './engine.mjs';
-import { STATUS_INFLICT } from './statuses.mjs';
+import { STATUS_DEFS, STATUS_INFLICT } from './statuses.mjs';
 
 const PHYS = 1;
 const SPEC = 2;
 const STATUS_CAT = 4;
+
+/** Damaging abnormal slot: only attacks below this power count as tier-2 candidates. */
+export const LOW_POWER_STATUS_ATTACK_THRESHOLD = 30;
 
 export function extractLearnable(monster) {
   const fifth = new Set(skillPools(monster).fifth);
@@ -60,6 +63,55 @@ export function inflictsOpponentAbnormal(move) {
   return (move.SideEffect || []).some((id) => STATUS_INFLICT[id]?.target === 'opponent');
 }
 
+function learnLevel(moveId, ordered) {
+  return ordered.find((e) => e.id === moveId)?.level ?? 0;
+}
+
+export function opponentAbnormalInflictScore(move) {
+  if (!inflictsOpponentAbnormal(move)) return -1;
+  try {
+    const effects = parseEffects(move).filter((e) => STATUS_INFLICT[e.id]?.target === 'opponent');
+    if (!effects.length) return -1;
+    return Math.max(
+      ...effects.map((e) => {
+        const spec = STATUS_INFLICT[e.id];
+        const chance = Number(e.args[spec.chanceIndex]) || 0;
+        const def = STATUS_DEFS[spec.statusId];
+        const strength = def?.control ? 200 : def?.tab === 1 ? 100 : 0;
+        return chance + strength;
+      })
+    );
+  } catch {
+    return -1;
+  }
+}
+
+function isNonDamagingStatusMove(move) {
+  return move.Category === STATUS_CAT && (move.Power ?? 0) === 0;
+}
+
+function isLowPowerAbnormalAttack(move) {
+  return (
+    inflictsOpponentAbnormal(move) &&
+    isDamagingAttack(move) &&
+    (move.Power ?? 0) < LOW_POWER_STATUS_ATTACK_THRESHOLD
+  );
+}
+
+export function pickOpponentAbnormal(moves, chosen, ordered) {
+  const rank = (pool) =>
+    [...pool].sort((a, b) => {
+      const score = opponentAbnormalInflictScore(b) - opponentAbnormalInflictScore(a);
+      if (score !== 0) return score;
+      return learnLevel(b.ID, ordered) - learnLevel(a.ID, ordered);
+    });
+  const tier1 = moves.filter((m) => !chosen.has(m.ID) && isNonDamagingStatusMove(m) && inflictsOpponentAbnormal(m));
+  if (tier1.length) return rank(tier1)[0];
+  const tier2 = moves.filter((m) => !chosen.has(m.ID) && isLowPowerAbnormalAttack(m));
+  if (tier2.length) return rank(tier2)[0];
+  return null;
+}
+
 export function hasPositivePriority(move) {
   return (move.Priority ?? 0) > 0;
 }
@@ -106,7 +158,7 @@ export function defaultRegularMoveIds(monster, data, { allowed = () => true } = 
 
   take(pickAttack(moves, monster, chosen));
   take(pickFirst(moves, chosen, hasSelfStatBoost));
-  take(pickFirst(moves, chosen, inflictsOpponentAbnormal));
+  take(pickOpponentAbnormal(moves, chosen, ordered));
   take(pickFirst(moves, chosen, hasPositivePriority));
 
   while (result.length < 4) {
