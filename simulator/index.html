@@ -11,7 +11,9 @@
 <section class="strategy-panel" aria-labelledby="strategy-heading"><div class="section-title"><div><p class="eyebrow">STRATEGY SIMULATOR</p><h2 id="strategy-heading">策略模拟</h2></div><span id="strategy-status" role="status" aria-live="polite">等待分析</span></div>
 <p>比较双方全部技能与药品组合，模拟到十回合结束。后续回合采用战术策略；推荐仅针对当前已实现规则。标准分析会把首回合的每一种行动分到多个线程，合并方式固定，线程数量不影响结果。</p>
 <label class="mode-choice"><input id="strategy-approximate" type="checkbox"> 近似模式（默认关闭）：后续回合用期望伤害闭式估计，不再逐步模拟。结果与标准分析不同，只适合粗看。</label>
-<div class="controls"><label>分析精度<select id="strategy-samples"><option value="8">快速 · 每组 8 次</option><option value="32" selected>标准 · 每组 32 次</option><option value="128">细致 · 每组 128 次</option></select></label><label>分析种子<input id="strategy-seed" type="number" min="0" max="4294967295" step="1" value="20261009"></label><button id="analyze">分析当前局面</button><button id="auto-play" class="quiet">双方按策略打完</button><button id="strategy-stop" class="quiet" hidden>停止</button></div>
+<div class="controls"><label>分析精度<select id="strategy-samples"><option value="8">快速 · 每组 8 次</option><option value="32" selected>标准 · 每组 32 次</option><option value="128">细致 · 每组 128 次</option></select></label><label>分析种子<input id="strategy-seed" type="number" min="0" max="4294967295" step="1" value="20261009"></label><label>随机性平均 · 重复局数<input id="auto-play-reps" type="number" min="1" max="256" step="1" value="10"></label><label>分支阈值（%）<input id="auto-play-branch-threshold" type="number" min="5" max="50" step="1" value="25"></label><button id="analyze">分析当前局面</button><button id="auto-play">一键按策略打完</button><button id="strategy-stop" class="quiet" hidden>停止</button></div>
+<p class="strategy-hint">「一键按策略打完」先按每回合矩阵分析规划双方主线（各方最高概率行动），再对行动脚本重复多局取平均胜率（默认 10 局，耗时约随重复次数线性增加）。结果按两只精灵分标签页展示各自主线、分支与回合明细；不自动改写左侧对局。</p>
+<div id="auto-play-panel" hidden></div>
 <div id="strategy-output"></div></section>
 <div class="section-title"><h2>交锋记录</h2><span id="result"></span></div><ol id="log"></ol></section>
 <footer>规则版本 base-lab-0.12 · 固定种子可重现 · 策略模拟为采样估计</footer>
