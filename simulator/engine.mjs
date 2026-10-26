@@ -13,6 +13,7 @@ import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
   auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
+  fighterCritBonus, foeBlocksNonMustHitSkill,
   skillHitCount, attackDamageFloor, turnEffectLabel,
 } from './effects/registry.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
@@ -650,6 +651,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if(slot.pp<=0){log(`${self.name} 的所选技能 PP 已耗尽，无法出招`);continue;}
+    if (foeBlocksNonMustHitSkill(target, move, order[0], 1 - i, log)) continue;
     const cost = ppCost(target);
     if (cost === 1) slot.pp--;
     else slot.pp = Math.max(0, slot.pp - cost);
@@ -700,6 +702,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       if (!critHit) {
         let chance = critChance(move, effects);
         if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
+        chance = Math.max(chance, fighterCritBonus(self));
         const forced=self.traits?.length?traitMustCrit(self,target,state):null;
         const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
         chance=Math.max(chance,traitCrit);
@@ -740,6 +743,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         if (!hitCrit) {
           let chance = critChance(move, effects);
           if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
+          chance = Math.max(chance, fighterCritBonus(self));
           const forced=self.traits?.length?traitMustCrit(self,target,state):null;
           const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
           chance=Math.max(chance,traitCrit);

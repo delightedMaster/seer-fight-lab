@@ -99,6 +99,67 @@ reg(37, {hooks: ['power'], apply(ctx, args) {
   return false;
 }});
 
+reg(35, {hooks: ['power'], apply(ctx) {
+  const foe = ctx.target;
+  const keys = ctx.move.Category === 1 ? ['atk', 'def'] : ['spAtk', 'spDef'];
+  let stages = 0;
+  for (const key of keys) stages += Math.max(0, foe.stages[key]);
+  const before = ctx.power;
+  ctx.power += 20 * stages;
+  return ctx.power !== before;
+}});
+
+reg(32, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.self, 32, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'critAdd', a: 1 / 16},
+  });
+  announceTurn(ctx, ctx.self, 32, labelTurns);
+  return true;
+}});
+
+reg(39, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) return false;
+  for (const slot of ctx.target.moves) slot.pp = Math.max(0, slot.pp - args[1]);
+  ctx.log(`${ctx.target.name} 的全部技能 PP 减少了 ${args[1]} 点`);
+  return true;
+}});
+
+reg(52, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.self, 52, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'foeSkillBlock'},
+  });
+  announceTurn(ctx, ctx.self, 52, labelTurns);
+  return true;
+}});
+
+reg(53, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.self, 53, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'outgoingMul', a: args[1], attacksOnly: true},
+  });
+  announceTurn(ctx, ctx.self, 53, labelTurns);
+  return true;
+}});
+
+reg(54, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.target, 54, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'outgoingMul', a: 1 / args[1], attacksOnly: true},
+  });
+  announceTurn(ctx, ctx.target, 54, labelTurns);
+  return true;
+}});
+
 const ELECTRIC_MOVE_TYPE = 5;
 const FIRE_MOVE_TYPE = 3;
 
@@ -462,6 +523,10 @@ const TURN_LABEL = {
   42: '电系攻击伤害提升',
   21: '攻击伤害反弹',
   174: '对手属性技能触发强化',
+  32: '击中要害率提升',
+  52: '先手封招',
+  53: '攻击伤害提升',
+  54: '攻击伤害降低',
 };
 
 export function turnEffectLabel(id) {
@@ -962,6 +1027,27 @@ export function movePriorityAdd(move, ctx) {
   const add = ctx.priorityAdd;
   ctx.priorityAdd = saved;
   return add;
+}
+
+export function fighterCritBonus(fighter) {
+  let bonus = 0;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'critAdd') continue;
+    bonus += effect.spec.a;
+  }
+  return bonus;
+}
+
+/** 效果 52：本方曾先手时，对手非必中技能失效（待核对：是否扣 PP）。 */
+export function foeBlocksNonMustHitSkill(foe, move, firstMoverIndex, foeSide, log) {
+  if (!move || move.MustHit) return false;
+  for (const effect of foe.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'foeSkillBlock') continue;
+    if (firstMoverIndex !== foeSide) continue;
+    log(`${foe.name} 的先手封招生效，${move.Name} 未能使出`);
+    return true;
+  }
+  return false;
 }
 
 export function auraOutgoingMul(fighter, move) {
