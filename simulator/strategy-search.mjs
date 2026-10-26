@@ -287,7 +287,13 @@ export function expectedStepState(state, actions, data) {
       hp[i] = Math.min(self.maxHp, hp[i] + 250);
       continue;
     }
-    if (action.item === 'pp') continue;
+    if (action.item === 'pp') {
+      for (const slot of self.moves) {
+        const move = moveById(data, slot.id);
+        if (move) slot.pp = Math.min(move.MaxPP, slot.pp + Math.min(20, move.MaxPP - slot.pp));
+      }
+      continue;
+    }
     const move = moveById(data, action);
     if (!move) continue;
     spendPpSlot(self, action);
@@ -304,7 +310,7 @@ export function expectedStepState(state, actions, data) {
   if (hp[0] <= 0 && hp[1] <= 0) next.result = 'draw';
   else if (hp[0] <= 0) next.result = 'B';
   else if (hp[1] <= 0) next.result = 'A';
-  else if (next.round >= 10) next.result = 'draw';
+  else if (next.round >= (next.maxRounds ?? state.maxRounds ?? 10)) next.result = 'draw';
   next.events = [];
   return next;
 }
@@ -445,7 +451,7 @@ export function planBattleWithSearch(startState, source, options = {}, hooks = {
   const mainLineActions = hooks.mainLineActions;
   const significantPolicyChoices = hooks.significantPolicyChoices;
 
-  const maxRounds = options.maxRounds ?? 10;
+  const maxRounds = options.maxRounds ?? startState.maxRounds ?? 10;
   while (!virtual.result && virtual.round < maxRounds) {
     if (hooks.shouldContinue && !hooks.shouldContinue()) break;
     hooks.onProgress?.({ phase: 'plan-analyzing', round: virtual.round + 1 });
