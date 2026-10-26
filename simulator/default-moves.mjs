@@ -1,6 +1,10 @@
 import { skillPools, defaultStats, parseEffects } from './engine.mjs';
 import { STATUS_DEFS, STATUS_INFLICT } from './statuses.mjs';
 
+/** effect 4 args[0] indices: 0 = atk, 2 = spAtk (see STAT_KEYS). */
+const ATK_STAT_INDEX = 0;
+const SPATK_STAT_INDEX = 2;
+
 const PHYS = 1;
 const SPEC = 2;
 const STATUS_CAT = 4;
@@ -49,14 +53,53 @@ function attackCategoryFor(monster) {
   return stats.atk >= stats.spAtk ? PHYS : SPEC;
 }
 
-export function hasSelfStatBoost(move) {
-  if (move.Category !== STATUS_CAT) return false;
-  if (!(move.SideEffect || []).includes(4)) return false;
+export function preferredAttackStatIndex(monster) {
+  const stats = monster.stats || defaultStats(monster);
+  return stats.atk >= stats.spAtk ? ATK_STAT_INDEX : SPATK_STAT_INDEX;
+}
+
+/** Positive self effect-4 stage changes on status moves. */
+export function selfStageBoosts(move, preferredStatIndex = null) {
+  if (move.Category !== STATUS_CAT || (move.Power ?? 0) !== 0) return { preferred: 0, any: 0 };
+  if (!(move.SideEffect || []).includes(4)) return { preferred: 0, any: 0 };
   try {
-    return parseEffects(move).some((e) => e.id === 4 && e.args[2] > 0);
+    let preferred = 0;
+    let any = 0;
+    for (const e of parseEffects(move)) {
+      if (e.id !== 4 || e.args[2] <= 0) continue;
+      any += e.args[2];
+      if (preferredStatIndex != null && e.args[0] === preferredStatIndex) preferred += e.args[2];
+    }
+    return { preferred, any };
   } catch {
-    return false;
+    return { preferred: 0, any: 0 };
   }
+}
+
+export function hasSelfStatBoost(move) {
+  return selfStageBoosts(move).any > 0;
+}
+
+function rankByLearnLevel(pool, ordered, primaryCompare) {
+  return [...pool].sort((a, b) => {
+    const c = primaryCompare(a, b);
+    if (c !== 0) return c;
+    return learnLevel(b.ID, ordered) - learnLevel(a.ID, ordered);
+  });
+}
+
+export function pickSelfBuff(moves, monster, chosen, ordered) {
+  const preferStat = preferredAttackStatIndex(monster);
+  const eligible = moves.filter((m) => !chosen.has(m.ID) && isNonDamagingStatusMove(m));
+  const tier1 = eligible.filter((m) => selfStageBoosts(m, preferStat).preferred > 0);
+  const pickFrom = (pool, scoreFn) =>
+    rankByLearnLevel(pool, ordered, (a, b) => scoreFn(b) - scoreFn(a))[0] ?? null;
+  const scorePreferred = (m) => selfStageBoosts(m, preferStat).preferred;
+  const scoreAny = (m) => selfStageBoosts(m).any;
+  if (tier1.length) return pickFrom(tier1, scorePreferred);
+  const tier2 = eligible.filter((m) => scoreAny(m) > 0);
+  if (tier2.length) return pickFrom(tier2, scoreAny);
+  return null;
 }
 
 export function inflictsOpponentAbnormal(move) {
@@ -99,16 +142,11 @@ function isLowPowerAbnormalAttack(move) {
 }
 
 export function pickOpponentAbnormal(moves, chosen, ordered) {
-  const rank = (pool) =>
-    [...pool].sort((a, b) => {
-      const score = opponentAbnormalInflictScore(b) - opponentAbnormalInflictScore(a);
-      if (score !== 0) return score;
-      return learnLevel(b.ID, ordered) - learnLevel(a.ID, ordered);
-    });
+  const rank = (pool, scoreFn) => rankByLearnLevel(pool, ordered, (a, b) => scoreFn(b) - scoreFn(a));
   const tier1 = moves.filter((m) => !chosen.has(m.ID) && isNonDamagingStatusMove(m) && inflictsOpponentAbnormal(m));
-  if (tier1.length) return rank(tier1)[0];
+  if (tier1.length) return rank(tier1, opponentAbnormalInflictScore)[0];
   const tier2 = moves.filter((m) => !chosen.has(m.ID) && isLowPowerAbnormalAttack(m));
-  if (tier2.length) return rank(tier2)[0];
+  if (tier2.length) return rank(tier2, opponentAbnormalInflictScore)[0];
   return null;
 }
 
@@ -116,16 +154,16 @@ export function hasPositivePriority(move) {
   return (move.Priority ?? 0) > 0;
 }
 
-function pickAttack(moves, monster, chosen) {
+function pickAttack(moves, monster, chosen, ordered) {
   const prefer = attackCategoryFor(monster);
   const pool = moves.filter((m) => !chosen.has(m.ID) && isDamagingAttack(m));
   const inCat = pool.filter((m) => m.Category === prefer);
-  const ranked = (inCat.length ? inCat : pool).sort((a, b) => b.Power - a.Power);
-  return ranked[0] ?? null;
+  return rankByLearnLevel(inCat.length ? inCat : pool, ordered, (a, b) => b.Power - a.Power)[0] ?? null;
 }
 
-function pickFirst(moves, chosen, predicate) {
-  return moves.find((m) => !chosen.has(m.ID) && predicate(m)) ?? null;
+function pickPositivePriority(moves, chosen, ordered) {
+  const pool = moves.filter((m) => !chosen.has(m.ID) && hasPositivePriority(m));
+  return rankByLearnLevel(pool, ordered, (a, b) => (b.Priority ?? 0) - (a.Priority ?? 0))[0] ?? null;
 }
 
 function pickLatestFallback(ordered, data, chosen, allowed) {
@@ -156,10 +194,10 @@ export function defaultRegularMoveIds(monster, data, { allowed = () => true } = 
     result.push(move.ID);
   };
 
-  take(pickAttack(moves, monster, chosen));
-  take(pickFirst(moves, chosen, hasSelfStatBoost));
+  take(pickAttack(moves, monster, chosen, ordered));
+  take(pickSelfBuff(moves, monster, chosen, ordered));
   take(pickOpponentAbnormal(moves, chosen, ordered));
-  take(pickFirst(moves, chosen, hasPositivePriority));
+  take(pickPositivePriority(moves, chosen, ordered));
 
   while (result.length < 4) {
     const move = pickLatestFallback(ordered, data, chosen, allowed);
