@@ -64,16 +64,14 @@ function actionTieScore(action, self, opponent, data) {
   return move.Power * eff * stab;
 }
 
-/** Pick argmax policy mass; break ties with matrix payoff then plausible damage (not list order). */
+/** Pick argmax policy mass; include status/setup moves when they share the top mass. */
 function mainLineCandidates(choices, pol, self, opponent, data) {
   const indices = choices.map((_, i) => i);
-  const damaging = indices.filter(
-    (i) => actionTieScore(choices[i], self, opponent, data) > 0
-  );
-  const skills = indices.filter((i) => Number.isInteger(choices[i]));
-  const pool = damaging.length ? damaging : skills.length ? skills : indices;
-  const maxP = Math.max(...pool.map((i) => pol[i]));
-  return pool.filter((i) => pol[i] >= maxP - 1e-9);
+  const maxP = Math.max(...pol);
+  const top = indices.filter((i) => pol[i] >= maxP - 1e-9);
+  if (top.length <= 1) return top;
+  const damaging = top.filter((i) => actionTieScore(choices[i], self, opponent, data) > 0);
+  return damaging.length ? damaging : top;
 }
 
 export function mainLineActions(report, state, data) {
@@ -396,7 +394,23 @@ export async function buildStrategicPlan({
   maxRounds = 10,
   branchMinProb = 0.25,
   onProgress = () => {},
+  planner = 'global-search',
+  searchOptions = {},
 }) {
+  if (planner === 'global-search') {
+    const { planBattleWithSearch } = await import('./strategy-search.mjs');
+    return planBattleWithSearch(
+      startState,
+      data,
+      { ...searchOptions, branchMinProb, seed: searchOptions.seed, maxRounds },
+      {
+        shouldContinue,
+        onProgress,
+        mainLineActions,
+        significantPolicyChoices,
+      }
+    );
+  }
   let virtual = cloneBattleState(startState);
   const rounds = [];
   const line = [];
@@ -425,6 +439,8 @@ export async function runBattleSimulation({
   monteCarloSeed,
   branchThreshold = 0.25,
   onProgress = () => {},
+  planner = 'global-search',
+  searchOptions = {},
 }) {
   const plan = await buildStrategicPlan({
     startState,
@@ -433,6 +449,8 @@ export async function runBattleSimulation({
     shouldContinue,
     branchMinProb: branchThreshold,
     onProgress: (p) => onProgress({ ...p, stage: 'plan' }),
+    planner,
+    searchOptions,
   });
   if (!shouldContinue() || !plan.line.length) return { plan, evaluated: [], display: null };
 
