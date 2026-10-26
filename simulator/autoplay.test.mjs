@@ -99,6 +99,19 @@ test('mainLineActions picks highest policy mass per side', () => {
   assert.deepEqual(main, [1, 3]);
 });
 
+test('mainLineActions breaks uniform policy ties using damage potential not list order', () => {
+  const { state, data } = fixture();
+  const report = {
+    actions: [[10001, 10002, 10012], [10004]],
+    policies: [[1 / 3, 1 / 3, 1 / 3], [1]],
+    matrix: [[0.5], [0.5], [0.9]],
+    cells: [[[0, 0, 0]], [[0, 0, 0]], [[0, 0, 0]]],
+    samples: 1,
+  };
+  const main = mainLineActions(report, state, data);
+  assert.equal(main[0], 10012);
+});
+
 test('branchLineCandidates adds single-round deviations only', () => {
   const plan = {
     line: [[1, 3], [2, 4]],
