@@ -101,7 +101,9 @@ reg(37, {hooks: ['power'], apply(ctx, args) {
 
 reg(35, {hooks: ['power'], apply(ctx) {
   const foe = ctx.target;
-  const keys = ctx.move.Category === 1 ? ['atk', 'def'] : ['spAtk', 'spDef'];
+  const keys = ctx.move.Category === 1
+    ? ['atk', 'def', 'spd', 'accuracy']
+    : ['spAtk', 'spDef', 'spd', 'accuracy'];
   let stages = 0;
   for (const key of keys) stages += Math.max(0, foe.stages[key]);
   const before = ctx.power;
@@ -120,7 +122,7 @@ reg(32, {hooks: ['afterAttack'], apply(ctx, args) {
   return true;
 }});
 
-reg(39, {hooks: ['afterAttack'], apply(ctx, args) {
+reg(39, {hooks: ['roundStart'], apply(ctx, args) {
   if (ctx.random() * 100 >= args[0]) return false;
   for (const slot of ctx.target.moves) slot.pp = Math.max(0, slot.pp - args[1]);
   ctx.log(`${ctx.target.name} 的全部技能 PP 减少了 ${args[1]} 点`);
@@ -132,7 +134,7 @@ reg(52, {hooks: ['afterAttack'], apply(ctx, args) {
   grantTurn(ctx.self, 52, labelTurns + 1, {
     gate: 'skill',
     born: ctx.round,
-    spec: {op: 'foeSkillBlock'},
+    spec: {op: 'foeForceMiss'},
   });
   announceTurn(ctx, ctx.self, 52, labelTurns);
   return true;
@@ -524,7 +526,7 @@ const TURN_LABEL = {
   21: '攻击伤害反弹',
   174: '对手属性技能触发强化',
   32: '击中要害率提升',
-  52: '先手封招',
+  52: '先手使对手攻击未命中',
   53: '攻击伤害提升',
   54: '攻击伤害降低',
 };
@@ -1038,16 +1040,30 @@ export function fighterCritBonus(fighter) {
   return bonus;
 }
 
-/** 效果 52：本方曾先手时，对手非必中技能失效（待核对：是否扣 PP）。 */
-export function foeBlocksNonMustHitSkill(foe, move, firstMoverIndex, foeSide, log) {
-  if (!move || move.MustHit) return false;
-  for (const effect of foe.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'foeSkillBlock') continue;
-    if (firstMoverIndex !== foeSide) continue;
-    log(`${foe.name} 的先手封招生效，${move.Name} 未能使出`);
-    return true;
+/** 效果 52：本方当回合先手时，对手非必中攻击强制走未命中（PP 照常消耗）。 */
+export function foeAuraForcesMiss(auraHolder, firstMoverIndex, auraHolderSide) {
+  for (const effect of auraHolder?.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'foeForceMiss') continue;
+    if (firstMoverIndex === auraHolderSide) return true;
   }
   return false;
+}
+
+export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan) {
+  for (let side = 0; side < 2; side++) {
+    const move = selected[side];
+    if (!move || move.item) continue;
+    const self = fs[side];
+    const target = fs[1 - side];
+    const plan = self.experimental
+      ? experimentalPlan(move, data)
+      : { effects: parseEffects(move), warnings: [] };
+    for (const effect of plan.effects) {
+      const def = SKILL_EFFECTS.get(effect.id);
+      if (!def?.hooks?.includes('roundStart')) continue;
+      def.apply(makeCtx(self, target, { move, side }), effect.args);
+    }
+  }
 }
 
 export function auraOutgoingMul(fighter, move) {

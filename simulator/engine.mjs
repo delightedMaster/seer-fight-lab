@@ -13,7 +13,7 @@ import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
   auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
-  fighterCritBonus, foeBlocksNonMustHitSkill,
+  fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects,
   skillHitCount, attackDamageFloor, turnEffectLabel,
 } from './effects/registry.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
@@ -629,6 +629,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   if(selected.every(m=>m?.item)) { /* no random tie break needed for independent recovery */ }
   else
   if(priority[0]<priority[1] || (priority[0]===priority[1] && (stat(fs[0],'spd')<stat(fs[1],'spd') || (stat(fs[0],'spd')===stat(fs[1],'spd') && random(state)<0.5)))) order=[1,0];
+  procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
+    effectContext(state, log, damage, self, target, extra), data, experimentalPlan);
   for(let turn=0;turn<2;turn++) {
     const i=order[turn],self=fs[i],target=fs[1-i],move=selected[i];
     if(self.hp<=0||target.hp<=0) break;
@@ -651,7 +653,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if(slot.pp<=0){log(`${self.name} 的所选技能 PP 已耗尽，无法出招`);continue;}
-    if (foeBlocksNonMustHitSkill(target, move, order[0], 1 - i, log)) continue;
     const cost = ppCost(target);
     if (cost === 1) slot.pp--;
     else slot.pp = Math.max(0, slot.pp - cost);
@@ -666,7 +667,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => random(state), log)) continue;
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * scale(self.stages.accuracy)));
-    if(!move.MustHit && random(state)*100>=hitChance) {log('未命中');continue;}
+    const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
+    if (!move.MustHit && (auraMiss || random(state) * 100 >= hitChance)) {log('未命中');continue;}
     if (blindCancelsAttack(self, move, () => random(state), log)) continue;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
     applySkillHook('power', effects, strike);
