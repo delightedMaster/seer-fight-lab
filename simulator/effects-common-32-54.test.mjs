@@ -51,7 +51,7 @@ test('effect 35 punishment adds 20 per positive foe stage', () => {
     },
     data
   );
-  Object.assign(buffedBattle.fighters[1].stages, { atk: 2, def: 1 });
+  Object.assign(buffedBattle.fighters[1].stages, { atk: 2, def: 1, spd: 2 });
   const plain = stepBattle(plainBattle, [10032, wait], data);
   const buffed = stepBattle(buffedBattle, [10032, wait], data);
   const d0 = plain.fighters[1].maxHp - plain.fighters[1].hp;
@@ -93,18 +93,18 @@ test('effect 54 halves foe outgoing damage', () => {
   assert.ok(lossDebuffed > 0 && lossPlain > lossDebuffed * 1.4);
 });
 
-test('effect 39 drains PP and blocks zero-PP moves same round', () => {
+test('effect 39 drains PP before turn order even when user is slower', () => {
   const data = loadData({ dataRoot });
   assert.ok(support(data.moves.find((m) => m.ID === 10220), data).ok);
   const mon79 = data.monsters.find((m) => m.ID === 79);
   const stats = { hp: 300, atk: 100, def: 100, spAtk: 200, spDef: 100, spd: 100 };
   const battle = createBattle(
     {
-      seed: 0,
+      seed: 7,
       mode: 'experimental',
       fighters: [
-        { monsterId: 79, moveIds: fourMoves(mon79, data, 10220), stats: { ...stats, spd: 120 } },
-        { monsterId: 6, moveIds: [10004, 10005, 10018, 10019], stats: { ...stats, spd: 80 } },
+        { monsterId: 79, moveIds: fourMoves(mon79, data, 10220), stats: { ...stats, spd: 80 } },
+        { monsterId: 6, moveIds: [10004, 10005, 10018, 10019], stats: { ...stats, spd: 120 } },
       ],
     },
     data
@@ -114,10 +114,14 @@ test('effect 39 drains PP and blocks zero-PP moves same round', () => {
   });
   const after = stepBattle(battle, [10220, 10004], data);
   assert.ok(after.events.some((e) => e.text.includes('PP 减少')));
-  assert.ok(after.events.some((e) => e.text.includes('PP 已耗尽') || e.text.includes('未能使出')));
+  const ppIdx = after.events.findIndex((e) => e.text.includes('PP 减少'));
+  const foeMoveIdx = after.events.findIndex((e) => e.moveId === 10004);
+  assert.ok(ppIdx >= 0 && (foeMoveIdx < 0 || ppIdx < foeMoveIdx));
+  assert.ok(after.events.some((e) => e.text.includes('PP 已耗尽')));
+  assert.ok(after.fighters[0].hp === after.fighters[0].maxHp);
 });
 
-test('effect 52 blocks non-must-hit when aura side moved first', () => {
+test('effect 52 forces miss but still spends PP when aura side moved first', () => {
   const data = loadData({ dataRoot });
   const mon77 = data.monsters.find((m) => m.ID === 77);
   const stats = { hp: 300, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100 };
@@ -132,6 +136,9 @@ test('effect 52 blocks non-must-hit when aura side moved first', () => {
     },
     data
   );
+  const foePpBefore = battle.fighters[1].moves.find((s) => s.id === 10004).pp;
   const after = stepBattle(battle, [20097, 10004], data);
-  assert.ok(after.events.some((e) => e.text.includes('封招') || e.text.includes('未能使出')));
+  const foeSlot = after.fighters[1].moves.find((s) => s.id === 10004);
+  assert.ok(after.events.some((e) => e.text === '未命中'));
+  assert.equal(foeSlot.pp, foePpBefore - 1);
 });
