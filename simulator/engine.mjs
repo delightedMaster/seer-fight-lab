@@ -1,4 +1,5 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
+import { buildPresetStats } from './stat-presets.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
@@ -103,11 +104,10 @@ export function skillPools(monster) {
   const regular=collect([monster.LearnableMoves,monster.Move]).filter(id=>!fifth.includes(id));
   return {regular,fifth};
 }
-export function defaultStats(monster) {
-  if(monster.stats) return {...monster.stats};
-  // Level 100, IV 31, no EV/nature/equipment; this is a suggested editable panel.
-  return {hp:2*monster.HP+141,atk:2*monster.Atk+36,def:2*monster.Def+36,
-    spAtk:2*monster.SpAtk+36,spDef:2*monster.SpDef+36,spd:2*monster.Spd+36};
+export function defaultStats(monster, options = {}) {
+  if (monster.stats) return { ...monster.stats };
+  const mode = options.mode ?? 'pvp';
+  return buildPresetStats(monster, { mode, ...options });
 }
 
 function describeRoundEffect(effect) {
@@ -438,7 +438,9 @@ export function createBattle(config,data) {
   const mode=config.mode??'strict';if(!['strict','experimental'].includes(mode)) throw Error('模拟模式无效');
   const fighters=config.fighters.map(c=>fighter(c,data,mode));
   const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
-  const battle={rules:RULE_VERSION,mode,limitations,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
+  const maxRounds=config.maxRounds??10;
+  if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>99) throw Error('回合上限需为 1–99 的整数');
+  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
   fighters.forEach((f,side)=>{
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
@@ -535,7 +537,7 @@ export function cloneBattleState(state) {
     if(f.nextPriority) fighters[i].nextPriority=f.nextPriority;
     if(f.moveStreak) fighters[i].moveStreak={id:f.moveStreak.id,n:f.moveStreak.n};
   }
-  const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
+  const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,maxRounds:state.maxRounds??10,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
   if(state.boss!=null) copy.boss=state.boss;
   return copy;
 }
@@ -582,15 +584,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     ensureGuardFields(f);
   }
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
-  const selected=actions.map((id,i)=>{
-    if(id && typeof id==='object') {
-      if(id.type!=='item'||!['hp','pp'].includes(id.item)||Object.keys(id).some(k=>!['type','item'].includes(k))) throw Error('药品行动无效，吃药回合不能同时选择技能');
-      return {item:id.item};
-    }
-    if(id===null) {if(fs[i].moves.some(m=>m.pp>0)) throw Error('有可用技能时不能等待');return null;}
-    const slot=fs[i].moves.find(m=>m.id===id); if(!slot||slot.pp<=0) throw Error('技能未携带或 PP 不足');
-    const move=data.moves.find(m=>m.ID===id);if(!fs[i].experimental&&!support(move,data).ok) throw Error('技能规则尚未支持');return move;
-  });
+  const selected=resolveSubmittedActions(fs,actions,data);
   state.round++; const events=[];const log=(text,detail={})=>events.push({round:state.round,text,...detail});
   const fainted=new Set();
   function noteKo(f){
@@ -812,8 +806,94 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   }
   if(fs[0].hp<=0 && fs[1].hp<=0) state.result='draw';
   else if(fs[0].hp<=0) state.result='B'; else if(fs[1].hp<=0) state.result='A';
-  else if(state.round>=10) state.result='draw';
+  else if(state.round>= (state.maxRounds??10)) state.result='draw';
   if(state.result) log(state.result==='draw'?'对局结束：战平':`对局结束：${state.result} 方获胜`);
   state.events.push(...events);return state;
+}
+
+function resolveSubmittedActions(fs, actions, data) {
+  return actions.map((id, i) => {
+    if (id && typeof id === 'object') {
+      if (id.type !== 'item' || !['hp', 'pp'].includes(id.item) || Object.keys(id).some((k) => !['type', 'item'].includes(k))) throw Error('药品行动无效，吃药回合不能同时选择技能');
+      return { item: id.item };
+    }
+    if (id === null) {
+      if (fs[i].moves.some((m) => m.pp > 0)) throw Error('有可用技能时不能等待');
+      return null;
+    }
+    const slot = fs[i].moves.find((m) => m.id === id);
+    if (!slot || slot.pp <= 0) throw Error('技能未携带或 PP 不足');
+    const move = data.moves.find((m) => m.ID === id);
+    if (!fs[i].experimental && !support(move, data).ok) throw Error('技能规则尚未支持');
+    return move;
+  });
+}
+
+/** Preview move order for a turn without advancing battle state or consuming RNG. */
+export function previewTurnOrder(state, actions, data) {
+  const probe = cloneBattleState(state);
+  const fs = probe.fighters;
+  for (const f of fs) ensureGuardFields(f);
+  const selected = resolveSubmittedActions(fs, actions, data);
+  const log = () => {};
+  function damage() {
+    return 0;
+  }
+  const priority = selected.map((m, i) => {
+    if (m?.item) return Infinity;
+    if (m && hasPriorityBlock(fs[i])) return -999;
+    let value = m?.Priority ?? -999;
+    if (m && fs[i].nextPriority) {
+      value += fs[i].nextPriority;
+      delete fs[i].nextPriority;
+    }
+    if (m && !m.item) {
+      const bonus = auraPriority(fs[i], m);
+      if (bonus) value += bonus;
+      if (moveHasPriorityHook(m)) {
+        const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
+        const fromMove = movePriorityAdd(m, ctx);
+        if (fromMove) value += fromMove;
+      }
+    }
+    if (m && fs[i].traits?.length) {
+      const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
+      emit('priority', ctx, fs[i].traits);
+      value += ctx.priorityAdd;
+    }
+    return value;
+  });
+  if (selected.every((m) => m?.item)) {
+    return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
+  }
+  const spd0 = stat(fs[0], 'spd');
+  const spd1 = stat(fs[1], 'spd');
+  if (priority[0] === priority[1] && spd0 === spd1) {
+    return {
+      first: null,
+      second: null,
+      speedTie: true,
+      priorities: [priority[0], priority[1]],
+      label: '先制与速度相同：先手由战斗 RNG 掷硬币决定（各 50%）',
+    };
+  }
+  const bFirst =
+    priority[0] < priority[1] || (priority[0] === priority[1] && spd0 < spd1);
+  if (bFirst) {
+    return {
+      first: 1,
+      second: 0,
+      speedTie: false,
+      priorities: [priority[0], priority[1]],
+      label: `B 先手（先制 ${priority[1]} vs ${priority[0]}，速度 ${Math.round(spd1)} vs ${Math.round(spd0)}）`,
+    };
+  }
+  return {
+    first: 0,
+    second: 1,
+    speedTie: false,
+    priorities: [priority[0], priority[1]],
+    label: `A 先手（先制 ${priority[0]} vs ${priority[1]}，速度 ${Math.round(spd0)} vs ${Math.round(spd1)}）`,
+  };
 }
 
