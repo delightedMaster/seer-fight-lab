@@ -4,6 +4,7 @@ import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRe
 import {makeBattleRecord} from '/records.mjs';
 import {defaultRegularMoveIds} from '/default-moves.mjs';
 import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.mjs';
+import {listSuits,listGoggles} from '/equipment/index.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
@@ -21,7 +22,7 @@ function renderConfig(i,id){
   function options(q=''){select.replaceChildren();for(const m of selectable.filter(m=>m.ID===id||m.DefName.includes(q)||String(m.ID)===q)){const o=el('option',`${m.DefName} · #${m.ID}`);o.value=m.ID;select.append(o);}select.value=id;}
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
   const m=data.monsters.find(m=>m.ID===id);
-  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[]};
+  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[],equipment:{suit:null,goggles:null,title:null}};
   const applyPresetStats=()=>{
     const raw=data.monsters.find(x=>x.ID===config[i].monsterId);
     const base=raw||m;
@@ -29,6 +30,7 @@ function renderConfig(i,id){
       mode:config[i].useStatPreset?'pvp':'plain',
       mintmarkId:config[i].mintmarkOverride==='auto'?undefined:config[i].mintmarkOverride==='none'?null:config[i].mintmarkOverride,
       natureId:config[i].natureOverride==='auto'?undefined:config[i].natureOverride==='none'?null:config[i].natureOverride,
+      equipment:config[i].equipment,
     });
     for(const [key,input] of statInputs) input.value=config[i].stats[key];
   };
@@ -55,9 +57,29 @@ function renderConfig(i,id){
   const natureLabel=el('label','性格'),natureSelect=el('select');
   for(const [value,text] of [['auto',`自动（+高攻项 -另一攻）`],['none','无性格修正'],...NATURES.map(n=>[n.id,`${n.name} +${statLabels[n.up]} -${statLabels[n.down]}`])]){const o=el('option',text);o.value=value;natureSelect.append(o);}
   natureSelect.value=config[i].natureOverride;natureSelect.addEventListener('change',()=>{config[i].natureOverride=natureSelect.value;applyPresetStats();});natureLabel.append(natureSelect);panel.append(natureLabel);
+  const suitLabel=el('label','套装'),suitSelect=el('select');suitSelect.setAttribute('aria-label',side+' 方套装');
+  const suitNone=el('option','无套装');suitNone.value='';suitSelect.append(suitNone);
+  for(const suit of listSuits()){const o=el('option',`${suit.name}（体力+${suit.bonus.hp??0} 防御+${suit.bonus.def??0} 特防+${suit.bonus.spDef??0} 速度+${suit.bonus.spd??0}）`);o.value=suit.id;suitSelect.append(o);}
+  const suitInfo=el('p',undefined,'warning');
+  const gogglesLabel=el('label','目镜'),gogglesSelect=el('select');gogglesSelect.setAttribute('aria-label',side+' 方目镜');
+  const gogglesNone=el('option','无目镜');gogglesNone.value='';gogglesSelect.append(gogglesNone);
+  for(const goggles of listGoggles()){const o=el('option',`${goggles.name}（攻击+${goggles.bonus.atk??0} 特攻+${goggles.bonus.spAtk??0} 体力+${goggles.bonus.hp??0}）`);o.value=goggles.id;gogglesSelect.append(o);}
+  const syncEquipment=()=>{
+    config[i].equipment={suit:suitSelect.value||null,goggles:gogglesSelect.value||null,title:null};
+    const suit=listSuits().find(s=>s.id===suitSelect.value);
+    const goggles=listGoggles().find(g=>g.id===gogglesSelect.value);
+    const lines=[];
+    if(suit) lines.push(`${suit.pieces.join('、')}。${suit.description} 战斗效果的约定写在对局限制说明里。`);
+    if(goggles) lines.push(`${goggles.name}：${goggles.description} 仅加面板，没有战斗效果。`);
+    if(!lines.length) lines.push('未装备套装或目镜。称号（例如能力称号「神话」：防御+25、特防+25、体力+100）尚未结算。');
+    suitInfo.textContent=lines.join(' ');
+    applyPresetStats();
+  };
+  suitSelect.addEventListener('change',syncEquipment);gogglesSelect.addEventListener('change',syncEquipment);
+  suitLabel.append(suitSelect);gogglesLabel.append(gogglesSelect);panel.append(suitLabel,gogglesLabel,suitInfo);
   const stats=el('div',undefined,'stats');
   for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;statInputs.set(key,input);input.addEventListener('input',()=>{config[i].useStatPreset=false;presetCheck.checked=false;config[i].stats[key]=Number(input.value);});label.append(input);stats.append(label);}
-  applyPresetStats();
+  syncEquipment();
   panel.append(stats);
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
   const moves=m.regularMoveIds.map(id=>data.moves.find(s=>s.ID===id)).filter(Boolean).sort((a,b)=>Number(b.support.ok)-Number(a.support.ok)||b.Power-a.Power||a.ID-b.ID);
@@ -78,6 +100,8 @@ function renderBattle(){
   battle.fighters.forEach((f,i)=>{
     const panel=el('div',undefined,'card '+(i?'b':'a'));panel.append(el('div',(i?'B':'A')+' 方','side'),el('h2',f.name));
     if(f.soul)panel.append(el('p',f.soul.mode!=='off'?`魂印${f.soul.mode==='model'?'（实验）':''}：${f.soul.description}`:'魂印：已关闭'));
+    if(f.equipment?.suit)panel.append(el('p',`套装：${f.equipment.suit.name}`));
+    if(f.equipment?.goggles)panel.append(el('p',`目镜：${f.equipment.goggles.name}`));
     const bar=el('div',undefined,'hp'),fill=el('div');fill.style.width=(100*f.hp/f.maxHp)+'%';bar.append(fill);panel.append(bar);
     const hp=el('div',undefined,'hp-text');hp.append(el('span',`体力 ${f.hp} / ${f.maxHp}`),el('span',data.types.find(t=>t.id===f.type)?.cn+'系'));panel.append(hp);
     const guards=[];

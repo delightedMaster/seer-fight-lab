@@ -77,14 +77,21 @@ export const PRIMITIVES = {
     return changed;
   },
   dealDamage(node, ctx) {
-    if (ctx.approx) return false;
     const target = who(ctx, node.target ?? 'foe');
     const spec = {};
     if (node.fixed != null) spec.fixed = node.fixed;
-    else if (node.percentMax != null) spec.percentMax = node.percentMax;
-    else spec.ofDamage = node.ofDamage;
+    else if (node.percentMax != null) {
+      spec.percentMax = node.percentMax;
+      if (node.of) spec.of = node.of;
+    } else spec.ofDamage = node.ofDamage;
+    const amount = damageAmount(ctx.self, target, spec, ctx.dealt ?? 0);
+    if (ctx.approx) {
+      const n = Math.max(0, Math.floor(amount));
+      ctx.bonusDamage = (ctx.bonusDamage ?? 0) + n;
+      return n > 0;
+    }
     const channel = node.channel === 'trueDamage' ? 'trueDamage' : node.channel === 'direct' ? 'direct' : 'fixed';
-    const n = applyChanneledDamage(ctx, target, damageAmount(ctx.self, target, spec, ctx.dealt ?? 0), channel === 'fixed' && node.percentMax != null ? 'percent' : channel);
+    const n = applyChanneledDamage(ctx, target, amount, channel === 'fixed' && node.percentMax != null ? 'percent' : channel);
     if (n) ctx.log(`${target.name} 受到特性造成的 ${n} 点伤害`);
     return n > 0;
   },
@@ -130,6 +137,13 @@ export const PRIMITIVES = {
     else ctx.addShield(ctx.self, node.points);
     return node.points > 0;
   },
+  markRound(node, ctx) {
+    if (ctx.approx) return true;
+    const round = ctx.state?.round ?? ctx.round ?? 0;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    ctx.self.traitState[`mark:${node.key}`] = {k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0};
+    return true;
+  },
 };
 
 export function knownPrimitive(op) {
@@ -154,7 +168,9 @@ export function validatePrimitive(node) {
   if (node.op==='dealDamage') {
     amount(['fixed','percentMax','ofDamage']);
     if(node.channel!=null&&!['fixed','percent','trueDamage','direct'].includes(node.channel)) throw Error('伤害类型无效');
+    if(node.of!=null&&!['self','foe'].includes(node.of)) throw Error('伤害基数对象无效');
   }
+  if (node.op==='markRound'&&(typeof node.key!=='string'||!/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('标记名无效');
   if (node.op==='stage') {resolveStageKey(node.stat);integer(node.delta,-10000);}
   if (node.op==='inflict') {
     const id=statusId(node.status); if(!STATUS_DEFS[id]) throw Error('异常状态无效');

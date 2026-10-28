@@ -1,7 +1,9 @@
 /**
- * Default PvP stat presets: IV 31, EV 0, nature, Holy War α mintmarks.
+ * Default PvP stat presets: IV 31, EV 0, nature, Holy War α mintmarks, optional equipment.
  * Mintmark numbers verified on Seer wiki (wiki.biligame.com/seer), 2026-10-26.
+ * Suit and goggles are flat points added after nature and mintmark. Title is reserved and ignored.
  */
+import {applyEquipmentBonus} from './equipment/index.mjs';
 
 /** @typedef {'hp'|'atk'|'def'|'spAtk'|'spDef'|'spd'} StatKey */
 
@@ -130,6 +132,11 @@ export function applyMintmark(stats, mintmarkId) {
   return out;
 }
 
+/** Flat suit + goggles. Does not re-apply nature or mintmark. Empty equipment returns a copy. */
+export function applyEquipment(stats, equipment) {
+  return applyEquipmentBonus(stats, equipment);
+}
+
 export function defaultMintmarkForMonster(monster) {
   const atk = monster.Atk ?? 0;
   const spAtk = monster.SpAtk ?? 0;
@@ -144,25 +151,26 @@ export function defaultNatureForMonster(monster) {
 
 /**
  * @param {object} monster catalog/raw monster with HP, Atk, ...
- * @param {{ mode?: 'plain'|'pvp', level?: number, iv?: number, mintmarkId?: string|null, natureId?: string|null, autoMintmark?: boolean, autoNature?: boolean }} options
+ * @param {{ mode?: 'plain'|'pvp', level?: number, iv?: number, mintmarkId?: string|null, natureId?: string|null, autoMintmark?: boolean, autoNature?: boolean, equipment?: {suit?: string|null, goggles?: string|null, title?: string|null}|null }} options
  */
 export function buildPresetStats(monster, options = {}) {
   if (!monster) throw Error('精灵数据缺失');
   const mode = options.mode ?? 'pvp';
   const level = options.level ?? 100;
   const iv = options.iv ?? 31;
+  const finish = (stats) => (options.equipment ? applyEquipment(stats, options.equipment) : stats);
   let stats;
   if (hasRacialBases(monster)) {
     stats = baseStatsAtLevel(monster, level, iv, 0);
   } else if (monster.plainStats) {
     stats = { ...monster.plainStats };
   } else if (monster.stats) {
-    if (mode === 'plain') return { ...monster.stats };
-    return { ...monster.stats };
+    // Already a final panel (no racial base, no plainStats). Do not re-apply nature or mintmark.
+    return finish({ ...monster.stats });
   } else {
     throw Error('精灵缺少种族值，无法计算面板');
   }
-  if (mode === 'plain') return stats;
+  if (mode === 'plain') return finish(stats);
 
   const mintmarkId =
     options.mintmarkId === null
@@ -175,5 +183,5 @@ export function buildPresetStats(monster, options = {}) {
 
   if (natureId) stats = applyNature(stats, natureId);
   if (mintmarkId) stats = applyMintmark(stats, mintmarkId);
-  return stats;
+  return finish(stats);
 }
