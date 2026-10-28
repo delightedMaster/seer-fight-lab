@@ -9,7 +9,7 @@ import {
   compactData,
   expectedDamage,
 } from './strategy.mjs';
-import { traitApprox } from './traits/index.mjs';
+import { traitApprox, beginTraitTurn, endTraitTurn } from './traits/index.mjs';
 import { hasPriorityBlock } from './statuses.mjs';
 import { isControlled, blocksFifthSkill } from './statuses.mjs';
 
@@ -249,6 +249,8 @@ const statOf = (f, k) => f.stats[k] * scale(f.stages[k] || 0);
 export function expectedStepState(state, actions, data) {
   const next = cloneBattleState(state);
   if (next.result) return next;
+  next.round += 1;
+  beginTraitTurn(next.fighters);
   const hp = [next.fighters[0].hp, next.fighters[1].hp];
   for (let i = 0; i < 2; i++) {
     const fighter = next.fighters[i];
@@ -277,6 +279,7 @@ export function expectedStepState(state, actions, data) {
   ) {
     order = [1, 0];
   }
+  const struck = [false, false];
   for (const i of order) {
     if (hp[0] <= 0 || hp[1] <= 0) break;
     const action = actions[i];
@@ -298,15 +301,26 @@ export function expectedStepState(state, actions, data) {
     if (!move) continue;
     spendPpSlot(self, action);
     applyExpectedStages(self, move, data);
-    const blow = expectedDamage(self, foe, move, data, next);
+    const blow = expectedDamage(self, foe, move, data, next, {armDurations: true, commitCharges: true});
     hp[1 - i] = Math.max(0, hp[1 - i] - blow.dealt);
+    if (blow.recoil) hp[i] = Math.max(0, hp[i] - blow.recoil);
+    if (blow.attacked) struck[1 - i] = true;
     heal[i] += blow.heal;
   }
   for (let i = 0; i < 2; i++) {
-    hp[i] = Math.max(0, Math.min(next.fighters[i].maxHp, hp[i] + heal[i]));
-    next.fighters[i].hp = hp[i];
+    const fighter = next.fighters[i];
+    if (struck[i] && fighter.traits?.length) {
+      if (!fighter.traitState) fighter.traitState = {};
+      fighter.traitState['mark:struck'] = {k: 'mark', a: 1, p: 0, l: 0, b: next.round, e: 0};
+    }
+    if (hp[i] > 0 && fighter.traits?.length) {
+      const end = traitApprox(fighter, next.fighters[1 - i], 'turnEnd', next, {armDurations: true});
+      if (end.heal) hp[i] += end.heal;
+    }
+    hp[i] = Math.max(0, Math.min(fighter.maxHp, hp[i] + heal[i]));
+    fighter.hp = hp[i];
   }
-  next.round += 1;
+  endTraitTurn(next.fighters, next.round);
   if (hp[0] <= 0 && hp[1] <= 0) next.result = 'draw';
   else if (hp[0] <= 0) next.result = 'B';
   else if (hp[1] <= 0) next.result = 'A';

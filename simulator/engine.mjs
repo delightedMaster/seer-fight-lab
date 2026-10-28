@@ -1,5 +1,6 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
 import { buildPresetStats } from './stat-presets.mjs';
+import {resolveEquipment} from './equipment/index.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
@@ -105,7 +106,7 @@ export function skillPools(monster) {
   return {regular,fifth};
 }
 export function defaultStats(monster, options = {}) {
-  if (monster.stats) return { ...monster.stats };
+  if (monster.stats && !options.equipment) return { ...monster.stats };
   const mode = options.mode ?? 'pvp';
   return buildPresetStats(monster, { mode, ...options });
 }
@@ -378,7 +379,8 @@ function fighter(config,data,mode) {
   if(!monster) throw Error('精灵不存在');
   const experimental=canUseExperimental(monster.ID,mode);
   if(!data.types.find(t=>t.id===monster.Type)) throw Error('精灵属性未知');
-  const stats=config.stats || defaultStats(monster);
+  const equipped=resolveEquipment(config.equipment);
+  const stats=config.stats || defaultStats(monster, equipped ? {equipment: config.equipment} : {});
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
   const level=config.level ?? 100;
   if(!Number.isInteger(level)||level<1||level>100) throw Error('等级需为 1–100');
@@ -414,7 +416,9 @@ function fighter(config,data,mode) {
     const nodes=traitsForIcons(data.traitEffectMap,config.effectIconIds);
     if(nodes.length) traits=nodes;
   }
+  if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
   if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));}
+  if(equipped) fighterState.equipment=immutable(equipped.meta);
   if(config.gender!=null){
     if(!['male','female'].includes(config.gender)) throw Error('性别无效');
     fighterState.gender=config.gender;
@@ -445,6 +449,13 @@ export function createBattle(config,data) {
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
       limitations.push({side,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
+    if(f.equipment){
+      const parts=[];
+      if(f.equipment.suit) parts.push(`套装 ${f.equipment.suit.name}`);
+      if(f.equipment.goggles) parts.push(`目镜 ${f.equipment.goggles.name}`);
+      const notes=resolveEquipment(config.fighters[side].equipment)?.assumptions??[];
+      limitations.push({side,name:f.name,kind:'equipment',warnings:[`${parts.join('，')}尚未实战校准。`,...notes]});
+    }
   });
   if(config.boss!=null){
     if(![0,1,2].includes(config.boss)) throw Error('affectedBoss 无效');
@@ -531,6 +542,7 @@ export function cloneBattleState(state) {
     };
     if(f.traits) fighters[i].traits=f.traits;
     if(f.soul) fighters[i].soul=f.soul;
+    if(f.equipment) fighters[i].equipment=f.equipment;
     if(f.traitState) fighters[i].traitState=cloneTraitState(f.traitState);
     if(f.gender!=null) fighters[i].gender=f.gender;
     if(f.isAdv!=null) fighters[i].isAdv=f.isAdv;
@@ -554,7 +566,7 @@ function effectContext(state, log, damage, self, target, extra) {
     boss:state.boss??0, round:state.round,
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:extra.turnIndex??0,
-    move:extra.move??null, dealt:extra.dealt??0, hit:extra.hit??false, crit:extra.crit??false,
+    move:extra.move??null, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, hit:extra.hit??false, crit:extra.crit??false,
     targetHpBefore:extra.targetHpBefore,
     movedFirst:extra.movedFirst??false, power:extra.power??0,
     outgoingMul:1, incomingMul:1, priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
@@ -673,6 +685,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const power=strike.power;
     const outgoingMul=strike.outgoingMul;
     let dealt=0;
+    // Pre-HP-cap attack damage after shields and immunities. Suit thresholds read this, not overkill.
+    let strikeDamage=0;
     let critHit=false;
     let attackResolved=false;
     const ignoreShield = skillEffectIgnoresShield(effects) || strike.ignoreShield;
@@ -714,7 +728,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incoming = Math.floor(incoming * incomingCtx.incomingMul);
       const floorN = attackDamageFloor(effects);
       if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-      dealt = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type}));
+      const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type});
+      strikeDamage += piped;
+      dealt = damage(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
@@ -754,7 +770,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         applySkillHook('incoming', effects, incomingCtx);
         incoming = Math.floor(incoming * incomingCtx.incomingMul);
         if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-        const part = damage(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type}));
+        const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type});
+        strikeDamage += piped;
+        const part = damage(target, piped);
         if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
         dealt += part;
         if (hitCrit) critHit = true;
@@ -787,7 +805,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       if(attackResolved) emit('afterAttack', actx, self.traits);
     }
     if(attackResolved && target.hp>0 && target.traits?.length) {
-      const received=effectContext(state,log,damage,target,self,{move,side:1-i,dealt,hit:true,crit:critHit,movedFirst:order[0]===1-i});
+      const received=effectContext(state,log,damage,target,self,{move,side:1-i,dealt,strikeDamage,hit:true,crit:critHit,movedFirst:order[0]===1-i});
       emit('afterHit',received,target.traits);
       if(dealt>0) emit('afterDamage',received,target.traits);
     }

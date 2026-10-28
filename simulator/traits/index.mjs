@@ -17,8 +17,14 @@ function nodePath(prefix, index) {
 
 function durationOf(node) {
   const raw = node.duration;
-  if (typeof raw === 'string') return {kind: raw, n: node.n};
-  if (raw && typeof raw === 'object') return {kind: raw.kind || raw.type, n: raw.n ?? node.n};
+  const flag = (value) => value === true;
+  if (typeof raw === 'string') return {kind: raw, n: node.n, rearm: flag(node.rearm), refresh: flag(node.refresh)};
+  if (raw && typeof raw === 'object') return {
+    kind: raw.kind || raw.type,
+    n: raw.n ?? node.n,
+    rearm: flag(raw.rearm) || flag(node.rearm),
+    refresh: flag(raw.refresh) || flag(node.refresh),
+  };
   return null;
 }
 
@@ -156,16 +162,19 @@ function visit(node, ctx, path) {
   const hookOk = !node.hook || node.hook === ctx.hook;
   const duration = durationOf(node);
   if (duration) {
-    if (ctx.approx) {
-      if (ctx.self.traitState?.[path]?.a !== 1) return false;
+    if (ctx.approx && !ctx.armDurations) {
+      const record = ctx.self.traitState?.[path];
+      const pendingNext = record?.p === 1 && record?.k === 'next';
+      if (record?.a !== 1 && !pendingNext) return false;
       return runList(node.actions, ctx, `${path}/a`);
     }
     let record = ctx.self.traitState?.[path];
     const renewable = duration.kind === 'thisTurn' || duration.kind === 'nextTurn';
-    if (hookOk && (!record || (renewable && record.a !== 1 && record.p !== 1))) record = startDuration(node, ctx, path);
+    const inactive = !record || (record.a !== 1 && record.p !== 1);
+    if (hookOk && (!record || duration.refresh || (inactive && (renewable || duration.rearm)))) record = startDuration(node, ctx, path);
     if (record?.a !== 1) return false;
     const ran = hookOk ? runList(node.actions, ctx, `${path}/a`) : walkForHook(node.actions, ctx, `${path}/a`);
-    if (duration.kind === 'nTimes' && ran) {
+    if (duration.kind === 'nTimes' && ran && (!ctx.approx || ctx.commitCharges)) {
       record.l -= 1;
       if (record.l <= 0) record.a = 0;
     }
@@ -298,23 +307,29 @@ export function traitMustCrit(fighter, foe, battle) {
   return best;
 }
 
-export function traitApprox(fighter, foe, hook, battle) {
+export function traitApprox(fighter, foe, hook, battle, extra = {}) {
   const ctx = {
     self: fighter,
     foe,
     state: battle,
     boss: battle?.boss ?? 0,
-    round: battle?.round ?? 0,
-    dealt: 0,
-    movedFirst: false,
+    round: battle?.round ?? extra.round ?? 0,
+    dealt: extra.dealt ?? 0,
+    strikeDamage: extra.strikeDamage ?? 0,
+    move: extra.move ?? null,
+    power: extra.power ?? extra.move?.Power ?? 0,
+    movedFirst: extra.movedFirst ?? false,
     outgoingMul: 1,
     incomingMul: 1,
     priorityAdd: 0,
     healTotal: 0,
+    bonusDamage: 0,
     approx: true,
+    armDurations: extra.armDurations === true,
+    commitCharges: extra.commitCharges === true,
     lastTriggered: null,
   };
   emit(hook, ctx, fighter.traits);
-  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal};
+  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage};
 }
 
