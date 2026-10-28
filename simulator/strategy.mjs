@@ -84,23 +84,27 @@ function spendsPp(fighter,action){
   const slot=fighter.moves.find(m=>m.id===action);
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
-export function expectedDamage(self,target,move,data,state){
-  if(!move||isControlled(self))return {dealt:0,heal:0};
+export function expectedDamage(self,target,move,data,state,extra={}){
+  if(!move||isControlled(self))return {dealt:0,heal:0,recoil:0,strikeDamage:0,attacked:false};
   const slot=self.moves.find(s=>s.id===move.ID);
-  if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0};
+  if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0,recoil:0,strikeDamage:0,attacked:false};
   const effects=knownEffects(move);
   const hitProb=expectedHitProbability(move,self);
   const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
   if(target.hp<target.maxHp/2&&effects.some(e=>e.id===2))power*=2;
-  let outgoingMul=1,incomingMul=1,traitHeal=0;
+  const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
+  let outgoingMul=1,incomingMul=1,traitHeal=0,attackBonus=0;
   if(state&&self.traits?.length){
-    const out=traitApprox(self,target,'modifyOutgoing',state);
+    const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
     outgoingMul=out.outgoingMul;
-    traitHeal+=out.heal+traitApprox(self,target,'afterAttack',state).heal;
+    const after=traitApprox(self,target,'afterAttack',state,approxExtra);
+    traitHeal+=out.heal+after.heal;
+    // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
+    if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(move.MustHit?1:hitProb);
   }
   if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
-  let dealt=0;
+  let dealt=0,strike=0;
   if([1,2].includes(move.Category)&&power>0){
     if(target.attackImmuneHits>0||target.attackImmuneTurns>0)dealt=0;
     else {
@@ -112,6 +116,14 @@ export function expectedDamage(self,target,move,data,state){
         if(outgoingMul!==1) raw*=outgoingMul;
         dealt=Math.max(1,raw);
         if(incomingMul!==1) dealt=Math.max(0,dealt*incomingMul);
+        // Connecting-hit size for suit thresholds: same pipeline, but a hit that landed (hitProb = 1).
+        strike=dealt;
+        if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))strike*=0.5;
+        if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))strike*=0.5;
+        if(hitCount>1)strike*=hitCount;
+        const guardHit=target.effects?.find(e=>e.id===49&&e.shield>0);
+        if(guardHit)strike=Math.max(0,strike-guardHit.shield);
+        if(!effects.some(e=>e.id===1568)&&target.shield>0)strike=Math.max(0,strike-target.shield);
         if(!move.MustHit)dealt*=hitProb;
         if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))dealt*=0.5;
         if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))dealt*=0.5;
@@ -121,6 +133,11 @@ export function expectedDamage(self,target,move,data,state){
         if(hitCount>1)dealt*=hitCount;
       }
     }
+  }
+  let recoil=0;
+  if(state&&target.traits?.length&&strike>0){
+    const back=traitApprox(target,self,'afterDamage',state,{...approxExtra,strikeDamage:strike});
+    recoil=(back.bonusDamage||0)*(move.MustHit?1:hitProb);
   }
   let pink=0,heal=0;
   for(const e of effects){
@@ -138,7 +155,7 @@ export function expectedDamage(self,target,move,data,state){
     else if(e.id===43)heal+=self.maxHp/a[0];
   }
   if(target.barrier>0)pink=Math.max(0,pink-target.barrier);
-  return {dealt:Math.max(0,dealt+pink),heal:heal+traitHeal};
+  return {dealt:Math.max(0,dealt+pink+attackBonus),heal:heal+traitHeal,recoil,strikeDamage:strike,attacked:strike>0};
 }
 export function projectedScore(state,data,actionA,actionB){
   const hp=[state.fighters[0].hp,state.fighters[1].hp];
@@ -172,6 +189,7 @@ export function projectedScore(state,data,actionA,actionB){
     if(!move)continue;
     const blow=expectedDamage(self,state.fighters[foe],move,data,state);
     hp[foe]=Math.max(0,hp[foe]-blow.dealt);
+    if(blow.recoil) hp[i]=Math.max(0,hp[i]-blow.recoil);
     heal[i]+=blow.heal;
   }
   for(let i=0;i<2;i++)hp[i]=Math.max(0,Math.min(state.fighters[i].maxHp,hp[i]+heal[i]));
