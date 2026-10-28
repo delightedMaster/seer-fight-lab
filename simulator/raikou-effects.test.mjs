@@ -1,3 +1,4 @@
+// Requires SEER_DATA_DIR (or default data/) with client-decoded battle data; see docs/simulator.md.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadData } from './data.mjs';
