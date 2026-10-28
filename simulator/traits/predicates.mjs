@@ -67,6 +67,26 @@ export const PREDICATES = {
   untriggered(node, ctx) {
     return ctx.lastTriggered === false;
   },
+  roundIs(node, ctx) {
+    return (ctx.state?.round ?? ctx.round ?? 0) === node.n;
+  },
+  strikeDamage(node, ctx) {
+    return compare(relation(node), ctx.strikeDamage ?? 0, node.value);
+  },
+  damagingAttack(node, ctx) {
+    const move = ctx.move;
+    if (!move || ![1, 2].includes(move.Category)) return false;
+    const power = ctx.power ?? move.Power ?? 0;
+    return power > 0;
+  },
+  marked(node, ctx) {
+    const fighter = subject(ctx, node.who ?? 'self');
+    const rec = fighter.traitState?.[`mark:${node.key}`];
+    const round = ctx.state?.round ?? ctx.round ?? 0;
+    const on = !!(rec && rec.a === 1 && rec.b === round);
+    const present = node.present ?? true;
+    return present ? on : !on;
+  },
 };
 
 export function testPredicate(node, ctx) {
@@ -91,6 +111,15 @@ export function validatePredicate(node) {
   if(node.op==='hasStatus') {
     if(node.stat!=null&&!STAT_KEYS.includes(node.stat))throw Error('魂印能力条件无效');
     if(node.present!=null&&typeof node.present!=='boolean')throw Error('魂印状态条件无效');
+  }
+  if(node.op==='roundIs'&&(!Number.isInteger(node.n)||node.n<0))throw Error('回合条件无效');
+  if(node.op==='strikeDamage') {
+    if(!['lt','gt','eq','lte','gte'].includes(relation(node)))throw Error('伤害比较符无效');
+    if(!Number.isFinite(node.value))throw Error('伤害阈值无效');
+  }
+  if(node.op==='marked') {
+    if(typeof node.key!=='string'||!/^[A-Za-z][\w-]*$/.test(node.key))throw Error('标记名无效');
+    if(node.present!=null&&typeof node.present!=='boolean')throw Error('标记条件无效');
   }
 }
 
