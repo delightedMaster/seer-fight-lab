@@ -50,7 +50,7 @@ test('drain restores actual inflicted damage and caps at max health',()=>{
   assert.equal(s.fighters[0].hp,s.fighters[0].maxHp);assert.ok(s.events.some(e=>e.text.includes('恢复 1')));
 });
 test('stage changes respect bounds and affect speed on subsequent turns',()=>{
-  const d=structuredClone(data);const m=d.moves.find(m=>m.ID===10001);m.Power=0;m.MustHit=1;m.SideEffect=[4];m.SideEffectArg=[5,100,20];
+  const d=structuredClone(data);const m=d.moves.find(m=>m.ID===10001);m.Power=0;m.MustHit=1;m.SideEffect=[4];m.SideEffectArg=[4,100,20];
   let s=createBattle(config(),d);s=stepBattle(s,[10001,20002],d);assert.equal(s.fighters[0].stages.spd,6);
   s=stepBattle(s,[10001,20002],d);assert.equal(s.events.filter(e=>e.round===2&&e.moveId)[0].side,0);
 });
@@ -118,8 +118,9 @@ test('unknown effect with known width does not shift later supported effect para
   const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[{id:4,args:[0,100,2]}]);assert.ok(plan.warnings.some(s=>s.includes('13')));
 });
 test('unknown parameter width skips subsequent effects instead of guessing',()=>{
-  const move={...data.moves[0],SideEffect:[31,4],SideEffectArg:[2,5,0,100,2]};
-  const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[]);assert.ok(plan.warnings.some(s=>s.includes('效果 4 未结算')));
+  // 9999 未在 EFFECT_ARGS 登记，客户端也无 argsNum，用于固定「宽度未知」分支（勿换成已登记 ID 如 31）。
+  const move={...data.moves[0],SideEffect:[9999,4],SideEffectArg:[2,5,0,100,2]};
+  const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[]);assert.ok(plan.warnings.some(s=>s.includes('效果 4 未结算')&&s.includes('参数位置未确认')));
 });
 test('dual type creatures keep recovered effectiveness and no longer warn that STAB is unknown',()=>{
   const d=structuredClone(data),m=d.monsters.find(m=>m.ID===3);m.Type=21;

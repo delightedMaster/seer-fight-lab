@@ -4,6 +4,20 @@
 export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
 export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
 
+/** Client ability index on skill effects 4 / 5 / 174: 0–3 atk–spDef, 4 speed, 5 accuracy. */
+export const GAME_STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'spd', 'accuracy'];
+export const GAME_STAT_NAMES = ['攻击', '防御', '特攻', '特防', '速度', '命中'];
+
+export function gameStatKey(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= GAME_STAT_KEYS.length) return null;
+  return GAME_STAT_KEYS[index];
+}
+
+export function gameStatName(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= GAME_STAT_NAMES.length) return `能力${index}`;
+  return GAME_STAT_NAMES[index];
+}
+
 export function healAmount(fighter, spec, dealt = 0) {
   if (spec.full) return fighter.maxHp - fighter.hp;
   if (spec.flat != null) return spec.flat;
