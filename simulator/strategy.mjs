@@ -1,6 +1,7 @@
-import {stepBattle, effectiveness, parseEffects, stabMultiplier} from './engine.mjs';
-import {isControlled, hasPriorityBlock, blocksFifthSkill} from './statuses.mjs';
+import {stepBattle, effectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox} from './traits/index.mjs';
+import {auraOutgoingMul, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus} from './effects/registry.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
 export function legalActions(state,side){
@@ -61,8 +62,6 @@ function continuation(state,data,random,clone){
   const strategy=solveMatrix(matrix,160);
   return [a[sample(strategy.a,random)],b[sample(strategy.b,random)]];
 }
-const scale=n=>n>=0?(2+n)/2:2/(2-n);
-const statOf=(f,k)=>f.stats[k]*scale(f.stages[k]||0);
 function moveById(data,id){return data.moves.find(m=>m.ID===id);}
 function knownEffects(move){try{return parseEffects(move);}catch{return [];}}
 function expectedHitCount(effects, move) {
@@ -76,7 +75,55 @@ function expectedHitCount(effects, move) {
 function expectedHitProbability(move, self) {
   if (!move || move.MustHit) return 1;
   if (![1, 2, 4].includes(move.Category)) return 1;
-  return Math.min(1, Math.max(0, move.Accuracy * scale(self.stages.accuracy || 0) / 100));
+  return Math.min(1, Math.max(0, move.Accuracy * stageMultiplier(self.stages.accuracy || 0) / 100));
+}
+// One shield pool per hit. Multiplying (perHit - shield) by hitCount would bill the leftover shield again.
+function sequentialHitTotal(perHit, hitCount, target, effects, commit) {
+  if ((target.attackImmuneTurns || 0) > 0 || (target.attackDamageImmuneTurns || 0) > 0) return 0;
+  const ignoreShield = effects.some((e) => e.id === 1568);
+  const blockFx = target.effects?.find((e) => e.id === 46 && e.hits > 0);
+  const pointFx = target.effects?.find((e) => e.id === 49 && e.shield > 0);
+  let immuneLeft = target.attackImmuneHits || 0;
+  let blocksLeft = blockFx?.hits || 0;
+  let damageImmuneLeft = target.attackDamageImmuneHits || 0;
+  let pointLeft = pointFx?.shield || 0;
+  let resourceLeft = ignoreShield ? 0 : (target.shield || 0);
+  let total = 0;
+  const full = Math.floor(hitCount + 1e-9);
+  const portions = Array.from({length: full}, () => 1);
+  const frac = hitCount - full;
+  if (frac > 1e-6) portions.push(frac);
+  for (const portion of portions) {
+    if (immuneLeft > 0) { immuneLeft -= 1; continue; }
+    if (blocksLeft > 0) { blocksLeft -= 1; continue; }
+    if (damageImmuneLeft > 0) { damageImmuneLeft -= 1; continue; }
+    let d = perHit * portion;
+    if (pointLeft > 0 && d > 0) {
+      const absorbed = Math.min(pointLeft, d);
+      pointLeft -= absorbed;
+      d -= absorbed;
+    }
+    if (resourceLeft > 0 && d > 0) {
+      const absorbed = Math.min(resourceLeft, d);
+      resourceLeft -= absorbed;
+      d -= absorbed;
+    }
+    total += Math.max(0, d);
+  }
+  if (commit) {
+    if (target.attackImmuneHits) target.attackImmuneHits = Math.max(0, immuneLeft);
+    if (target.attackDamageImmuneHits) target.attackDamageImmuneHits = Math.max(0, damageImmuneLeft);
+    if (blockFx) {
+      blockFx.hits = Math.max(0, blocksLeft);
+      if (blockFx.hits <= 0) target.effects = target.effects.filter((e) => e !== blockFx);
+    }
+    if (pointFx) {
+      pointFx.shield = pointLeft;
+      if (pointFx.shield <= 0) target.effects = target.effects.filter((e) => e !== pointFx);
+    }
+    if (!ignoreShield) target.shield = resourceLeft;
+  }
+  return total;
 }
 // Closed form of the attack roll: E[floor(U*39)] = 19, so E[roll] = 236/255. No battle step.
 function spendsPp(fighter,action){
@@ -84,20 +131,72 @@ function spendsPp(fighter,action){
   const slot=fighter.moves.find(m=>m.id===action);
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
+const noBlow = () => ({dealt:0, heal:0, recoil:0, strikeDamage:0, attacked:false, connected:false});
+export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null} = {}) {
+  if (action?.item) return Infinity;
+  const fighter = state.fighters[side];
+  if (Number.isInteger(action) && hasPriorityBlock(fighter)) return -999;
+  const move = Number.isInteger(action) ? moveById(data, action) : null;
+  let value = move?.Priority ?? -999;
+  if (!move) return value;
+  if (fighter.nextPriority) {
+    value += fighter.nextPriority;
+    if (commitNext) delete fighter.nextPriority;
+  }
+  const bonus = auraPriority(fighter, move);
+  if (bonus) value += bonus;
+  if (moveHasPriorityHook(move)) {
+    const foe = state.fighters[1 - side];
+    const ctx = {self: fighter, target: foe, foe, move, priorityAdd: 0, random: random || (() => 0), log() {}};
+    const fromMove = movePriorityAdd(move, ctx);
+    if (fromMove) value += fromMove;
+  }
+  if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state).priorityAdd;
+  return value;
+}
+/** Effect 39: expected PP after the round-start drain, and the chance each side still has PP to act. Does not mutate. */
+export function roundStartExpectation(fighters, actions, data) {
+  const pp = fighters.map((f) => f.moves.map((m) => m.pp));
+  const act = [1, 1];
+  for (let side = 0; side < 2; side++) {
+    if (!Number.isInteger(actions[side])) continue;
+    const move = moveById(data, actions[side]);
+    const drain = move && knownEffects(move).find((e) => e.id === 39);
+    if (!drain) continue;
+    const chance = Math.min(1, Math.max(0, drain.args[0] / 100));
+    const amount = drain.args[1];
+    const foe = 1 - side;
+    const foeAction = actions[foe];
+    for (let s = 0; s < pp[foe].length; s++) {
+      const before = pp[foe][s];
+      pp[foe][s] = before - Math.min(before, amount * chance);
+      const slot = fighters[foe].moves[s];
+      if (Number.isInteger(foeAction) && slot.id === foeAction) {
+        const survive = before <= 0 ? 0 : before > amount ? 1 : (1 - chance);
+        act[foe] = Math.min(act[foe], survive);
+      }
+    }
+  }
+  return {act, pp};
+}
 export function expectedDamage(self,target,move,data,state,extra={}){
-  if(!move||isControlled(self))return {dealt:0,heal:0,recoil:0,strikeDamage:0,attacked:false};
+  if(!move||isControlled(self))return noBlow();
   const slot=self.moves.find(s=>s.id===move.ID);
-  if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0,recoil:0,strikeDamage:0,attacked:false};
+  if(slot?.fifth&&blocksFifthSkill(self))return noBlow();
   const effects=knownEffects(move);
+  if(extra.forceMiss && !move.MustHit)return noBlow();
   const hitProb=expectedHitProbability(move,self);
   const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
-  if(target.hp<target.maxHp/2&&effects.some(e=>e.id===2))power*=2;
+  for(const e of effects){
+    if(e.id===2 && target.hp<target.maxHp/2) power*=2;
+    else if(e.id===35) power+=punishmentPowerBonus(move, target);
+  }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
-  let outgoingMul=1,incomingMul=1,traitHeal=0,attackBonus=0;
+  let outgoingMul=auraOutgoingMul(self, move),incomingMul=1,traitHeal=0,attackBonus=0;
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
-    outgoingMul=out.outgoingMul;
+    outgoingMul*=out.outgoingMul;
     const after=traitApprox(self,target,'afterAttack',state,approxExtra);
     traitHeal+=out.heal+after.heal;
     // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
@@ -106,32 +205,19 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
   let dealt=0,strike=0;
   if([1,2].includes(move.Category)&&power>0){
-    if(target.attackImmuneHits>0||target.attackImmuneTurns>0)dealt=0;
-    else {
-      const factor=effectiveness(move.Type,target.type,data);
-      if(factor!==0){
-        const stab=stabMultiplier(self.type,move.Type,data);
-        const atk=statOf(self,move.Category===1?'atk':'spAtk'),def=statOf(target,move.Category===1?'def':'spDef');
-        let raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*stab*(236/255);
-        if(outgoingMul!==1) raw*=outgoingMul;
-        dealt=Math.max(1,raw);
-        if(incomingMul!==1) dealt=Math.max(0,dealt*incomingMul);
-        // Connecting-hit size for suit thresholds: same pipeline, but a hit that landed (hitProb = 1).
-        strike=dealt;
-        if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))strike*=0.5;
-        if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))strike*=0.5;
-        if(hitCount>1)strike*=hitCount;
-        const guardHit=target.effects?.find(e=>e.id===49&&e.shield>0);
-        if(guardHit)strike=Math.max(0,strike-guardHit.shield);
-        if(!effects.some(e=>e.id===1568)&&target.shield>0)strike=Math.max(0,strike-target.shield);
-        if(!move.MustHit)dealt*=hitProb;
-        if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))dealt*=0.5;
-        if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))dealt*=0.5;
-        const guard=target.effects?.find(e=>e.id===49&&e.shield>0);
-        if(guard)dealt=Math.max(0,dealt-guard.shield);
-        if(!effects.some(e=>e.id===1568)&&target.shield>0)dealt=Math.max(0,dealt-target.shield);
-        if(hitCount>1)dealt*=hitCount;
-      }
+    const factor=effectiveness(move.Type,target.type,data);
+    if(factor!==0){
+      const stab=stabMultiplier(self.type,move.Type,data);
+      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=stagedStat(target,move.Category===1?'def':'spDef');
+      let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, outgoingMul);
+      perHit=Math.max(1, perHit);
+      if(incomingMul!==1) perHit=Math.max(0, perHit*incomingMul);
+      if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0)) perHit*=0.5;
+      if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0)) perHit*=0.5;
+      if(isFireTypeId(move.Type, data?.types)&&target.effects?.some(e=>e.id===41&&e.turns>0)) perHit*=0.5;
+      const landed=sequentialHitTotal(perHit, hitCount, target, effects, extra.commitCharges===true && hitProb>=1);
+      strike=landed;
+      dealt=landed*(move.MustHit?1:hitProb);
     }
   }
   let recoil=0;
@@ -139,6 +225,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     const back=traitApprox(target,self,'afterDamage',state,{...approxExtra,strikeDamage:strike});
     recoil=(back.bonusDamage||0)*(move.MustHit?1:hitProb);
   }
+  const attackDealt=dealt;
   let pink=0,heal=0;
   for(const e of effects){
     const a=e.args;
@@ -150,12 +237,12 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===906)pink+=target.maxHp*a[0]/100;
     else if(e.id===436)pink+=(self.maxHp-self.hp)*a[0]/100;
     else if(e.id===514||e.id===1844)pink+=(target.maxHp-target.hp)*a[0]/100;
-    else if(e.id===6)heal-=dealt/a[0];
-    else if(e.id===1)heal+=dealt/2;
+    else if(e.id===6)recoil+=attackDealt/a[0];
+    else if(e.id===1)heal+=attackDealt/2;
     else if(e.id===43)heal+=self.maxHp/a[0];
   }
   if(target.barrier>0)pink=Math.max(0,pink-target.barrier);
-  return {dealt:Math.max(0,dealt+pink+attackBonus),heal:heal+traitHeal,recoil,strikeDamage:strike,attacked:strike>0};
+  return {dealt:Math.max(0,dealt+pink+attackBonus),heal:heal+traitHeal,recoil,strikeDamage:strike,attacked:strike>0,connected:hitProb>0};
 }
 export function projectedScore(state,data,actionA,actionB){
   const hp=[state.fighters[0].hp,state.fighters[1].hp];
@@ -167,30 +254,26 @@ export function projectedScore(state,data,actionA,actionB){
   }
   const heal=[0,0];
   const actions=[actionA,actionB];
-  const priority=actions.map((action,i)=>{
-    if(action?.item)return Infinity;
-    if(Number.isInteger(action)&&hasPriorityBlock(state.fighters[i]))return -999;
-    let value=Number.isInteger(action)?(moveById(data,action)?.Priority??-999):-999;
-    const fighter=state.fighters[i];
-    if(Number.isInteger(action)&&fighter.nextPriority) value+=fighter.nextPriority;
-    if(Number.isInteger(action)&&fighter.traits?.length) value+=traitApprox(fighter,state.fighters[1-i],'priority',state).priorityAdd;
-    return value;
-  });
-  let order=[0,1];
+  const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data));
   const bothItems=actions.every(action=>action?.item);
-  if(!bothItems&&(priority[0]<priority[1]||(priority[0]===priority[1]&&statOf(state.fighters[0],'spd')<statOf(state.fighters[1],'spd'))))order=[1,0];
+  const spd0=stagedStat(state.fighters[0],'spd'), spd1=stagedStat(state.fighters[1],'spd');
+  const tied=!bothItems && priority[0]===priority[1] && spd0===spd1;
+  const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1);
+  const opening=roundStartExpectation(state.fighters, actions, data);
   for(const i of order){
     if(hp[0]<=0||hp[1]<=0)break;
     const action=actions[i],self=state.fighters[i],foe=1-i;
     if(!action)continue;
     if(action.item==='hp'){hp[i]=Math.min(self.maxHp,hp[i]+250);continue;}
     if(action.item==='pp')continue;
+    if(opening.act[i]<=0)continue;
     const move=moveById(data,action);
     if(!move)continue;
-    const blow=expectedDamage(self,state.fighters[foe],move,data,state);
-    hp[foe]=Math.max(0,hp[foe]-blow.dealt);
-    if(blow.recoil) hp[i]=Math.max(0,hp[i]-blow.recoil);
-    heal[i]+=blow.heal;
+    const blow=expectedDamage(self,state.fighters[foe],move,data,state,{forceMiss:foeAuraForcesMiss(state.fighters[foe], order[0], foe)});
+    const scale=opening.act[i];
+    hp[foe]=Math.max(0,hp[foe]-blow.dealt*scale);
+    if(blow.recoil) hp[i]=Math.max(0,hp[i]-blow.recoil*scale);
+    heal[i]+=blow.heal*scale;
   }
   for(let i=0;i<2;i++)hp[i]=Math.max(0,Math.min(state.fighters[i].maxHp,hp[i]+heal[i]));
   if(hp[0]<=0&&hp[1]<=0)return 0.5;
@@ -199,14 +282,23 @@ export function projectedScore(state,data,actionA,actionB){
   const [a,b]=state.fighters;
   const health=(hp[0]/a.maxHp-hp[1]/b.maxHp)*0.34;
   const stages=Object.values(a.stages).reduce((s,x)=>s+x,0)-Object.values(b.stages).reduce((s,x)=>s+x,0);
-  const pp=f=>f.moves.reduce((s,m)=>s+Math.min(5,m.pp),0);
-  const ppDelta=(f,action)=>{
-    if(action?.item==='pp')return f.moves.reduce((s,m)=>s+Math.min(5,m.pp+20)-Math.min(5,m.pp),0);
-    if(!spendsPp(f,action))return 0;
-    const slot=f.moves.find(m=>m.id===action);
-    return slot?Math.min(5,Math.max(0,slot.pp-1))-Math.min(5,slot.pp):0;
+  const ppScore=(side,action)=>{
+    const fighter=state.fighters[side];
+    let total=0;
+    for(let s=0;s<fighter.moves.length;s++){
+      let value=opening.pp[side][s];
+      const slot=fighter.moves[s];
+      if(action?.item==='pp'){
+        const move=moveById(data, slot.id);
+        if(move) value=Math.min(move.MaxPP, value+Math.min(20, move.MaxPP-value));
+      } else if(opening.act[side]>0 && spendsPp(fighter, action) && slot.id===action){
+        value=Math.max(0, value-opening.act[side]);
+      }
+      total+=Math.min(5, value);
+    }
+    return total;
   };
-  return Math.max(0.02,Math.min(0.98,0.5+health+Math.tanh(stages/6)*0.1+(pp(a)+ppDelta(a,actionA)-pp(b)-ppDelta(b,actionB))*0.002));
+  return Math.max(0.02,Math.min(0.98,0.5+health+Math.tanh(stages/6)*0.1+(ppScore(0,actionA)-ppScore(1,actionB))*0.002));
 }
 // One matrix-vector step from a uniform belief. Not regret matching, and not the default path.
 function closedFormPolicy(matrix){

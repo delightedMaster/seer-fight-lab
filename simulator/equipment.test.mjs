@@ -503,6 +503,10 @@ test('expectedDamage and the search step see suit retaliation without throwing',
     maxRounds: 2,
     searchOptions: {fixedDepth: 1, seed: 3, timeBudgetMs: 2000, nodeBudget: 500, beamWidth: 3, matrixIterations: 40},
   });
-  assert.ok(sim.plan.line.length >= 1);
-  assert.ok(sim.evaluated.length >= 1);
+  assert.ok(sim.plan.line.length >= 1 && sim.plan.line.length <= 2);
+  assert.equal(sim.plan.endOnMainLine.round, sim.plan.line.length);
+  assert.equal(sim.evaluated.length >= 1, true);
+  assert.equal(sim.evaluated[0].aggregate.repetitions, 1);
+  assert.ok(sim.evaluated[0].aggregate.meanHpPerRound[0].a < built.state.fighters[0].maxHp);
+  assert.ok(sim.plan.rounds.every((round) => round.main.length === 2));
 });

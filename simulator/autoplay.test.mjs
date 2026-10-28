@@ -7,6 +7,7 @@ import {
   canReuseStrategyReport,
   runAutoPlayLoop,
   estimateRemainingMs,
+  formatEta,
   mainLineActions,
   branchLineCandidates,
   mergeBranchCandidates,
@@ -260,6 +261,15 @@ test('summarizeBranchDisplay keeps top three branch buckets', () => {
   const { topBranches, restSummary } = summarizeBranchDisplay(evaluated, { topN: 3 });
   assert.equal(topBranches.length, 3);
   assert.ok(restSummary && restSummary.count >= 1);
+});
+
+test('formatEta does not print sub-second milliseconds as seconds', () => {
+  assert.equal(formatEta(null), '');
+  assert.equal(formatEta(500), '不到 1 秒');
+  assert.equal(formatEta(999), '不到 1 秒');
+  assert.equal(formatEta(1000), '约 1 秒剩余');
+  assert.equal(formatEta(59_400), '约 59 秒剩余');
+  assert.equal(formatEta(60_000), '约 1 分钟剩余');
 });
 
 test('canReuseStrategyReport matches round-adjusted analysis seed', () => {
