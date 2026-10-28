@@ -12,6 +12,7 @@ import {
   mergeBranchCandidates,
   roundActionStats,
   simulateActionLine,
+  coerceReplayActions,
   summarizeBranchDisplay,
   summarizeBranchDisplayForSide,
   perspectiveOutcomes,
@@ -157,6 +158,26 @@ test('simulateActionLine is deterministic for fixed seed', () => {
   const b = simulateActionLine(state, data, line, { repetitions: 16, seed: 99 });
   assert.deepEqual(a.outcomes, b.outcomes);
   assert.deepEqual(a.trialSeeds, b.trialSeeds);
+});
+
+test('coerceReplayActions leaves planned moves when PP is available', () => {
+  const { state, data } = fixture();
+  const planned = [1, 2];
+  assert.deepEqual(coerceReplayActions(state, planned, data), planned);
+});
+
+test('simulateActionLine coerces exhausted scripted moves during replay', () => {
+  const { state, data } = fixture();
+  state.fighters[0].moves.find((m) => m.id === 1).pp = 0;
+  const coerced = coerceReplayActions(state, [1, 1], data);
+  assert.notEqual(coerced[0], 1);
+  assert.ok(
+    Number.isInteger(coerced[0]) || coerced[0]?.item === 'pp',
+    'expected another skill or PP potion'
+  );
+  const result = simulateActionLine(state, data, [[1, 1]], { repetitions: 8, seed: 9 });
+  assert.equal(result.repetitions, 8);
+  assert.ok(result.outcomes.win + result.outcomes.draw + result.outcomes.loss === 1);
 });
 
 test('mergeBranchCandidates merges overlapping Wilson intervals', () => {

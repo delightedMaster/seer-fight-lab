@@ -7,6 +7,7 @@ import {
   effectiveness,
   stabMultiplier,
 } from './engine.mjs';
+import { legalActions } from './strategy.mjs';
 
 function analysisRng(seed) {
   let value = seed >>> 0;
@@ -331,6 +332,26 @@ export function summarizeBranchDisplayForSide(evaluated, side, { topN = 3 } = {}
   return { side, main, topBranches: top, restSummary };
 }
 
+/** When RNG diverges from planning, a scripted move may lack PP; fall back per lab potion rules. */
+export function coerceReplayActions(state, planned, data) {
+  return planned.map((action, side) => {
+    if (action === null) return null;
+    if (typeof action === 'object' && action?.item) return structuredClone(action);
+    if (!Number.isInteger(action)) return action;
+    const slot = state.fighters[side].moves.find((m) => m.id === action);
+    if (slot && slot.pp > 0) return action;
+    const legal = legalActions(state, side);
+    if (legal.some((a) => a === action)) return action;
+    const ppItem = legal.find((a) => a?.item === 'pp');
+    if (ppItem) return { type: 'item', item: 'pp' };
+    const otherSkill = legal.find((a) => Number.isInteger(a));
+    if (otherSkill != null) return otherSkill;
+    const hpItem = legal.find((a) => a?.item === 'hp');
+    if (hpItem) return { type: 'item', item: 'hp' };
+    return null;
+  });
+}
+
 /**
  * Replay a fixed per-round action line with common random numbers across trials.
  */
@@ -350,7 +371,8 @@ export function simulateActionLine(start, data, line, { repetitions, seed }) {
     state.rng = trial;
     state.events = [];
     for (let r = 0; r < line.length && !state.result; r++) {
-      state = stepBattle(state, line[r], data);
+      const actions = coerceReplayActions(state, line[r], data);
+      state = stepBattle(state, actions, data);
       hpSumA[r] += state.fighters[0].hp;
       hpSumB[r] += state.fighters[1].hp;
     }
