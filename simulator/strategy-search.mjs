@@ -12,6 +12,7 @@ import {
 import { traitApprox, beginTraitTurn, endTraitTurn } from './traits/index.mjs';
 import { hasPriorityBlock } from './statuses.mjs';
 import { isControlled, blocksFifthSkill } from './statuses.mjs';
+import { gameStatKey } from './effects/ops.mjs';
 
 export const SEARCH_PLANNER_VERSION = 'global-search-0.1';
 
@@ -26,6 +27,7 @@ export const DEFAULT_SEARCH_OPTIONS = {
   endgameRound: 8,
 };
 
+/** Stage hash order only. Effect 4/5 indices use gameStatKey (4 speed, 5 accuracy). */
 const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
 const STAGE_CAP = 6;
 
@@ -102,7 +104,7 @@ function redundantSelfBuff(fighter, move) {
     const effects = parseEffects(move).filter((e) => e.id === 4);
     if (!effects.length) return false;
     return effects.every((e) => {
-      const key = STAT_KEYS[e.args[0]];
+      const key = gameStatKey(e.args[0]);
       if (!key) return false;
       return (fighter.stages[key] || 0) >= STAGE_CAP;
     });
@@ -225,7 +227,7 @@ function applyExpectedStages(self, move, data) {
     for (const e of parseEffects(move).filter((x) => x.id === 4)) {
       const delta = e.args[2];
       const chance = (e.args[1] ?? 100) / 100;
-      const key = STAT_KEYS[e.args[0]];
+      const key = gameStatKey(e.args[0]);
       if (!key || !delta) continue;
       const applied = delta * hit * chance;
       const cur = self.stages[key] || 0;

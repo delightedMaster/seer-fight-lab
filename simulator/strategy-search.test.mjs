@@ -131,6 +131,33 @@ test('evaluateStateValue prefers ahead HP', () => {
   assert.ok(v > 0.55);
 });
 
+test('search stage changes use game indices: 4 speed, 5 accuracy', () => {
+  const { state, data } = miniBattle();
+  const speed = {
+    ID: 14, Name: '加速', Category: 4, Type: 1, Power: 0, Priority: 0, MaxPP: 10,
+    Accuracy: 100, MustHit: true, SideEffect: [4], SideEffectArg: [4, 100, 2],
+  };
+  const aim = {
+    ID: 15, Name: '聚焦', Category: 4, Type: 1, Power: 0, Priority: 0, MaxPP: 10,
+    Accuracy: 100, MustHit: true, SideEffect: [4], SideEffectArg: [5, 100, 1],
+  };
+  data.moves.push(speed, aim);
+  state.fighters[0].moves.push({ id: 14, pp: 10, fifth: false }, { id: 15, pp: 10, fifth: false });
+  const sped = expectedStepState(state, [14, 12], data);
+  assert.equal(sped.fighters[0].stages.spd, 2);
+  assert.equal(sped.fighters[0].stages.accuracy, 0);
+  const aimed = expectedStepState(state, [15, 12], data);
+  assert.equal(aimed.fighters[0].stages.accuracy, 1);
+  assert.equal(aimed.fighters[0].stages.spd, 0);
+  state.fighters[0].stages.spd = 6;
+  assert.equal(pruneLegalActions(state, 0, data).includes(14), false);
+  assert.equal(pruneLegalActions(state, 0, data).includes(15), true);
+  state.fighters[0].stages.spd = 0;
+  state.fighters[0].stages.accuracy = 6;
+  assert.equal(pruneLegalActions(state, 0, data).includes(15), false);
+  assert.equal(pruneLegalActions(state, 0, data).includes(14), true);
+});
+
 test('legacy stepBattle unchanged when search only plans', () => {
   const { state, data } = miniBattle();
   const before = stepBattle(state, [11, 12], data);

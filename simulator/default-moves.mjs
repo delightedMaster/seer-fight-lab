@@ -1,7 +1,7 @@
 import { skillPools, defaultStats, parseEffects } from './engine.mjs';
 import { STATUS_DEFS, STATUS_INFLICT } from './statuses.mjs';
 
-/** effect 4 args[0] indices: 0 = atk, 2 = spAtk (see STAT_KEYS). */
+/** effect 4 args[0] uses game numbering: 0 atk, 2 spAtk, 4 spd, 5 accuracy. */
 const ATK_STAT_INDEX = 0;
 const SPATK_STAT_INDEX = 2;
 
