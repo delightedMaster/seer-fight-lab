@@ -1,9 +1,12 @@
-﻿import {createBattle,stepBattle,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
+import {createBattle,stepBattle,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
+import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
 import {makeBattleRecord} from '/records.mjs';
+import {defaultRegularMoveIds} from '/default-moves.mjs';
+import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
-let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0;
+let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
 const statLabels={hp:'体力',atk:'攻击',def:'防御',spAtk:'特攻',spDef:'特防',spd:'速度'};
 function error(e){$('error').textContent=e?.message||'';}
 const mode=()=>$('experimental').checked?'experimental':'strict';
@@ -17,7 +20,19 @@ function renderConfig(i,id){
   const selectable=data.monsters.filter(m=>(canUseExperimental(m.ID,mode())||data.types.find(t=>t.id===m.Type)) && m.moveIds.length);
   function options(q=''){select.replaceChildren();for(const m of selectable.filter(m=>m.ID===id||m.DefName.includes(q)||String(m.ID)===q)){const o=el('option',`${m.DefName} · #${m.ID}`);o.value=m.ID;select.append(o);}select.value=id;}
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
-  const m=data.monsters.find(m=>m.ID===id);config[i]={monsterId:id,stats:{...m.stats},level:100,moveIds:[]};
+  const m=data.monsters.find(m=>m.ID===id);
+  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[]};
+  const applyPresetStats=()=>{
+    const raw=data.monsters.find(x=>x.ID===config[i].monsterId);
+    const base=raw||m;
+    config[i].stats=buildPresetStats(base,{
+      mode:config[i].useStatPreset?'pvp':'plain',
+      mintmarkId:config[i].mintmarkOverride==='auto'?undefined:config[i].mintmarkOverride==='none'?null:config[i].mintmarkOverride,
+      natureId:config[i].natureOverride==='auto'?undefined:config[i].natureOverride==='none'?null:config[i].natureOverride,
+    });
+    for(const [key,input] of statInputs) input.value=config[i].stats[key];
+  };
+  let statInputs=new Map();
   panel.append(el('p',`${data.types.find(t=>t.id===m.Type)?.cn}系 · #${id}`));
   const genderLabel=el('label','性别'),genderSelect=el('select');genderSelect.setAttribute('aria-label',side+' 方性别');
   for(const [value,name] of [['','未设置（相关条件不触发）'],['male','雄性'],['female','雌性']]){const o=el('option',name);o.value=value;genderSelect.append(o);}
@@ -33,11 +48,20 @@ function renderConfig(i,id){
   soulSelect.addEventListener('change',updateSoul);updateSoul();soulLabel.append(soulSelect);panel.append(soulLabel,soulInfo);
   if(m.souls?.length){const details=el('details'),summary=el('summary',`魂印说明与支持范围（${m.souls.length} 个版本）`);details.append(summary);
     for(const soul of m.souls)details.append(el('p',`#${soul.effectIconId}：${soul.description} · ${soul.support==='complete'?'已实现，未实战校准':soul.support==='model'?'实验实现：'+soul.assumptions.join('；'):soul.reason}`));panel.append(details);}
+  const presetLabel=el('label',undefined,'mode-choice'),presetCheck=el('input');presetCheck.type='checkbox';presetCheck.checked=config[i].useStatPreset;presetCheck.addEventListener('change',()=>{config[i].useStatPreset=presetCheck.checked;applyPresetStats();});presetLabel.append(presetCheck,el('span','标准养成（个体31 + 性格 + 圣战α刻印）'));panel.append(presetLabel);
+  const mintLabel=el('label','刻印'),mintSelect=el('select');
+  for(const [value,text] of [['auto',`自动（物攻≥特攻→锋α，否则舞α）`],['none','无刻印'],...Object.values(MINTMARKS_HOLY_WAR_ALPHA).map(x=>[x.id,x.name])]){const o=el('option',text);o.value=value;mintSelect.append(o);}
+  mintSelect.value=config[i].mintmarkOverride;mintSelect.addEventListener('change',()=>{config[i].mintmarkOverride=mintSelect.value;applyPresetStats();});mintLabel.append(mintSelect);panel.append(mintLabel);
+  const natureLabel=el('label','性格'),natureSelect=el('select');
+  for(const [value,text] of [['auto',`自动（+高攻项 -另一攻）`],['none','无性格修正'],...NATURES.map(n=>[n.id,`${n.name} +${statLabels[n.up]} -${statLabels[n.down]}`])]){const o=el('option',text);o.value=value;natureSelect.append(o);}
+  natureSelect.value=config[i].natureOverride;natureSelect.addEventListener('change',()=>{config[i].natureOverride=natureSelect.value;applyPresetStats();});natureLabel.append(natureSelect);panel.append(natureLabel);
   const stats=el('div',undefined,'stats');
-  for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;input.value=m.stats[key];input.addEventListener('input',()=>config[i].stats[key]=Number(input.value));label.append(input);stats.append(label);}panel.append(stats);
+  for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;statInputs.set(key,input);input.addEventListener('input',()=>{config[i].useStatPreset=false;presetCheck.checked=false;config[i].stats[key]=Number(input.value);});label.append(input);stats.append(label);}
+  applyPresetStats();
+  panel.append(stats);
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
   const moves=m.regularMoveIds.map(id=>data.moves.find(s=>s.ID===id)).filter(Boolean).sort((a,b)=>Number(b.support.ok)-Number(a.support.ok)||b.Power-a.Power||a.ID-b.ID);
-  const defaults=new Set(moves.filter(x=>allowed(x,id)).slice(0,4).map(x=>x.ID));
+  const defaults=new Set(defaultRegularMoveIds(m,data,{allowed:move=>allowed(move,id)}));
   for(const move of moves){const usable=allowed(move,id),warnings=limitations(move,id);const row=el('div',undefined,'skill-row'+(usable?'':' unsupported')),check=el('input');check.type='checkbox';check.id=`skill-${i}-${move.ID}`;check.disabled=!usable;check.checked=defaults.has(move.ID);if(check.checked)config[i].moveIds.push(move.ID);
     const label=el('label',move.Name);label.htmlFor=check.id;label.append(el('small',`${{1:'物理',2:'特殊',4:'属性'}[move.Category]||'未知'} · 威力 ${move.Power} · PP ${move.MaxPP} · 先制 ${move.Priority}`));label.append(el('small',effectsText(move)));if(warnings.length)label.append(el('small',(usable?'实验限制：':'暂不可用：')+warnings.join('；'),'warning'));
     check.addEventListener('change',()=>{if(check.checked&&config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length>=4){check.checked=false;return error(Error('普通技能最多携带四个'));}config[i].moveIds=check.checked?[...config[i].moveIds,move.ID]:config[i].moveIds.filter(id=>id!==move.ID);count.textContent=`普通技能：已选 ${config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length} / 4`;error();});row.append(check,label);list.append(row);
@@ -84,17 +108,111 @@ function updateStrategyControls(){
   $('auto-play').disabled=analysisBusy||autoPlaying||!!battle?.result;
   $('strategy-samples').disabled=analysisBusy||autoPlaying;$('strategy-seed').disabled=analysisBusy||autoPlaying;
   $('strategy-approximate').disabled=analysisBusy||autoPlaying;
+  $('strategy-legacy-planner').disabled=analysisBusy||autoPlaying;
+  $('auto-play-reps').disabled=analysisBusy||autoPlaying;$('auto-play-branch-threshold').disabled=analysisBusy||autoPlaying;
   $('strategy-stop').hidden=!analysisBusy&&!autoPlaying;
 }
 function terminatePool(){if(!strategyPool)return;for(const worker of strategyPool)worker.terminate();strategyPool=null;}
 function cancelStrategy(clear=true){
-  analysisId++;autoPlaying=false;terminatePool();analysisBusy=false;
+  analysisId++;autoPlaying=false;autoPlayTurnMs=[];terminatePool();analysisBusy=false;
     if(analysisReject){const stopped=Error('策略模拟已停止');stopped.name='AbortError';analysisReject(stopped);analysisReject=null;}
-  if(clear){lastStrategy=null;$('strategy-output').replaceChildren();}
+  if(clear){lastStrategy=null;$('strategy-output').replaceChildren();setAutoPlayPanelVisible(false);}
   $('strategy-status').textContent=battle?.result?'对局已结束':'等待分析';updateStrategyControls();
 }
-function samplePolicy(probabilities){let r=Math.random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
-function chooseStrategy(result){return result.actions.map((choices,side)=>structuredClone(choices[samplePolicy(result.policies[side])]));}
+function strategyOptions(){return{samples:Number($('strategy-samples').value),seed:Number($('strategy-seed').value),approximate:$('strategy-approximate').checked};}
+function plannerOptions(){return{planner:$('strategy-legacy-planner').checked?'legacy-rollout':'global-search',searchOptions:{seed:Number($('strategy-seed').value)}};}
+function formatEta(ms){if(ms==null)return'';if(ms<1000)return`约 ${ms} 秒剩余`;const s=Math.round(ms/1000);return s<60?`约 ${s} 秒剩余`:`约 ${Math.ceil(s/60)} 分钟剩余`;}
+function setAutoPlayPanelVisible(show){$('auto-play-panel').hidden=!show;}
+function renderAutoPlayProgress({round,phase,analysisText,etaMs}){
+  setAutoPlayPanelVisible(true);$('strategy-output').replaceChildren();
+  const panel=$('auto-play-panel');panel.replaceChildren();
+  panel.append(el('p',`自动对战进行中 · 第 ${round} 回合 / 10`,'auto-play-heading'));
+  const status=el('p',analysisText||'准备分析…');status.id='auto-play-phase';panel.append(status);
+  if(etaMs!=null)panel.append(el('p',formatEta(etaMs),'auto-play-eta'));
+  const bar=el('div',undefined,'auto-play-bar'),fill=el('div');fill.style.width=Math.min(100,round*10)+'%';bar.append(fill);panel.append(bar);
+}
+function formatOutcomeWithCiForSide(agg,reps,side){
+  const p=perspectiveOutcomes(agg,side);
+  return `胜 ${percent(p.win)}（95% 区间 ${percent(p.ciSelf.low)}–${percent(p.ciSelf.high)}）· 平 ${percent(p.draw)} · 负 ${percent(p.loss)} · ${reps} 次重复`;
+}
+function renderRoundDrilldownForSide(roundEntry,side){
+  const stats=roundActionStats(roundEntry.report);
+  const key=side?'b':'a';
+  const wrap=el('div',undefined,'round-drilldown');
+  for(const row of stats[key]){
+    const selfWin=side?row.bWin:row.aWin,selfLoss=side?row.aWin:row.bWin;
+    wrap.append(el('p',`${actionName(row.action)} · 混合比例 ${percent(row.p)} · 固定我方行动、对手仍按混合：胜 ${percent(selfWin)} / 平 ${percent(row.draw)} / 负 ${percent(selfLoss)}`));
+  }
+  return wrap;
+}
+function renderPetSimulationPanel({side,plan,display,repetitions,branchThreshold,startState}){
+  const panel=el('div',undefined,'pet-panel card '+(side?'b':'a'));
+  const self=startState.fighters[side],opp=startState.fighters[1-side];
+  const sig=display?.main;
+  panel.append(el('h2',`${self.name}（${side?'B':'A'} 方）视角`));
+  panel.append(el('p',`下方为主线：每回合选用本方混合策略中概率最高的行动；对手按同期分析的主线行动。胜负为重复 ${repetitions} 局、共用随机种子后的平均（已扣除暴击/伤害等波动）。`));
+  if(sig)panel.append(el('p',`主线整局：${formatOutcomeWithCiForSide(sig.aggregate,repetitions,side)}`,'auto-play-heading'));
+  const timeline=el('ol',undefined,'auto-play-log');
+  for(const entry of plan.rounds){
+    const myAction=entry.main[side],oppAction=entry.main[1-side];
+    const li=el('li');
+    li.append(el('strong',`第 ${entry.round} 回合`));
+    li.append(el('span',` · 我方 ${actionName(myAction)} · 对手 ${actionName(oppAction)}`));
+    li.append(el('span',` · ${entry.order.label}`));
+    const myBranches=entry.branches[side];
+    if(myBranches.length>=2)li.append(el('span',` · 本方有 ${myBranches.length} 个显著备选`,'warning'));
+    const drill=el('details');
+    drill.append(el('summary',`第 ${entry.round} 回合 · 我方各行动比例与期望胜负`));
+    drill.append(renderRoundDrilldownForSide(entry,side));
+    li.append(drill);
+    timeline.append(li);
+  }
+  panel.append(timeline);
+  const branchBlock=el('details',undefined,'branch-panel');
+  branchBlock.append(el('summary',`本方分支（默认折叠 · 最多 3 条，按 ${opp.name} 对局下我方胜率排序）`));
+  branchBlock.open=false;
+  for(const branch of display?.topBranches??[]){
+    branchBlock.append(el('p',`${branch.label}：${formatOutcomeWithCiForSide(branch.aggregate,repetitions,side)}`));
+  }
+  if(display?.restSummary){
+    const rs=display.restSummary;
+    branchBlock.append(el('p',`另有 ${rs.count} 条本方分支已合并摘要：概率质量约 ${percent(rs.mass)}，平均我方胜率约 ${percent(rs.avgWin)}`));
+  }
+  if(!(display?.topBranches?.length))branchBlock.append(el('p','无达到阈值的本方分支，或与主线在置信区间内无显著差异。'));
+  panel.append(branchBlock);
+  return panel;
+}
+function renderSimulationResult({plan,evaluated,displayBySide,repetitions,branchThreshold,startState}){
+  setAutoPlayPanelVisible(false);
+  const output=$('strategy-output');output.replaceChildren();
+  const head=el('div',undefined,'strategy-summary');
+  head.append(el('strong','策略结构 + 随机性平均结果'));
+  head.append(el('p',`分精灵查看各自推荐主线与胜率；随机性通过对固定行动脚本重复 ${repetitions} 局（默认 10，可配置）取平均。不会改写左侧当前对局。`));
+  output.append(head);
+  const tabs=el('div',undefined,'pet-tabs'),panels=el('div',undefined,'pet-panels');
+  const petPanels=[];
+  for(let side=0;side<2;side++){
+    const f=startState.fighters[side];
+    const tab=el('button',`${f.name}（${side?'B':'A'}）`,'pet-tab'+(side?' b':''));
+    const display=displayBySide?.[side]??summarizeBranchDisplayForSide(evaluated??[],side);
+    const content=renderPetSimulationPanel({side,plan,display,repetitions,branchThreshold,startState});
+    content.hidden=side!==0;
+    petPanels.push(content);
+    tab.addEventListener('click',()=>{
+      tabs.querySelectorAll('.pet-tab').forEach((t,i)=>t.classList.toggle('active',i===side));
+      petPanels.forEach((p,i)=>{p.hidden=i!==side;});
+    });
+    if(side===0)tab.classList.add('active');
+    tabs.append(tab);panels.append(content);
+  }
+  output.append(tabs,panels);
+  const buttons=el('div',undefined,'strategy-actions');
+  const showReport=el('button','查看最后一回合矩阵分析');
+  showReport.addEventListener('click',()=>{if(plan.rounds.length)renderStrategy(plan.rounds.at(-1).report);});
+  const save=el('button','导出模拟报告','quiet');
+  save.addEventListener('click',()=>downloadJson({...lastSimulation,startState},'seer-battle-simulation.json'));
+  buttons.append(showReport,save);output.append(buttons);
+}
 function downloadJson(report,name){const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function renderStrategy(result){
   const output=$('strategy-output');output.replaceChildren();
@@ -115,7 +233,7 @@ function renderStrategy(result){
     });columns.append(card);
   });output.append(columns);
   const buttons=el('div',undefined,'strategy-actions'),apply=el('button','按比例选定双方行动'),save=el('button','导出策略报告','quiet');
-  apply.disabled=autoPlaying;apply.addEventListener('click',()=>{actions=chooseStrategy(result);renderBattle();error();});
+  apply.disabled=autoPlaying;apply.addEventListener('click',()=>{actions=chooseFromStrategy(result);renderBattle();error();});
   save.addEventListener('click',()=>downloadJson({...result,state:battle},'seer-strategy-report.json'));buttons.append(apply,save);output.append(buttons);
   const details=el('details'),heading=el('summary','查看行动组合与分析依据');details.append(heading);
   details.append(el('p',`A 方得分 = 胜率 + ½ 平局率。对当前采样矩阵，双方最优反制对应的得分范围 ${percent(result.lower)}–${percent(result.upper)}，求解差距 ${(100*result.gap).toFixed(2)} 个百分点。这个差距不包含采样误差。`));
@@ -128,42 +246,99 @@ function ensurePool(size){
   if(strategyPool?.length===size)return strategyPool;
   terminatePool();strategyPool=Array.from({length:size},()=>new Worker('/strategy-worker.mjs',{type:'module'}));return strategyPool;
 }
-function runAnalysis(){
-  if(!battle||battle.result)return Promise.reject(Error('对局已经结束'));
-  const samples=Number($('strategy-samples').value),seed=Number($('strategy-seed').value),approximate=$('strategy-approximate').checked;
+function runAnalysis({render=true,statusPrefix='',battleState=null}={}){
+  const subject=battleState??battle;
+  if(!subject||subject.result)return Promise.reject(Error('对局已经结束'));
+  const {samples,seed,approximate}=strategyOptions();
   if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)return Promise.reject(Error('分析种子需为 0–4294967295 的整数'));
-  const sides=[legalActions(battle,0),legalActions(battle,1)];
-  const analysisSeed=(seed+battle.round)>>>0,options={samples,seed:analysisSeed,iterations:4000,approximate};
+  const sides=[legalActions(subject,0),legalActions(subject,1)];
+  const analysisSeed=(seed+subject.round)>>>0,options={samples,seed:analysisSeed,iterations:4000,approximate};
   const chunks=partitionCells(sides[0].length,sides[1].length,workerCount()),total=sides[0].length*sides[1].length*samples;
-  analysisBusy=true;updateStrategyControls();$('strategy-status').textContent=`正在用 ${chunks.length} 个线程比较双方行动…`;
-  const id=++analysisId,pool=ensurePool(chunks.length),catalog=compactData(battle,data);
+  const statusBase=statusPrefix||'';
+  const setStatus=text=>{$('strategy-status').textContent=statusBase+text;};
+  analysisBusy=true;updateStrategyControls();setStatus(`正在用 ${chunks.length} 个线程比较双方行动…`);
+  const id=++analysisId,pool=ensurePool(chunks.length),catalog=compactData(subject,data);
+  const turnStarted=performance.now();
   return new Promise((resolve,reject)=>{
     analysisReject=reject;
     let settled=false,remaining=chunks.length;const partials=new Array(chunks.length),progress=chunks.map(()=>0);
-    const finish=(err,result)=>{if(settled||id!==analysisId)return;settled=true;if(err)terminatePool();analysisBusy=false;analysisReject=null;updateStrategyControls();if(err){$('strategy-status').textContent='分析失败';reject(Error(err));}else{lastStrategy=result;$('strategy-status').textContent=`第 ${result.round+1} 回合分析完成`;renderStrategy(result);resolve(result);}};
+    const finish=(err,result)=>{if(settled||id!==analysisId)return;settled=true;if(err)terminatePool();analysisBusy=false;analysisReject=null;updateStrategyControls();
+      if(err){setStatus('分析失败');reject(Error(err));return;}
+      lastStrategy=result;
+      if(autoPlaying)autoPlayTurnMs.push(performance.now()-turnStarted);
+      if(render&&!autoPlaying){setStatus(`第 ${result.round+1} 回合分析完成`);renderStrategy(result);}
+      else if(!autoPlaying)setStatus(`第 ${result.round+1} 回合分析完成`);
+      resolve(result);};
     pool.forEach((worker,index)=>{
       worker.onmessage=({data:message})=>{
         if(message.id!==id||id!==analysisId||settled)return;
-        if(message.progress){progress[index]=message.progress.completed;const completed=progress.reduce((sum,n)=>sum+n,0);$('strategy-status').textContent=`正在用 ${chunks.length} 个线程模拟 ${completed.toLocaleString()} / ${total.toLocaleString()} 次`;return;}
+        if(message.progress){progress[index]=message.progress.completed;const completed=progress.reduce((sum,n)=>sum+n,0);
+          const analysisText=`分析中 · ${chunks.length} 线程 · 模拟 ${completed.toLocaleString()} / ${total.toLocaleString()} 次`;
+          setStatus(analysisText);
+          if(autoPlaying){const eta=estimateRemainingMs({completedTurnMs:autoPlayTurnMs,roundsDone:subject.round,maxRounds:10});renderAutoPlayProgress({round:subject.round+1,phase:'analyzing',analysisText,etaMs:eta});}
+          return;}
         if(message.error)return finish(message.error);
         partials[index]=message.partial;remaining--;
         if(remaining>0)return;
-        try{finish(null,assembleStrategy(battle,sides,mergeCells(sides,partials),options));}
+        try{finish(null,assembleStrategy(subject,sides,mergeCells(sides,partials),options));}
         catch(error){finish(error.message);}
       };
       worker.onerror=event=>finish(event.message||'策略分析失败');
-      worker.postMessage({id,state:battle,data:catalog,options,pairs:chunks[index]});
+      worker.postMessage({id,state:subject,data:catalog,options,pairs:chunks[index]});
     });
   });
 }
-function advance(submitted){battle=stepBattle(battle,submitted,data);history.push(structuredClone(submitted));actions=actions.map(a=>a?.item?null:a);lastStrategy=null;$('strategy-output').replaceChildren();$('strategy-status').textContent=battle.result?'对局已结束':'局面已变化，请重新分析';error();renderBattle();}
+function advance(submitted,{duringAutoPlay=false}={}){battle=stepBattle(battle,submitted,data);history.push(structuredClone(submitted));actions=actions.map(a=>a?.item?null:a);lastStrategy=null;
+  if(!duringAutoPlay){$('strategy-output').replaceChildren();$('strategy-status').textContent=battle.result?'对局已结束':'局面已变化，请重新分析';}
+  error();renderBattle();}
 $('analyze').addEventListener('click',async()=>{try{error();await runAnalysis();}catch(e){if(e.name!=='AbortError')error(e);}});
-$('strategy-stop').addEventListener('click',()=>{cancelStrategy(false);$('strategy-status').textContent='已停止；保留已完成回合';renderBattle();});
+$('strategy-stop').addEventListener('click',()=>{const wasAuto=autoPlaying;cancelStrategy(false);if(!wasAuto)$('strategy-status').textContent='已停止；保留已完成回合';renderBattle();});
 $('auto-play').addEventListener('click',async()=>{
-  autoPlaying=true;updateStrategyControls();renderBattle();
-  try{error();while(autoPlaying&&!battle.result){const approximate=$('strategy-approximate').checked;const reusable=lastStrategy?.round===battle.round&&lastStrategy.samples===Number($('strategy-samples').value)&&lastStrategy.seed===((Number($('strategy-seed').value)+battle.round)>>>0)&&!!lastStrategy.approximate===approximate;const result=reusable?lastStrategy:await runAnalysis();if(!autoPlaying)break;advance(chooseStrategy(result));await new Promise(resolve=>setTimeout(resolve,0));}}
-  catch(e){if(e.name!=='AbortError')error(e);}finally{autoPlaying=false;updateStrategyControls();renderBattle();}
+  autoPlaying=true;autoPlayTurnMs=[];lastSimulation=null;updateStrategyControls();renderBattle();setAutoPlayPanelVisible(true);
+  $('strategy-output').replaceChildren();$('strategy-status').textContent='正在规划行动主线…';
+  const startState=cloneBattleState(battle);
+  const repetitions=Number($('auto-play-reps').value);
+  const branchThreshold=Number($('auto-play-branch-threshold').value)/100;
+  const monteCarloSeed=((Number($('strategy-seed').value)+Number($('seed').value))>>>0);
+  try{
+    error();
+    const opts=strategyOptions();
+    const {planner,searchOptions}=plannerOptions();
+    const result=await runBattleSimulation({
+      startState,
+      data,
+      shouldContinue:()=>autoPlaying,
+      repetitions,
+      monteCarloSeed,
+      branchThreshold,
+      planner,
+      searchOptions,
+      analyze:async virtual=>{
+        const prefix=`第 ${virtual.round+1} 回合 · `;
+        const reusable=canReuseStrategyReport(lastStrategy,virtual,opts);
+        return reusable?lastStrategy:await runAnalysis({render:false,statusPrefix:prefix,battleState:virtual});
+      },
+      onProgress:p=>{
+        if(p.stage==='plan'&&p.phase==='plan-analyzing'){
+          const eta=estimateRemainingMs({completedTurnMs:autoPlayTurnMs,roundsDone:p.round-1,maxRounds:10});
+          renderAutoPlayProgress({round:p.round,analysisText:'规划主线：分析本回合收益矩阵…',etaMs:eta});
+          $('strategy-status').textContent=`规划 · 第 ${p.round} 回合`;
+        }
+        if(p.stage==='monte-carlo'&&p.phase==='line'){
+          $('strategy-status').textContent=`随机性平均 · 线路 ${p.index}/${p.total} · 每条 ${repetitions} 局`;
+          renderAutoPlayProgress({round:planProgressRound(p),analysisText:`对行动脚本做 Monte Carlo（${p.index}/${p.total}）…`});
+        }
+      },
+    });
+    if(!autoPlaying&&!result.plan.line.length)return;
+    lastSimulation={...result,repetitions,branchThreshold,monteCarloSeed,startState};
+    $('strategy-status').textContent=autoPlaying?'模拟完成':'已停止';
+    if(result.displayBySide)renderSimulationResult({...result,repetitions,branchThreshold,startState});
+  }
+  catch(e){if(e.name!=='AbortError')error(e);else setAutoPlayPanelVisible(false);}
+  finally{autoPlaying=false;updateStrategyControls();renderBattle();}
 });
+function planProgressRound(p){return p.round??10;}
 function example(){error();$('configs').replaceChildren();for(let i=0;i<2;i++){const p=el('div',undefined,'card '+(i?'b':'a'));p.id='config'+i;$('configs').append(p);renderConfig(i,[3,6][i]);}}
 $('example').addEventListener('click',example);
 $('experimental').addEventListener('change',example);
