@@ -1,5 +1,5 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 
@@ -56,13 +56,14 @@ function applyStage(ctx, args, id) {
   const delta = args[2];
   const blocked = !ctx.canStage(fighter, delta) || (delta < 0 && ctx.blocksStatDown?.(fighter));
   if (blocked) {
-    ctx.log(`${fighter.name} 免疫能力下降，${STAT_NAMES[args[0]]}变化未生效`);
+    ctx.log(`${fighter.name} 免疫能力下降，${gameStatName(args[0])}变化未生效`);
     return false;
   }
-  const key = STAT_KEYS[args[0]];
+  const key = gameStatKey(args[0]);
+  if (!key) return false;
   const previous=fighter.stages[key];
   const value = addStage(fighter, key, delta);
-  ctx.log(`${fighter.name} ${STAT_NAMES[args[0]]}等级变为 ${value}`); return value!==previous;
+  ctx.log(`${fighter.name} ${gameStatName(args[0])}等级变为 ${value}`); return value!==previous;
 }
 reg(4, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 4); }});
 reg(5, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 5); }});
@@ -88,6 +89,136 @@ reg(33, {hooks: ['afterAttack'], apply(ctx) {
 
 reg(40, {hooks: ['power'], apply(ctx) {
   if (ctx.turnIndex === 0) {ctx.power *= 2; return true;} return false;
+}});
+
+reg(37, {hooks: ['power'], apply(ctx, args) {
+  if (ctx.self.hp < ctx.self.maxHp / args[0]) {
+    ctx.power *= args[1];
+    return true;
+  }
+  return false;
+}});
+
+reg(35, {hooks: ['power'], apply(ctx) {
+  const foe = ctx.target;
+  const keys = ctx.move.Category === 1
+    ? ['atk', 'def', 'spd', 'accuracy']
+    : ['spAtk', 'spDef', 'spd', 'accuracy'];
+  let stages = 0;
+  for (const key of keys) stages += Math.max(0, foe.stages[key]);
+  const before = ctx.power;
+  ctx.power += 20 * stages;
+  return ctx.power !== before;
+}});
+
+reg(32, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.self, 32, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'critAdd', a: 1 / 16},
+  });
+  announceTurn(ctx, ctx.self, 32, labelTurns);
+  return true;
+}});
+
+reg(39, {hooks: ['roundStart'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) return false;
+  for (const slot of ctx.target.moves) slot.pp = Math.max(0, slot.pp - args[1]);
+  ctx.log(`${ctx.target.name} 的全部技能 PP 减少了 ${args[1]} 点`);
+  return true;
+}});
+
+reg(52, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.self, 52, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'foeForceMiss'},
+  });
+  announceTurn(ctx, ctx.self, 52, labelTurns);
+  return true;
+}});
+
+reg(53, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.self, 53, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'outgoingMul', a: args[1], attacksOnly: true},
+  });
+  announceTurn(ctx, ctx.self, 53, labelTurns);
+  return true;
+}});
+
+reg(54, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[0];
+  grantTurn(ctx.target, 54, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'outgoingMul', a: 1 / args[1], attacksOnly: true},
+  });
+  announceTurn(ctx, ctx.target, 54, labelTurns);
+  return true;
+}});
+
+const ELECTRIC_MOVE_TYPE = 5;
+const FIRE_MOVE_TYPE = 3;
+
+function rollTurns(min, max, random) {
+  if (min === max) return min;
+  return min + Math.floor(random() * (max - min + 1));
+}
+
+reg(21, {hooks: ['afterAttack'], apply(ctx, args) {
+  const turns = rollTurns(args[0], args[1], ctx.random);
+  const effect = grantTurn(ctx.self, 21, turns + 1, {
+    gate: 'turn',
+    born: ctx.round,
+    spec: {op: 'damageReflect', divisor: args[2]},
+  });
+  announceTurn(ctx, ctx.self, 21, turns);
+  return true;
+}});
+
+reg(41, {hooks: ['afterAttack'], apply(ctx, args) {
+  const turns = rollTurns(args[0], args[1], ctx.random);
+  return applyRound(ctx, [turns], 41);
+}});
+
+reg(42, {hooks: ['afterAttack'], apply(ctx, args) {
+  const labelTurns = args[1];
+  const effect = grantTurn(ctx.self, 42, labelTurns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {op: 'outgoingMul', a: 2, attacksOnly: true, moveType: ELECTRIC_MOVE_TYPE},
+  });
+  announceTurn(ctx, ctx.self, 42, labelTurns);
+  runSpec(effect.spec, ctx);
+  return true;
+}});
+
+reg(174, {hooks: ['afterAttack'], apply(ctx, args) {
+  const turns = args[0];
+  const effect = grantTurn(ctx.self, 174, turns + 1, {
+    gate: 'skill',
+    born: ctx.round,
+    spec: {
+      op: 'statOnOppStatus',
+      stat: args[1],
+      chance: args[3],
+      delta: args[4],
+    },
+  });
+  announceTurn(ctx, ctx.self, 174, turns);
+  return true;
+}});
+
+reg(88, {hooks: ['incoming'], apply(ctx, args) {
+  if (ctx.random() * 100 >= args[0]) return false;
+  ctx.incomingMul *= args[1];
+  ctx.log(`${ctx.self.name} 的技能触发 ${args[0]}% 概率的 ${args[1]} 倍伤害`);
+  return true;
 }});
 
 reg(43, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -391,6 +522,13 @@ const TURN_LABEL = {
   776: '攻击伤害翻倍',
   797: '禁疗',
   843: '全技能先制提升',
+  42: '电系攻击伤害提升',
+  21: '攻击伤害反弹',
+  174: '对手属性技能触发强化',
+  32: '击中要害率提升',
+  52: '先手使对手攻击未命中',
+  53: '攻击伤害提升',
+  54: '攻击伤害降低',
 };
 
 export function turnEffectLabel(id) {
@@ -893,11 +1031,47 @@ export function movePriorityAdd(move, ctx) {
   return add;
 }
 
+export function fighterCritBonus(fighter) {
+  let bonus = 0;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'critAdd') continue;
+    bonus += effect.spec.a;
+  }
+  return bonus;
+}
+
+/** 效果 52：本方当回合先手时，对手非必中攻击强制走未命中（PP 照常消耗）。 */
+export function foeAuraForcesMiss(auraHolder, firstMoverIndex, auraHolderSide) {
+  for (const effect of auraHolder?.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'foeForceMiss') continue;
+    if (firstMoverIndex === auraHolderSide) return true;
+  }
+  return false;
+}
+
+export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan) {
+  for (let side = 0; side < 2; side++) {
+    const move = selected[side];
+    if (!move || move.item) continue;
+    const self = fs[side];
+    const target = fs[1 - side];
+    const plan = self.experimental
+      ? experimentalPlan(move, data)
+      : { effects: parseEffects(move), warnings: [] };
+    for (const effect of plan.effects) {
+      const def = SKILL_EFFECTS.get(effect.id);
+      if (!def?.hooks?.includes('roundStart')) continue;
+      def.apply(makeCtx(self, target, { move, side }), effect.args);
+    }
+  }
+}
+
 export function auraOutgoingMul(fighter, move) {
   let mul = 1;
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul') continue;
     if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+    if (effect.spec.moveType != null && move?.Type !== effect.spec.moveType) continue;
     mul *= effect.spec.a;
   }
   return mul;
@@ -922,6 +1096,40 @@ export function procOnHit(defender, ctx) {
     if (!activeTurn(effect) || effect.spec?.op !== 'onHit') continue;
     if (ctx.random() * 100 >= effect.spec.a) continue;
     resolveHitChild(effect.spec, ctx);
+  }
+}
+
+export function procDamageReflect(target, attacker, amount, ctx) {
+  if (amount <= 0 || attacker.hp <= 0) return;
+  for (const effect of target.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'damageReflect') continue;
+    const bounced = Math.floor(amount / effect.spec.divisor);
+    if (bounced <= 0) continue;
+    const actual = ctx.damage(attacker, bounced);
+    ctx.log(`${attacker.name} 受到 ${actual} 点反弹伤害`);
+  }
+}
+
+export function procStatOnOpponentStatus(holder, move, ctx) {
+  if (!move || Number(move.Category) !== 4 || holder.hp <= 0) return;
+  if (move.item != null) return;
+  for (const effect of holder.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'statOnOppStatus') continue;
+    if (effect.spec.chance < 100 && ctx.random() * 100 >= effect.spec.chance) continue;
+    const key = gameStatKey(effect.spec.stat);
+    if (!key) continue;
+    const delta = effect.spec.delta;
+    if (delta < 0 && ctx.blocksStatDown?.(holder)) {
+      ctx.log(`${holder.name} 免疫能力下降，${gameStatName(effect.spec.stat)}变化未生效`);
+      continue;
+    }
+    if (!ctx.canStage(holder, delta)) {
+      ctx.log(`${holder.name} 无法提升${gameStatName(effect.spec.stat)}（能力变化被阻止）`);
+      continue;
+    }
+    const before = holder.stages[key];
+    const value = addStage(holder, key, delta);
+    if (value !== before) ctx.log(`${holder.name} ${gameStatName(effect.spec.stat)}等级变为 ${value}`);
   }
 }
 
