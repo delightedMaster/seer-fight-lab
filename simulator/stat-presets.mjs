@@ -151,9 +151,18 @@ export function buildPresetStats(monster, options = {}) {
   const mode = options.mode ?? 'pvp';
   const level = options.level ?? 100;
   const iv = options.iv ?? 31;
-  let stats = baseStatsAtLevel(monster, level, iv, 0);
+  let stats;
+  if (hasRacialBases(monster)) {
+    stats = baseStatsAtLevel(monster, level, iv, 0);
+  } else if (monster.plainStats) {
+    stats = { ...monster.plainStats };
+  } else if (monster.stats) {
+    if (mode === 'plain') return { ...monster.stats };
+    return { ...monster.stats };
+  } else {
+    throw Error('精灵缺少种族值，无法计算面板');
+  }
   if (mode === 'plain') return stats;
-  if (!hasRacialBases(monster) && monster.stats) stats = { ...monster.stats };
 
   const mintmarkId =
     options.mintmarkId === null
