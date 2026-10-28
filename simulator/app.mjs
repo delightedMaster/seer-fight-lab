@@ -1,6 +1,7 @@
 import {createBattle,stepBattle,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
-import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
+import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,formatEta,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
+import {describeMoveEffects} from '/effects/validation.mjs';
 import {makeBattleRecord} from '/records.mjs';
 import {defaultRegularMoveIds} from '/default-moves.mjs';
 import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.mjs';
@@ -13,7 +14,7 @@ function error(e){$('error').textContent=e?.message||'';}
 const mode=()=>$('experimental').checked?'experimental':'strict';
 const allowed=(move,monsterId)=>move.support.ok||canUseExperimental(monsterId,mode());
 const limitations=(move,monsterId)=>canUseExperimental(monsterId,mode())?experimentalPlan(move,data).warnings:move.support.reasons;
-function effectsText(move){let pos=0,known=true;return (move.SideEffect||[]).map(id=>{const info=data.effects.find(e=>e.id===id);if(!info){known=false;const mw=data.supplemental?.supplementalEffects.find(e=>e.effectId===id);return mw?`MW 原始说明：${mw.description}（参数未确认）`:`效果 ${id}（说明待补充）`;}if(!known)return info.info+'（参数位置待确认）';const values=(move.SideEffectArg||[]).slice(pos,pos+info.argsNum);pos+=info.argsNum;return info.info.replace(/\{(\d+)\}/g,(_,n)=>[4,5].includes(id)&&Number(n)===0?GAME_STAT_NAMES[values[0]]:values[n]??'?');}).join('；')||'无附加效果';}
+function effectsText(move){return describeMoveEffects(move,{effects:data.effects,supplementalEffects:data.supplemental?.supplementalEffects,statNames:GAME_STAT_NAMES});}
 function renderConfig(i,id){
   const panel=$('config'+i);panel.replaceChildren();const side=i?'B':'A';panel.append(el('div',side+' 方 · 选择精灵','side'));
   const search=el('input');search.placeholder='搜索精灵名称或编号';search.setAttribute('aria-label',side+' 方精灵搜索');
@@ -145,7 +146,6 @@ function cancelStrategy(clear=true){
 }
 function strategyOptions(){return{samples:Number($('strategy-samples').value),seed:Number($('strategy-seed').value),approximate:$('strategy-approximate').checked};}
 function plannerOptions(){return{planner:$('strategy-legacy-planner').checked?'legacy-rollout':'global-search',searchOptions:{seed:Number($('strategy-seed').value)}};}
-function formatEta(ms){if(ms==null)return'';if(ms<1000)return`约 ${ms} 秒剩余`;const s=Math.round(ms/1000);return s<60?`约 ${s} 秒剩余`:`约 ${Math.ceil(s/60)} 分钟剩余`;}
 function setAutoPlayPanelVisible(show){$('auto-play-panel').hidden=!show;}
 function renderAutoPlayProgress({round,phase,analysisText,etaMs}){
   setAutoPlayPanelVisible(true);$('strategy-output').replaceChildren();

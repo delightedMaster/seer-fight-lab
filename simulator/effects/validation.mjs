@@ -1,4 +1,6 @@
 // Parameter widths and validation shared by skills and soul rules.
+import {GAME_STAT_NAMES} from './ops.mjs';
+
 export const EFFECT_ARGS = new Map([
   [1,0],[2,0],[3,0],[4,3],[5,3],[6,1],[21,3],[29,1],[30,0],[31,2],[32,1],[33,0],[35,0],[37,2],[39,2],[40,0],[41,2],[42,2],[43,1],[52,1],[53,2],[54,2],[88,2],[174,5],
   [10,1],[11,1],[12,1],[14,1],[15,1],[16,1],[20,2],[22,2],
@@ -53,6 +55,33 @@ function validateBatch(id, values) {
   if ([101, 1048, 925, 986].includes(id) && !(values[0] >= 0)) throw Error('伤害比例无效');
   if (id === 1084 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('固定伤害无效');
   if (id === 585 || id === 433) validateNested(id, values);
+}
+
+/**
+ * UI text for one move's SideEffects.
+ * Effect 41 is always "[minRounds, maxRounds]" rounds of fire-damage halving,
+ * including when the client effect row is missing (those five ids often are).
+ */
+export function describeMoveEffects(move, {effects = [], supplementalEffects = [], statNames = GAME_STAT_NAMES} = {}) {
+  let pos = 0;
+  let known = true;
+  const parts = (move?.SideEffect || []).map((id) => {
+    const info = effects.find((e) => e.id === id);
+    const width = Number.isInteger(info?.argsNum) ? info.argsNum : EFFECT_ARGS.has(id) ? EFFECT_ARGS.get(id) : null;
+    const values = Number.isInteger(width) ? (move.SideEffectArg || []).slice(pos, pos + width) : [];
+    if (Number.isInteger(width)) pos += width;
+    if (id === 41 && values.length >= 2) return `${values[0]}~${values[1]}回合，受到的火系攻击伤害减半`;
+    if (!info) {
+      known = false;
+      const mw = supplementalEffects.find((e) => e.effectId === id);
+      return mw ? `MW 原始说明：${mw.description}（参数未确认）` : `效果 ${id}（说明待补充）`;
+    }
+    if (!known) return `${info.info}（参数位置待确认）`;
+    return info.info.replace(/\{(\d+)\}/g, (_, n) => (
+      [4, 5].includes(id) && Number(n) === 0 ? (statNames[values[0]] ?? '?') : (values[n] ?? '?')
+    ));
+  });
+  return parts.join('；') || '无附加效果';
 }
 
 export function parseEffects(move) {

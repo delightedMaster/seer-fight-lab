@@ -140,12 +140,21 @@ export function clearStatus(fighter, statusId) {
   return fighter.statuses.length !== before;
 }
 
-export function isFireMove(move, data) {
-  const type = data?.types?.find((t) => t.id === move.Type);
-  if (!type) return move.Type === 3;
+/** Fallback when the type table has no row. Client fire is this id; do not scatter the literal. */
+export const FIRE_TYPE_ID = 3;
+
+/** Fire when the type row's `en` contains `fire`. Missing row falls back to FIRE_TYPE_ID. */
+export function isFireTypeId(typeId, types) {
+  const type = types?.find((t) => t.id === typeId);
+  if (!type) return typeId === FIRE_TYPE_ID;
   const en = type.en;
   if (Array.isArray(en)) return en.includes('fire');
-  return typeof en === 'string' && en.split(/[_\s]/).includes('fire');
+  if (typeof en === 'string') return en.split(/[_\s]/).includes('fire');
+  return false;
+}
+
+export function isFireMove(move, data) {
+  return isFireTypeId(move?.Type, data?.types);
 }
 
 export function modifyAccuracyForStatus(fighter, move, accuracy) {
