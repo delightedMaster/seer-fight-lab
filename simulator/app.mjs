@@ -1,4 +1,4 @@
-﻿import {createBattle,stepBattle,STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
+﻿import {createBattle,stepBattle,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
 import {makeBattleRecord} from '/records.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
@@ -9,7 +9,7 @@ function error(e){$('error').textContent=e?.message||'';}
 const mode=()=>$('experimental').checked?'experimental':'strict';
 const allowed=(move,monsterId)=>move.support.ok||canUseExperimental(monsterId,mode());
 const limitations=(move,monsterId)=>canUseExperimental(monsterId,mode())?experimentalPlan(move,data).warnings:move.support.reasons;
-function effectsText(move){let pos=0,known=true;return (move.SideEffect||[]).map(id=>{const info=data.effects.find(e=>e.id===id);if(!info){known=false;const mw=data.supplemental?.supplementalEffects.find(e=>e.effectId===id);return mw?`MW 原始说明：${mw.description}（参数未确认）`:`效果 ${id}（说明待补充）`;}if(!known)return info.info+'（参数位置待确认）';const values=(move.SideEffectArg||[]).slice(pos,pos+info.argsNum);pos+=info.argsNum;return info.info.replace(/\{(\d+)\}/g,(_,n)=>[4,5].includes(id)&&Number(n)===0?STAT_NAMES[values[0]]:values[n]??'?');}).join('；')||'无附加效果';}
+function effectsText(move){let pos=0,known=true;return (move.SideEffect||[]).map(id=>{const info=data.effects.find(e=>e.id===id);if(!info){known=false;const mw=data.supplemental?.supplementalEffects.find(e=>e.effectId===id);return mw?`MW 原始说明：${mw.description}（参数未确认）`:`效果 ${id}（说明待补充）`;}if(!known)return info.info+'（参数位置待确认）';const values=(move.SideEffectArg||[]).slice(pos,pos+info.argsNum);pos+=info.argsNum;return info.info.replace(/\{(\d+)\}/g,(_,n)=>[4,5].includes(id)&&Number(n)===0?GAME_STAT_NAMES[values[0]]:values[n]??'?');}).join('；')||'无附加效果';}
 function renderConfig(i,id){
   const panel=$('config'+i);panel.replaceChildren();const side=i?'B':'A';panel.append(el('div',side+' 方 · 选择精灵','side'));
   const search=el('input');search.placeholder='搜索精灵名称或编号';search.setAttribute('aria-label',side+' 方精灵搜索');
