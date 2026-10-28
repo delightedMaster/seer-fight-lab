@@ -80,28 +80,47 @@ const NATURE_BY_ID = Object.fromEntries(NATURES.map((n) => [n.id, n]));
 
 /** Level-100, IV 31, EV 0; matches existing engine `defaultStats` before nature/mintmark. */
 function hasRacialBases(monster) {
-  return monster != null && (monster.HP != null || monster.Hp != null || monster.Atk != null);
+  return monster != null && (monster.HP != null || monster.Hp != null || monster.Atk != null || monster.SpAtk != null);
 }
 
-function racialTable(monster) {
+/**
+ * Race fields live on the raw monster record. Catalog entries copy those fields;
+ * older catalog rows may only have plainStats (same ordering: level 100, IV 31, EV 0).
+ * @returns {{ HP: number, Atk: number, Def: number, SpAtk: number, SpDef: number, Spd: number } | null}
+ */
+export function resolveRacialBases(monster) {
+  if (monster == null || typeof monster !== 'object') return null;
+  const nested = [monster, monster.race, monster.base, monster.raw].find((src) => hasRacialBases(src));
+  if (!nested) return null;
   return {
-    HP: monster.HP ?? monster.Hp ?? 80,
-    Atk: monster.Atk ?? 80,
-    Def: monster.Def ?? 80,
-    SpAtk: monster.SpAtk ?? 80,
-    SpDef: monster.SpDef ?? 80,
-    Spd: monster.Spd ?? 80,
+    HP: nested.HP ?? nested.Hp ?? 80,
+    Atk: nested.Atk ?? 80,
+    Def: nested.Def ?? 80,
+    SpAtk: nested.SpAtk ?? 80,
+    SpDef: nested.SpDef ?? 80,
+    Spd: nested.Spd ?? 80,
   };
+}
+
+/** Atk vs SpAtk used to pick a stat-changing nature and a Holy War α imprint. */
+function offensiveBases(monster) {
+  const race = resolveRacialBases(monster);
+  if (race) return { atk: race.Atk, spAtk: race.SpAtk };
+  // plainStats = 2×race+36 at the preset level, so the comparison matches the raw record.
+  if (monster?.plainStats && (monster.plainStats.atk != null || monster.plainStats.spAtk != null)) {
+    return { atk: monster.plainStats.atk ?? 0, spAtk: monster.plainStats.spAtk ?? 0 };
+  }
+  return { atk: 0, spAtk: 0 };
 }
 
 export function baseStatsAtLevel(monster, level = 100, iv = 31, ev = 0) {
   if (!monster) throw Error('精灵数据缺失');
-  if (!hasRacialBases(monster)) {
+  const race = resolveRacialBases(monster);
+  if (!race) {
     if (monster.stats) return { ...monster.stats };
     throw Error('精灵缺少种族值，无法计算面板');
   }
   if (!Number.isInteger(level) || level < 1 || level > 100) throw Error('等级需为 1–100');
-  const race = racialTable(monster);
   const evQ = Math.floor(ev / 4);
   const hp = Math.floor(((race.HP * 2 + iv + evQ) * level) / 100) + level + 10;
   const other = (base) => Math.floor(((base * 2 + iv + evQ) * level) / 100 + 5);
@@ -138,14 +157,12 @@ export function applyEquipment(stats, equipment) {
 }
 
 export function defaultMintmarkForMonster(monster) {
-  const atk = monster.Atk ?? 0;
-  const spAtk = monster.SpAtk ?? 0;
+  const { atk, spAtk } = offensiveBases(monster);
   return atk >= spAtk ? 'feng_alpha' : 'wu_alpha';
 }
 
 export function defaultNatureForMonster(monster) {
-  const atk = monster.Atk ?? 0;
-  const spAtk = monster.SpAtk ?? 0;
+  const { atk, spAtk } = offensiveBases(monster);
   return atk >= spAtk ? 'adamant' : 'modest';
 }
 
@@ -159,9 +176,12 @@ export function buildPresetStats(monster, options = {}) {
   const level = options.level ?? 100;
   const iv = options.iv ?? 31;
   const finish = (stats) => (options.equipment ? applyEquipment(stats, options.equipment) : stats);
+  // Catalog rows keep plainStats plus the raw race fields. Prefer the raw record so
+  // nature and imprint match the raw path, then apply each modifier once.
+  const race = resolveRacialBases(monster);
   let stats;
-  if (hasRacialBases(monster)) {
-    stats = baseStatsAtLevel(monster, level, iv, 0);
+  if (race) {
+    stats = baseStatsAtLevel(race, level, iv, 0);
   } else if (monster.plainStats) {
     stats = { ...monster.plainStats };
   } else if (monster.stats) {
