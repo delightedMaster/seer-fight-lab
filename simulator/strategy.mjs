@@ -65,6 +65,19 @@ const scale=n=>n>=0?(2+n)/2:2/(2-n);
 const statOf=(f,k)=>f.stats[k]*scale(f.stages[k]||0);
 function moveById(data,id){return data.moves.find(m=>m.ID===id);}
 function knownEffects(move){try{return parseEffects(move);}catch{return [];}}
+function expectedHitCount(effects, move) {
+  for (const e of effects) {
+    if (e.id === 31 && e.args?.length >= 2) return (e.args[0] + e.args[1]) / 2;
+  }
+  const n = move?.AtkNum;
+  if (Number.isInteger(n) && n > 1) return n;
+  return 1;
+}
+function expectedHitProbability(move, self) {
+  if (!move || move.MustHit) return 1;
+  if (![1, 2, 4].includes(move.Category)) return 1;
+  return Math.min(1, Math.max(0, move.Accuracy * scale(self.stages.accuracy || 0) / 100));
+}
 // Closed form of the attack roll: E[floor(U*39)] = 19, so E[roll] = 236/255. No battle step.
 function spendsPp(fighter,action){
   if(!Number.isInteger(action)||isControlled(fighter))return false;
@@ -76,6 +89,8 @@ export function expectedDamage(self,target,move,data,state){
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return {dealt:0,heal:0};
   const effects=knownEffects(move);
+  const hitProb=expectedHitProbability(move,self);
+  const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
   if(target.hp<target.maxHp/2&&effects.some(e=>e.id===2))power*=2;
   let outgoingMul=1,incomingMul=1,traitHeal=0;
@@ -97,19 +112,22 @@ export function expectedDamage(self,target,move,data,state){
         if(outgoingMul!==1) raw*=outgoingMul;
         dealt=Math.max(1,raw);
         if(incomingMul!==1) dealt=Math.max(0,dealt*incomingMul);
-        if(!move.MustHit)dealt*=Math.min(1,Math.max(0,move.Accuracy*scale(self.stages.accuracy||0)/100));
+        if(!move.MustHit)dealt*=hitProb;
         if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0))dealt*=0.5;
         if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0))dealt*=0.5;
         const guard=target.effects?.find(e=>e.id===49&&e.shield>0);
         if(guard)dealt=Math.max(0,dealt-guard.shield);
         if(!effects.some(e=>e.id===1568)&&target.shield>0)dealt=Math.max(0,dealt-target.shield);
+        if(hitCount>1)dealt*=hitCount;
       }
     }
   }
   let pink=0,heal=0;
   for(const e of effects){
     const a=e.args;
-    if(e.id===29)pink+=a[0];
+    if(e.id===93)pink+=(a[0]/100)*a[1]*hitProb;
+    else if(e.id===11)pink+=(a[0]/100)*hitProb*(target.maxHp/8);
+    else if(e.id===29)pink+=a[0];
     else if(e.id===1528)dealt+=a[0];
     else if(e.id===831)pink+=self.maxHp*a[0]/100;
     else if(e.id===906)pink+=target.maxHp*a[0]/100;

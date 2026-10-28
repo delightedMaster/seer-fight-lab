@@ -77,18 +77,39 @@ export const NEUTRAL_NATURE_IDS = new Set(['bashful', 'docile', 'hardy', 'quirky
 const NATURE_BY_ID = Object.fromEntries(NATURES.map((n) => [n.id, n]));
 
 /** Level-100, IV 31, EV 0; matches existing engine `defaultStats` before nature/mintmark. */
+function hasRacialBases(monster) {
+  return monster != null && (monster.HP != null || monster.Hp != null || monster.Atk != null);
+}
+
+function racialTable(monster) {
+  return {
+    HP: monster.HP ?? monster.Hp ?? 80,
+    Atk: monster.Atk ?? 80,
+    Def: monster.Def ?? 80,
+    SpAtk: monster.SpAtk ?? 80,
+    SpDef: monster.SpDef ?? 80,
+    Spd: monster.Spd ?? 80,
+  };
+}
+
 export function baseStatsAtLevel(monster, level = 100, iv = 31, ev = 0) {
+  if (!monster) throw Error('精灵数据缺失');
+  if (!hasRacialBases(monster)) {
+    if (monster.stats) return { ...monster.stats };
+    throw Error('精灵缺少种族值，无法计算面板');
+  }
   if (!Number.isInteger(level) || level < 1 || level > 100) throw Error('等级需为 1–100');
+  const race = racialTable(monster);
   const evQ = Math.floor(ev / 4);
-  const hp = Math.floor(((monster.HP * 2 + iv + evQ) * level) / 100) + level + 10;
+  const hp = Math.floor(((race.HP * 2 + iv + evQ) * level) / 100) + level + 10;
   const other = (base) => Math.floor(((base * 2 + iv + evQ) * level) / 100 + 5);
   return {
     hp,
-    atk: other(monster.Atk),
-    def: other(monster.Def),
-    spAtk: other(monster.SpAtk),
-    spDef: other(monster.SpDef),
-    spd: other(monster.Spd),
+    atk: other(race.Atk),
+    def: other(race.Def),
+    spAtk: other(race.SpAtk),
+    spDef: other(race.SpDef),
+    spd: other(race.Spd),
   };
 }
 
@@ -126,11 +147,13 @@ export function defaultNatureForMonster(monster) {
  * @param {{ mode?: 'plain'|'pvp', level?: number, iv?: number, mintmarkId?: string|null, natureId?: string|null, autoMintmark?: boolean, autoNature?: boolean }} options
  */
 export function buildPresetStats(monster, options = {}) {
+  if (!monster) throw Error('精灵数据缺失');
   const mode = options.mode ?? 'pvp';
   const level = options.level ?? 100;
   const iv = options.iv ?? 31;
   let stats = baseStatsAtLevel(monster, level, iv, 0);
   if (mode === 'plain') return stats;
+  if (!hasRacialBases(monster) && monster.stats) stats = { ...monster.stats };
 
   const mintmarkId =
     options.mintmarkId === null
