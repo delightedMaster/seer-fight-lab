@@ -95,6 +95,12 @@ test('eliminateDominated removes weak row', () => {
   assert.deepEqual(keepA, [false, true]);
 });
 
+test('eliminateDominated keeps better column for side B (minimizer)', () => {
+  const matrix = [[0.9, 0.4], [0.85, 0.35]];
+  const { keepB } = eliminateDominated(matrix);
+  assert.deepEqual(keepB, [false, true]);
+});
+
 test('search is deterministic for same seed and depth', () => {
   const { state, data } = miniBattle();
   const a = searchTurnReport(state, data, { fixedDepth: 2, seed: 42, timeBudgetMs: 2000 });

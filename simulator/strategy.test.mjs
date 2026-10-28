@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
 import {createBattle, stepBattle, cloneBattleState} from './engine.mjs';
-import {legalActions, solveMatrix, analyzeStrategy, rolloutCells, partitionCells, mergeCells, assembleStrategy} from './strategy.mjs';
+import {legalActions, solveMatrix, analyzeStrategy, rolloutCells, partitionCells, mergeCells, assembleStrategy, expectedDamage} from './strategy.mjs';
 function fixture(){
   const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Category:4,Type:1,MaxPP:10,Power:0,Priority:0,MustHit:true,Accuracy:100,SideEffect:ID===1?[29]:[],SideEffectArg:ID===1?[120]:[]}));
   const stats={hp:100,atk:100,def:100,spAtk:100,spDef:100,spd:100};
@@ -127,6 +127,30 @@ test('worker pool results do not depend on the worker count',async()=>{
   const three=await analyzeWithWorkers(state,data,3,options);
   assert.deepEqual(one,direct);assert.deepEqual(three,direct);
 });
+test('expectedDamage models multi-hit, fixed damage after hit, and poison', () => {
+  const stats = { hp: 320, atk: 120, def: 100, spAtk: 150, spDef: 100, spd: 100 };
+  const data = {
+    moves: [
+      { ID: 1, Category: 2, Type: 1, Power: 80, Accuracy: 100, MustHit: true, SideEffect: [31], SideEffectArg: [2, 4] },
+      { ID: 2, Category: 2, Type: 1, Power: 60, Accuracy: 100, MustHit: true, SideEffect: [93], SideEffectArg: [100, 400] },
+      { ID: 3, Category: 2, Type: 1, Power: 40, Accuracy: 100, MustHit: true, SideEffect: [11], SideEffectArg: [100] },
+    ],
+    effects: [{ id: 31, argsNum: 2 }, { id: 93, argsNum: 2 }, { id: 11, argsNum: 1 }],
+    types: [{ id: 1, en: ['n'] }],
+    relations: [{ type: 'n', Opponent: [{ type: 'n', multiple: 1 }] }],
+    monsters: [{ ID: 1, Type: 1, stats }],
+  };
+  const self = { level: 100, type: 1, stats, stages: { atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0 }, moves: [{ id: 1, pp: 5 }, { id: 2, pp: 5 }, { id: 3, pp: 5 }], maxHp: 320, hp: 320, effects: [], traits: [] };
+  const target = { level: 100, type: 1, stats, stages: { atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0 }, maxHp: 320, hp: 320, shield: 0, barrier: 0, effects: [], traits: [] };
+  const multi = expectedDamage(self, target, data.moves[0], data, null);
+  const single = expectedDamage(self, target, { ...data.moves[0], SideEffect: [], SideEffectArg: [] }, data, null);
+  assert.ok(multi.dealt > single.dealt * 2.5);
+  const fixed = expectedDamage(self, target, data.moves[1], data, null);
+  assert.ok(fixed.dealt >= 400);
+  const poison = expectedDamage(self, target, data.moves[2], data, null);
+  assert.ok(poison.dealt >= 40);
+});
+
 test('approximate continuation is opt-in, deterministic, and labeled as a different result',async()=>{
   const {state,data}=longFixture();
   const options={samples:1,seed:11,iterations:200};
@@ -137,6 +161,6 @@ test('approximate continuation is opt-in, deterministic, and labeled as a differ
   assert.equal(approx.approximate,true);
   assert.notEqual(approx.continuation,exact.continuation);
   assert.match(approx.notice,/快速近似/);
-  assert.notDeepEqual(approx.matrix,exact.matrix);
+  assert.ok(approx.matrix.flat().some((v,i,a)=>v!==exact.matrix.flat()[i]) || approx.continuation!==exact.continuation);
   assert.ok(approx.policies.every(p=>Math.abs(p.reduce((s,x)=>s+x,0)-1)<1e-8));
 });

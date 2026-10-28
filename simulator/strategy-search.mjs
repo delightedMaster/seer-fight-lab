@@ -181,11 +181,11 @@ export function eliminateDominated(matrix, { rowMask = null, colMask = null } = 
       let le = true;
       let strict = false;
       for (let i = 0; i < n; i++) {
-        if (matrix[i][jp] < matrix[i][j] - 1e-9) {
+        if (matrix[i][jp] > matrix[i][j] + 1e-9) {
           le = false;
           break;
         }
-        if (matrix[i][jp] > matrix[i][j] + 1e-9) strict = true;
+        if (matrix[i][jp] < matrix[i][j] - 1e-9) strict = true;
       }
       if (le && strict) keepB[j] = false;
     }
