@@ -12,6 +12,8 @@ Search-only stat indices were also wrong. See the medium finding below; that one
 
 ## Findings
 
+Status below is after the follow-up that closed the open medium findings and the low findings that could be fixed without changing uncalibrated battle rules. Solver changes are search estimates. `stepBattle` stays bit-identical except effect 41's fire check: it now uses the same type-table lookup as flammable (`en` contains `fire`, else type id `FIRE_TYPE_ID` = 3). A pure fire move whose id is 3 is unchanged. A dual-type move that includes fire, or a type table where id 3 is not fire, can take a different halve branch. Effect 41 durations were already `[minRounds, maxRounds]` (玩水 `[5,5]`, 水冰决 `[3,3]`); that part of the engine did not change.
+
 ### High — catalog default panel (fixed)
 
 `simulator/stat-presets.mjs` (`resolveRacialBases`, `defaultNatureForMonster`, `defaultMintmarkForMonster`, `buildPresetStats`) and `simulator/catalog.mjs` (`racialFields`).
@@ -27,7 +29,7 @@ Before the fix, a catalog row only had `plainStats` and a finished `stats` panel
 
 `effects/registry.mjs` `applyStage` uses `gameStatKey`. `strategy-search.mjs` indexed the internal array, so a speed buff (args `[4, …]`) raised accuracy and an accuracy buff (args `[5, …]`) raised speed. That affected `applyExpectedStages` and `redundantSelfBuff` only. `stepBattle` was already correct (`atktype-cat4.test.mjs`). The search now calls `gameStatKey`. `default-moves.mjs` already used literals 0 and 2; its comment pointed at the wrong array and is corrected.
 
-### Medium — `expectedDamage` is not the engine pipeline
+### Medium — `expectedDamage` is not the engine pipeline (fixed, search only)
 
 `simulator/strategy.mjs` `expectedDamage` (about lines 87–158) and `projectedScore` (about 160–199) versus `simulator/engine.mjs` `stepBattle` (about 640–812) and `applyIncomingAttack` (about 322–358).
 
@@ -48,38 +50,52 @@ Also absent from the closed form, so the planner and `stepBattle` diverge on the
 
 Do not “fix” this by calling `stepBattle` inside `expectedDamage`. The closed form is what keeps the matrix cheap. Align the shield/multi-hit order and the recoil timing first; leave crit as an expectation.
 
-### Medium — search move order drops skill priority and speed ties
+**Status: fixed (search only).** `strike` and `dealt` share one per-hit pass: category halves and effect 41, then effect 46 / immune charges, then effect 49, then the shield pool. A 2-hit move subtracts a shield once across the hits. Effect 31 still uses the mean of its two bounds. Effect 6 recoil is damage on the actor before the other action, not an end-of-turn heal. `expectedDamage` also applies effect 35 (via `punishmentPowerBonus`), effect 41, active 53/54 auras (`auraOutgoingMul`), and effect 52 when the caller passes `forceMiss`. The search step drains PP for effect 39 before either action and can skip a zero-PP slot. Crit is still an expectation.
+
+### Medium — search move order drops skill priority and speed ties (fixed, search only)
 
 `expectedStepState` (`strategy-search.mjs` around 262–281) and `projectedScore` add trait priority and `nextPriority`. `stepBattle` (`engine.mjs` around 614–637) also adds `auraPriority` and `movePriorityAdd`, and on an equal priority and equal speed it spends one RNG draw.
 
 `previewTurnOrder` (`engine.mjs` around 850) clones first, so it does not spend the caller’s RNG. It still does not flip the coin; a tie is reported as a tie. That part is fine. The search treating a tie as “A goes first” is a silent bias, not a battle-state leak.
 
-### Low — planner depth depends on the clock
+**Status: fixed (search only).** `expectedStepState` and `projectedScore` add `auraPriority` and `movePriorityAdd`, and use `actingOrder` — the same comparison as `stepBattle`. An equal priority and equal speed spends one draw of the battle RNG on the search clone (`projectedScore` only peeks, so it does not advance the caller's RNG). `previewTurnOrder` still reports a tie and does not roll.
+
+### Low — planner depth depends on the clock (fixed for tests; time budget remains the default)
 
 `searchValue` (`strategy-search.mjs` around 360) stops when `performance.now()` passes `timeBudgetMs`. The same seed can expand fewer nodes on a slow run and return a different matrix. `stepBattle` itself stays seed-deterministic (`engine.mjs` `random`, speed-tie draw included). The determinism test uses a tiny tree and a 2s budget, so it does not catch this.
 
-### Low — manual battle clone
+**Status: fixed for reproducible runs.** The default is still a wall-clock budget plus `nodeBudget`. Pass `timeBudgetMs: null` (tests do) and the cutoff is the node budget only, so the same seed and node budget expand the same tree.
+
+### Low — manual battle clone (fixed)
 
 `cloneBattleState` (`engine.mjs` around 515–554) lists every field. Today it copies stats, stages, moves, effects (including `spec` / `delay` / `gate` / `born`), statuses, guards, `traitState`, `nextPriority`, and `moveStreak`. `stepBattle` clones before mutating, and tests check the previous state is unchanged. No cross-round or cross-battle leak showed up. A new fighter field that is not added here will vanish on the next turn. `limitations` is shared by reference; nothing writes it after `createBattle`.
 
-### Low — weakness uses one counter for stacks and duration
+**Status: fixed without switching the default cloner.** Named fields are still copied by hand. Any other own property on the battle, fighter, move, effect, status, move streak, stat block, or trait-state record is copied as well (frozen objects stay shared; `limitations` is still the same reference). A test plants an extra field and fails if the clone shares it or drops it.
+
+### Low — weakness uses one counter for stacks and duration (left)
 
 `addWeaknessLayer` (`statuses.mjs` around 107–123) stores stacks in `turns`. `tickStatusDurations` (around 286–300) decrements that same field, and `modifyIncomingAttackForStatus` (around 167–172) scales damage by the remaining value. If the real status keeps stacks until it is cleansed, this model both expires and weakens too fast. It is an uncalibrated rule, not an off-by-one in the tick helper.
 
-### Low — two different “is this fire?” checks
+**Status: left.** There is no confirmed rule that separates stacks from duration. Changing it would alter `stepBattle` damage for status 11. That is outside "bit-identical except effect 41".
+
+### Low — two different “is this fire?” checks (fixed)
 
 Effect 41 halves damage when `move.Type === 3` (`engine.mjs` `FIRE_MOVE_TYPE`, used in `applyIncomingAttack`). Flammable → burn uses the type table name `fire`, and falls back to id 3 only when the type row is missing (`statuses.mjs` `isFireMove`). Tests build fire as id 3. If client data ever uses another id, effect 41 and flammable conversion disagree. Not changed here.
 
-### Low — ETA under one second
+**Status: fixed.** `isFireTypeId` / `FIRE_TYPE_ID` are the only fire check. Effect 41 and flammable both use it. Args stay `[minRounds, maxRounds]` in the registry, the solver (mean duration when the two differ), the move description, and `docs/simulator.md`.
+
+### Low — ETA under one second (fixed)
 
 `formatEta` in `app.mjs` (around 148) prints a sub-1000 millisecond value as seconds (`约 500 秒剩余`). Display only. Left unchanged.
+
+**Status: fixed.** `formatEta` lives next to `estimateRemainingMs`. A value under 1000 ms is "不到 1 秒", not hundreds of seconds.
 
 ### Tests that pass without checking the bug
 
 - The old catalog preset test passed `natureId: 'modest'` and `mintmarkId: 'wu_alpha'`, so it never executed auto nature. Replaced by tests that compare raw and catalog panels, including the engine fighter with equipment and no `config.stats`.
 - `default-moves.test.mjs` “real data: 布布花 and 巴鲁斯” returns immediately when `SEER_DATA_DIR` is unset, so `npm test` can be green without that assertion.
-- `strategy-search.test.mjs` “deeper search favors setup” allows the boost row to be 0.02 worse than the blast row and still pass.
-- `equipment.test.mjs` ends the search smoke test at `plan.line.length >= 1`. The suit cases above it are real; that last assertion is not.
+- `strategy-search.test.mjs` “deeper search favors setup” allows the boost row to be 0.02 worse than the blast row and still pass. **Fixed:** `searchTurnReport` now honors `fixedDepth` (it previously only read `depth`, so both calls ran the same adaptive depth). Shallow must prefer the blast and deep must prefer the boost, with no slack. The clock is disabled (`timeBudgetMs: null`).
+- `equipment.test.mjs` ends the search smoke test at `plan.line.length >= 1`. The suit cases above it are real; that last assertion is not. **Fixed:** the plan's length matches the rounds actually stepped (1–2), and the Monte Carlo line records HP loss on side A.
 
 `repair/` is offline decoding and inspection. It does not share RNG or battle state with the simulator.
 
@@ -101,14 +117,14 @@ A refactor is not worth doing as a project right now. The battle loop is the beh
 | Area | What | Effort | Risk to bit-identical battles | Do it? |
 | --- | --- | --- | --- | --- |
 | Stat index in the search | Use `gameStatKey` | Done | None (`stepBattle` untouched) | Done |
-| `expectedDamage` shield × hits, effect-6 timing | Make `strike` and `dealt` use one shield pass per hit; apply effect-6 recoil before the other action in `projectedScore` | Small, search only | None if `stepBattle` is not edited | Next, with a test that a 2-hit move does not multiply leftover shield |
-| Effect 39 / 52 in the search transition | Optional PP drain and force-miss on the expected step | Small, search only | None | After the shield fix, only if those moves show up in plans |
-| One `scale` / stat helper | Copied in `engine.mjs`, `strategy.mjs`, `strategy-search.mjs` | Trivial | Low if it is a pure move | Not worth a change by itself |
-| Shared attack function for engine and solver | Engine samples a roll; solver wants 236/255 | Medium | High. Floor order is easy to nudge | Only behind a golden replay of a seeded battle |
+| `expectedDamage` shield × hits, effect-6 timing | One shield pass per hit; effect-6 recoil before the other action | Done, search only | None (`stepBattle` damage loop unchanged) | Done |
+| Effect 35 / 41 / 52 / 53 / 54 / 39 in the search transition | Punishment, fire halve, force-miss, attack multipliers, PP drain | Done, search only | None | Done |
+| One `scale` / stat helper | `stageMultiplier` / `stagedStat` in the engine; solver calls them | Done | None if the expression is the same one | Done |
+| Shared attack expression | `attackRollRaw`; engine still floors a sampled roll, solver still passes 236/255 unfloored | Done | None | Done |
 | Split `engine.mjs` (~900 lines) or `registry.mjs` (~1150) | `stepBattle` is one ordered procedure; the registry is a table | Large | High for the engine, low for moving registry entries | Leave the engine. The registry is already the extension point |
 | Merge traits and skill effects | Both call `effects/ops.mjs` for heal, damage, stages | Large | High | Leave. Souls compile to trait nodes; skills stay SideEffects |
-| `cloneBattleState` vs `structuredClone` | Hand copy is faster and was chosen on purpose | Medium | Medium. Missed field or extra random | Add a test that a trait + effect battle clone matches `structuredClone` on the fighter fields. Do not switch the default cloner |
-| Clock-based search cutoff | Fixed node budget only, or a seeded fake clock | Small | None for battles; changes plans | Later, if planner tests flake |
+| `cloneBattleState` vs `structuredClone` | Hand copy kept; unknown fields are copied; test plants a new field | Done | None for fields the old cloner already copied | Done |
+| Clock-based search cutoff | Default still uses the clock; `timeBudgetMs: null` is node-budget only | Done | None for battles | Done |
 
 Leave alone: the type chart and `combineRelation`, the RNG step (`0x6D2B79F5`), potion rules, the 10-round draw, strict vs experimental gating, soul text compilation, and equipment trait text. Those are either calibrated or explicitly deferred. Rewriting them does not make the engine smaller.
 

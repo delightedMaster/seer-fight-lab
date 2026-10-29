@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   createRoundEffect, clearRoundEffects, hasRoundProtect, applyIncomingAttack,
   canApplyStageChange, tickRoundEffects, parseEffects, createBattle, stepBattle, RULE_VERSION,
+  cloneBattleState,
 } from './engine.mjs';
+import {describeMoveEffects} from './effects/validation.mjs';
+import {FIRE_TYPE_ID, isFireTypeId} from './statuses.mjs';
 
 test('round-effect helpers encode duration, hit shields and protect +1', () => {
   assert.deepEqual(createRoundEffect(44, [3]), {id:44, kind:'round', turns:3, hits:null, shield:null});
@@ -137,6 +140,113 @@ test('180 clears round effects unless 821 protect is active; 856 heals only on s
   assert.ok(s.events.some(e => e.text.includes('被消除')));
   assert.ok(s.fighters[1].hp > before);
   assert.equal(s.fighters[0].effects.length, 0);
+});
+
+test('effect 41 args are both round counts and fire follows the type table', () => {
+  assert.equal(FIRE_TYPE_ID, 3);
+  assert.equal(isFireTypeId(7, [{id: 7, en: ['fire']}]), true);
+  assert.equal(isFireTypeId(3, [{id: 3, en: ['water']}]), false);
+  assert.equal(isFireTypeId(9, [{id: 9, en: ['water', 'fire']}]), true);
+  assert.equal(isFireTypeId(3, undefined), true);
+  assert.deepEqual(parseEffects({SideEffect: [41], SideEffectArg: [5, 5]}), [{id: 41, args: [5, 5]}]);
+  assert.deepEqual(parseEffects({SideEffect: [41], SideEffectArg: [3, 3]}), [{id: 41, args: [3, 3]}]);
+  assert.throws(() => parseEffects({SideEffect: [41], SideEffectArg: [5]}), /参数/);
+  const guard = () => ({
+    name: 'P', shield: 0, barrier: 0, effects: [createRoundEffect(41, [3])],
+  });
+  const types = [{id: 7, en: ['fire']}, {id: 3, en: ['water']}, {id: 9, en: ['water', 'fire']}];
+  assert.equal(applyIncomingAttack(guard(), 80, 1, () => {}, {moveType: 7, types}), 40);
+  assert.equal(applyIncomingAttack(guard(), 80, 1, () => {}, {moveType: 9, types}), 40);
+  assert.equal(applyIncomingAttack(guard(), 80, 1, () => {}, {moveType: 3, types}), 80);
+  assert.equal(applyIncomingAttack(guard(), 80, 1, () => {}, {moveType: 3}), 40);
+  assert.match(describeMoveEffects(
+    {SideEffect: [41, 4], SideEffectArg: [5, 5, 0, 100, 1]},
+    {effects: [{id: 4, argsNum: 3, info: '{0}+{2}'}]},
+  ), /^5~5回合，受到的火系攻击伤害减半；攻击\+1$/);
+
+  const type = {id: 1, en: ['a']};
+  const fire = {id: 7, en: ['fire']};
+  const move = (id, side, args, extra = {}) => ({
+    ID: id, Name: `M${id}`, Category: extra.Category ?? 4, Type: extra.Type ?? 1, Power: extra.Power ?? 0,
+    MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: side, SideEffectArg: args,
+  });
+  const monster = (id, moves) => ({
+    ID: id, DefName: `P${id}`, Type: 1, regularMoveIds: moves, fifthMoveIds: [],
+  });
+  const data = {
+    types: [type, fire],
+    relations: [{type: 'a', Opponent: [{type: 'a', multiple: 1}]}, {type: 'fire', Opponent: [{type: 'a', multiple: 1}]}],
+    effects: [],
+    monsters: [monster(1, [1, 2, 3, 4]), monster(2, [5, 6, 7, 8])],
+    moves: [
+      move(1, [41], [5, 5]), move(2, [41], [3, 3]), move(3, [41], [2, 4]), move(4, [], []),
+      move(5, [], [], {Category: 1, Type: 7, Power: 40}), move(6, [], []), move(7, [], []), move(8, [], []),
+    ],
+  };
+  const battle = (seed, moveId) => createBattle({
+    seed, mode: 'strict',
+    fighters: [
+      {monsterId: 1, stats: {hp: 500, atk: 80, def: 80, spAtk: 80, spDef: 80, spd: 180}, moveIds: [1, 2, 3, 4]},
+      {monsterId: 2, stats: {hp: 500, atk: 40, def: 80, spAtk: 40, spDef: 80, spd: 40}, moveIds: [5, 6, 7, 8]},
+    ],
+  }, data);
+  const wait = {type: 'item', item: 'hp'};
+  const five = stepBattle(battle(1, 1), [1, wait], data);
+  assert.equal(five.fighters[0].effects.find((e) => e.id === 41).turns, 4);
+  const three = stepBattle(battle(1, 2), [2, wait], data);
+  assert.equal(three.fighters[0].effects.find((e) => e.id === 41).turns, 2);
+  const seen = new Set();
+  for (let seed = 1; seed < 40 && seen.size < 2; seed++) {
+    const stepped = stepBattle(battle(seed, 3), [3, wait], data);
+    const left = stepped.fighters[0].effects.find((e) => e.id === 41);
+    seen.add(left ? left.turns : 0);
+  }
+  assert.ok(seen.size >= 2);
+  const shielded = stepBattle(battle(4, 1), [1, 5], data);
+  const open = stepBattle(battle(4, 1), [4, 5], data);
+  assert.ok(shielded.fighters[0].hp > open.fighters[0].hp);
+  assert.ok(shielded.events.some((e) => e.text.includes('火系伤害减半')));
+});
+
+test('a new fighter field survives cloneBattleState and does not share its object', () => {
+  const data = mockData();
+  const state = createBattle({
+    seed: 1, mode: 'strict',
+    fighters: [
+      {monsterId: 1, stats: {hp: 200, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 80}, moveIds: [100, 101, 102, 103], traits: [{op: 'addPriority', hook: 'priority', n: 1}]},
+      {monsterId: 2, stats: {hp: 200, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 40}, moveIds: [200, 201, 202, 203]},
+    ],
+  }, data);
+  state.fighters[0].effects = [{
+    id: 44, kind: 'round', turns: 2, hits: null, shield: null,
+    spec: {op: 'outgoingMul', a: 2, childArgs: [1], nested: {q: 4}},
+    gate: 'skill', born: 1,
+  }];
+  state.fighters[0].traitState = {p: {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0, extra: {q: 1}}};
+  state.fighters[0].probe = {n: 1};
+  state.extra = {z: 2};
+  const cloned = cloneBattleState(state);
+  assert.deepEqual(cloned.fighters[0].probe, {n: 1});
+  assert.notEqual(cloned.fighters[0].probe, state.fighters[0].probe);
+  cloned.fighters[0].probe.n = 9;
+  assert.equal(state.fighters[0].probe.n, 1);
+  assert.deepEqual(cloned.extra, {z: 2});
+  cloned.extra.z = 8;
+  assert.equal(state.extra.z, 2);
+  assert.deepEqual(cloned.fighters[0].traitState.p.extra, {q: 1});
+  cloned.fighters[0].traitState.p.extra.q = 5;
+  assert.equal(state.fighters[0].traitState.p.extra.q, 1);
+  assert.notEqual(cloned.fighters[0].effects[0].spec, state.fighters[0].effects[0].spec);
+  assert.notEqual(cloned.fighters[0].effects[0].spec.nested, state.fighters[0].effects[0].spec.nested);
+  cloned.fighters[0].effects[0].spec.nested.q = 0;
+  assert.equal(state.fighters[0].effects[0].spec.nested.q, 4);
+  assert.equal(cloned.fighters[0].traits, state.fighters[0].traits);
+  assert.equal(cloned.limitations, state.limitations);
+  delete state.fighters[0].probe;
+  delete state.extra;
+  delete state.fighters[0].traitState.p.extra;
+  delete state.fighters[0].effects[0].spec.nested;
+  assert.deepEqual(cloneBattleState(state), structuredClone(state));
 });
 
 test('47 blocks stage drops from effect 5', () => {
