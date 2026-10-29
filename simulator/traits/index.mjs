@@ -241,7 +241,17 @@ export function cloneTraitState(state) {
   const copy = {};
   for (const key of Object.keys(state)) {
     const record = state[key];
-    copy[key] = {k: record.k, a: record.a, p: record.p, l: record.l, b: record.b, e: record.e};
+    if (!record || typeof record !== 'object') {
+      copy[key] = record;
+      continue;
+    }
+    const cloned = {k: record.k, a: record.a, p: record.p, l: record.l, b: record.b, e: record.e};
+    for (const field of Object.keys(record)) {
+      if (Object.prototype.hasOwnProperty.call(cloned, field)) continue;
+      const value = record[field];
+      cloned[field] = value && typeof value === 'object' && !Object.isFrozen(value) ? structuredClone(value) : value;
+    }
+    copy[key] = cloned;
   }
   return copy;
 }
