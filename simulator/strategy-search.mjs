@@ -1,17 +1,19 @@
 /**
  * Multi-turn simultaneous-move search for planning (not used in stepBattle).
  */
-import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder } from './engine.mjs';
+import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, stagedStat, attackRollRaw, actingOrder, battleRandom, tickRoundEffects } from './engine.mjs';
 import {
   legalActions,
   solveMatrix,
   projectedScore,
   compactData,
   expectedDamage,
+  actionPriorityValue,
+  roundStartExpectation,
 } from './strategy.mjs';
 import { traitApprox, beginTraitTurn, endTraitTurn } from './traits/index.mjs';
-import { hasPriorityBlock } from './statuses.mjs';
 import { isControlled, blocksFifthSkill } from './statuses.mjs';
+import { foeAuraForcesMiss } from './effects/registry.mjs';
 import { gameStatKey } from './effects/ops.mjs';
 
 export const SEARCH_PLANNER_VERSION = 'global-search-0.1';
@@ -72,15 +74,18 @@ export function evaluateStateValue(state, data) {
   const ppTerm = (pp(a) - pp(b)) * 0.003;
   const ttk = (self, foe, move) => {
     if (!move || foe.hp <= 0) return 0;
-    const scale = (n) => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
     const atkKey = move.Category === 1 ? 'atk' : 'spAtk';
     const defKey = move.Category === 1 ? 'def' : 'spDef';
-    const raw =
-      ((self.level * 0.4 + 2) * move.Power * (self.stats[atkKey] * scale(self.stages[atkKey] || 0)) /
-        (foe.stats[defKey] * scale(foe.stages[defKey] || 0)) /
-        50 +
-        2) *
-      (236 / 255);
+    const raw = attackRollRaw(
+      self.level,
+      move.Power,
+      self.stats[atkKey] * stageMultiplier(self.stages[atkKey] || 0),
+      foe.stats[defKey] * stageMultiplier(foe.stages[defKey] || 0),
+      1,
+      1,
+      236 / 255,
+      1,
+    );
     const perTurn = Math.max(1, raw);
     return Math.min(3, foe.hp / perTurn) * 0.04;
   };
@@ -223,7 +228,7 @@ function applyExpectedStages(self, move, data) {
   try {
     const hit = move.MustHit
       ? 1
-      : Math.min(1, Math.max(0, (move.Accuracy * (self.stages.accuracy >= 0 ? (2 + self.stages.accuracy) / 2 : 2 / (2 - self.stages.accuracy))) / 100));
+      : Math.min(1, Math.max(0, (move.Accuracy * stageMultiplier(self.stages.accuracy || 0)) / 100));
     for (const e of parseEffects(move).filter((x) => x.id === 4)) {
       const delta = e.args[2];
       const chance = (e.args[1] ?? 100) / 100;
@@ -244,8 +249,27 @@ function spendPpSlot(fighter, action) {
   if (slot) slot.pp = Math.max(0, slot.pp - 1);
 }
 
-const scale = (n) => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
-const statOf = (f, k) => f.stats[k] * scale(f.stages[k] || 0);
+function armExpectedEffects(self, foe, move, round) {
+  let effects;
+  try { effects = parseEffects(move); } catch { return; }
+  const replace = (fighter, id, turns, spec) => {
+    fighter.effects = (fighter.effects || []).filter((entry) => entry.id !== id);
+    fighter.effects.push({id, kind: 'turn', turns, hits: null, shield: null, gate: 'skill', born: round, spec});
+  };
+  for (const effect of effects) {
+    if (effect.id === 41) {
+      const turns = (effect.args[0] + effect.args[1]) / 2;
+      self.effects = (self.effects || []).filter((entry) => entry.id !== 41);
+      self.effects.push({id: 41, kind: 'round', turns, hits: null, shield: null});
+    } else if (effect.id === 52) {
+      replace(self, 52, effect.args[0] + 1, {op: 'foeForceMiss'});
+    } else if (effect.id === 53) {
+      replace(self, 53, effect.args[0] + 1, {op: 'outgoingMul', a: effect.args[1], attacksOnly: true});
+    } else if (effect.id === 54) {
+      replace(foe, 54, effect.args[0] + 1, {op: 'outgoingMul', a: 1 / effect.args[1], attacksOnly: true});
+    }
+  }
+}
 
 /** Expected one-turn transition for search only. */
 export function expectedStepState(state, actions, data) {
@@ -261,25 +285,18 @@ export function expectedStepState(state, actions, data) {
     if (gained) hp[i] = Math.min(fighter.maxHp, hp[i] + gained);
   }
   const heal = [0, 0];
-  const priority = actions.map((action, i) => {
-    if (action?.item) return Infinity;
-    if (Number.isInteger(action) && hasPriorityBlock(next.fighters[i])) return -999;
-    let value = Number.isInteger(action) ? (moveById(data, action)?.Priority ?? -999) : -999;
-    const fighter = next.fighters[i];
-    if (Number.isInteger(action) && fighter.nextPriority) value += fighter.nextPriority;
-    if (Number.isInteger(action) && fighter.traits?.length) {
-      value += traitApprox(fighter, next.fighters[1 - i], 'priority', next).priorityAdd;
-    }
-    return value;
-  });
-  let order = [0, 1];
+  const priority = actions.map((action, i) => actionPriorityValue(next, action, i, data, {
+    commitNext: true,
+    random: () => battleRandom(next),
+  }));
   const bothItems = actions.every((action) => action?.item);
-  if (
-    !bothItems &&
-    (priority[0] < priority[1] ||
-      (priority[0] === priority[1] && statOf(next.fighters[0], 'spd') < statOf(next.fighters[1], 'spd')))
-  ) {
-    order = [1, 0];
+  const spd0 = stagedStat(next.fighters[0], 'spd');
+  const spd1 = stagedStat(next.fighters[1], 'spd');
+  const tied = !bothItems && priority[0] === priority[1] && spd0 === spd1;
+  const order = actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? battleRandom(next) : 1);
+  const opening = roundStartExpectation(next.fighters, actions, data);
+  for (let side = 0; side < 2; side++) {
+    next.fighters[side].moves.forEach((slot, index) => { slot.pp = opening.pp[side][index]; });
   }
   const struck = [false, false];
   for (const i of order) {
@@ -299,15 +316,29 @@ export function expectedStepState(state, actions, data) {
       }
       continue;
     }
+    if (opening.act[i] <= 0) continue;
     const move = moveById(data, action);
     if (!move) continue;
-    spendPpSlot(self, action);
-    applyExpectedStages(self, move, data);
-    const blow = expectedDamage(self, foe, move, data, next, {armDurations: true, commitCharges: true});
-    hp[1 - i] = Math.max(0, hp[1 - i] - blow.dealt);
-    if (blow.recoil) hp[i] = Math.max(0, hp[i] - blow.recoil);
+    if (opening.act[i] >= 1) spendPpSlot(self, action);
+    else {
+      const slot = self.moves.find((entry) => entry.id === action);
+      if (slot) slot.pp = Math.max(0, slot.pp - opening.act[i]);
+    }
+    const forceMiss = foeAuraForcesMiss(foe, order[0], 1 - i);
+    const blow = expectedDamage(self, foe, move, data, next, {
+      armDurations: true,
+      commitCharges: opening.act[i] >= 1,
+      forceMiss,
+    });
+    if (blow.connected && opening.act[i] >= 1) {
+      applyExpectedStages(self, move, data);
+      armExpectedEffects(self, foe, move, next.round);
+    }
+    const scale = opening.act[i];
+    hp[1 - i] = Math.max(0, hp[1 - i] - blow.dealt * scale);
+    if (blow.recoil) hp[i] = Math.max(0, hp[i] - blow.recoil * scale);
     if (blow.attacked) struck[1 - i] = true;
-    heal[i] += blow.heal;
+    heal[i] += blow.heal * scale;
   }
   for (let i = 0; i < 2; i++) {
     const fighter = next.fighters[i];
@@ -323,6 +354,7 @@ export function expectedStepState(state, actions, data) {
     fighter.hp = hp[i];
   }
   endTraitTurn(next.fighters, next.round);
+  if (hp[0] > 0 && hp[1] > 0) tickRoundEffects(next.fighters, () => {});
   if (hp[0] <= 0 && hp[1] <= 0) next.result = 'draw';
   else if (hp[0] <= 0) next.result = 'B';
   else if (hp[1] <= 0) next.result = 'A';
@@ -347,6 +379,13 @@ function adaptiveDepth(state, options) {
   return options.dMax;
 }
 
+/** Node budget always applies. Time budget is the default cutoff; pass null/Infinity to ignore the clock. */
+function searchBudgetExhausted(options, ctx) {
+  if (options.nodeBudget != null && ctx.stats.nodes >= options.nodeBudget) return true;
+  if (options.timeBudgetMs == null || !Number.isFinite(options.timeBudgetMs)) return false;
+  return performance.now() - ctx.stats.started > options.timeBudgetMs;
+}
+
 function searchValue(state, depth, data, options, ctx) {
   const end = terminalOutcome(state);
   if (end != null) return end;
@@ -359,7 +398,7 @@ function searchValue(state, depth, data, options, ctx) {
     return cached;
   }
 
-  if (ctx.stats.nodes >= options.nodeBudget || performance.now() - ctx.stats.started > options.timeBudgetMs) {
+  if (searchBudgetExhausted(options, ctx)) {
     return evaluateStateValue(state, data);
   }
 
@@ -394,7 +433,7 @@ function searchValue(state, depth, data, options, ctx) {
 export function searchTurnReport(state, source, options = {}) {
   const opts = { ...DEFAULT_SEARCH_OPTIONS, ...options };
   const data = compactData(state, source);
-  const depth = options.depth ?? adaptiveDepth(state, opts);
+  const depth = options.depth ?? options.fixedDepth ?? adaptiveDepth(state, opts);
   const ctx = {
     tt: new Map(),
     stats: { nodes: 0, ttHits: 0, started: performance.now(), depth },

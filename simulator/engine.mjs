@@ -6,6 +6,7 @@ import {
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
   modifyIncomingAttackForStatus, blindCancelsAttack, shishenCancelsStatusMove,
+  isFireTypeId,
 } from './statuses.mjs';
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES} from './effects/ops.mjs';
 export {GAME_STAT_NAMES};
@@ -43,7 +44,6 @@ const ROUND_EFFECT_LABEL = {
   50: '物攻伤害减半',
   821: '回合类效果不可消除',
 };
-const FIRE_MOVE_TYPE = 3;
 const CAT4_ATK_TYPES = new Set([1, 2, 3]);
 
 export function cat4TargetAtkTypeAllowed(category, atkType) {
@@ -341,7 +341,7 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
     dealt = Math.floor(dealt / 2);
     log(`${target.name} 的物攻减半生效`);
   }
-  if (dealt > 0 && options.moveType === FIRE_MOVE_TYPE && target.effects.some(e => e.id === 41 && e.turns > 0)) {
+  if (dealt > 0 && target.effects.some(e => e.id === 41 && e.turns > 0) && isFireTypeId(options.moveType, options.types)) {
     dealt = Math.floor(dealt / 2);
     log(`${target.name} 的火系伤害减半生效`);
   }
@@ -479,9 +479,26 @@ function runEntry(state) {
   if(state.fighters.some(f=>f.hp<=0)) state.result=state.fighters.every(f=>f.hp<=0)?'draw':state.fighters[0].hp<=0?'B':'A';
   state.events.push(...events);
 }
-function random(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t=state.rng; t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;}
-const scale=n=>n>=0?(2+n)/2:2/(2-n);
-const stat=(f,k)=>f.stats[k]*scale(f.stages[k]);
+export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t=state.rng; t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;}
+/** Next draw the engine would take, without advancing `state.rng`. */
+export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
+export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
+export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
+// Same left-to-right expression as the battle loop. `outgoingMul` of 1 is skipped so a 1 stays a no-op.
+export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoingMul) {
+  let raw=((level*0.4+2)*power*atk/def/50+2)*factor*stab*roll;
+  if(outgoingMul!==1) raw*=outgoingMul;
+  return raw;
+}
+/**
+ * Side order from priority and speed. `tieRoll` is used only when priority and speed are equal
+ * and the actions are not both items; the caller decides whether that draw is consumed.
+ */
+export function actingOrder(p0, p1, spd0, spd1, bothItems, tieRoll) {
+  if (bothItems) return [0, 1];
+  if (p0 < p1 || (p0 === p1 && (spd0 < spd1 || (spd0 === spd1 && tieRoll < 0.5)))) return [1, 0];
+  return [0, 1];
+}
 // Unity TypeXMLInfo.getRelationsPow / getDivisor, same branches as MW TypeRelationTool.
 // Both 2 → 4; any 0 → (x+y)/4; otherwise (x+y)/2.
 // 赛尔号手游 wiki averages the attacker components first for dual-vs-dual. Do not swap:
@@ -510,30 +527,53 @@ export function stabMultiplier(attackerType,moveType,data) {
   if(pet.en.length===2&&move.en.length===1&&pet.en.includes(move.en[0])) return 1.5;
   return 1;
 }
+function cloneData(value) {
+  if (value == null || typeof value !== 'object') return value;
+  if (Object.isFrozen(value)) return value;
+  return structuredClone(value);
+}
+// Copy fields the hand-written clone does not name yet. Frozen objects stay shared.
+function copyUnknownFields(source, copy) {
+  if (!source || typeof source !== 'object') return copy;
+  for (const key of Object.keys(source)) {
+    if (Object.prototype.hasOwnProperty.call(copy, key)) continue;
+    copy[key] = cloneData(source[key]);
+  }
+  return copy;
+}
 // Hand-written copy of the battle graph. structuredClone of this state was most of stepBattle.
 // Effects and statuses are flat records; events get a new array because the engine only appends.
+// Unknown fighter / effect / battle fields are copied too, so a new field cannot vanish on the next turn.
 export function cloneBattleState(state) {
   const src=state.fighters,fighters=new Array(src.length);
   for(let i=0;i<src.length;i++){
     const f=src[i],stats=f.stats,stages=f.stages,srcMoves=f.moves,srcEffects=f.effects||[],srcStatuses=f.statuses||[];
     const moves=new Array(srcMoves.length),effects=new Array(srcEffects.length),statuses=new Array(srcStatuses.length);
-    for(let m=0;m<srcMoves.length;m++){const mv=srcMoves[m];moves[m]={id:mv.id,pp:mv.pp,fifth:mv.fifth};}
+    for(let m=0;m<srcMoves.length;m++){
+      const mv=srcMoves[m];
+      moves[m]=copyUnknownFields(mv, {id:mv.id,pp:mv.pp,fifth:mv.fifth});
+    }
     for(let e=0;e<srcEffects.length;e++){
       const fx=srcEffects[e];
-      const copy={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
-      if(fx.spec) copy.spec=copyEffectSpec(fx.spec);
-      if(fx.delay) copy.delay=fx.delay;
-      if(fx.gate) copy.gate=fx.gate;
-      if(fx.born!=null) copy.born=fx.born;
-      if(fx.reflectStatus) copy.reflectStatus=true;
-      effects[e]=copy;
+      const copied={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
+      if(fx.spec) copied.spec=copyEffectSpec(fx.spec);
+      if(fx.delay) copied.delay=fx.delay;
+      if(fx.gate) copied.gate=fx.gate;
+      if(fx.born!=null) copied.born=fx.born;
+      if(fx.reflectStatus) copied.reflectStatus=true;
+      effects[e]=copyUnknownFields(fx, copied);
     }
-    for(let s=0;s<srcStatuses.length;s++){const st=srcStatuses[s];statuses[s]={id:st.id,turns:st.turns};}
+    for(let s=0;s<srcStatuses.length;s++){
+      const st=srcStatuses[s];
+      statuses[s]=copyUnknownFields(st, {id:st.id,turns:st.turns});
+    }
+    const statsCopy={hp:stats.hp,atk:stats.atk,def:stats.def,spAtk:stats.spAtk,spDef:stats.spDef,spd:stats.spd};
+    const stagesCopy={atk:stages.atk,def:stages.def,spAtk:stages.spAtk,spDef:stages.spDef,accuracy:stages.accuracy,spd:stages.spd};
     fighters[i]={
       monsterId:f.monsterId,name:f.name,type:f.type,experimental:f.experimental,level:f.level,
-      stats:{hp:stats.hp,atk:stats.atk,def:stats.def,spAtk:stats.spAtk,spDef:stats.spDef,spd:stats.spd},
+      stats:copyUnknownFields(stats, statsCopy),
       hp:f.hp,maxHp:f.maxHp,
-      stages:{atk:stages.atk,def:stages.def,spAtk:stages.spAtk,spDef:stages.spDef,accuracy:stages.accuracy,spd:stages.spd},
+      stages:copyUnknownFields(stages, stagesCopy),
       moves,effects,statuses,
       shield:f.shield,barrier:f.barrier,
       attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
@@ -547,15 +587,20 @@ export function cloneBattleState(state) {
     if(f.gender!=null) fighters[i].gender=f.gender;
     if(f.isAdv!=null) fighters[i].isAdv=f.isAdv;
     if(f.nextPriority) fighters[i].nextPriority=f.nextPriority;
-    if(f.moveStreak) fighters[i].moveStreak={id:f.moveStreak.id,n:f.moveStreak.n};
+    if(f.moveStreak) fighters[i].moveStreak=copyUnknownFields(f.moveStreak, {id:f.moveStreak.id,n:f.moveStreak.n});
+    copyUnknownFields(f, fighters[i]);
   }
   const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,maxRounds:state.maxRounds??10,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
   if(state.boss!=null) copy.boss=state.boss;
-  return copy;
+  return copyUnknownFields(state, copy);
 }
 function copyEffectSpec(spec) {
   const copy = {...spec};
-  if (Array.isArray(spec.childArgs)) copy.childArgs = spec.childArgs.slice();
+  for (const key of Object.keys(spec)) {
+    const value = spec[key];
+    if (Array.isArray(value)) copy[key] = value.map((item) => (item && typeof item === 'object' ? cloneData(item) : item));
+    else if (value && typeof value === 'object') copy[key] = cloneData(value);
+  }
   return copy;
 }
 function hurt(f,n){const actual=Math.min(f.hp,Math.max(0,Math.floor(n)));f.hp-=actual;return actual;}
@@ -571,7 +616,7 @@ function effectContext(state, log, damage, self, target, extra) {
     movedFirst:extra.movedFirst??false, power:extra.power??0,
     outgoingMul:1, incomingMul:1, priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
-    random:()=>random(state), heal:restore, damage, log,
+    random:()=>battleRandom(state), heal:restore, damage, log,
     addShield:(f,n)=>addShield(f,n,log), addBarrier:(f,n)=>addBarrier(f,n,log),
     clearShieldBarrier:f=>clearShieldBarrier(f,log),
     grantAttackImmune:(f,spec)=>grantAttackImmune(f,spec,log),
@@ -632,16 +677,21 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     return value;
   });
-  if(selected.every(m=>m?.item)) { /* no random tie break needed for independent recovery */ }
-  else
-  if(priority[0]<priority[1] || (priority[0]===priority[1] && (stat(fs[0],'spd')<stat(fs[1],'spd') || (stat(fs[0],'spd')===stat(fs[1],'spd') && random(state)<0.5)))) order=[1,0];
+  const bothItems = selected.every(m => m?.item);
+  if (!bothItems) {
+    const spd0 = stagedStat(fs[0], 'spd');
+    const spd1 = stagedStat(fs[1], 'spd');
+    const tied = priority[0] === priority[1] && spd0 === spd1;
+    const tieRoll = tied ? battleRandom(state) : 1;
+    order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll);
+  }
   procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
     effectContext(state, log, damage, self, target, extra), data, experimentalPlan);
   for(let turn=0;turn<2;turn++) {
     const i=order[turn],self=fs[i],target=fs[1-i],move=selected[i];
     if(self.hp<=0||target.hp<=0) break;
     // 「对手行动开始时」：当前行动者是对方的对手，先结算对方身上的毒/烧等。
-    tickStatusesOnOpponentActionStart(target, self, {damage, heal, random:()=>random(state), log});
+    tickStatusesOnOpponentActionStart(target, self, {damage, heal, random:()=>battleRandom(state), log});
     if(self.hp<=0||target.hp<=0) break;
     if(!move) {log(`${self.name} 的技能 PP 已耗尽，本回合等待`);continue;}
     if(move.item==='hp') {log(`${self.name} 使用体力药，恢复 ${heal(self,250)} HP（本回合不出招）`,{side:i,item:'hp'});continue;}
@@ -671,11 +721,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (hasSkillAura(self))
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
     if (self.hp<=0 || target.hp<=0) continue;
-    if (shishenCancelsStatusMove(self, move, () => random(state), log)) continue;
-    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * scale(self.stages.accuracy)));
+    if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
+    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
     const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
-    if (!move.MustHit && (auraMiss || random(state) * 100 >= hitChance)) {log('未命中');continue;}
-    if (blindCancelsAttack(self, move, () => random(state), log)) continue;
+    if (!move.MustHit && (auraMiss || battleRandom(state) * 100 >= hitChance)) {log('未命中');continue;}
+    if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
     applySkillHook('power', effects, strike);
     applySkillHook('outgoing', effects, strike);
@@ -693,14 +743,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune;
     const hpBeforeHit = target.hp;
     const striking = [1,2].includes(move.Category) && power>0;
-    const hitCount = striking ? skillHitCount(move, effects, ()=>random(state)) : 1;
+    const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state)) : 1;
     if(striking && hitCount===1) {
       const factor=effectiveness(move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=stat(self,move.Category===1?'atk':'spAtk'),def=stat(target,move.Category===1?'def':'spDef');
-      const roll=(217+Math.floor(random(state)*39))/255;
-      let raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*same*roll;
-      if(outgoingMul!==1) raw*=outgoingMul;
+      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=stagedStat(target,move.Category===1?'def':'spDef');
+      const roll=(217+Math.floor(battleRandom(state)*39))/255;
+      const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
       let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
       incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
       if(target.traits?.length){
@@ -716,7 +765,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         const forced=self.traits?.length?traitMustCrit(self,target,state):null;
         const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
         chance=Math.max(chance,traitCrit);
-        if (chance > 0) critHit = random(state) < chance;
+        if (chance > 0) critHit = battleRandom(state) < chance;
       }
       if (critHit && incoming > 0) {
         incoming = Math.floor(incoming * 2);
@@ -728,7 +777,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incoming = Math.floor(incoming * incomingCtx.incomingMul);
       const floorN = attackDamageFloor(effects);
       if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-      const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type});
+      const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types});
       strikeDamage += piped;
       dealt = damage(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
@@ -738,12 +787,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     } else if (striking) {
       const factor=effectiveness(move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=stat(self,move.Category===1?'atk':'spAtk'),def=stat(target,move.Category===1?'def':'spDef');
+      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=stagedStat(target,move.Category===1?'def':'spDef');
       const floorN = attackDamageFloor(effects);
       for (let hit = 0; hit < hitCount && target.hp > 0; hit++) {
-        const roll=(217+Math.floor(random(state)*39))/255;
-        let raw=((self.level*0.4+2)*power*atk/def/50+2)*factor*same*roll;
-        if(outgoingMul!==1) raw*=outgoingMul;
+        const roll=(217+Math.floor(battleRandom(state)*39))/255;
+        const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
         let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
         incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
         if(target.traits?.length){
@@ -759,7 +807,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
           const forced=self.traits?.length?traitMustCrit(self,target,state):null;
           const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
           chance=Math.max(chance,traitCrit);
-          if (chance > 0) hitCrit = random(state) < chance;
+          if (chance > 0) hitCrit = battleRandom(state) < chance;
         }
         if (hitCrit && incoming > 0) {
           incoming = Math.floor(incoming * 2);
@@ -770,7 +818,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         applySkillHook('incoming', effects, incomingCtx);
         incoming = Math.floor(incoming * incomingCtx.incomingMul);
         if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-        const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type});
+        const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types});
         strikeDamage += piped;
         const part = damage(target, piped);
         if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
@@ -817,7 +865,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       tickStatusesOnRoundEnd(fs, {damage, log});
       tickRoundEffects(fs, log);
       tickGuardTimers(fs, log);
-      tickStatusDurations(fs, {damage, heal, random: () => random(state), log,
+      tickStatusDurations(fs, {damage, heal, random: () => battleRandom(state), log,
         canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown')),
         blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id)});
     }
@@ -884,8 +932,8 @@ export function previewTurnOrder(state, actions, data) {
   if (selected.every((m) => m?.item)) {
     return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
   }
-  const spd0 = stat(fs[0], 'spd');
-  const spd1 = stat(fs[1], 'spd');
+  const spd0 = stagedStat(fs[0], 'spd');
+  const spd1 = stagedStat(fs[1], 'spd');
   if (priority[0] === priority[1] && spd0 === spd1) {
     return {
       first: null,

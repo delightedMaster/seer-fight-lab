@@ -99,16 +99,22 @@ reg(37, {hooks: ['power'], apply(ctx, args) {
   return false;
 }});
 
-reg(35, {hooks: ['power'], apply(ctx) {
-  const foe = ctx.target;
-  const keys = ctx.move.Category === 1
+/** Effect 35: +20 power per positive relevant foe stage. Physical and special use different keys. */
+export function punishmentPowerBonus(move, target) {
+  if (![1, 2].includes(move?.Category)) return 0;
+  const keys = move.Category === 1
     ? ['atk', 'def', 'spd', 'accuracy']
     : ['spAtk', 'spDef', 'spd', 'accuracy'];
   let stages = 0;
-  for (const key of keys) stages += Math.max(0, foe.stages[key]);
-  const before = ctx.power;
-  ctx.power += 20 * stages;
-  return ctx.power !== before;
+  for (const key of keys) stages += Math.max(0, target?.stages?.[key] || 0);
+  return 20 * stages;
+}
+
+reg(35, {hooks: ['power'], apply(ctx) {
+  const bonus = punishmentPowerBonus(ctx.move, ctx.target);
+  if (!bonus) return false;
+  ctx.power += bonus;
+  return true;
 }});
 
 reg(32, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -163,7 +169,6 @@ reg(54, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 const ELECTRIC_MOVE_TYPE = 5;
-const FIRE_MOVE_TYPE = 3;
 
 function rollTurns(min, max, random) {
   if (min === max) return min;

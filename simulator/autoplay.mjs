@@ -534,3 +534,11 @@ export function estimateRemainingMs({ completedTurnMs, roundsDone, maxRounds = 1
   const remaining = Math.max(0, maxRounds - roundsDone);
   return Math.round(avg * remaining);
 }
+
+/** `estimateRemainingMs` returns milliseconds. Sub-second values are not whole seconds. */
+export function formatEta(ms) {
+  if (ms == null || !Number.isFinite(ms)) return '';
+  if (ms < 1000) return '不到 1 秒';
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `约 ${s} 秒剩余` : `约 ${Math.ceil(s / 60)} 分钟剩余`;
+}

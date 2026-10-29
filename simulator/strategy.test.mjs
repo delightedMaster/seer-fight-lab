@@ -151,6 +151,45 @@ test('expectedDamage models multi-hit, fixed damage after hit, and poison', () =
   assert.ok(poison.dealt >= 40);
 });
 
+test('expectedDamage absorbs shields per hit and does not multiply leftover shield', () => {
+  const stats = { hp: 800, atk: 100, def: 100, spAtk: 160, spDef: 100, spd: 100 };
+  const stages = { atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0 };
+  const data = {
+    moves: [
+      { ID: 1, Category: 2, Type: 1, Power: 80, Accuracy: 100, MustHit: true, SideEffect: [31], SideEffectArg: [2, 2] },
+      { ID: 2, Category: 2, Type: 1, Power: 80, Accuracy: 100, MustHit: true, SideEffect: [], SideEffectArg: [] },
+      { ID: 3, Category: 1, Type: 7, Power: 80, Accuracy: 100, MustHit: true, SideEffect: [35], SideEffectArg: [] },
+      { ID: 4, Category: 2, Type: 1, Power: 80, Accuracy: 100, MustHit: true, SideEffect: [6], SideEffectArg: [4] },
+    ],
+    effects: [{ id: 31, argsNum: 2 }, { id: 35, argsNum: 0 }, { id: 6, argsNum: 1 }],
+    types: [{ id: 1, en: ['n'] }, { id: 7, en: ['fire'] }],
+    relations: [{ type: 'n', Opponent: [{ type: 'n', multiple: 1 }] }, { type: 'fire', Opponent: [{ type: 'n', multiple: 1 }] }],
+    monsters: [{ ID: 1, Type: 1, stats }],
+  };
+  const self = { level: 100, type: 1, stats, stages, moves: [{ id: 1, pp: 5 }], maxHp: 800, hp: 800, effects: [], traits: [] };
+  const target = { level: 100, type: 1, stats, stages: { ...stages }, maxHp: 800, hp: 800, shield: 0, barrier: 0, effects: [], traits: [] };
+  const one = expectedDamage(self, target, data.moves[1], data, null);
+  const shielded = { ...target, shield: 30, effects: [{ id: 49, kind: 'round', turns: null, hits: null, shield: 10 }] };
+  const two = expectedDamage(self, shielded, data.moves[0], data, null);
+  assert.equal(two.dealt, one.dealt * 2 - 40);
+  assert.ok(Math.abs(two.dealt - (one.dealt - 40) * 2) > 1);
+  const blocked = { ...target, effects: [{ id: 46, kind: 'round', turns: null, hits: 1, shield: null }] };
+  const afterBlock = expectedDamage(self, blocked, data.moves[0], data, null);
+  assert.equal(afterBlock.dealt, one.dealt);
+  const punished = { ...target, stages: { ...stages, spAtk: 2, spDef: 1, spd: 1 } };
+  const plainPunish = expectedDamage({ ...self, stages: { ...stages } }, target, data.moves[2], data, null);
+  const buffedPunish = expectedDamage(self, punished, data.moves[2], data, null);
+  assert.ok(buffedPunish.dealt > plainPunish.dealt);
+  const burning = { ...target, effects: [{ id: 41, kind: 'round', turns: 2, hits: null, shield: null }] };
+  const fire = expectedDamage(self, burning, data.moves[2], data, null);
+  const open = expectedDamage(self, target, data.moves[2], data, null);
+  assert.ok(fire.dealt < open.dealt);
+  assert.ok(fire.dealt > open.dealt * 0.4);
+  const recoil = expectedDamage(self, target, data.moves[3], data, null);
+  assert.equal(recoil.heal, 0);
+  assert.equal(recoil.recoil, recoil.dealt / 4);
+});
+
 test('approximate continuation is opt-in, deterministic, and labeled as a different result',async()=>{
   const {state,data}=longFixture();
   const options={samples:1,seed:11,iterations:200};
