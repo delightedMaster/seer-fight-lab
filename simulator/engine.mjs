@@ -16,17 +16,18 @@ import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
   auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
-  fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects,
+  fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
   skillHitCount, attackDamageFloor, turnEffectLabel,
 } from './effects/registry.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.12';
+export const RULE_VERSION = 'base-lab-0.13';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
-export const EXPERIMENTAL_MONSTER_LIMIT = 3000;
+// Experimental mode covers every playable monster (1–MAX_MONSTER_ID); the bound is exclusive.
+export const EXPERIMENTAL_MONSTER_LIMIT = MAX_MONSTER_ID + 1;
 // Round-class / lasting effects + status inflict + guard / damage SideEffects.
 for (const [id, width] of ARGS) {
   const def = SKILL_EFFECTS.get(id);
@@ -221,15 +222,17 @@ export function grantAttackDamageImmune(fighter, {hits = 0, turns = 0} = {}, log
   }
 }
 
-export function grantMustCrit(fighter, {hits = 0, turns = 0} = {}, log) {
+// `next: true` means "下 N 回合": the timer ticks at the end of the applying round, so N + 1 is
+// stored to cover the N following rounds. Effects 58 and 1220 use it too.
+export function grantMustCrit(fighter, {hits = 0, turns = 0, next = false} = {}, log) {
   ensureGuardFields(fighter);
   if (hits > 0) {
     fighter.mustCritHits += hits;
     log(`${fighter.name} 下 ${fighter.mustCritHits} 次攻击必定致命一击`);
   }
   if (turns > 0) {
-    fighter.mustCritTurns = Math.max(fighter.mustCritTurns, turns);
-    log(`${fighter.name} 下 ${fighter.mustCritTurns} 回合攻击必定致命一击`);
+    fighter.mustCritTurns = Math.max(fighter.mustCritTurns, next ? turns + 1 : turns);
+    log(`${fighter.name} 下 ${next ? fighter.mustCritTurns - 1 : fighter.mustCritTurns} 回合攻击必定致命一击`);
   }
 }
 
@@ -394,7 +397,7 @@ function fighter(config,data,mode) {
     if(!move) throw Error(`技能 ${id} 不存在`);
     const check=support(move,data); if(!experimental&&!check.ok) throw Error(`${move.Name}：${check.reasons.join('；')}`);
     if(!Number.isInteger(move.MaxPP)||move.MaxPP<=0) throw Error('技能 PP 无效');
-    return {id,pp:move.MaxPP,fifth:pools.fifth.includes(id)};
+    return {id,pp:move.MaxPP,maxPp:move.MaxPP,fifth:pools.fifth.includes(id)};
   });
   const fighterState={
     monsterId:monster.ID,name:monster.DefName,type:monster.Type,experimental,level,stats:{...stats},
@@ -844,6 +847,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
     applySkillHook('afterAttack', effects, actx);
+    if (self.effects?.length) procDealtAuras(self, actx);
     if (Number(move?.Category) === 4 && move.item == null) {
       const peer = fs[1 - i];
       procStatOnOpponentStatus(peer, move, effectContext(state, log, damage, peer, self, {turnIndex: turn, move, side: 1 - i}));
