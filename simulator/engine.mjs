@@ -23,7 +23,7 @@ import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTra
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.12';
+export const RULE_VERSION = 'base-lab-0.13';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
 export const EXPERIMENTAL_MONSTER_LIMIT = 3000;
@@ -394,7 +394,7 @@ function fighter(config,data,mode) {
     if(!move) throw Error(`技能 ${id} 不存在`);
     const check=support(move,data); if(!experimental&&!check.ok) throw Error(`${move.Name}：${check.reasons.join('；')}`);
     if(!Number.isInteger(move.MaxPP)||move.MaxPP<=0) throw Error('技能 PP 无效');
-    return {id,pp:move.MaxPP,fifth:pools.fifth.includes(id)};
+    return {id,pp:move.MaxPP,maxPp:move.MaxPP,fifth:pools.fifth.includes(id)};
   });
   const fighterState={
     monsterId:monster.ID,name:monster.DefName,type:monster.Type,experimental,level,stats:{...stats},
