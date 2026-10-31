@@ -54,6 +54,23 @@ export const STATUS_INFLICT = {
   641: {statusId:4,  target:'opponent', chanceIndex:0},
 };
 
+// Client paramType 1 (effectInfo) status names by index; '' / 'XX' are unused slots. Mapped to engine ids by name.
+export const CLIENT_STATUS_NAMES = ('麻痹|中毒|烧伤||寄生|冻伤|害怕|疲惫|睡眠|石化|混乱|衰弱|山神守护|易燃|狂暴|冰封|流血|XX|XX|瘫痪|失明|XX|焚烬|诅咒|烈焰诅咒|致命诅咒|虚弱诅咒|感染|束缚|失神|沉默|臣服|凝滞|星赐|星哲|超频|沸涌|砥砺|星赎|神游|空定|狂信|雷解|渐冻|魇昧').split('|');
+
+/** Engine status id for a client status index, or null when the engine does not model that status. */
+export function engineStatusFromClient(index) {
+  const name = CLIENT_STATUS_NAMES[index];
+  if (!name) return null;
+  const def = Object.values(STATUS_DEFS).find((d) => d.name === name);
+  return def ? def.id : null;
+}
+
+/** Timed statuses (疲惫 and ones that convert on expiry) only make sense with an explicit duration. */
+export function statusNeedsTurns(engineId) {
+  const def = STATUS_DEFS[engineId];
+  return engineId === 6 || Boolean(def?.onEnd);
+}
+
 export function hasStatusImmunity(fighter) {
   return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
