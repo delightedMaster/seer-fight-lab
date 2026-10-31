@@ -8,6 +8,7 @@
       "uniqueSkills": 13011,
       "played": 13011,
       "staticOnly": 0,
+      "invalidPp": [],
       "strictSupported": 10706,
       "limitedSkills": 2305,
       "families": {
@@ -1306,20 +1307,28 @@
       "monsterRecords": 1948,
       "skillAssociations": 35620,
       "uniqueSkills": 18555,
-      "played": 8065,
-      "staticOnly": 10490,
+      "played": 18549,
+      "staticOnly": 0,
+      "invalidPp": [
+        38319,
+        28745,
+        28764,
+        37429,
+        37460,
+        38387
+      ],
       "strictSupported": 8095,
-      "limitedSkills": 10460,
+      "limitedSkills": 10454,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
           "effects": 312,
-          "skills": 3295
+          "skills": 3294
         },
         "other": {
           "label": "其他",
           "effects": 250,
-          "skills": 2011
+          "skills": 2005
         },
         "conditional-damage": {
           "label": "条件增伤（威力/固定/百分比）",
@@ -1344,12 +1353,12 @@
         "status": {
           "label": "附加/解除异常",
           "effects": 172,
-          "skills": 901
+          "skills": 899
         },
         "heal": {
           "label": "恢复/吸血",
           "effects": 111,
-          "skills": 848
+          "skills": 847
         },
         "crit": {
           "label": "致命一击",
@@ -1358,13 +1367,13 @@
         },
         "pp": {
           "label": "PP 操作",
-          "effects": 123,
-          "skills": 590
+          "effects": 122,
+          "skills": 589
         },
         "out-of-scope": {
           "label": "换宠/组队/场外（单挑不做）",
-          "effects": 130,
-          "skills": 549
+          "effects": 129,
+          "skills": 548
         },
         "accuracy": {
           "label": "命中/闪避/MISS",
@@ -1374,7 +1383,7 @@
         "order": {
           "label": "先/后出手条件",
           "effects": 37,
-          "skills": 379
+          "skills": 378
         },
         "reflect": {
           "label": "反弹/反馈伤害",
@@ -1383,8 +1392,8 @@
         },
         "ko": {
           "label": "击败/未击败条件",
-          "effects": 51,
-          "skills": 344
+          "effects": 50,
+          "skills": 343
         },
         "execute": {
           "label": "秒杀/换血",
@@ -1402,7 +1411,7 @@
           "effectId": null,
           "text": "零威力攻击的特殊伤害未实现时，本技能可能不造成伤害",
           "family": "other",
-          "skills": 194
+          "skills": 192
         },
         {
           "effectId": 1014,
@@ -1465,12 +1474,6 @@
           "skills": 76
         },
         {
-          "effectId": 760,
-          "text": "攻击时造成的伤害不会出现微弱（克制关系为微弱时都变成普通）",
-          "family": "other",
-          "skills": 73
-        },
-        {
           "effectId": 717,
           "text": "5回合内每回合使用技能吸取对手最大体力的1/4，恢复体力时若自身体力低于最大体力的1/3则恢复效果翻倍",
           "family": "heal",
@@ -1481,6 +1484,12 @@
           "text": "3回合内每回合使用技能则随机吸取对手1项能力值-1",
           "family": "stage-ops",
           "skills": 73
+        },
+        {
+          "effectId": 760,
+          "text": "攻击时造成的伤害不会出现微弱（克制关系为微弱时都变成普通）",
+          "family": "other",
+          "skills": 72
         },
         {
           "effectId": 478,
@@ -1981,12 +1990,6 @@
           "skills": 32
         },
         {
-          "effectId": 1086,
-          "text": "自身体力低于对手时造成的伤害提高50%",
-          "family": "other",
-          "skills": 32
-        },
-        {
           "effectId": 1123,
           "text": "吸取对手能力提升状态，吸取成功则下1回合自身所有技能先制+2",
           "family": "priority",
@@ -2020,6 +2023,12 @@
           "effectId": 497,
           "text": "附加30点固定伤害，每次使用额外附加30点，最高120点，遇到天敌时效果翻倍",
           "family": "conditional-damage",
+          "skills": 31
+        },
+        {
+          "effectId": 1086,
+          "text": "自身体力低于对手时造成的伤害提高50%",
+          "family": "other",
           "skills": 31
         },
         {
@@ -2287,12 +2296,6 @@
           "skills": 26
         },
         {
-          "effectId": 1083,
-          "text": "若后出手则消除对手回合类效果",
-          "family": "order",
-          "skills": 26
-        },
-        {
           "effectId": 1138,
           "text": "消除对手回合类效果，消除成功则{0}%令对手{1}，未触发则{2}%令对手{3}",
           "family": "other",
@@ -2362,6 +2365,12 @@
           "effectId": 794,
           "text": "消除对手能力提升，消除成功可以抵挡1回合内对手的攻击伤害",
           "family": "stage-ops",
+          "skills": 25
+        },
+        {
+          "effectId": 1083,
+          "text": "若后出手则消除对手回合类效果",
+          "family": "order",
           "skills": 25
         },
         {

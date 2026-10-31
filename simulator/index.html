@@ -2,8 +2,8 @@
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>赛尔号 · 战斗实验室</title><link rel="stylesheet" href="/style.css"></head>
 <body><main>
 <header><div><p class="eyebrow">SEER / BATTLE LAB</p><h1>战斗实验室<span>基础版 0.13</span></h1><p>搭配技能，观察交锋，用每一回合校准规则。</p></div><div class="badge">本地客户端数据 · 离线结算</div></header>
-<aside class="notice"><strong>基础规则试验</strong>　单/双属性克制已按客户端规则修正；魂印按版本标记已实现、实验或待支持，可查看说明并选择启用；异常、回合效果与暴击仍有简化。实验模式允许序号 1–2999 的精灵使用未完整支持的技能，逐项显示未结算效果。结果尚未与真实对战校准。</aside>
-<section id="setup"><div class="section-title"><h2>配置双方</h2><button id="example" class="quiet">恢复示例对局</button></div><label class="mode-choice"><input id="experimental" type="checkbox" checked> 实验模式：开放序号 3000 之前的全部技能，未实现效果会跳过。取消勾选使用严格模式；切换会恢复示例配置。</label><div id="configs" class="columns"></div>
+<aside class="notice"><strong>基础规则试验</strong>　单/双属性克制已按客户端规则修正；魂印按版本标记已实现、实验或待支持，可查看说明并选择启用；异常、回合效果与暴击仍有简化。实验模式允许序号 1–5000 的精灵使用未完整支持的技能，逐项显示未结算效果。结果尚未与真实对战校准。</aside>
+<section id="setup"><div class="section-title"><h2>配置双方</h2><button id="example" class="quiet">恢复示例对局</button></div><label class="mode-choice"><input id="experimental" type="checkbox" checked> 实验模式：开放序号 1–5000 的全部技能，未实现效果会跳过。取消勾选使用严格模式；切换会恢复示例配置。</label><div id="configs" class="columns"></div>
 <div class="controls"><label>随机种子<input id="seed" type="number" min="0" max="4294967295" step="1" value="20261009"></label><p>四个普通技能 + 可选第五技能 · 十回合存活判平<br>默认面板：100 级、个体 31、学习力 0、自动性格与圣战α刻印（可关或改）；套装与目镜可选，称号预留未结算。也可手动改六项能力。</p><button id="start">开始对局 →</button></div></section>
 <p id="error" role="alert"></p>
 <section id="arena" hidden><div class="section-title"><div><p class="eyebrow">SIMULTANEOUS TURNS</p><h2 id="round">准备交锋</h2></div><div><button id="export" class="quiet">导出记录</button> <button id="reset" class="quiet">重新配置</button></div></div>
