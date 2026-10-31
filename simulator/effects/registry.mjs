@@ -1,7 +1,10 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
+import {buildConditional} from './conditional.mjs';
+import {runHealSpec} from './conditional-heal.mjs';
+import {runHitSpec} from './conditional-status.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -259,7 +262,7 @@ for (const id of [44, 46, 47, 48, 49, 50, 821]) {
 }
 
 reg(58, {hooks: ['afterAttack'], apply(ctx, args) {
-  ctx.grantMustCrit(ctx.self, {turns: args[0]}); return true;
+  ctx.grantMustCrit(ctx.self, {turns: args[0], next: true}); return true;
 }});
 
 function pinkLost(ctx, who, percent) {
@@ -516,7 +519,8 @@ const TURN_LABEL = {
   77: '技能恢复',
   164: '受击反制',
   191: '免疫并反弹异常',
-  433: '每回合触发',
+  433: '每回合能力变化',
+  448: '每回合对手能力变化',
   440: '对手 PP 消耗提高',
   481: '攻击先制提升',
   532: '技能恢复并造成百分比伤害',
@@ -567,19 +571,28 @@ function activeTurn(effect) {
   return effect.kind === 'turn' && !effect.delay && (effect.turns == null || effect.turns > 0);
 }
 
-function childArgsOf(childId, args, start) {
-  const def = SKILL_EFFECTS.get(childId);
-  if (!def || def.width == null) return null;
-  return args.slice(start, start + def.width);
-}
-
-function invokeSkillChild(id, args, ctx) {
-  const def = SKILL_EFFECTS.get(id);
-  if (!def || def.width == null || (args?.length ?? 0) < def.width) {
-    ctx.log(`实验限制：嵌套效果 ${id} 未结算`, {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
-    return false;
-  }
-  return def.apply(ctx, args.slice(0, def.width));
+/**
+ * Client paramType 0: six stage deltas in game order (atk, def, spAtk, spDef, spd, accuracy).
+ * Used by effects 433 / 448 / 585. Raises always apply; each drop is checked against immunity.
+ */
+function applyStageVector(ctx, fighter, vec) {
+  const parts = [];
+  let changed = false;
+  let blocked = false;
+  vec.forEach((delta, index) => {
+    if (!delta) return;
+    if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
+      blocked = true;
+      return;
+    }
+    const key = GAME_STAT_KEYS[index];
+    const before = fighter.stages[key];
+    changed = addStage(fighter, key, delta) !== before || changed;
+    parts.push(`${gameStatName(index)}${delta > 0 ? '+' : ''}${delta}`);
+  });
+  if (blocked) ctx.log(`${fighter.name} 免疫能力下降，部分能力变化未生效`);
+  if (parts.length) ctx.log(`${fighter.name} ${parts.join('、')}`);
+  return changed;
 }
 
 function resolveHitChild(spec, ctx) {
@@ -625,8 +638,10 @@ function runSpec(spec, ctx) {
     if (ctx.self.hp < ctx.self.maxHp / spec.b) amount *= 2;
     const gained = skillHeal(ctx, ctx.self, amount);
     ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
-  } else if (spec.op === 'child') {
-    invokeSkillChild(spec.childId, spec.childArgs || [], ctx);
+  } else if (spec.op === 'stageVec') {
+    applyStageVector(ctx, spec.foe ? ctx.target : ctx.self, spec.vec);
+  } else {
+    runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
 }
 
@@ -644,28 +659,35 @@ function turnGate(ctx, id, turns, spec) {
   return true;
 }
 
-function delayedAura(ctx, id, turns, spec) {
-  grantTurn(ctx.self, id, turns, {delay: 1, spec});
+function delayedAura(ctx, id, turns, spec, fighter = ctx.self) {
+  grantTurn(fighter, id, turns, {delay: 1, spec});
+  announceTurn(ctx, fighter, id, turns, true);
+  return true;
+}
+
+/** Per-round aura that first fires next round (does not run on the applying action). */
+function turnAura(ctx, id, turns, spec) {
+  grantTurn(ctx.self, id, turns + 1, {gate: 'turn', born: ctx.round, spec});
   announceTurn(ctx, ctx.self, id, turns, true);
   return true;
 }
 
-function buffAll(ctx, base) {
+function buffAll(ctx, base, fighter = ctx.self) {
   let delta = base;
   if (!Number.isInteger(delta) || delta === 0) {
-    ctx.log(`${ctx.self.name} 全属性没有变化`);
+    ctx.log(`${fighter.name} 全属性没有变化`);
     return false;
   }
-  if (delta < 0 && (!ctx.canStage(ctx.self, delta) || ctx.blocksStatDown?.(ctx.self))) {
-    ctx.log(`${ctx.self.name} 免疫能力下降，全属性变化未生效`);
+  if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
+    ctx.log(`${fighter.name} 免疫能力下降，全属性变化未生效`);
     return false;
   }
   let changed = false;
   for (const key of STAT_KEYS) {
-    const before = ctx.self.stages[key];
-    changed = addStage(ctx.self, key, delta) !== before || changed;
+    const before = fighter.stages[key];
+    changed = addStage(fighter, key, delta) !== before || changed;
   }
-  ctx.log(`${ctx.self.name} 全属性变化 ${delta > 0 ? '+' : ''}${delta}`);
+  ctx.log(`${fighter.name} 全属性变化 ${delta > 0 ? '+' : ''}${delta}`);
   return changed;
 }
 
@@ -740,8 +762,11 @@ reg(191, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(433, {hooks: ['afterAttack'], apply(ctx, args) {
-  const childArgs = childArgsOf(args[1], args, 2) ?? [];
-  return turnGate(ctx, 433, args[0], {op: 'child', childId: args[1], childArgs});
+  return turnGate(ctx, 433, args[0], {op: 'stageVec', vec: args.slice(1, 7)});
+}});
+
+reg(448, {hooks: ['afterAttack'], apply(ctx, args) {
+  return turnGate(ctx, 448, args[0], {op: 'stageVec', foe: true, vec: args.slice(1, 7)});
 }});
 
 reg(440, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -778,9 +803,7 @@ reg(532, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(585, {hooks: ['afterAttack'], apply(ctx, args) {
-  const applied = invokeSkillChild(args[0], childArgsOf(args[0], args, 1) ?? [], ctx);
-  if (applied && typeof applied === 'object') return applied;
-  return applied === true;
+  return applyStageVector(ctx, ctx.self, args.slice(0, 6));
 }});
 
 reg(597, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -795,7 +818,7 @@ reg(598, {hooks: ['afterAttack'], apply(ctx, args) {
   let changed = false;
   for (const slot of ctx.self.moves) {
     const before = slot.pp;
-    slot.pp += args[1];
+    slot.pp = Math.min(slot.maxPp ?? Infinity, slot.pp + args[1]);
     changed = slot.pp !== before || changed;
   }
   ctx.log(`${ctx.self.name} 的技能 PP 各恢复 ${args[1]}`);
@@ -927,9 +950,21 @@ reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
     return false;
   }
   ctx.log(`${ctx.target.name} 的能力提升被清除`);
-  ctx.grantMustCrit(ctx.self, {turns: args[0]});
+  ctx.grantMustCrit(ctx.self, {turns: args[0], next: true});
   return true;
 }});
+
+// Condition -> action effects (先出手 / 击败 / 伤害阈值 ...), see conditional.mjs.
+const CONDITIONAL_HELPERS = {
+  skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
+  skillGate, turnGate, grantTurn, announceTurn,
+  kill: ctx => applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage'),
+  applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
+};
+for (const [id, def] of buildConditional(CONDITIONAL_HELPERS)) {
+  if (def.label) TURN_LABEL[id] = def.label;
+  reg(id, def);
+}
 
 export function applySkillHook(hook, effects, ctx) {
   for (const effect of effects) {
@@ -987,6 +1022,19 @@ export function beginRoundAuras(fighters, round, makeCtx) {
       if (fighter.hp <= 0) break;
       runSpec(effect.spec, ctx);
     }
+  }
+}
+
+/** Skill auras that act on a landed attack (heal from damage: 89 / 153 / 417; inflict on hit: 470 / 169 ...), run after the action's own effects. */
+export function procDealtAuras(fighter, ctx) {
+  if (fighter.hp <= 0 || !ctx.hit || ![1, 2].includes(ctx.move?.Category)) return;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect)) continue;
+    if (effect.spec?.op === 'healDealt') {
+      if (!(ctx.dealt > 0)) continue;
+      const gained = skillHeal(ctx, fighter, ctx.dealt * effect.spec.pct / 100);
+      ctx.log(`${fighter.name} 因造成伤害恢复 ${gained} 点体力`);
+    } else if (effect.spec?.op === 'inflictOnHit') runHitSpec(effect.spec, ctx);
   }
 }
 

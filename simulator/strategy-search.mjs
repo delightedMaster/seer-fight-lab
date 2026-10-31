@@ -103,16 +103,28 @@ function spendsPp(fighter, action) {
   return !(slot?.fifth && blocksFifthSkill(fighter));
 }
 
+/** Self stage changes from effect 4 and effect 585 (six-stat vector, game stat order). */
+function selfStageChanges(effects) {
+  const out = [];
+  for (const e of effects) {
+    if (e.id === 4) {
+      const key = gameStatKey(e.args[0]);
+      if (key && e.args[2]) out.push({key, delta: e.args[2], chance: (e.args[1] ?? 100) / 100});
+    } else if (e.id === 585) {
+      e.args.forEach((delta, index) => {
+        if (delta) out.push({key: gameStatKey(index), delta, chance: 1});
+      });
+    }
+  }
+  return out;
+}
+
 function redundantSelfBuff(fighter, move) {
   if (move.Category !== 4 || (move.Power ?? 0) > 0) return false;
   try {
-    const effects = parseEffects(move).filter((e) => e.id === 4);
-    if (!effects.length) return false;
-    return effects.every((e) => {
-      const key = gameStatKey(e.args[0]);
-      if (!key) return false;
-      return (fighter.stages[key] || 0) >= STAGE_CAP;
-    });
+    const changes = selfStageChanges(parseEffects(move));
+    if (!changes.length) return false;
+    return changes.every(({key}) => (fighter.stages[key] || 0) >= STAGE_CAP);
   } catch {
     return false;
   }
@@ -229,11 +241,7 @@ function applyExpectedStages(self, move, data) {
     const hit = move.MustHit
       ? 1
       : Math.min(1, Math.max(0, (move.Accuracy * stageMultiplier(self.stages.accuracy || 0)) / 100));
-    for (const e of parseEffects(move).filter((x) => x.id === 4)) {
-      const delta = e.args[2];
-      const chance = (e.args[1] ?? 100) / 100;
-      const key = gameStatKey(e.args[0]);
-      if (!key || !delta) continue;
+    for (const {key, delta, chance} of selfStageChanges(parseEffects(move))) {
       const applied = delta * hit * chance;
       const cur = self.stages[key] || 0;
       self.stages[key] = Math.max(-STAGE_CAP, Math.min(STAGE_CAP, cur + applied));
