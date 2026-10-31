@@ -1,5 +1,6 @@
 // Parameter widths and validation shared by skills and soul rules.
 import {GAME_STAT_NAMES} from './ops.mjs';
+import {SHAPES, validateConditional} from './conditional.mjs';
 
 export const EFFECT_ARGS = new Map([
   [1,0],[2,0],[3,0],[4,3],[5,3],[6,1],[21,3],[29,1],[30,0],[31,2],[32,1],[33,0],[35,0],[37,2],[39,2],[40,0],[41,2],[42,2],[43,1],[52,1],[53,2],[54,2],[88,2],[174,5],
@@ -18,6 +19,8 @@ export const EFFECT_ARGS = new Map([
   [679,1],[683,2],[693,2],[697,0],[707,3],[749,2],[776,1],[797,1],[843,2],[881,0],
   [885,1],[925,1],[946,1],[962,1],[986,1],[1001,1],[1048,1],[1084,1],[1220,1],
 ]);
+
+for (const [id, shape] of Object.entries(SHAPES)) EFFECT_ARGS.set(Number(id), shape.length);
 
 const POSITIVE_INT_EFFECTS = new Set([58,436,514,570,831,847,906,972,1204,1315,1342,1528,1844,2301]);
 
@@ -109,6 +112,7 @@ export function parseEffects(move) {
     if(id===626 && (!Number.isInteger(values[0]) || values[0]<=0 || values[0]>6 || !Number.isInteger(values[1]))) throw Error('能力变化参数超出范围');
     if(id===1148 && (!Number.isInteger(values[0]) || !Number.isInteger(values[1]) || values[1]<values[0] || values[0]<0)) throw Error('吸取区间无效');
     validateBatch(id, values);
+    if(SHAPES[id]!=null) validateConditional(id, values);
     if(id===505 && (values[0]<0 || values[0]>1000)) throw Error('吸取比例无效');
     if([44,46,47,48,49,50,821].includes(id) && (!Number.isInteger(values[0]) || values[0]<=0)) throw Error('回合类效果参数无效');
     if([10,11,12,14,15,16,94,99,103,114,641].includes(id) && (values[0]<0 || values[0]>100)) throw Error('异常概率无效');

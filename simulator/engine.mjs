@@ -221,15 +221,17 @@ export function grantAttackDamageImmune(fighter, {hits = 0, turns = 0} = {}, log
   }
 }
 
-export function grantMustCrit(fighter, {hits = 0, turns = 0} = {}, log) {
+// `next: true` means "下 N 回合": the timer ticks at the end of the applying round, so N + 1 is
+// stored to cover the N following rounds. Effect 58 / 1220 keep their historical timing (traits.md).
+export function grantMustCrit(fighter, {hits = 0, turns = 0, next = false} = {}, log) {
   ensureGuardFields(fighter);
   if (hits > 0) {
     fighter.mustCritHits += hits;
     log(`${fighter.name} 下 ${fighter.mustCritHits} 次攻击必定致命一击`);
   }
   if (turns > 0) {
-    fighter.mustCritTurns = Math.max(fighter.mustCritTurns, turns);
-    log(`${fighter.name} 下 ${fighter.mustCritTurns} 回合攻击必定致命一击`);
+    fighter.mustCritTurns = Math.max(fighter.mustCritTurns, next ? turns + 1 : turns);
+    log(`${fighter.name} 下 ${next ? fighter.mustCritTurns - 1 : fighter.mustCritTurns} 回合攻击必定致命一击`);
   }
 }
 
