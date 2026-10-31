@@ -3,6 +3,7 @@
 // `buildConditional(h)` receives the registry helpers so this module never imports the registry.
 import {hasStatUp} from './ops.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
+import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} from './conditional-status.mjs';
 import {STATUS_DEFS, engineStatusFromClient, statusNeedsTurns, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
 
 /**
@@ -24,6 +25,7 @@ export const SHAPES = {
   1522: 'nn', 989: 'nn', 1613: 'nn', 483: 'vvvvvv', 2085: 'vvvvvvn', 938: 'd', 1679: 'ncDf', 1425: 'nvvvvvv',
   678: 'tsd', 793: 'ntn', 1316: 'qd', 1467: 'qd',
   ...HEAL_SHAPES,
+  ...STATUS_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -35,6 +37,7 @@ const CHECKS = {
   v: v => int(v) && v >= -6 && v <= 6, b: v => v === 0 || v === 1, q: v => int(v) && v >= 1 && v <= 6,
   S: v => engineStatusFromClient(v) != null,
   D: v => engineStatusFromClient(v) != null && !statusNeedsTurns(engineStatusFromClient(v)),
+  P: v => engineStatusFromClient(v) != null,
 };
 
 export function validateConditional(id, values) {
@@ -42,10 +45,10 @@ export function validateConditional(id, values) {
   [...shape].forEach((kind, index) => {
     if (!CHECKS[kind](values[index])) throw Error(`效果 ${id} 参数 ${index} 无效`);
   });
+  validateStatusList(id, values);
 }
 
 export function buildConditional(h) {
-  const STATUS_LABEL = id => STATUS_DEFS[id].name;
   const A = i => a => a[i];
   const NEG = i => a => -a[i];
   const roll = (c, p) => c.random() * 100 < p;
@@ -65,7 +68,7 @@ export function buildConditional(h) {
   const who = side => c => (side === 'self' ? c.self : c.target);
 
   // Actions: (ctx, args, k, id) => applied boolean. k is 2 when the entry's doubling condition holds.
-  const miss = (c, a, chance) => chance && !roll(c, chance(a));
+  const miss = (c, a, chance) => chance && !roll(c, chance(a, c));
   const fail = (c, text) => { c.log(`${text}未触发`); return false; };
   const statOf = (side, stat, delta, {chance, x2} = {}) => (c, a, k) => {
     if (miss(c, a, chance)) return fail(c, '能力变化');
@@ -89,15 +92,8 @@ export function buildConditional(h) {
   };
   const inflict = (side, status, {chance, turns, x2} = {}) => (c, a, k) => {
     const id = engineStatusFromClient(status(a));
-    if (chance && !roll(c, Math.min(100, chance(a) * (x2 ? k : 1)))) return fail(c, STATUS_LABEL(id));
-    const victim = who(side)(c);
-    const source = victim === c.self ? c.target : c.self;
-    if (c.blocksStatus?.(victim, id)) {
-      c.log(`${victim.name} 免疫异常，${STATUS_LABEL(id)}未生效`);
-      return false;
-    }
-    if (id === 11 && !turns) return addWeaknessLayer(victim, c.log, source);
-    return applyStatusResult(victim, id, turns ? turns(a) : null, c.log, source).succeeded;
+    if (chance && !roll(c, Math.min(100, chance(a, c) * (x2 ? k : 1)))) return fail(c, statusLabel(id));
+    return putStatus(c, side, id, turns ? turns(a) : null);
   };
   const heal = amount => (c, a) => {
     const n = h.skillHeal(c, c.self, amount(c, a));
@@ -255,8 +251,10 @@ export function buildConditional(h) {
   };
 
   const batch6 = buildHealPp(h, {A, who, always, first, noko, ko, below, orElse, seq, inflict, damageAura, critTurns, allOf, roll, fail});
-  Object.assign(T, batch6.T);
-  const defs = new Map(batch6.defs);
+  const batch8 = buildStatus(h, {A, NEG: i => a => -a[i], who, always, first, last, noko, ko, below, above, orElse, seq, inflict, damageAura, critTurns,
+    allOf, statOf, priority, fixed, pink, roll, fail, hasStatUp, ...batch6.conds});
+  Object.assign(T, batch6.T, batch8.T);
+  const defs = new Map([...batch6.defs, ...batch8.defs]);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {
