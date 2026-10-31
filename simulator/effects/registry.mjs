@@ -4,6 +4,7 @@ import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
+import {runHitSpec} from './conditional-status.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -957,6 +958,7 @@ reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
 const CONDITIONAL_HELPERS = {
   skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
   skillGate, turnGate, grantTurn, announceTurn,
+  kill: ctx => applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage'),
   applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
 };
 for (const [id, def] of buildConditional(CONDITIONAL_HELPERS)) {
@@ -1023,13 +1025,16 @@ export function beginRoundAuras(fighters, round, makeCtx) {
   }
 }
 
-/** Skill auras that act on the damage just dealt (effects 89 / 153 / 417), run after the action's own effects. */
+/** Skill auras that act on a landed attack (heal from damage: 89 / 153 / 417; inflict on hit: 470 / 169 ...), run after the action's own effects. */
 export function procDealtAuras(fighter, ctx) {
-  if (fighter.hp <= 0 || !ctx.hit || ![1, 2].includes(ctx.move?.Category) || !(ctx.dealt > 0)) return;
+  if (fighter.hp <= 0 || !ctx.hit || ![1, 2].includes(ctx.move?.Category)) return;
   for (const effect of fighter.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'healDealt') continue;
-    const gained = skillHeal(ctx, fighter, ctx.dealt * effect.spec.pct / 100);
-    ctx.log(`${fighter.name} 因造成伤害恢复 ${gained} 点体力`);
+    if (!activeTurn(effect)) continue;
+    if (effect.spec?.op === 'healDealt') {
+      if (!(ctx.dealt > 0)) continue;
+      const gained = skillHeal(ctx, fighter, ctx.dealt * effect.spec.pct / 100);
+      ctx.log(`${fighter.name} 因造成伤害恢复 ${gained} 点体力`);
+    } else if (effect.spec?.op === 'inflictOnHit') runHitSpec(effect.spec, ctx);
   }
 }
 
