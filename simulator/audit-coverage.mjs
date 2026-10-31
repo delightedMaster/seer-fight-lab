@@ -48,17 +48,19 @@ function auditRange(range){
     for(const id of [...pools.regular,...pools.fifth]){associations++;if(!owners.has(id)&&moves.has(id))owners.set(id,{monster,pools});}
   }
   const out={scope:`${range.min} <= monster.ID <= ${range.max}`,monsterRecords:pets.length,skillAssociations:associations,
-    uniqueSkills:owners.size,played:0,staticOnly:0,strictSupported:0,limitedSkills:0,families:{},topUnsettled:[],limitations:[],failures:[]};
+    uniqueSkills:owners.size,played:0,staticOnly:0,invalidPp:[],strictSupported:0,limitedSkills:0,families:{},topUnsettled:[],limitations:[],failures:[]};
   const effects=new Map(),families=new Map();
   for(const [id,{monster,pools}] of owners){
     const move=moves.get(id);
     try{
+      // Client rows with MaxPP 0 cannot be equipped in any mode; list them instead of failing.
+      if(!(Number.isInteger(move.MaxPP)&&move.MaxPP>0)){out.invalidPp.push(id);continue;}
       const strict=support(move,data).ok;
       if(strict)out.strictSupported++;
       let plan;
       if(canUseExperimental(monster.ID,'experimental')){plan=smoke(id,monster,pools,move,'experimental');out.played++;}
       else if(strict&&strictLoadout(id,pools)){plan=smoke(id,monster,pools,move,'strict');out.played++;}
-      else{plan=experimentalPlan(move,data);out.staticOnly++;}
+      else{plan=experimentalPlan(move,data);out.staticOnly++;}  // only if the experimental range is narrowed again
       if(!plan.warnings.length)continue;
       out.limitedSkills++;
       const unsettled=[],notes=[];
@@ -95,7 +97,7 @@ fs.writeFileSync(new URL('../docs/skill-limitations.json',import.meta.url),JSON.
 
 const summary={};
 for(const [k,r] of Object.entries(report.ranges)){
-  summary[k]={uniqueSkills:r.uniqueSkills,played:r.played,staticOnly:r.staticOnly,strictSupported:r.strictSupported,limitedSkills:r.limitedSkills,
+  summary[k]={uniqueSkills:r.uniqueSkills,played:r.played,staticOnly:r.staticOnly,invalidPp:r.invalidPp,strictSupported:r.strictSupported,limitedSkills:r.limitedSkills,
     failures:r.failures.slice(0,10),families:Object.fromEntries(Object.entries(r.families).map(([f,v])=>[`${f} ${v.label}`,`${v.skills} 技能 / ${v.effects} 效果`]))};
 }
 console.log(JSON.stringify({rules:report.rules,ranges:summary},null,2));
