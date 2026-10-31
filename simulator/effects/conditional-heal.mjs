@@ -88,6 +88,14 @@ export function runHealSpec(h, spec, ctx) {
   else if (spec.op === 'drainIfFirst' && ctx.movedFirst === true) doDrain(h, ctx, spec.o);
 }
 
+/** Consecutive-use counter shared with effect 9 (`moveStreak`); bump on 'onUse', read after the attack. */
+export function bumpStreak(c) {
+  const prev = c.self.moveStreak;
+  c.self.moveStreak = prev?.id === c.move.ID ? {id: c.move.ID, n: prev.n + 1} : {id: c.move.ID, n: 1};
+  return true;
+}
+export const streakCount = c => (c.self.moveStreak?.id === c.move.ID ? c.self.moveStreak.n : 1);
+
 const ppSlots = fighter => fighter.moves || [];
 
 export function buildHealPp(h, k) {
@@ -296,18 +304,13 @@ export function buildHealPp(h, k) {
   };
 
   // Escalating drains reuse effect 9's moveStreak (updated on 'onUse', read after the attack).
-  const streak = (c) => (c.self.moveStreak?.id === c.move.ID ? c.self.moveStreak.n : 1);
   const streakDef = amount => ({hooks: ['onUse', 'afterAttack'], apply(c, a) {
-    if (c.hook === 'onUse') {
-      const prev = c.self.moveStreak;
-      c.self.moveStreak = prev?.id === c.move.ID ? {id: c.move.ID, n: prev.n + 1} : {id: c.move.ID, n: 1};
-      return true;
-    }
-    return doDrain(h, c, {amt: amount(a, streak(c))});
+    if (c.hook === 'onUse') return bumpStreak(c);
+    return doDrain(h, c, {amt: amount(a, streakCount(c))});
   }});
   const defs = new Map([
     [837, streakDef((a, n) => ({flat: Math.min(a[2], a[0] + (n - 1) * a[1])}))],
     [1233, streakDef((a, n) => ({pct: Math.min(a[2], a[0] + (n - 1) * a[1])}))],
   ]);
-  return {T, defs};
+  return {T, defs, conds: {clearedRound, clearedUp, foeStatus, noFoeStatus}};
 }
