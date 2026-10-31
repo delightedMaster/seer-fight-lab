@@ -26,7 +26,8 @@ import {resolveSoul} from './souls/catalog.mjs';
 export const RULE_VERSION = 'base-lab-0.13';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
-export const EXPERIMENTAL_MONSTER_LIMIT = 3000;
+// Experimental mode covers every playable monster (1–MAX_MONSTER_ID); the bound is exclusive.
+export const EXPERIMENTAL_MONSTER_LIMIT = MAX_MONSTER_ID + 1;
 // Round-class / lasting effects + status inflict + guard / damage SideEffects.
 for (const [id, width] of ARGS) {
   const def = SKILL_EFFECTS.get(id);
