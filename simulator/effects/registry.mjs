@@ -1,5 +1,5 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 
@@ -516,7 +516,8 @@ const TURN_LABEL = {
   77: '技能恢复',
   164: '受击反制',
   191: '免疫并反弹异常',
-  433: '每回合触发',
+  433: '每回合能力变化',
+  448: '每回合对手能力变化',
   440: '对手 PP 消耗提高',
   481: '攻击先制提升',
   532: '技能恢复并造成百分比伤害',
@@ -567,19 +568,28 @@ function activeTurn(effect) {
   return effect.kind === 'turn' && !effect.delay && (effect.turns == null || effect.turns > 0);
 }
 
-function childArgsOf(childId, args, start) {
-  const def = SKILL_EFFECTS.get(childId);
-  if (!def || def.width == null) return null;
-  return args.slice(start, start + def.width);
-}
-
-function invokeSkillChild(id, args, ctx) {
-  const def = SKILL_EFFECTS.get(id);
-  if (!def || def.width == null || (args?.length ?? 0) < def.width) {
-    ctx.log(`实验限制：嵌套效果 ${id} 未结算`, {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
-    return false;
-  }
-  return def.apply(ctx, args.slice(0, def.width));
+/**
+ * Client paramType 0: six stage deltas in game order (atk, def, spAtk, spDef, spd, accuracy).
+ * Used by effects 433 / 448 / 585. Raises always apply; each drop is checked against immunity.
+ */
+function applyStageVector(ctx, fighter, vec) {
+  const parts = [];
+  let changed = false;
+  let blocked = false;
+  vec.forEach((delta, index) => {
+    if (!delta) return;
+    if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
+      blocked = true;
+      return;
+    }
+    const key = GAME_STAT_KEYS[index];
+    const before = fighter.stages[key];
+    changed = addStage(fighter, key, delta) !== before || changed;
+    parts.push(`${gameStatName(index)}${delta > 0 ? '+' : ''}${delta}`);
+  });
+  if (blocked) ctx.log(`${fighter.name} 免疫能力下降，部分能力变化未生效`);
+  if (parts.length) ctx.log(`${fighter.name} ${parts.join('、')}`);
+  return changed;
 }
 
 function resolveHitChild(spec, ctx) {
@@ -625,8 +635,8 @@ function runSpec(spec, ctx) {
     if (ctx.self.hp < ctx.self.maxHp / spec.b) amount *= 2;
     const gained = skillHeal(ctx, ctx.self, amount);
     ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
-  } else if (spec.op === 'child') {
-    invokeSkillChild(spec.childId, spec.childArgs || [], ctx);
+  } else if (spec.op === 'stageVec') {
+    applyStageVector(ctx, spec.foe ? ctx.target : ctx.self, spec.vec);
   }
 }
 
@@ -740,8 +750,11 @@ reg(191, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(433, {hooks: ['afterAttack'], apply(ctx, args) {
-  const childArgs = childArgsOf(args[1], args, 2) ?? [];
-  return turnGate(ctx, 433, args[0], {op: 'child', childId: args[1], childArgs});
+  return turnGate(ctx, 433, args[0], {op: 'stageVec', vec: args.slice(1, 7)});
+}});
+
+reg(448, {hooks: ['afterAttack'], apply(ctx, args) {
+  return turnGate(ctx, 448, args[0], {op: 'stageVec', foe: true, vec: args.slice(1, 7)});
 }});
 
 reg(440, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -778,9 +791,7 @@ reg(532, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(585, {hooks: ['afterAttack'], apply(ctx, args) {
-  const applied = invokeSkillChild(args[0], childArgsOf(args[0], args, 1) ?? [], ctx);
-  if (applied && typeof applied === 'object') return applied;
-  return applied === true;
+  return applyStageVector(ctx, ctx.self, args.slice(0, 6));
 }});
 
 reg(597, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -795,7 +806,7 @@ reg(598, {hooks: ['afterAttack'], apply(ctx, args) {
   let changed = false;
   for (const slot of ctx.self.moves) {
     const before = slot.pp;
-    slot.pp += args[1];
+    slot.pp = Math.min(slot.maxPp ?? Infinity, slot.pp + args[1]);
     changed = slot.pp !== before || changed;
   }
   ctx.log(`${ctx.self.name} 的技能 PP 各恢复 ${args[1]}`);
