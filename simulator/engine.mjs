@@ -223,7 +223,7 @@ export function grantAttackDamageImmune(fighter, {hits = 0, turns = 0} = {}, log
 }
 
 // `next: true` means "下 N 回合": the timer ticks at the end of the applying round, so N + 1 is
-// stored to cover the N following rounds. Effect 58 / 1220 keep their historical timing (traits.md).
+// stored to cover the N following rounds. Effects 58 and 1220 use it too.
 export function grantMustCrit(fighter, {hits = 0, turns = 0, next = false} = {}, log) {
   ensureGuardFields(fighter);
   if (hits > 0) {
