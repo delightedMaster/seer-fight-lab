@@ -152,14 +152,47 @@ test('status reflect bounces once and effect 48 still only blocks', () => {
   assert.equal(granted.next.fighters[1].statuses.some(status => status.id === 1), true);
 });
 
-test('nested wrappers invoke the child effect and reject an unknown child', () => {
-  const once = play({moves: [{ID: 1, SideEffect: [585], SideEffectArg: [29, 20, 0, 0, 0, 0]}]});
-  assert.equal(once.next.fighters[1].hp, 280);
-  const every = play({moves: [{ID: 1, SideEffect: [433], SideEffectArg: [2, 29, 10, 0, 0, 0, 0]}]});
-  assert.equal(every.next.fighters[1].hp, 290);
+test('effects 585 / 433 / 448 read a six-stat stage vector, not a nested effect id', () => {
+  // 幻彩流光 [1,0,0,0,1,0]: 攻击 +1、速度 +1. The first value used to be run as effect 1 (drain).
+  const once = play({hp: [100, 300], moves: [{ID: 1, SideEffect: [585], SideEffectArg: [1, 0, 0, 0, 1, 0]}]});
+  assert.equal(once.next.fighters[0].stages.atk, 1);
+  assert.equal(once.next.fighters[0].stages.spd, 1);
+  assert.equal(once.next.fighters[0].stages.accuracy, 0);
+  assert.equal(once.next.fighters[0].hp, 100);
+  // 夜魔之舞 [0,1,1,1,1,1]: 防御、特攻、特防、速度、命中 +1.
+  const dance = play({moves: [{ID: 1, SideEffect: [585], SideEffectArg: [0, 1, 1, 1, 1, 1]}]});
+  assert.deepEqual(dance.next.fighters[0].stages, {atk: 0, def: 1, spAtk: 1, spDef: 1, accuracy: 1, spd: 1});
+  // 硬化皮肤 433 [3,0,1,0,1,0,0]: 3 回合内每回合防御、特防 +1, starting on the cast round.
+  const every = play({moves: [{ID: 1, SideEffect: [433], SideEffectArg: [3, 0, 1, 0, 1, 0, 0]}]});
+  assert.equal(every.next.fighters[0].stages.def, 1);
   const again = stepBattle(every.next, [2, 2], every.data);
-  assert.equal(again.fighters[1].hp, 280);
-  assert.throws(() => parseEffects({SideEffect: [585], SideEffectArg: [999, 0, 0, 0, 0, 0]}), /未支持嵌套效果 999/);
+  assert.equal(again.fighters[0].stages.def, 2);
+  assert.equal(again.fighters[0].stages.spDef, 2);
+  // 448 [2,0,-1,0,0,0,0]: 2 回合内每回合对手防御 -1.
+  const foe = play({moves: [{ID: 1, SideEffect: [448], SideEffectArg: [2, 0, -1, 0, 0, 0, 0]}]});
+  assert.equal(foe.next.fighters[1].stages.def, -1);
+  assert.equal(foe.next.fighters[0].stages.def, 0);
+  assert.equal(stepBattle(foe.next, [2, 2], foe.data).fighters[1].stages.def, -2);
+  assert.throws(() => parseEffects({SideEffect: [585], SideEffectArg: [7, 0, 0, 0, 0, 0]}), /能力等级向量无效/);
+  assert.throws(() => parseEffects({SideEffect: [448], SideEffectArg: [0, 0, -1, 0, 0, 0, 0]}), /回合类效果参数无效/);
+});
+
+test('effect 598 PP restore stops at each slot MaxPP', () => {
+  // 矫健身姿 shape: the used slot is spent first, then every slot is topped up but never above MaxPP.
+  const built = lab({moves: [{ID: 1, SideEffect: [598], SideEffectArg: [100, 2]}]});
+  built.state.fighters[0].moves[1].pp = 19;
+  const next = stepBattle(built.state, [1, 2], built.data);
+  assert.deepEqual(next.fighters[0].moves.map(slot => slot.pp), [20, 20, 20, 20]);
+});
+
+test('stage vector drops respect stat-down immunity but raises still apply', () => {
+  const ctx = effectCtx({blockDown: true});
+  assert.equal(invokeSkillEffect(448, [2, 0, -1, 0, 0, 0, 0], ctx).succeeded, true);
+  assert.equal(ctx.target.stages.def, 0);
+  const mixed = effectCtx({blockDown: true});
+  invokeSkillEffect(585, [1, -1, 0, 0, 0, 0], mixed);
+  assert.equal(mixed.self.stages.atk, 1);
+  assert.equal(mixed.self.stages.def, 0);
 });
 
 test('direct new-move effects: random damage, heal, execute, floor, priority and all-stat drop', () => {
@@ -278,8 +311,8 @@ test('stat transfer, conditional buffs, pp restore and the damage-cap marker', (
   const marked = play({moves: [{ID: 1, SideEffect: [697], SideEffectArg: []}]});
   assert.ok(texts(marked.next).some(text => text.includes('效果 697')));
   const restored = play({moves: [{ID: 1, SideEffect: [598], SideEffectArg: [100, 3]}]});
-  assert.equal(restored.next.fighters[0].moves[0].pp, 22);
-  assert.equal(restored.next.fighters[0].moves[1].pp, 23);
+  assert.equal(restored.next.fighters[0].moves[0].pp, 20);
+  assert.equal(restored.next.fighters[0].moves[1].pp, 20);
   const statusPink = lab({moves: [{ID: 1, SideEffect: [1084], SideEffectArg: [10]}]});
   statusPink.state.fighters[1].statuses.push({id: 5, turns: null});
   assert.equal(stepBattle(statusPink.state, [1, 2], statusPink.data).fighters[1].hp, 280);
@@ -344,7 +377,7 @@ function reported(id, args, extra) {
 }
 
 test('new effects report boolean success for soul chaining', () => {
-  const ids = [9, 31, 57, 60, 77, 85, 93, 101, 164, 191, 433, 440, 447, 450, 456, 481, 532, 585, 597, 598, 679, 683, 693, 697, 707, 749, 776, 797, 843, 881, 885, 925, 946, 962, 986, 1001, 1048, 1084, 1220];
+  const ids = [9, 31, 57, 60, 77, 85, 93, 101, 164, 191, 433, 440, 447, 448, 450, 456, 481, 532, 585, 597, 598, 679, 683, 693, 697, 707, 749, 776, 797, 843, 881, 885, 925, 946, 962, 986, 1001, 1048, 1084, 1220];
   const happy = {
     9: [[5, 100], {hook: 'onUse'}],
     31: [[2, 4]],
@@ -356,14 +389,15 @@ test('new effects report boolean success for soul chaining', () => {
     101: [[50]],
     164: [[2, 100, 1]],
     191: [[2]],
-    433: [[2, 29, 10, 0, 0, 0, 0]],
+    433: [[2, 1, 0, 0, 0, 0, 0]],
     440: [[2, 2]],
     447: [[10]],
+    448: [[2, 0, -1, 0, 0, 0, 0]],
     450: [[10, 20]],
     456: [[80], {targetHpBefore: 40}],
     481: [[2, 1]],
     532: [[1, 2]],
-    585: [[29, 20, 0, 0, 0, 0]],
+    585: [[1, 0, 0, 0, 1, 0]],
     597: [[1, 4]],
     598: [[100, 5]],
     679: [[2]],
@@ -433,13 +467,28 @@ test('new effects report boolean success for soul chaining', () => {
   assert.equal(reported(881, []).succeeded, false);
   assert.equal(reported(885, [0], {self: {hp: 250}, target: {hp: 100}}).succeeded, false);
 
-  const nested = reported(585, [12, 0, 0, 0, 0, 0]);
-  assert.equal(nested.succeeded, false);
-  assert.equal(nested.reason, 'chance');
+  assert.equal(reported(585, [0, 0, 0, 0, 0, 0]).succeeded, false);
+  assert.equal(reported(585, [6, 0, 0, 0, 0, 0], {self: {stages: {atk: 6}}}).succeeded, false);
   const mirror = effectCtx();
   mirror.target.effects.push({id: 191, kind: 'turn', turns: 2, reflectStatus: true});
   const bounced = invokeSkillEffect(11, [100], mirror);
   assert.equal(bounced.succeeded, false);
   assert.equal(bounced.reason, 'reflected');
   assert.equal(applyStatusResult(mirror.target, 1, null, () => {}, mirror.self).reason, 'reflected');
+});
+
+test('effects 58 and 1220 with arg 1 make the next round crit, not the one after', () => {
+  const attack = {ID: 2, Category: 1, Power: 40};
+  const foeCrit = list => list.some(text => text.startsWith('精灵2 受到') && text.includes('致命一击'));
+  for (const [id, setup] of [[58, () => {}], [1220, state => { state.fighters[1].stages.atk = 1; }]]) {
+    const built = lab({seed: 1, moves: [{ID: 1, SideEffect: [id], SideEffectArg: [1]}, attack]});
+    setup(built.state);
+    const round1 = stepBattle(built.state, [1, 3], built.data);
+    assert.equal(round1.fighters[0].mustCritTurns, 1, `effect ${id} stores N+1 and ticks once`);
+    const round2 = stepBattle(round1, [2, 3], built.data);
+    assert.equal(foeCrit(texts(round2)), true, `effect ${id}: the next round crits`);
+    assert.equal(round2.fighters[0].mustCritTurns, 0, `effect ${id}: timer is spent`);
+    const round3 = stepBattle(round2, [2, 3], built.data);
+    assert.equal(foeCrit(round3.events.filter(event => event.round === 3).map(event => event.text)), false, `effect ${id}: round 3 does not crit`);
+  }
 });

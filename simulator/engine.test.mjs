@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadData} from './data.mjs';
-import {createBattle,stepBattle,support,parseEffects,effectiveness,learnedIds,skillPools,experimentalPlan} from './engine.mjs';
+import {createBattle,stepBattle,support,parseEffects,effectiveness,learnedIds,skillPools,experimentalPlan,canUseExperimental} from './engine.mjs';
 const data=loadData();
 const config=()=>({seed:20261009,fighters:[{monsterId:3,moveIds:[10001,10002,10012,10014]},{monsterId:6,moveIds:[10004,20002,10005,10018]}]});
 test('client data supports the example and has grass vs water multiplier',()=>{const s=createBattle(config(),data);assert.equal(s.fighters.length,2);assert.equal(effectiveness(1,2,data),2);assert.equal(effectiveness(2,1,data),0.5);});
@@ -130,9 +130,12 @@ test('dual type creatures keep recovered effectiveness and no longer warn that S
   assert.ok(!next.events.some(e=>e.text.includes('本系加成尚未确认')||e.text.includes('克制暂按')));
   delete c.mode;assert.doesNotThrow(()=>createBattle(c,d));
 });
-test('experimental admission stops before ID 3000 and retains four normal slots',()=>{
+test('experimental admission covers IDs up to 5000 and retains four normal slots',()=>{
   const d=structuredClone(data);d.monsters=d.monsters.filter(m=>m.ID!==3000);d.monsters.push({...d.monsters.find(m=>m.ID===3),ID:3000});
   const c=config();c.mode='experimental';c.fighters[0].monsterId=3000;c.fighters[0].moveIds[0]=20007;
-  assert.throws(()=>createBattle(c,d),/未支持/);c.fighters[0].monsterId=3;c.fighters[0].moveIds.push(10016);
+  assert.doesNotThrow(()=>createBattle(c,d));
+  c.mode='strict';assert.throws(()=>createBattle(c,d),/未支持/);c.mode='experimental';
+  assert.equal(canUseExperimental(5000,'experimental'),true);assert.equal(canUseExperimental(5001,'experimental'),false);
+  c.fighters[0].monsterId=3;c.fighters[0].moveIds.push(10016);
   assert.throws(()=>createBattle(c,d),/第五槽/);
 });
