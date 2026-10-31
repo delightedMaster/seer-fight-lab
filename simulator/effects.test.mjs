@@ -476,3 +476,19 @@ test('new effects report boolean success for soul chaining', () => {
   assert.equal(bounced.reason, 'reflected');
   assert.equal(applyStatusResult(mirror.target, 1, null, () => {}, mirror.self).reason, 'reflected');
 });
+
+test('effects 58 and 1220 with arg 1 make the next round crit, not the one after', () => {
+  const attack = {ID: 2, Category: 1, Power: 40};
+  const foeCrit = list => list.some(text => text.startsWith('精灵2 受到') && text.includes('致命一击'));
+  for (const [id, setup] of [[58, () => {}], [1220, state => { state.fighters[1].stages.atk = 1; }]]) {
+    const built = lab({seed: 1, moves: [{ID: 1, SideEffect: [id], SideEffectArg: [1]}, attack]});
+    setup(built.state);
+    const round1 = stepBattle(built.state, [1, 3], built.data);
+    assert.equal(round1.fighters[0].mustCritTurns, 1, `effect ${id} stores N+1 and ticks once`);
+    const round2 = stepBattle(round1, [2, 3], built.data);
+    assert.equal(foeCrit(texts(round2)), true, `effect ${id}: the next round crits`);
+    assert.equal(round2.fighters[0].mustCritTurns, 0, `effect ${id}: timer is spent`);
+    const round3 = stepBattle(round2, [2, 3], built.data);
+    assert.equal(foeCrit(round3.events.filter(event => event.round === 3).map(event => event.text)), false, `effect ${id}: round 3 does not crit`);
+  }
+});
