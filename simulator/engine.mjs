@@ -16,7 +16,7 @@ import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
   auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
-  fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects,
+  fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
   skillHitCount, attackDamageFloor, turnEffectLabel,
 } from './effects/registry.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
@@ -846,6 +846,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
     applySkillHook('afterAttack', effects, actx);
+    if (self.effects?.length) procDealtAuras(self, actx);
     if (Number(move?.Category) === 4 && move.item == null) {
       const peer = fs[1 - i];
       procStatOnOpponentStatus(peer, move, effectContext(state, log, damage, peer, self, {turnIndex: turn, move, side: 1 - i}));

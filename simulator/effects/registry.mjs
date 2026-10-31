@@ -3,6 +3,7 @@ import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAm
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
+import {runHealSpec} from './conditional-heal.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -638,6 +639,8 @@ function runSpec(spec, ctx) {
     ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
   } else if (spec.op === 'stageVec') {
     applyStageVector(ctx, spec.foe ? ctx.target : ctx.self, spec.vec);
+  } else {
+    runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
 }
 
@@ -953,6 +956,7 @@ reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
 // Condition -> action effects (先出手 / 击败 / 伤害阈值 ...), see conditional.mjs.
 const CONDITIONAL_HELPERS = {
   skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
+  skillGate, turnGate, grantTurn, announceTurn,
   applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
 };
 for (const [id, def] of buildConditional(CONDITIONAL_HELPERS)) {
@@ -1016,6 +1020,16 @@ export function beginRoundAuras(fighters, round, makeCtx) {
       if (fighter.hp <= 0) break;
       runSpec(effect.spec, ctx);
     }
+  }
+}
+
+/** Skill auras that act on the damage just dealt (effects 89 / 153 / 417), run after the action's own effects. */
+export function procDealtAuras(fighter, ctx) {
+  if (fighter.hp <= 0 || !ctx.hit || ![1, 2].includes(ctx.move?.Category) || !(ctx.dealt > 0)) return;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'healDealt') continue;
+    const gained = skillHeal(ctx, fighter, ctx.dealt * effect.spec.pct / 100);
+    ctx.log(`${fighter.name} 因造成伤害恢复 ${gained} 点体力`);
   }
 }
 
