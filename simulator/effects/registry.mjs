@@ -262,7 +262,7 @@ for (const id of [44, 46, 47, 48, 49, 50, 821]) {
 }
 
 reg(58, {hooks: ['afterAttack'], apply(ctx, args) {
-  ctx.grantMustCrit(ctx.self, {turns: args[0]}); return true;
+  ctx.grantMustCrit(ctx.self, {turns: args[0], next: true}); return true;
 }});
 
 function pinkLost(ctx, who, percent) {
@@ -950,7 +950,7 @@ reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
     return false;
   }
   ctx.log(`${ctx.target.name} 的能力提升被清除`);
-  ctx.grantMustCrit(ctx.self, {turns: args[0]});
+  ctx.grantMustCrit(ctx.self, {turns: args[0], next: true});
   return true;
 }});
 
