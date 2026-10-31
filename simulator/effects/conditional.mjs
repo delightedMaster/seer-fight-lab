@@ -2,6 +2,7 @@
 // One compact line per effect id. `SHAPES` is pure data (argument kinds, used for width + validation);
 // `buildConditional(h)` receives the registry helpers so this module never imports the registry.
 import {hasStatUp} from './ops.mjs';
+import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
 import {STATUS_DEFS, engineStatusFromClient, statusNeedsTurns, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
 
 /**
@@ -22,6 +23,7 @@ export const SHAPES = {
   1088: 'nf', 947: 'nf', 1104: 'nf', 1189: 'n', 1362: 'n', 458: 'p', 172: 'f', 632: 'bnt', 633: 'bnp',
   1522: 'nn', 989: 'nn', 1613: 'nn', 483: 'vvvvvv', 2085: 'vvvvvvn', 938: 'd', 1679: 'ncDf', 1425: 'nvvvvvv',
   678: 'tsd', 793: 'ntn', 1316: 'qd', 1467: 'qd',
+  ...HEAL_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -129,7 +131,7 @@ export function buildConditional(h) {
     return act;
   };
   const damageAura = (turns, percent) => {
-    const act = (c, a, _k, id) => h.delayedAura(c, id, turns, {op: 'outgoingMul', a: 1 + percent(a) / 100, attacksOnly: true});
+    const act = (c, a, _k, id) => h.delayedAura(c, id, typeof turns === 'function' ? turns(a) : turns, {op: 'outgoingMul', a: 1 + percent(a) / 100, attacksOnly: true});
     act.label = '攻击伤害提升';
     return act;
   };
@@ -252,7 +254,9 @@ export function buildConditional(h) {
     2003: [foeUp, (c, a, k) => 1 + a[0] * k / 100, first],
   };
 
-  const defs = new Map();
+  const batch6 = buildHealPp(h, {A, who, always, first, noko, ko, below, orElse, seq, inflict, damageAura, critTurns, allOf, roll, fail});
+  Object.assign(T, batch6.T);
+  const defs = new Map(batch6.defs);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {

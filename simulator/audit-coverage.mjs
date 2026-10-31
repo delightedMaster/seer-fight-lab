@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {loadData} from './data.mjs';
 import {createBattle,stepBattle,skillPools,support,defaultStats,experimentalPlan,canUseExperimental,RULE_VERSION,MAX_MONSTER_ID} from './engine.mjs';
 import {classifyEffectText,familyLabel} from './effect-families.mjs';
+import {SELF_PP_RESTORE_IDS} from './effects/conditional-heal.mjs';
 
 // Effects that legitimately put PP back on the slot that was just used.
-const PP_RESTORE_EFFECTS=new Set([598]);
+const PP_RESTORE_EFFECTS=new Set([598,...SELF_PP_RESTORE_IDS]);
 const RANGES=[{key:'1-2999',min:1,max:2999},{key:'3000-'+MAX_MONSTER_ID,min:3000,max:MAX_MONSTER_ID}];
 const UNSETTLED=/^效果 (\d+) 未结算(?:（[^）]*）)?：(.*)$/;
 
