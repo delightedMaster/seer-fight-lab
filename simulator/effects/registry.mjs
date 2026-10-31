@@ -2,6 +2,7 @@
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
+import {buildConditional} from './conditional.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -654,28 +655,35 @@ function turnGate(ctx, id, turns, spec) {
   return true;
 }
 
-function delayedAura(ctx, id, turns, spec) {
-  grantTurn(ctx.self, id, turns, {delay: 1, spec});
+function delayedAura(ctx, id, turns, spec, fighter = ctx.self) {
+  grantTurn(fighter, id, turns, {delay: 1, spec});
+  announceTurn(ctx, fighter, id, turns, true);
+  return true;
+}
+
+/** Per-round aura that first fires next round (does not run on the applying action). */
+function turnAura(ctx, id, turns, spec) {
+  grantTurn(ctx.self, id, turns + 1, {gate: 'turn', born: ctx.round, spec});
   announceTurn(ctx, ctx.self, id, turns, true);
   return true;
 }
 
-function buffAll(ctx, base) {
+function buffAll(ctx, base, fighter = ctx.self) {
   let delta = base;
   if (!Number.isInteger(delta) || delta === 0) {
-    ctx.log(`${ctx.self.name} 全属性没有变化`);
+    ctx.log(`${fighter.name} 全属性没有变化`);
     return false;
   }
-  if (delta < 0 && (!ctx.canStage(ctx.self, delta) || ctx.blocksStatDown?.(ctx.self))) {
-    ctx.log(`${ctx.self.name} 免疫能力下降，全属性变化未生效`);
+  if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
+    ctx.log(`${fighter.name} 免疫能力下降，全属性变化未生效`);
     return false;
   }
   let changed = false;
   for (const key of STAT_KEYS) {
-    const before = ctx.self.stages[key];
-    changed = addStage(ctx.self, key, delta) !== before || changed;
+    const before = fighter.stages[key];
+    changed = addStage(fighter, key, delta) !== before || changed;
   }
-  ctx.log(`${ctx.self.name} 全属性变化 ${delta > 0 ? '+' : ''}${delta}`);
+  ctx.log(`${fighter.name} 全属性变化 ${delta > 0 ? '+' : ''}${delta}`);
   return changed;
 }
 
@@ -941,6 +949,16 @@ reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
   ctx.grantMustCrit(ctx.self, {turns: args[0]});
   return true;
 }});
+
+// Condition -> action effects (先出手 / 击败 / 伤害阈值 ...), see conditional.mjs.
+const CONDITIONAL_HELPERS = {
+  skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
+  applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
+};
+for (const [id, def] of buildConditional(CONDITIONAL_HELPERS)) {
+  if (def.label) TURN_LABEL[id] = def.label;
+  reg(id, def);
+}
 
 export function applySkillHook(hook, effects, ctx) {
   for (const effect of effects) {
