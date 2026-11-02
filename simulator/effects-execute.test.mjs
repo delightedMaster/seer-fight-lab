@@ -152,6 +152,10 @@ test('零威力: 604 streak raises the power on consecutive uses of the same mov
 test('零威力: 423 deals fixed damage equal to the foe defense and skips the normal formula', () => {
   const {state, data} = setup({self: fx(423, [], {Power: 0})});
   assert.equal(turn(state, data).fighters[1].hp, 300 - 100, 'foe defense is 100');
+  // Always the foe's 防御 (def), even for a special-category move: foe def 150, spDef 100.
+  const special = setup({self: fx(423, [], {Power: 0, Category: 2})});
+  special.state.fighters[1].stats.def = 150;
+  assert.equal(turn(special.state, special.data).fighters[1].hp, 300 - 150, 'special move still uses foe def');
 });
 
 test('零威力: 1673 raises a zero-power hit to the stated minimum when the kill roll fails', () => {

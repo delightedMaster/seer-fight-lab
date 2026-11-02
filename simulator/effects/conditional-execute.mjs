@@ -149,10 +149,10 @@ export function buildConditionalExecute(h) {
     c.power = Math.min(a[3], base + (streakCount(c) - 1) * a[2]);
     return true;
   }});
-  // 423: 直接造成等同于对手防御值的固定伤害（物理用防御，特殊用特防）
+  // 423: 直接造成等同于对手防御值（含能力等级）的固定伤害，不区分招式分类
   defs.set(423, {hooks: ['afterAttack'], apply(c) {
     if (!foeAlive(c)) return false;
-    const amount = Math.floor(stagedStatOf(c.target, c.move.Category === 2 ? 'spDef' : 'def'));
+    const amount = Math.floor(stagedStatOf(c.target, 'def'));
     const n = h.hurt(c, c.target, {fixed: amount}, 'fixed');
     c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
     return n > 0;

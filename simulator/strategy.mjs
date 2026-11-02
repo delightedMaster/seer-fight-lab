@@ -270,7 +270,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===36||e.id===1318||e.id===1591)dealt+=target.hp*a[0]/100*hitProb;
     else if(e.id===1673)dealt+=target.hp*a[0]/100*hitProb+Math.max(0,a[1]-attackDealt)*(1-a[0]/100)*hitProb;
     else if(e.id===1282)dealt+=a[0]*hitProb;
-    else if(e.id===423)dealt+=Math.floor(defenseStat(target,move.Category===2?'spDef':'def',ignoreFoeUp))*hitProb;
+    else if(e.id===423)dealt+=Math.floor(defenseStat(target,'def',ignoreFoeUp))*hitProb;
     else if(e.id===7)dealt+=Math.max(0,target.hp-self.hp)*hitProb;
     else if(e.id===831)pink+=self.maxHp*a[0]/100;
     else if(e.id===906)pink+=target.maxHp*a[0]/100;
