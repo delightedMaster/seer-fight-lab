@@ -9,8 +9,8 @@
       "played": 13011,
       "staticOnly": 0,
       "invalidPp": [],
-      "strictSupported": 11807,
-      "limitedSkills": 1204,
+      "strictSupported": 11812,
+      "limitedSkills": 1199,
       "families": {
         "other": {
           "label": "其他",
@@ -24,8 +24,8 @@
         },
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
-          "effects": 66,
-          "skills": 209
+          "effects": 64,
+          "skills": 203
         },
         "heal": {
           "label": "恢复/吸血",
@@ -785,18 +785,6 @@
           "skills": 4
         },
         {
-          "effectId": 45,
-          "text": "5回合自身的防御力和对手相同",
-          "family": "stage-ops",
-          "skills": 3
-        },
-        {
-          "effectId": 51,
-          "text": "5回合自身的攻击力和对手相同",
-          "family": "stage-ops",
-          "skills": 3
-        },
-        {
           "effectId": 56,
           "text": "5回合内使自身的属性和对方的属性相同",
           "family": "stage-ops",
@@ -1293,6 +1281,18 @@
           "text": "下2回合若打出致命一击则必定恢复全部体力",
           "family": "crit",
           "skills": 2
+        },
+        {
+          "effectId": 706,
+          "text": "将自身的能力下降状态2倍返还给对手",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 722,
+          "text": "将自身相应的能力提升赋予给对手相应的能力下降",
+          "family": "stage-ops",
+          "skills": 2
         }
       ],
       "failures": []
@@ -1312,13 +1312,13 @@
         37460,
         38387
       ],
-      "strictSupported": 11147,
-      "limitedSkills": 7403,
+      "strictSupported": 11155,
+      "limitedSkills": 7395,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
-          "effects": 259,
-          "skills": 1972
+          "effects": 257,
+          "skills": 1960
         },
         "other": {
           "label": "其他",
