@@ -47,6 +47,8 @@
 
 ## 事件与原语
 
+特性节点调用技能效果（`effectId`）时，新增的回合类效果会打上 `origin: 'trait'`，因此「消除回合类效果」不会清除特性 / 魂印 / 装备给出的效果（见 [round-binding.md](round-binding.md)）。
+
 支持登场 `onEntry`、回合初 `turnStart`、先制 `priority`、攻击伤害修正 `modifyOutgoing/modifyIncoming`、技能成功结算后 `afterSkill`、实际攻击扣除 HP 后且技能附加效果前 `afterAttackDamage`、攻击技能成功结算后 `afterAttack`、受攻击后 `afterHit`、实际受到攻击 HP 伤害后 `afterDamage`、战阶末 `turnEnd` 和旧的被击败窗口 `onKo`。
 
 技能附加效果在内部仍走历史的 afterAttack 注册阶段，属性技能附加效果照常执行。魂印事件单独区分 afterSkill、afterAttackDamage 与 afterAttack；属性技能和吃药不会触发魂印 afterAttack。未命中、失明/失神取消和无法行动时不进入这些成功结算后的事件。受击事件目前在本次技能及其附加效果结算后发出，只对仍存活的受击者执行；afterAttackDamage 用于伤害回血，只计攻击管线实际扣除的 HP，不含护盾吸收、溢出、粉伤、真伤和异常跳伤；多段攻击在全部段数之后触发一次，基数是各段实际扣血之和。回血发生在技能附加效果（含反伤）之前，自身已死亡时不触发。技能附加效果导致自身死亡时，也不再执行 afterSkill/afterAttack。afterDamage 只计算攻击管线实际扣除的 HP，护盾全挡时不会发出。受击管线尚未实战校准，因此尚未开启受击类真实魂印。技能效果中的受击 / 对手出招触发（第 7 批，见 [simulator.md](simulator.md)）同样沿用上面的时点（受击在本招及附加效果之后、仅对存活者、多段一次；对手出招在其招式结算之后），同样未经实战校准。
