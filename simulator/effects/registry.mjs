@@ -5,6 +5,7 @@ import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '..
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
 import {runHitSpec} from './conditional-status.mjs';
+import {runFixedAura} from './conditional-damage.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -640,6 +641,8 @@ function runSpec(spec, ctx) {
     ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
   } else if (spec.op === 'stageVec') {
     applyStageVector(ctx, spec.foe ? ctx.target : ctx.self, spec.vec);
+  } else if (spec.op === 'fixedAura') {
+    runFixedAura(CONDITIONAL_HELPERS, spec, ctx);
   } else {
     runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
