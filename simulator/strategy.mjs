@@ -1,7 +1,8 @@
 import {stepBattle, effectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox} from './traits/index.mjs';
-import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus} from './effects/registry.mjs';
+import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
+import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {IGNORE_FOE_UP_IDS} from './effects/conditional-stage.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
@@ -73,15 +74,22 @@ function expectedHitCount(effects, move) {
   if (Number.isInteger(n) && n > 1) return n;
   return 1;
 }
-function expectedHitProbability(move, self) {
-  if (!move || move.MustHit) return 1;
+function expectedHitProbability(move, self, sure = false) {
+  if (!move || move.MustHit || sure) return 1;
   if (![1, 2, 4].includes(move.Category)) return 1;
   return Math.min(1, Math.max(0, move.Accuracy * stageMultiplier(self.stages.accuracy || 0) / 100));
 }
 // One shield pool per hit. Multiplying (perHit - shield) by hitCount would bill the leftover shield again.
-function sequentialHitTotal(perHit, hitCount, target, effects, commit) {
+// Charges (left) are spent on a copy so that only a committed step changes the real effects.
+function probeOf(target) {
+  const isIncoming = (e) => e.spec?.op === 'incoming';
+  if (!target.effects?.some(isIncoming)) return target;
+  return {...target, effects: target.effects.map((e) => (isIncoming(e) ? {...e, spec: {...e.spec}} : e))};
+}
+function sequentialHitTotal(perHit, hitCount, target, effects, commit, move) {
   if ((target.attackImmuneTurns || 0) > 0 || (target.attackDamageImmuneTurns || 0) > 0) return 0;
   const ignoreShield = effects.some((e) => e.id === 1568);
+  const probe = probeOf(target);
   const blockFx = target.effects?.find((e) => e.id === 46 && e.hits > 0);
   const pointFx = target.effects?.find((e) => e.id === 49 && e.shield > 0);
   let immuneLeft = target.attackImmuneHits || 0;
@@ -98,7 +106,7 @@ function sequentialHitTotal(perHit, hitCount, target, effects, commit) {
     if (immuneLeft > 0) { immuneLeft -= 1; continue; }
     if (blocksLeft > 0) { blocksLeft -= 1; continue; }
     if (damageImmuneLeft > 0) { damageImmuneLeft -= 1; continue; }
-    let d = perHit * portion;
+    let d = incomingAdjust(probe, {kind: 'attack', amount: perHit * portion, move});
     if (pointLeft > 0 && d > 0) {
       const absorbed = Math.min(pointLeft, d);
       pointLeft -= absorbed;
@@ -112,6 +120,7 @@ function sequentialHitTotal(perHit, hitCount, target, effects, commit) {
     total += Math.max(0, d);
   }
   if (commit) {
+    if (probe !== target) target.effects = probe.effects;
     if (target.attackImmuneHits) target.attackImmuneHits = Math.max(0, immuneLeft);
     if (target.attackDamageImmuneHits) target.attackDamageImmuneHits = Math.max(0, damageImmuneLeft);
     if (blockFx) {
@@ -127,6 +136,13 @@ function sequentialHitTotal(perHit, hitCount, target, effects, commit) {
   return total;
 }
 // Closed form of the attack roll: E[floor(U*39)] = 19, so E[roll] = 236/255. No battle step.
+// 1860 / 2000 / 2072 / 2170 set mustHit through the 'accuracy' hook; evaluated with the same hook as the engine.
+function accuracyMustHit(effects,self,target){
+  if(!effectsHaveHook(effects,'accuracy'))return false;
+  const ctx={self,target,mustHit:false,priorityAdd:0,log(){},random:()=>0.5};
+  applySkillHook('accuracy',effects,ctx);
+  return ctx.mustHit===true;
+}
 function spendsPp(fighter,action){
   if(!Number.isInteger(action)||isControlled(fighter))return false;
   const slot=fighter.moves.find(m=>m.id===action);
@@ -185,8 +201,12 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return noBlow();
   const effects=knownEffects(move);
-  if(extra.forceMiss && !move.MustHit)return noBlow();
-  const hitProb=expectedHitProbability(move,self);
+  // Defender-held evasion (426 / 78 / 432 ...) and attacker-held sure hits (81, 1860 ...), as in engine.mjs.
+  const sure=Boolean(move.MustHit)||accuracyMustHit(effects,self,target)||sureHitAura(self,move);
+  const avoid=missAvoidance(target,move);
+  if(avoid.all)return noBlow();
+  if(extra.forceMiss && !sure)return noBlow();
+  const hitProb=sure?1:expectedHitProbability(move,self)*(1-avoid.dodge/100);
   const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
   for(const e of effects){
@@ -202,7 +222,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     const after=traitApprox(self,target,'afterAttack',state,approxExtra);
     traitHeal+=out.heal+after.heal;
     // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
-    if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(move.MustHit?1:hitProb);
+    if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(sure?1:hitProb);
   }
   if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
   let dealt=0,strike=0;
@@ -217,15 +237,15 @@ export function expectedDamage(self,target,move,data,state,extra={}){
       if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0)) perHit*=0.5;
       if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0)) perHit*=0.5;
       if(isFireTypeId(move.Type, data?.types)&&target.effects?.some(e=>e.id===41&&e.turns>0)) perHit*=0.5;
-      const landed=sequentialHitTotal(perHit, hitCount, target, effects, extra.commitCharges===true && hitProb>=1);
+      const landed=enduresLethal(target, sequentialHitTotal(perHit, hitCount, target, effects, extra.commitCharges===true && hitProb>=1, move), {attackerEndure: effects.some((e)=>e.id===8)});
       strike=landed;
-      dealt=landed*(move.MustHit?1:hitProb);
+      dealt=landed*(sure?1:hitProb);
     }
   }
   let recoil=0;
   if(state&&target.traits?.length&&strike>0){
     const back=traitApprox(target,self,'afterDamage',state,{...approxExtra,strikeDamage:strike});
-    recoil=(back.bonusDamage||0)*(move.MustHit?1:hitProb);
+    recoil=(back.bonusDamage||0)*(sure?1:hitProb);
   }
   const attackDealt=dealt;
   let pink=0,heal=0;
@@ -243,6 +263,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===1)heal+=attackDealt/2;
     else if(e.id===43)heal+=self.maxHp/a[0];
   }
+  if(pink>0)pink=incomingAdjust(probeOf(target),{kind:'pink',amount:pink});
   if(target.barrier>0)pink=Math.max(0,pink-target.barrier);
   return {dealt:Math.max(0,dealt+pink+attackBonus),heal:heal+traitHeal,recoil,strikeDamage:strike,attacked:strike>0,connected:hitProb>0};
 }
