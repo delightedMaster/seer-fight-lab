@@ -58,9 +58,11 @@ export function drainFrom(ctx, target, amount) {
 }
 
 // Same arithmetic as engine.mjs stagedStat (kept here because effects cannot import the engine).
-export function stagedStatOf(fighter, key) {
+export function stagedStatOf(fighter, key, foe) {
   const n = fighter.stages[key];
-  return fighter.stats[key] * (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
+  const copyId = (key === 'atk' || key === 'spAtk') ? 51 : (key === 'def' || key === 'spDef') ? 45 : 0;
+  const base = foe && copyId && fighter.effects?.some(e => e.id === copyId && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
+  return base * (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
 }
 
 export function hasStatUp(fighter) {

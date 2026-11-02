@@ -152,7 +152,7 @@ export function buildConditionalExecute(h) {
   // 423: 直接造成等同于对手防御值（含能力等级）的固定伤害，不区分招式分类
   defs.set(423, {hooks: ['afterAttack'], apply(c) {
     if (!foeAlive(c)) return false;
-    const amount = Math.floor(stagedStatOf(c.target, 'def'));
+    const amount = Math.floor(stagedStatOf(c.target, 'def', c.self));
     const n = h.hurt(c, c.target, {fixed: amount}, 'fixed');
     c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
     return n > 0;

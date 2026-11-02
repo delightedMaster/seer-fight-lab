@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {
   createRoundEffect, clearRoundEffects, hasRoundProtect, applyIncomingAttack,
   canApplyStageChange, tickRoundEffects, parseEffects, createBattle, stepBattle, RULE_VERSION,
-  cloneBattleState,
+  cloneBattleState, attackStat, defenseStat,
 } from './engine.mjs';
 import {describeMoveEffects} from './effects/validation.mjs';
+import {expectedDamage} from './strategy.mjs';
 import {FIRE_TYPE_ID, isFireTypeId} from './statuses.mjs';
 
 test('round-effect helpers encode duration, hit shields and protect +1', () => {
@@ -264,4 +265,56 @@ test('47 blocks stage drops from effect 5', () => {
   assert.ok(s.fighters[0].effects.some(e => e.id === 47));
   assert.equal(s.fighters[0].stages.atk, 0);
   assert.ok(s.events.some(e => e.text.includes('免疫能力下降')));
+});
+
+test('effects 45 and 51 use foe base def/spDef or atk/spAtk with self stages', () => {
+  const data = mockData();
+  assert.deepEqual(createRoundEffect(45, [3]), {id:45, kind:'round', turns:3, hits:null, shield:null, bind:'self'});
+  assert.deepEqual(createRoundEffect(51, [5]), {id:51, kind:'round', turns:5, hits:null, shield:null, bind:'self'});
+  assert.deepEqual(parseEffects({SideEffect:[45, 51], SideEffectArg:[3, 5]}), [{id:45, args:[3]}, {id:51, args:[5]}]);
+  assert.throws(() => parseEffects({SideEffect:[51], SideEffectArg:[0]}), /无效/);
+
+  const self = {
+    stats: {hp:300, atk:50, def:60, spAtk:70, spDef:80, spd:100},
+    stages: {atk:2, def:1, spAtk:-2, spDef:2, spd:0, accuracy:0},
+    effects: [createRoundEffect(45, [3]), createRoundEffect(51, [5])],
+  };
+  const foe = {
+    stats: {hp:300, atk:200, def:180, spAtk:220, spDef:160, spd:100},
+    stages: {atk:-4, def:-4, spAtk:4, spDef:4, spd:0, accuracy:0},
+    effects: [],
+  };
+  assert.equal(attackStat(self, 'atk', foe), 200 * 2);
+  assert.equal(attackStat(self, 'spAtk', foe), 220 * 0.5);
+  assert.equal(defenseStat(self, 'def', false, foe), 180 * 1.5);
+  assert.equal(defenseStat(self, 'spDef', false, foe), 160 * 2);
+  assert.equal(defenseStat(self, 'spDef', true, foe), 160);
+
+  data.moves.push(
+    {ID:107, Name:'变化术', Category:4, Type:1, Power:0, MaxPP:15, Accuracy:100, MustHit:1, Priority:0, AtkType:2, SideEffect:[51], SideEffectArg:[5]},
+    {ID:108, Name:'模仿术', Category:4, Type:1, Power:0, MaxPP:15, Accuracy:100, MustHit:1, Priority:0, AtkType:2, SideEffect:[45], SideEffectArg:[5]},
+    {ID:109, Name:'特攻弹', Category:2, Type:1, Power:100, MaxPP:10, Accuracy:100, MustHit:1, Priority:0, SideEffect:null, SideEffectArg:null},
+    {ID:110, Name:'防转伤', Category:1, Type:1, Power:0, MaxPP:10, Accuracy:100, MustHit:1, Priority:0, SideEffect:[423], SideEffectArg:[]},
+  );
+  data.monsters[0].regularMoveIds = [107, 108, 109, 102];
+  data.monsters[1].regularMoveIds = [109, 110, 102, 202];
+
+  const makeState = () => createBattle({
+    seed: 7, mode: 'strict',
+    fighters: [
+      {monsterId:1, stats:{hp:1000, atk:40, def:40, spAtk:40, spDef:40, spd:120}, moveIds:[107, 108, 109, 102]},
+      {monsterId:2, stats:{hp:1000, atk:200, def:200, spAtk:200, spDef:200, spd:80}, moveIds:[109, 110, 102, 202]},
+    ],
+  }, data);
+
+  const baseState = makeState();
+  const baseExpected = expectedDamage(baseState.fighters[0], baseState.fighters[1], data.moves.find(m => m.ID === 109), data);
+  const copyAtkState = stepBattle(makeState(), [107, 102], data);
+  assert.ok(copyAtkState.fighters[0].effects.some(e => e.id === 51 && e.turns === 4));
+  const boostedExpected = expectedDamage(copyAtkState.fighters[0], copyAtkState.fighters[1], data.moves.find(m => m.ID === 109), data);
+  assert.ok(boostedExpected.dealt > baseExpected.dealt * 3);
+
+  const copyDefState = stepBattle(makeState(), [108, 110], data);
+  assert.ok(copyDefState.fighters[0].effects.some(e => e.id === 45 && e.turns === 4));
+  assert.equal(copyDefState.fighters[0].hp, 800);
 });
