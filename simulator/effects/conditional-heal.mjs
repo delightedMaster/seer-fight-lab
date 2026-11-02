@@ -140,7 +140,7 @@ export function buildHealPp(h, k) {
 
   const healBlock = turns => {
     const act = (c, a, _k, id) => {
-      h.grantTurn(c.target, id, turns(a), {spec: {op: 'healBlock'}});
+      h.grantTurn(c.target, id, turns(a), {bind: 'foe', spec: {op: 'healBlock'}});
       h.announceTurn(c, c.target, id, turns(a));
       return true;
     };
