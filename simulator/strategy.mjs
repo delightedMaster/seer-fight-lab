@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
@@ -246,7 +246,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     const factor=strikeEffectiveness({noWeak:effects.some(e=>e.id===760)},move.Type,target.type,data);
     if(factor!==0){
       const stab=stabMultiplier(self.type,move.Type,data);
-      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp,self);
       let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, outgoingMul);
       perHit=Math.max(1, perHit);
       if(incomingMul!==1) perHit=Math.max(0, perHit*incomingMul);
@@ -275,7 +275,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===36||e.id===1318||e.id===1591)dealt+=target.hp*a[0]/100*hitProb;
     else if(e.id===1673)dealt+=target.hp*a[0]/100*hitProb+Math.max(0,a[1]-attackDealt)*(1-a[0]/100)*hitProb;
     else if(e.id===1282)dealt+=a[0]*hitProb;
-    else if(e.id===423)dealt+=Math.floor(defenseStat(target,'def',ignoreFoeUp))*hitProb;
+    else if(e.id===423)dealt+=Math.floor(defenseStat(target,'def',ignoreFoeUp,self))*hitProb;
     else if(e.id===7)dealt+=Math.max(0,target.hp-self.hp)*hitProb;
     else if(e.id===831)pink+=self.maxHp*a[0]/100;
     else if(e.id===906)pink+=target.maxHp*a[0]/100;

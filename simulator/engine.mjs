@@ -38,15 +38,17 @@ for (const [id, width] of ARGS) {
   if (!def) throw Error(`效果 ${id} 未注册`);
   def.width = width;
 }
-const ROUND_CLASS_IDS = new Set([41,44,46,47,48,49,50,821]);
+const ROUND_CLASS_IDS = new Set([41,44,45,46,47,48,49,50,51,821]);
 const ROUND_EFFECT_LABEL = {
   41: '火系伤害减半',
   44: '特攻伤害减半',
+  45: '防御力和对手相同',
   46: '抵挡攻击',
   47: '免疫能力下降',
   48: '免疫异常状态',
   49: '抵挡伤害',
   50: '物攻伤害减半',
+  51: '攻击力和对手相同',
   821: '回合类效果不可消除',
 };
 const CAT4_ATK_TYPES = new Set([1, 2, 3]);
@@ -512,10 +514,16 @@ export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
+/** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
+export function attackStat(fighter, key, foe) {
+  const base = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
+  return base * stageMultiplier(fighter.stages[key]);
+}
 /** Defender stat in the damage formula. `ignoreUp` (效果 195 / 494 / 486) counts its positive stages as 0. */
-export function defenseStat(fighter, key, ignoreUp) {
-  if(!ignoreUp) return stagedStat(fighter,key);
-  return fighter.stats[key]*stageMultiplier(Math.min(0,fighter.stages[key]));
+export function defenseStat(fighter, key, ignoreUp, foe) {
+  const base = foe && fighter.effects?.some(e => e.id === 45 && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
+  const stage = ignoreUp ? Math.min(0, fighter.stages[key]) : fighter.stages[key];
+  return base * stageMultiplier(stage);
 }
 // Same left-to-right expression as the battle loop. `outgoingMul` of 1 is skipped so a 1 stays a no-op.
 export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoingMul) {
@@ -811,7 +819,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(striking && hitCount===1) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
       const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
       let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
@@ -855,7 +863,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     } else if (striking) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
       const floorN = attackDamageFloor(effects);
       for (let hit = 0; hit < hitCount && target.hp > 0; hit++) {
         const roll=(217+Math.floor(battleRandom(state)*39))/255;
