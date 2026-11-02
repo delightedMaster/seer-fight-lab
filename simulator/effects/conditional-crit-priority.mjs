@@ -82,8 +82,9 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
   const delayed = (id, label, turns, amount, {fighter = 'self', attacksOnly = false, cond = () => true, hooks = ['afterAttack']} = {}) =>
     def(id, label, hooks, (c, a) => {
       if (!cond(c, a)) return false;
-      const holder = fighter === 'foe' ? c.target : c.self;
-      h.delayedAura(c, id, turns(a), {op: 'priority', a: amount(a), ...(attacksOnly ? {attacksOnly: true} : {})}, holder);
+      // 「对手下回合先制」 is caster-bound: stored on the caster, read while the foe acts (actsOn 'foe').
+      const foeActs = fighter === 'foe' ? {actsOn: 'foe'} : {};
+      h.delayedAura(c, id, turns(a), {op: 'priority', a: amount(a), ...(attacksOnly ? {attacksOnly: true} : {}), ...foeActs}, c.self);
       return true;
     });
   const A = i => a => a[i];

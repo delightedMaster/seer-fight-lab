@@ -162,7 +162,7 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
     value += fighter.nextPriority;
     if (commitNext) delete fighter.nextPriority;
   }
-  const bonus = auraPriority(fighter, move);
+  const bonus = auraPriority(fighter, move, state.fighters[1 - side]);
   if (bonus) value += bonus;
   if (forcedFirst(fighter, move)) value += FORCED_FIRST_BONUS;
   if (moveHasPriorityHook(move)) {
@@ -225,7 +225,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===118||e.id===604) power=(e.args[0]+e.args[1])/2;
   }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
-  let outgoingMul=auraOutgoingMul(self, move),incomingMul=1,traitHeal=0,attackBonus=0;
+  let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0;
   const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id));
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);

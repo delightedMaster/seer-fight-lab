@@ -218,7 +218,7 @@ export function buildConditionalStage(h, k) {
   AFTER(1009, onSuccess(clearFoeUp, (c, a) => h.buffAll(c, -a[0], c.target)));
   AFTER(1170, onSuccess(clearFoeUp, (c, a) => fixed((c2, x) => x[0])(c, a)));
   AFTER(1199, onSuccess(takeFoeUp, (c, a, id) => {
-    h.grantTurn(c.target, id, a[0], {spec: {op: 'healBlock'}});
+    h.grantTurn(c.target, id, a[0], {bind: 'foe', spec: {op: 'healBlock'}});
     h.announceTurn(c, c.target, id, a[0]);
     return true;
   }));

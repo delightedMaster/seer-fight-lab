@@ -14,7 +14,7 @@ function fixture(){
   const stats={hp:320,atk:170,def:140,spAtk:160,spDef:150,spd:155};
   const data={moves,effects:[{id:29,argsNum:1,info:'固定'},{id:44,argsNum:1,info:'减半'}],types:[{id:1,en:['normal']}],relations:[{type:'normal',Opponent:[{type:'normal',multiple:1}]}],monsters:[1,2].map(ID=>({ID,DefName:'精灵'+ID,Type:1,stats,regularMoveIds:[1,2,3,4],fifthMoveIds:[5]}))};
   const state=createBattle({seed:3,mode:'experimental',fighters:[{monsterId:1,moveIds:[1,2,3,4,5],stats},{monsterId:2,moveIds:[1,2,3,4,5],stats:{...stats,spd:110}}]},data);
-  state.fighters[0].effects=[{id:44,kind:'round',turns:3,hits:null,shield:null}];
+  state.fighters[0].effects=[{id:44,kind:'round',turns:3,hits:null,shield:null,bind:'self'}];
   state.fighters[1].statuses=[{id:1,turns:null}];
   state.events=[{round:0,text:'开局',side:0}];
   return {state,data};
