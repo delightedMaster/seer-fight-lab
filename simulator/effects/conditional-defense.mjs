@@ -5,8 +5,9 @@
 //   spec.op === 'incoming' : damage modifiers for incoming damage. spec.kind is 'attack' (move hit)
 //                            or 'pink' (fixed / percent barrier damage). Fields: pct, flat, cap,
 //                            immuneBelow, immuneAbove, immuneAll, immuneChance, category, endure, left.
-//   spec.op === 'evade'    : attacks aimed at the holder miss. dodge = chance (100 = always), all = also
-//                            hits MustHit moves (432), category = attacker's move category filter.
+//   spec.op === 'evade'    : attacks aimed at the holder miss. dodge = chance (100 = always), category =
+//                            attacker's move category filter. MustHit and sure-hit moves are never evaded
+//                            (432 「必中技能有效」 included).
 //   spec.op === 'sure'     : the holder's own attacks always hit (81, delayed aura, attacks only).
 // `left` is a charge count ("下 N 次"): the entry is removed once it reaches 0.
 //
@@ -84,18 +85,16 @@ export function enduresLethal(defender, amount, {attackerEndure = false, log = (
   return hp - 1;
 }
 
-/** Miss sources against the holder for an attack move: {all: misses even MustHit, dodge: chance 0-100}. */
+/** Dodge chance (0-100) from the holder's evade effects against an attack move. MustHit is handled by the caller. */
 export function missAvoidance(defender, move) {
-  if (!attackLike(move)) return {all: false, dodge: 0};
-  let all = false;
+  if (!attackLike(move)) return 0;
   let dodge = 0;
   for (const e of defender.effects || []) {
     if (!live(e) || e.spec?.op !== 'evade') continue;
     if (e.spec.category != null && e.spec.category !== move.Category) continue;
-    if (e.spec.all) all = true;
     dodge = Math.max(dodge, e.spec.dodge ?? 0);
   }
-  return {all, dodge};
+  return dodge;
 }
 
 /** The attacker's own attacks always hit (81). */
@@ -194,7 +193,7 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
   lasting(720, '先出手时闪避攻击', {turns: () => 1, spec: () => evade({dodge: 100}), cond: c => c.movedFirst === true});
   lasting(78, '物理攻击必定 MISS', {turns: A(0), spec: () => evade({dodge: 100, category: 1})});
   lasting(106, '特殊攻击必定 MISS', {turns: A(0), spec: () => evade({dodge: 100, category: 2})});
-  lasting(432, '对手攻击必定 MISS', {turns: A(0), spec: () => evade({all: true, dodge: 100})});
+  lasting(432, '对手攻击必定 MISS（必中技能有效）', {turns: A(0), spec: () => evade({dodge: 100})});
   next(721, '对手攻击 MISS', {turns: A(0), spec: () => evade({dodge: 100}), cond: c => c.movedFirst === false});
   lasting(950, '对手攻击 MISS', {turns: A(0), spec: () => evade({dodge: 100}), cond: c => clearedRound(c)});
   lasting(568, '躲避所有攻击', {turns: A(0), spec: () => evade({dodge: 100}), cond: clearSelfDown});

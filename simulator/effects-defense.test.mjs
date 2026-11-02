@@ -102,10 +102,12 @@ test('dodge (426 at 100%) misses non-MustHit attacks but not MustHit attacks', (
   assert.equal(hpOf(run({m1: fx(426, [1, 100])}))[0], 300 - D);
 });
 
-test('guaranteed miss (432) also stops MustHit moves; 78 keeps the MustHit exception', () => {
-  const missAll = run({m1: fx(432, [1])});
-  assert.equal(hpOf(missAll)[0], 300, '432 misses even a MustHit attack');
-  assert.ok(texts(missAll).includes('未命中'));
+test('432 misses normal attacks but MustHit attacks still hit (必中技能有效); 78 keeps the same exception', () => {
+  const normalAttack = {m2: {MustHit: false, Accuracy: 100}};
+  const missed = run({m1: fx(432, [1]), ...normalAttack});
+  assert.equal(hpOf(missed)[0], 300, '432 makes a normal attack miss');
+  assert.ok(texts(missed).includes('未命中'));
+  assert.equal(hpOf(run({m1: fx(432, [1])}))[0], 300 - D, '432 does not stop a MustHit attack');
   const physicalMustHit = run({m1: fx(78, [1])});
   assert.equal(hpOf(physicalMustHit)[0], 300 - D, '78 does not stop a MustHit physical attack');
   const physicalNormal = run({m1: fx(78, [1]), m2: {MustHit: false, Accuracy: 100}});
@@ -155,8 +157,11 @@ test('expected-damage approximation follows the same reductions and misses', () 
   assert.ok(expectedDamage(attacker, capped, data.moves[1], data, null).dealt <= 30);
   assert.ok(plainDealt > 30);
   const evading = structuredClone(state.fighters[0]);
-  evading.effects = [{id: 432, kind: 'turn', turns: 2, spec: {op: 'evade', all: true, dodge: 100}}];
-  assert.equal(expectedDamage(attacker, evading, data.moves[1], data, null).dealt, 0);
+  evading.effects = [{id: 432, kind: 'turn', turns: 2, spec: {op: 'evade', dodge: 100}}];
+  const normal = {...data.moves[1], MustHit: false};
+  assert.equal(expectedDamage(attacker, evading, normal, data, null).dealt, 0);
+  const mustHit = {...data.moves[1], MustHit: true};
+  assert.ok(expectedDamage(attacker, evading, mustHit, data, null).dealt > 0, 'MustHit attacks still deal damage');
 });
 
 test('battles without the new effects keep the same RNG draws and log (digest of 150 battles)', () => {
