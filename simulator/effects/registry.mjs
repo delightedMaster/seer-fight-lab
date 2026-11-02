@@ -1174,6 +1174,36 @@ export function procDamageReflect(target, attacker, amount, ctx) {
   }
 }
 
+/** 属性技能无效（478 / 695 / 781 / 1019 / 936）：a Category 4 move by a holder with a live blockStatus aura does nothing. */
+export function statusMoveBlockedByAura(fighter, move, random, log) {
+  if (Number(move?.Category) !== 4) return false;
+  for (const effect of fighter.effects || []) {
+    if (!activeTurn(effect) || effect.spec?.op !== 'blockStatus') continue;
+    if (effect.spec.chance < 100 && random() * 100 >= effect.spec.chance) continue;
+    log(`${fighter.name} 因属性技能无效，「${move.Name}」未生效`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Triggered auras (conditional-triggered.mjs): `on` is 'foeStatus' / 'foeAttack' (the foe's resolved move, holder = ctx.self)
+ * or 'hit' (the holder was attacked and is alive). ctx must have self = holder and target = the other side.
+ * Runs the effect's action half (ctx.hook = 'trigger') in aura order; a consume aura ends after it fires.
+ */
+export function procTriggers(holder, ctx, on) {
+  for (const effect of [...(holder.effects || [])]) {
+    if (holder.hp <= 0) break;
+    if (!activeTurn(effect) || effect.spec?.op !== 'trigger' || effect.spec.on !== on) continue;
+    const def = SKILL_EFFECTS.get(effect.spec.id);
+    const prev = ctx.hook;
+    ctx.hook = 'trigger';
+    const fired = def.apply(ctx, effect.spec.args);
+    ctx.hook = prev;
+    if (fired && effect.spec.consume) effect.turns = 0;
+  }
+}
+
 export function procStatOnOpponentStatus(holder, move, ctx) {
   if (!move || Number(move.Category) !== 4 || holder.hp <= 0) return;
   if (move.item != null) return;
