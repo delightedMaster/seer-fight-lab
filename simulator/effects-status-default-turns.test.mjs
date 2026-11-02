@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyStatus, applyStatusResult, tryInflictFromEffect, tickStatusDurations, rollDefaultStatusTurns, CLIENT_STATUS_NAMES,
+  maybeConvertFlammable,
 } from './statuses.mjs';
 import {createBattle, stepBattle, parseEffects} from './engine.mjs';
 
@@ -91,6 +92,28 @@ test('conversion on expiry (焚烬 -> 烧伤) rolls the converted status duratio
   tick([f], () => 0.9);
   assert.deepEqual(f.statuses, [{id: 3, turns: 3}]);
   assert.equal(f.stages.accuracy, -1);
+});
+
+test('conversions (转化) ignore immunity and blocksStatus; 易燃 keeps its remaining turns', () => {
+  const data = {types: [{id: 3, en: ['fire']}]};
+  const target = fighter({statuses: [{id: 19, turns: 2}], effects: [{id: 48, kind: 'round', turns: 2}]});
+  const {random, calls} = sequence([0.9]);
+  maybeConvertFlammable(target, {Category: 2, Type: 3}, data, noop, {random});
+  assert.deepEqual(target.statuses, [{id: 3, turns: 2}]); // immune to 异常, still converts, keeps 2 turns
+  assert.equal(calls.n, 0); // no RNG draw when turns carry over
+
+  const nullTurns = fighter({statuses: [{id: 19, turns: null}]});
+  maybeConvertFlammable(nullTurns, {Category: 2, Type: 3}, data, noop, {random: () => 0.9});
+  assert.deepEqual(nullTurns.statuses, [{id: 3, turns: 3}]); // untimed 易燃 rolls 2~3
+});
+
+test('expiring 冰封 converts to 冻伤 2~3 turns even under immunity and blocksStatus', () => {
+  const f = fighter({statuses: [{id: 16, turns: 1}], effects: [{id: 48, kind: 'round', turns: 2}]});
+  tickStatusDurations([f], {
+    damage: () => 0, heal: () => 0, random: () => 0, log: noop, canStage: () => true, blocksStatus: () => true,
+  });
+  assert.deepEqual(f.statuses, [{id: 2, turns: 2}]);
+  assert.equal(f.stages.spd, -1);
 });
 
 test('battle: 疲惫 and 冰封 without a duration are now supported and expire', () => {
