@@ -2,7 +2,7 @@
 // 消除 -> inflict, and inflict-on-hit auras. Registered through conditional.mjs.
 import {hasStatDown, clearStageSign} from './ops.mjs';
 import {
-  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, statusNeedsTurns, applyStatusResult, addWeaknessLayer,
+  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer,
 } from '../statuses.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 
@@ -24,7 +24,7 @@ const engineByName = name => engineStatusFromClient(CLIENT_STATUS_NAMES.indexOf(
 export function validateStatusNames(names, count = 1) {
   for (const name of names) {
     const id = engineByName(name);
-    if (id == null || statusNeedsTurns(id)) throw Error(`随机异常列表含未建模或需指定回合的异常：${name}`);
+    if (id == null) throw Error(`随机异常列表含未建模的异常：${name}`);
   }
   if (!Number.isInteger(count) || count < 1 || count > names.length) throw Error('随机异常个数无效');
 }
@@ -62,7 +62,7 @@ export function putStatus(c, side, id, turns = null) {
     return false;
   }
   if (id === 11 && turns == null) return addWeaknessLayer(victim, c.log, source);
-  return applyStatusResult(victim, id, turns, c.log, source).succeeded;
+  return applyStatusResult(victim, id, turns, c.log, source, c.random).succeeded;
 }
 
 /** Interpreter for `inflictOnHit` auras (run after each landed attack by registry.procDealtAuras). */
