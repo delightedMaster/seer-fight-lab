@@ -195,7 +195,7 @@ test('status index mapping is by name and unmapped indexes are rejected', () => 
   assert.deepEqual(foe(run(FIRST, fx(173, [100, 5]))).statuses.map(s => s.id), [2]);
   assert.throws(() => parseEffects({SideEffect: [173], SideEffectArg: [100, 12]}), /参数 1 无效/);
   assert.throws(() => parseEffects({SideEffect: [173], SideEffectArg: [100, 3]}), /参数 1 无效/);
-  assert.throws(() => parseEffects({SideEffect: [173], SideEffectArg: [100, 7]}), /参数 1 无效/); // 疲惫 needs turns
+  assert.doesNotThrow(() => parseEffects({SideEffect: [173], SideEffectArg: [100, 7]})); // 疲惫 without turns: rolled 2~3
   assert.doesNotThrow(() => parseEffects({SideEffect: [680], SideEffectArg: [100, 7, 2]}));
   assert.deepEqual(foe(run(FIRST, fx(680, [100, 7, 2]))).statuses, [{id: 6, turns: 1}]);
   assert.throws(() => parseEffects({SideEffect: [186], SideEffectArg: [6, 100, 1]}), /无效/);

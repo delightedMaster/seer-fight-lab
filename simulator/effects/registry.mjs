@@ -441,7 +441,7 @@ reg(846, {hooks: ['afterAttack'], apply(ctx, args) {
       ctx.log(`${ctx.target.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       continue;
     }
-    changed = applyStatus(ctx.target, id, null, ctx.log, ctx.self) || changed;
+    changed = applyStatus(ctx.target, id, null, ctx.log, ctx.self, false, ctx.random) || changed;
   }
   return changed;
 }});
@@ -610,7 +610,7 @@ function resolveHitChild(spec, ctx) {
       ctx.log(`${ctx.target.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return;
     }
-    applyStatus(ctx.target, id, null, ctx.log, ctx.self);
+    applyStatus(ctx.target, id, null, ctx.log, ctx.self, false, ctx.random);
     return;
   }
   const def = SKILL_EFFECTS.get(id);
