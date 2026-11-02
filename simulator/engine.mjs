@@ -15,7 +15,7 @@ export {parseEffects} from './effects/validation.mjs';
 import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
-  auraOutgoingMul, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
+  auraOutgoingMul, auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
   skillHitCount, attackDamageFloor, turnEffectLabel,
 } from './effects/registry.mjs';
@@ -487,6 +487,11 @@ export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
+/** Defender stat in the damage formula. `ignoreUp` (效果 195 / 494 / 486) counts its positive stages as 0. */
+export function defenseStat(fighter, key, ignoreUp) {
+  if(!ignoreUp) return stagedStat(fighter,key);
+  return fighter.stats[key]*stageMultiplier(Math.min(0,fighter.stages[key]));
+}
 // Same left-to-right expression as the battle loop. `outgoingMul` of 1 is skipped so a 1 stays a no-op.
 export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoingMul) {
   let raw=((level*0.4+2)*power*atk/def/50+2)*factor*stab*roll;
@@ -735,6 +740,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     applySkillHook('outgoing', effects, strike);
     const auraMul = auraOutgoingMul(self, move);
     if (auraMul !== 1) strike.outgoingMul *= auraMul;
+    if (auraIgnoresFoeUp(self)) strike.ignoreFoeUp = true;
     if(self.traits?.length) emit('modifyOutgoing', strike, self.traits);
     const power=strike.power;
     const outgoingMul=strike.outgoingMul;
@@ -751,7 +757,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(striking && hitCount===1) {
       const factor=effectiveness(move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=stagedStat(target,move.Category===1?'def':'spDef');
+      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
       const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
       let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
@@ -791,7 +797,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     } else if (striking) {
       const factor=effectiveness(move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=stagedStat(target,move.Category===1?'def':'spDef');
+      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp);
       const floorN = attackDamageFloor(effects);
       for (let hit = 0; hit < hitCount && target.hp > 0; hit++) {
         const roll=(217+Math.floor(battleRandom(state)*39))/255;
