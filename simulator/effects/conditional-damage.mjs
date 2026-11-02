@@ -1,4 +1,4 @@
-// Batch 9: conditional damage (fixed / percent damage with 天敌, HP, streak and self-stat conditions).
+// Batch 2: conditional damage (fixed / percent damage with 天敌, HP, streak and self-stat conditions).
 // Registered through conditional.mjs (single registration path). Same argument-kind letters as SHAPES.
 // Streak counting reuses effect 9's moveStreak (bumped on 'onUse', read after the attack or in the power hook).
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
@@ -11,7 +11,8 @@ export const DAMAGE_SHAPES = {
   611: 'tn', 1004: 'tn',
 };
 
-// Skill-gated fixed damage (611 / 1004): fires on later skill uses by the holder, never on the applying move.
+// Skill-gated fixed damage (611 / 1004). The spec runs on later skill uses by the holder (procSkillAuras).
+// 611 (下N回合) grants N+1 and does not run on the applying move; 1004 (N回合内) uses skillGate (runs at once).
 export function runFixedAura(h, spec, c) {
   if (spec.attackOnly && ![1, 2].includes(c.move?.Category)) return false;
   const amount = spec.dbl && c.self.hp > c.target.hp ? spec.a * 2 : spec.a;
@@ -131,7 +132,10 @@ export function buildConditionalDamage(h, k) {
   };
   const auraDef = (id, act) => ({hooks: ['afterAttack'], label: act.label, apply(c, a) { return act(c, a, 1, id); }});
   defs.set(611, auraDef(611, skillFixedAura(a => ({op: 'fixedAura', a: a[1], attackOnly: true}), '攻击附加固定伤害')));
-  defs.set(1004, auraDef(1004, skillFixedAura(a => ({op: 'fixedAura', a: a[1], dbl: 'selfHigher'}), '技能附加固定伤害')));
+  // 1004: skillGate semantics (effect 57 convention): N turns, and it fires on the applying move too.
+  defs.set(1004, {hooks: ['afterAttack'], label: '技能附加固定伤害', apply(c, a) {
+    return h.skillGate(c, 1004, a[0], {op: 'fixedAura', a: a[1], dbl: 'selfHigher'});
+  }});
 
   return defs;
 }
