@@ -551,6 +551,11 @@ export function effectiveness(attackType,defendType,data) {
   const against=y=>combineRelation(relation(a.en[0],y),relation(a.en[1],y));
   return b.en.length===1?against(b.en[0]):(against(b.en[0])+against(b.en[1]))/2;
 }
+/** 760 (no 微弱): a strike flagged `noWeak` treats a relation with 0 < factor < 1 as 1; immunity (0) is kept. */
+export function strikeEffectiveness(strike,attackType,defendType,data) {
+  const factor=effectiveness(attackType,defendType,data);
+  return strike.noWeak===true&&factor>0&&factor<1 ? 1 : factor;
+}
 // 1.5 when the move is the pet's own type, or a dual pet uses either component single type.
 // A single-type pet does not get STAB from a dual move that merely contains its type.
 export function stabMultiplier(attackerType,moveType,data) {
@@ -804,7 +809,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const striking = [1,2].includes(move.Category) && power>0;
     const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state)) : 1;
     if(striking && hitCount===1) {
-      const factor=effectiveness(move.Type,target.type,data);
+      const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
       const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
@@ -848,7 +853,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
       if (critHit) applyCritDefenseBreak(target, move.Category, log);
     } else if (striking) {
-      const factor=effectiveness(move.Type,target.type,data);
+      const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
       const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp);
       const floorN = attackDamageFloor(effects);

@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
@@ -223,6 +223,8 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===61) power=100;
     else if(e.id===70) power=185;
     else if(e.id===118||e.id===604) power=(e.args[0]+e.args[1])/2;
+    // Batch 10 (approx): 795 ramps power by min(cap, step × uses); uses counts this use on the shared moveStreak.
+    else if(e.id===795){const n=self.moveStreak?.id===move.ID?self.moveStreak.n+1:1;power*=1+Math.min(e.args[1],e.args[0]*n)/100;}
   }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
   let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0;
@@ -236,9 +238,12 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(sure?1:hitProb);
   }
   if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
+  // Batch 10 (approx): 1086 adds its percent while the user's HP is below the foe's.
+  for(const e of effects) if(e.id===1086&&self.hp<target.hp) outgoingMul*=1+e.args[0]/100;
   let dealt=0,strike=0;
   if([1,2].includes(move.Category)&&power>0){
-    const factor=effectiveness(move.Type,target.type,data);
+    // 760 (approx): a weak relation counts as neutral when the move carries it.
+    const factor=strikeEffectiveness({noWeak:effects.some(e=>e.id===760)},move.Type,target.type,data);
     if(factor!==0){
       const stab=stabMultiplier(self.type,move.Type,data);
       const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp);
