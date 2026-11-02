@@ -57,7 +57,7 @@ export const PRIMITIVES = {
       return false;
     }
     const source = victim === ctx.self ? ctx.foe : ctx.self;
-    return applyStatusResult(victim, id, node.turns ?? null, ctx.log, source).succeeded;
+    return applyStatusResult(victim, id, node.turns ?? null, ctx.log, source, ctx.random).succeeded;
   },
   immuneStatus() {
     return false;

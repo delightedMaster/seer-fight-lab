@@ -170,7 +170,7 @@ test('invalid rules fail during configuration, before producing non-finite battl
   const result=invokeSkillEffect(12,[0],{self:{},target:{},random:()=>0.5,log:()=>{}});
   assert.deepEqual(result,{processed:true,succeeded:false,reason:'chance'});
   const existing=invokeSkillEffect(12,[100],{self:{},target:{name:'T',effects:[],statuses:[{id:3,turns:null}]},random:()=>0,log:()=>{}});
-  assert.equal(existing.succeeded,false);assert.equal(existing.reason,'already-present');
+  assert.equal(existing.succeeded,true);assert.equal(existing.reason,'refreshed');
 });
 
 test('frozen definitions cannot be mutated and clone branches have independent duration state',()=>{

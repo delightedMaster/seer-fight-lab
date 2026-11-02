@@ -65,10 +65,17 @@ export function engineStatusFromClient(index) {
   return def ? def.id : null;
 }
 
-/** Timed statuses (疲惫 and ones that convert on expiry) only make sense with an explicit duration. */
-export function statusNeedsTurns(engineId) {
-  const def = STATUS_DEFS[engineId];
-  return engineId === 6 || Boolean(def?.onEnd);
+/**
+ * Duration of a status inflicted without a declared turn count: random 2~3 turns (helper.json group 4002, id 124).
+ * Drawn from the battle RNG only at the moment the status is actually applied.
+ */
+export function rollDefaultStatusTurns(random) {
+  return random() < 0.5 ? 2 : 3;
+}
+
+function battleRandomOrThrow(random) {
+  if (typeof random !== 'function') throw Error('未声明回合数的异常需要战斗随机数');
+  return random;
 }
 
 export function hasStatusImmunity(fighter) {
@@ -96,7 +103,11 @@ export function describeStatus(status) {
   return status.turns == null ? name : `${name}（剩余 ${status.turns} 回合）`;
 }
 
-export function applyStatus(fighter, statusId, turns, log, source, reflected) {
+/**
+ * Attach a status. `turns` null = not declared by the effect: rolled 2~3 with the battle RNG after immunity / reflect checks.
+ * Re-applying the same status replaces its duration (helper.json 4002/126: refreshed to the latest duration).
+ */
+export function applyStatus(fighter, statusId, turns, log, source, reflected, random) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
@@ -106,16 +117,12 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected) {
   }
   if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
     log(`${fighter.name} 免疫并反弹${def.name}`);
-    applyStatus(source, statusId, turns, log, fighter, true);
+    applyStatus(source, statusId, turns, log, fighter, true, random);
     return false;
   }
-  const existing = fighter.statuses.find((s) => s.id === statusId);
-  if (existing && turns == null && existing.turns == null) {
-    log(`${fighter.name} 已处于${def.name}`);
-    return true;
-  }
+  const duration = turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random));
   fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
-  const entry = {id: statusId, turns: turns == null ? null : turns};
+  const entry = {id: statusId, turns: duration};
   fighter.statuses.push(entry);
   log(`${fighter.name} 陷入${describeStatus(entry)}`);
   return true;
@@ -140,14 +147,14 @@ export function addWeaknessLayer(fighter, log, source, reflected) {
   return true;
 }
 
-export function applyStatusResult(fighter, id, turns, log, source) {
+export function applyStatusResult(fighter, id, turns, log, source, random) {
   const existing=fighter.statuses?.find(s=>s.id===id);
-  const unchanged=Boolean(existing && (turns==null ? existing.turns==null : existing.turns===turns));
   const reflected=!hasStatusImmunity(fighter) && source && source!==fighter && reflectsIncomingStatus(fighter);
-  const applied=applyStatus(fighter,id,turns,log,source);
+  const applied=applyStatus(fighter,id,turns,log,source,false,random);
   if (reflected) return {processed:true, succeeded:false, reason:'reflected'};
-  return {processed:true,succeeded:applied&&!unchanged,
-    reason:!applied?'immune':unchanged?'already-present':existing?'refreshed':'applied'};
+  // A status that is present after the attempt counts as attached (helper.json 4002/127), refresh included.
+  return {processed:true,succeeded:applied,
+    reason:!applied?'immune':existing?'refreshed':'applied'};
 }
 
 export function clearStatus(fighter, statusId) {
@@ -260,13 +267,13 @@ export function maybeWakeFromSleep(target, move, log) {
   if (clearStatus(target, 8)) log(`${target.name} 的睡眠被攻击解除`);
 }
 
-export function maybeConvertFlammable(target, move, data, log, {blocksStatus} = {}) {
+export function maybeConvertFlammable(target, move, data, log, {blocksStatus, random} = {}) {
   if (!(target.statuses || []).some((s) => s.id === 19)) return;
   if (![1, 2].includes(move.Category)) return;
   if (!isFireMove(move, data)) return;
   clearStatus(target, 19);
   log(`${target.name} 的易燃转化为烧伤`);
-  if (!blocksStatus?.(target, 3)) applyStatus(target, 3, null, log);
+  if (!blocksStatus?.(target, 3)) applyStatus(target, 3, null, log, undefined, false, random);
 }
 
 function dropStage(fighter, key, log, ctx) {
@@ -288,7 +295,7 @@ function resolveStatusEnd(fighter, status, ctx) {
   }
   if (kind === 'infect') {
     log(`${fighter.name} 的感染结束，转化为中毒`);
-    if (!ctx.blocksStatus?.(fighter, 1)) applyStatus(fighter, 1, null, log);
+    if (!ctx.blocksStatus?.(fighter, 1)) applyStatus(fighter, 1, null, log, undefined, false, ctx.random);
     dropStage(fighter, 'atk', log, ctx);
     dropStage(fighter, 'spAtk', log, ctx);
   } else if (kind === 'bind') {
@@ -296,16 +303,16 @@ function resolveStatusEnd(fighter, status, ctx) {
     log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
   } else if (kind === 'ice') {
     log(`${fighter.name} 的冰封结束，转化为冻伤`);
-    if (!ctx.blocksStatus?.(fighter, 2)) applyStatus(fighter, 2, null, log);
+    if (!ctx.blocksStatus?.(fighter, 2)) applyStatus(fighter, 2, null, log, undefined, false, ctx.random);
     dropStage(fighter, 'spd', log, ctx);
   } else if (kind === 'ash') {
     log(`${fighter.name} 的焚烬结束，转化为烧伤`);
-    if (!ctx.blocksStatus?.(fighter, 3)) applyStatus(fighter, 3, null, log);
+    if (!ctx.blocksStatus?.(fighter, 3)) applyStatus(fighter, 3, null, log, undefined, false, ctx.random);
     dropStage(fighter, 'accuracy', log, ctx);
   } else if (kind === 'curse') {
     const pick = [22, 23, 24][Math.floor(random() * 3)];
     log(`${fighter.name} 的诅咒结束，转化为${STATUS_DEFS[pick].name}`);
-    if (!ctx.blocksStatus?.(fighter, pick)) applyStatus(fighter, pick, null, log);
+    if (!ctx.blocksStatus?.(fighter, pick)) applyStatus(fighter, pick, null, log, undefined, false, ctx.random);
   }
 }
 
@@ -341,6 +348,6 @@ export function tryInflictFromEffect(effect, self, target, random, log) {
     return {processed: true, succeeded, reason: succeeded ? 'applied' : reflected ? 'reflected' : 'immune'};
   }
   const turns = spec.turnsIndex == null ? null : effect.args[spec.turnsIndex];
-  return applyStatusResult(victim, spec.statusId, turns, log, source);
+  return applyStatusResult(victim, spec.statusId, turns, log, source, random);
 }
 
