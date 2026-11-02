@@ -18,6 +18,7 @@ import {
   auraOutgoingMul, auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
   skillHitCount, attackDamageFloor, turnEffectLabel, effectsHaveHook,
+  statusMoveBlockedByAura, procTriggers,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
@@ -376,6 +377,7 @@ export function applyTrueDamage(_target, amount) {
 
 export function canApplyStageChange(fighter, delta) {
   if (delta >= 0) return true;
+  if (fighter.effects.some(e => e.spec?.op === 'statDownImmune' && !e.delay && (e.turns == null || e.turns > 0))) return false;
   return !fighter.effects.some(e => e.id === 47 && e.turns > 0);
 }
 
@@ -735,6 +737,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
+    if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log)) continue;
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
@@ -880,6 +883,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
     applySkillHook('afterAttack', effects, actx);
     if (self.effects?.length) procDealtAuras(self, actx);
+    // Triggered auras (batch 7): 受击 after the attack's own effects, only for a surviving holder; foe-move triggers after the foe's move resolved.
+    if (attackResolved && [1, 2].includes(move.Category) && target.hp > 0 && target.effects?.length)
+      procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, dealt, crit:critHit, hit:true, movedFirst:order[0]===1-i}), 'hit');
+    if (self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(Number(move.Category))) {
+      const on = Number(move.Category) === 4 ? 'foeStatus' : 'foeAttack';
+      procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===1-i}), on);
+    }
     if (Number(move?.Category) === 4 && move.item == null) {
       const peer = fs[1 - i];
       procStatOnOpponentStatus(peer, move, effectContext(state, log, damage, peer, self, {turnIndex: turn, move, side: 1 - i}));
