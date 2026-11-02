@@ -1,0 +1,271 @@
+// Batch 5: crit (致命一击) and priority (先制) effects.
+// Registered through conditional.mjs; `CRIT_PRIORITY_SHAPES` is pure data as in the other batch modules.
+//
+// Runtime state (read by engine.mjs and strategy.mjs):
+//   fighter.mustCritTurns / mustCritHits   existing must-crit counters (grantMustCrit, next: true = 下 N 回合)
+//   strike.sureCrit                        set by 'outgoing' effects: this attack is a crit when it hits (no RNG draw)
+//   strike.extraCritRate                   crit chance floor (0-1), existing (1315)
+//   strike.critBonus / strike.critCap      additive crit bonus for this strike (fraction), total capped by critCap
+//   spec.op === 'critUp'                   holder aura: additive crit bonus (fraction) for its attacks
+//   spec.op === 'critAgainst'              holder aura: the attacker's hits are crits (2052)
+//   spec.op === 'critImmune'               holder aura: crit does not double damage (662)
+//   spec.op === 'forceFirst'               delayed aura (694): attacks act first; see FORCED_FIRST_BONUS
+//   spec.op === 'priority'                 existing aura (auraPriority); foe-side ones are used by 619 / 867 / 868 / 1026
+//
+// Priority hooks ('priority') run when the order is decided, before either side moves. Their conditions
+// read the state at that moment (HP, stat stages, statuses, shield, streak, foe counter). Conditions that
+// need the actual order or the actual crit (movedFirst, crit) run on 'afterAttack' or 'outgoing' instead.
+// `c.hook` tells a dual-hook effect which pass it is in: the priority pass has no hook, the others set it.
+import {hasStatUp, hasStatDown} from './ops.mjs';
+import {bumpStreak, streakCount} from './conditional-heal.mjs';
+import {takeFoeUp, reverseFoeUp, clearSelfDown} from './conditional-stage.mjs';
+
+export const CRIT_PRIORITY_SHAPES = {
+  681: 't', 1356: 'f', 1180: 't', 652: 't', 1395: '', 1527: '', 696: 'nnn', 620: 'tn', 498: 'tf', 95: 'n',
+  540: 't', 731: 't', 1748: 't', 1722: 'tn', 555: 't', 662: 't', 2052: 't', 506: 'n', 1068: 'tn', 623: 't',
+  1640: '', 1639: '', 1590: '', 1325: '', 1420: '', 1349: '',
+  170: 'f', 664: '', 694: 't', 619: 'tn', 1026: 'tn', 868: 'n', 867: 'n', 979: 'tn', 880: 'n', 1123: 'tn',
+  743: 'tn', 1223: 'ntn',
+  828: '', 1174: '', 2020: '', 1484: '', 1117: '', 1292: 'n', 616: 'fn', 454: 'fn', 954: '', 836: 'n',
+  747: 'n', 1070: '', 1243: '', 1081: '', 779: '', 668: '', 1956: '', 1487: '', 2079: '', 539: '', 1491: '',
+  610: 'n', 1080: '', 482: 'cn',
+};
+
+// Priority added to a side that holds 694 and selects an attack. Large enough to beat any ordinary priority;
+// when both sides hold it, both get the same bonus and the normal priority / speed order decides.
+export const FORCED_FIRST_BONUS = 1000;
+
+const liveTurn = e => e.kind === 'turn' && !e.delay && (e.turns == null || e.turns > 0);
+const hasAura = (fighter, op) => (fighter?.effects || []).some(e => liveTurn(e) && e.spec?.op === op);
+const attackMove = move => [1, 2].includes(move?.Category);
+const count = o => Object.keys(o).length;
+
+/** 694: this side's attack moves act first (the bonus is added to the normal priority, see engine / strategy). */
+export function forcedFirst(fighter, move) {
+  return attackMove(move) && hasAura(fighter, 'forceFirst');
+}
+
+/** 662: the holder's crits do not double the damage it takes. */
+export function critDamageImmune(defender) {
+  return hasAura(defender, 'critImmune');
+}
+
+/** 2052: every attack against the holder is a crit. */
+export function forcedCritAgainst(defender) {
+  return hasAura(defender, 'critAgainst');
+}
+
+/**
+ * Additive crit bonuses (critUp auras of the attacker plus the strike's own bonus) on top of `chance`.
+ * The total is capped by strike.critCap when one is set, and never drops below `chance`.
+ * With no bonus the input is returned unchanged, so battles without these effects keep their numbers.
+ */
+export function critWithBonuses(chance, fighter, strike) {
+  let bonus = strike.critBonus ?? 0;
+  for (const e of fighter.effects || []) if (liveTurn(e) && e.spec?.op === 'critUp') bonus += e.spec.a;
+  if (!(bonus > 0)) return chance;
+  return Math.max(chance, Math.min(chance + bonus, strike.critCap ?? Infinity));
+}
+
+export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
+  const defs = new Map();
+  const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
+  const critNext = (c, turns) => { c.grantMustCrit(c.self, {turns, next: true}); return true; };
+  // 「N 回合内」: granted now, counts this round (like effect 52).
+  const lasting = (id, label, turns, spec, cond = () => true, hooks = ['afterAttack']) => def(id, label, hooks, (c, a) => {
+    if (!cond(c, a)) return false;
+    h.grantTurn(c.self, id, turns(a), {spec: spec(a)});
+    h.announceTurn(c, c.self, id, turns(a));
+    return true;
+  });
+  // 「下 N 回合」 on the holder / foe: starts next round.
+  const delayed = (id, label, turns, amount, {fighter = 'self', attacksOnly = false, cond = () => true, hooks = ['afterAttack']} = {}) =>
+    def(id, label, hooks, (c, a) => {
+      if (!cond(c, a)) return false;
+      const holder = fighter === 'foe' ? c.target : c.self;
+      h.delayedAura(c, id, turns(a), {op: 'priority', a: amount(a), ...(attacksOnly ? {attacksOnly: true} : {})}, holder);
+      return true;
+    });
+  const A = i => a => a[i];
+  const ONE = () => 1;
+  const selfUp = c => hasStatUp(c.self);
+  const foeUp = c => hasStatUp(c.target);
+  const selfDown = c => hasStatDown(c.self);
+  const foeDown = c => hasStatDown(c.target);
+  const selfStatus = c => (c.self.statuses?.length ?? 0) > 0;
+  const foeNoStatus = c => (c.target.statuses?.length ?? 0) === 0;
+  const foeShield = c => (c.target.shield ?? 0) > 0;
+  const selfHigher = c => c.self.hp > c.target.hp;
+  const selfLower = c => c.self.hp < c.target.hp;
+  const foeCounter = c => c.foeCounters === true;
+  const streakOn = c => c.self.moveStreak?.id === c.move?.ID;
+  // Priority added at order time (no hook argument needed).
+  const priorityAdd = (id, label, cond, amount = () => 1) => def(id, label, ['priority'], (c, a) => {
+    if (!cond(c, a)) return false;
+    c.priorityAdd += amount(a);
+    return true;
+  });
+  // Outgoing-only effects: they set strike fields read by the engine's crit roll.
+  const outgoing = (id, label, apply) => def(id, label, ['outgoing'], apply);
+  const sureCritIf = (id, label, cond) => outgoing(id, label, (c, a) => {
+    if (!cond(c, a)) return false;
+    c.sureCrit = true;
+    return true;
+  });
+  const critFloorIf = (id, label, cond, rate) => outgoing(id, label, (c, a) => {
+    if (!cond(c, a)) return false;
+    const r = rate(a);
+    c.extraCritRate = c.extraCritRate == null ? r : Math.max(c.extraCritRate, r);
+    return true;
+  });
+
+  // ---- crit
+  def(681, '下N回合攻击必定致命且必定命中', ['afterAttack'], (c, a) => {
+    c.grantMustCrit(c.self, {turns: a[0], next: true});
+    h.delayedAura(c, 681, a[0], {op: 'sure', attacksOnly: true}, c.self);
+    return true;
+  });
+  def(1356, '致命一击附加百分比伤害', ['afterAttack'], (c, a) => {
+    if (c.crit !== true) return false;
+    const n = h.applyPink(c, c.target, c.target.maxHp / a[0]);
+    c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
+    return n > 0;
+  });
+  def(1180, '吸取能力提升后必定致命', ['afterAttack'], (c, a) => {
+    if (!count(takeFoeUp({...c, h}))) return false;
+    return critNext(c, a[0]);
+  });
+  def(652, '消除能力提升后必定暴击', ['afterAttack'], (c, a) => (clearedUp(c) ? critNext(c, a[0]) : false));
+  def(623, '解除能力下降后直接攻击必定暴击', ['afterAttack'], (c, a) => (count(clearSelfDown({...c, h})) ? critNext(c, a[0]) : false));
+  sureCritIf(1395, '若先出手则必定致命', c => c.movedFirst === true);
+  sureCritIf(1527, '后出手则必定致命', c => c.movedFirst === false);
+  // 696: streak counter bumped on 'onUse' (shared with effect 9); the bonus grows per consecutive use, capped.
+  def(696, '暴击率随连续使用提升', ['onUse', 'outgoing'], (c, a) => {
+    if (c.hook === 'onUse') return bumpStreak(c);
+    const n = streakCount(c);
+    c.critBonus = (c.critBonus ?? 0) + Math.min(a[2], a[0] + (n - 1) * a[1]) / 100;
+    c.critCap = Math.min(c.critCap ?? Infinity, a[2] / 100);
+    return true;
+  });
+  lasting(620, '致命一击率提升', A(0), a => ({op: 'critUp', a: a[1] / 16}));
+  lasting(498, '致命一击率提升', A(0), a => ({op: 'critUp', a: 1 / a[1]}));
+  outgoing(95, '对手睡眠时致命一击率提升', (c, a) => {
+    if (!(c.target.statuses || []).some(s => s.id === 8)) return false;
+    c.critBonus = (c.critBonus ?? 0) + a[0] / 100;
+    return true;
+  });
+  def(540, '后出手则下N回合必定致命', ['afterAttack'], (c, a) => (c.movedFirst === false ? critNext(c, a[0]) : false));
+  def(731, '本回合致命则下N回合攻击必定致命', ['afterAttack'], (c, a) => (c.crit === true ? critNext(c, a[0]) : false));
+  def(1748, '本回合未致命则下N回合攻击必定致命', ['afterAttack'], (c, a) => (c.crit !== true ? critNext(c, a[0]) : false));
+  def(1722, '未致命则下N回合攻击额外先制', ['afterAttack'], (c, a) => {
+    if (c.crit === true) return false;
+    h.delayedAura(c, 1722, a[0], {op: 'priority', a: a[1], attacksOnly: true}, c.self);
+    return true;
+  });
+  // 555: effect 48 (round-class immunity) for N rounds, same entry as 471.
+  def(555, '致命一击后免疫异常', ['afterAttack'], (c, a) => {
+    if (c.crit !== true) return false;
+    c.self.effects = c.self.effects.filter(e => e.id !== 48);
+    const created = c.createRound(48, [a[0]]);
+    c.self.effects.push(created);
+    c.log(`${c.self.name} 获得${c.describeRound(created)}`);
+    return true;
+  });
+  lasting(662, '免疫致命一击伤害', A(0), () => ({op: 'critImmune'}));
+  lasting(2052, '对手必定致命一击', A(0), () => ({op: 'critAgainst'}));
+  // 506 / 1068: the next N rounds' lethal hits leave `keep` HP (endure in conditional-defense.mjs).
+  def(506, '下回合致命伤害残留体力', ['afterAttack'], (c, a) => {
+    h.delayedAura(c, 506, 1, {op: 'incoming', kind: 'attack', endure: a[0]}, c.self);
+    return true;
+  });
+  def(1068, '下N回合致命伤害残留体力', ['afterAttack'], (c, a) => {
+    h.delayedAura(c, 1068, a[0], {op: 'incoming', kind: 'attack', endure: a[1]}, c.self);
+    return true;
+  });
+  sureCritIf(1640, '满体力时必定致命', c => c.self.hp >= c.self.maxHp);
+  sureCritIf(1639, '自身能力提升时必定致命', selfUp);
+  sureCritIf(1590, '自身体力低于对手时必定致命', selfLower);
+  sureCritIf(1325, '对手无能力下降时必定致命', c => !foeDown(c));
+  critFloorIf(1420, '自身能力提升时 50% 致命', selfUp, () => 0.5);
+  critFloorIf(1349, '自身能力提升时 80% 致命', selfUp, () => 0.8);
+
+  // ---- priority: foe-side auras (delayed, all skills unless noted)
+  def(694, '下N回合攻击必定先出手', ['afterAttack'], (c, a) => {
+    h.delayedAura(c, 694, a[0], {op: 'forceFirst', attacksOnly: true}, c.self);
+    return true;
+  });
+  delayed(619, '令对手先制下降', A(0), a => -a[1], {fighter: 'foe'});
+  delayed(1026, '令对手先制下降', A(0), a => -a[1], {fighter: 'foe'});
+  delayed(868, '对手下回合先制下降', ONE, a => -a[0], {fighter: 'foe', cond: c => clearedUp(c)});
+  delayed(867, '对手下回合先制下降', ONE, a => -a[0], {fighter: 'foe', cond: c => clearedRound(c)});
+  // ---- priority: self auras after a stage / effect operation
+  delayed(979, '所有技能先制提升', A(0), a => a[1], {cond: c => clearedRound(c)});
+  delayed(880, '下回合所有技能先制提升', ONE, a => a[0], {cond: c => clearedRound(c)});
+  delayed(1123, '所有技能先制提升', A(0), a => a[1], {cond: c => count(takeFoeUp({...c, h})) > 0});
+  delayed(743, '先制提升', A(0), a => a[1], {cond: c => count(reverseFoeUp({...c, h})) > 0});
+  delayed(1223, '所有技能先制提升', A(1), a => a[2], {cond: (c, a) => c.dealt > a[0]});
+  def(170, '先出手则免疫伤害并回复', ['afterAttack'], (c, a) => {
+    if (c.movedFirst !== true) return false;
+    c.grantAttackDamageImmune(c.self, {turns: 1});
+    const n = h.skillHeal(c, c.self, c.self.maxHp / a[0]);
+    c.log(`${c.self.name} 恢复 ${n} 点体力`);
+    return true;
+  });
+  def(664, '先出手则免疫当回合攻击伤害', ['afterAttack'], (c) => {
+    if (c.movedFirst !== true) return false;
+    c.grantAttackDamageImmune(c.self, {turns: 1});
+    return true;
+  });
+
+  // ---- priority: conditions evaluated at order time
+  priorityAdd(828, '自身能力提升时先制+1', selfUp);
+  priorityAdd(1174, '自身能力提升时先制+2', selfUp, () => 2);
+  priorityAdd(2020, '自身异常时先制+3', selfStatus, () => 3);
+  priorityAdd(1484, '体力低于一半时先制+1', c => c.self.hp < c.self.maxHp / 2);
+  priorityAdd(1117, '体力低于一半时先制+2', c => c.self.hp < c.self.maxHp / 2, () => 2);
+  priorityAdd(1292, '体力低于对手时先制', selfLower, A(0));
+  priorityAdd(954, '体力低于对手时先制+1', selfLower);
+  priorityAdd(836, '体力高于对手时先制', selfHigher, A(0));
+  priorityAdd(616, '体力低于 1/N 时先制', (c, a) => c.self.hp < c.self.maxHp / a[0], A(1));
+  priorityAdd(454, '体力低于 1/N 时先制', (c, a) => c.self.hp < c.self.maxHp / a[0], A(1));
+  priorityAdd(747, '自身能力下降时先制', selfDown, A(0));
+  priorityAdd(1070, '对手能力下降时先制+1', foeDown);
+  priorityAdd(1243, '对手能力下降时先制+1', foeDown);
+  priorityAdd(1081, '对手能力提升时先制+1', foeUp);
+  priorityAdd(779, '对手能力提升时先制+2', foeUp, () => 2);
+  priorityAdd(668, '对手能力提升时先制+1', foeUp);
+  priorityAdd(1956, '对手无异常时先制+1', foeNoStatus);
+  priorityAdd(1487, '自身护盾时先制+1', c => (c.self.shield ?? 0) > 0);
+  priorityAdd(1491, '遇到天敌时先制+1', foeCounter);
+  priorityAdd(610, '遇到天敌时先制', foeCounter, A(0));
+  // 1080: the streak counter is bumped on 'onUse' (shared with effect 9); the priority pass reads it before that bump.
+  def(1080, '连续使用时先制+1', ['onUse', 'priority'], (c) => {
+    if (c.hook === 'onUse') return bumpStreak(c);
+    if (!streakOn(c)) return false;
+    c.priorityAdd += 1;
+    return true;
+  });
+  // 2079: +1 priority and the strike ignores the foe's shield (read by the engine as strike.ignoreShield).
+  def(2079, '对手护盾时先制+1并无视护盾', ['priority', 'outgoing'], (c) => {
+    if (!foeShield(c)) return false;
+    if (c.hook === 'outgoing') c.ignoreShield = true;
+    else c.priorityAdd += 1;
+    return true;
+  });
+  // 539: +1 priority, and the power doubles on the strike when the foe has a stat-up (power pass).
+  def(539, '对手能力提升时先制+1且威力翻倍', ['priority', 'power'], (c) => {
+    if (!foeUp(c)) return false;
+    if (c.hook === 'power') c.power *= 2;
+    else c.priorityAdd += 1;
+    return true;
+  });
+  // 482: a percent chance, rolled only when the order is decided. The strategy approximation (c.approx) counts it
+  // when the chance is at least 50.
+  def(482, '概率先制', ['priority'], (c, a) => {
+    const hit = c.approx ? a[0] >= 50 : c.random() * 100 < a[0];
+    if (!hit) return false;
+    c.priorityAdd += a[1];
+    return true;
+  });
+  return defs;
+}

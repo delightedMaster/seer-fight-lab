@@ -74,15 +74,20 @@ export function incomingAdjust(defender, {kind, amount, move = null, random = nu
   return value;
 }
 
-/** Endure (68 on the holder, 8 on the attacker): a lethal hit leaves the holder with 1 HP. */
+// Endure (68 on the holder, 8 on the attacker): a lethal hit leaves the holder with 1 HP.
+// `spec.endure` is true (keep 1 HP, effect 68) or a number of HP to keep (506 / 1068).
 export function enduresLethal(defender, amount, {attackerEndure = false, log = () => {}} = {}) {
   const hp = defender.hp;
   if (!(amount > 0) || hp <= 0) return amount;
-  const holder = (defender.effects || []).some(e => live(e) && e.spec?.op === 'incoming' && e.spec.endure);
-  const lethal = (holder && amount >= hp) || (attackerEndure && amount > hp);
+  const keeps = (defender.effects || [])
+    .filter(e => live(e) && e.spec?.op === 'incoming' && e.spec.endure != null && e.spec.endure !== false)
+    .map(e => (e.spec.endure === true ? 1 : e.spec.endure));
+  const holderKeep = keeps.length ? Math.max(...keeps) : null;
+  const lethal = (holderKeep != null && amount >= hp) || (attackerEndure && amount > hp);
   if (!lethal) return amount;
-  log(`${defender.name} 受到致死伤害，余下 1 点体力`);
-  return hp - 1;
+  const keep = holderKeep ?? 1;
+  log(`${defender.name} 受到致死伤害，余下 ${keep} 点体力`);
+  return Math.max(0, hp - keep);
 }
 
 /** Dodge chance (0-100) from the holder's evade effects against an attack move. MustHit is handled by the caller. */
