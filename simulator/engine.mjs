@@ -20,6 +20,7 @@ import {
   skillHitCount, attackDamageFloor, turnEffectLabel, effectsHaveHook,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
+import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
@@ -674,8 +675,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(m && !m.item){
       const bonus=auraPriority(fs[i], m);
       if(bonus) value+=bonus;
+      if(forcedFirst(fs[i], m)) value+=FORCED_FIRST_BONUS;
       if(moveHasPriorityHook(m)){
         const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
+        Object.defineProperty(ctx,'foeCounters',{get:()=>effectiveness(fs[1-i].type,fs[i].type,data)>1});
         const fromMove=movePriorityAdd(m, ctx);
         if(fromMove) value+=fromMove;
       }
@@ -780,17 +783,20 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         emit('modifyIncoming', incomingCtx, target.traits);
         if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
       }
-      critHit = takeMustCrit(self);
+      critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
       if (!critHit) {
         let chance = critChance(move, effects);
         if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
+        chance = critWithBonuses(chance, self, strike);
         chance = Math.max(chance, fighterCritBonus(self));
         const forced=self.traits?.length?traitMustCrit(self,target,state):null;
         const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
         chance=Math.max(chance,traitCrit);
         if (chance > 0) critHit = battleRandom(state) < chance;
       }
-      if (critHit && incoming > 0) {
+      if (critHit && incoming > 0 && critDamageImmune(target)) {
+        log(`${target.name} 免疫致命一击的伤害加成`);
+      } else if (critHit && incoming > 0) {
         incoming = Math.floor(incoming * 2);
         log(`${self.name} 打出致命一击`);
       }
@@ -823,17 +829,20 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
           emit('modifyIncoming', incomingCtx, target.traits);
           if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
         }
-        let hitCrit = takeMustCrit(self);
+        let hitCrit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
         if (!hitCrit) {
           let chance = critChance(move, effects);
           if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
+          chance = critWithBonuses(chance, self, strike);
           chance = Math.max(chance, fighterCritBonus(self));
           const forced=self.traits?.length?traitMustCrit(self,target,state):null;
           const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
           chance=Math.max(chance,traitCrit);
           if (chance > 0) hitCrit = battleRandom(state) < chance;
         }
-        if (hitCrit && incoming > 0) {
+        if (hitCrit && incoming > 0 && critDamageImmune(target)) {
+          log(`${target.name} 免疫致命一击的伤害加成`);
+        } else if (hitCrit && incoming > 0) {
           incoming = Math.floor(incoming * 2);
           log(`${self.name} 打出致命一击`);
         }
@@ -943,8 +952,10 @@ export function previewTurnOrder(state, actions, data) {
     if (m && !m.item) {
       const bonus = auraPriority(fs[i], m);
       if (bonus) value += bonus;
+      if (forcedFirst(fs[i], m)) value += FORCED_FIRST_BONUS;
       if (moveHasPriorityHook(m)) {
         const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
+        Object.defineProperty(ctx, 'foeCounters', { get: () => effectiveness(fs[1 - i].type, fs[i].type, data) > 1 });
         const fromMove = movePriorityAdd(m, ctx);
         if (fromMove) value += fromMove;
       }
