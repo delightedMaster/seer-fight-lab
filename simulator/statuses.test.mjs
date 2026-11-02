@@ -192,7 +192,7 @@ test('flammable converts to burn when hit by a fire move', () => {
   const logs = [];
   const target = {name: 'B', statuses: [{id: 19, turns: null}], effects: []};
   const data = {types: [{id: 3, en: ['fire']}, {id: 1, en: ['grass']}]};
-  maybeConvertFlammable(target, {Category: 2, Type: 3}, data, (t) => logs.push(t));
+  maybeConvertFlammable(target, {Category: 2, Type: 3}, data, (t) => logs.push(t), {random: () => 0});
   assert.ok(target.statuses.some((s) => s.id === 3));
   assert.ok(!target.statuses.some((s) => s.id === 19));
 });

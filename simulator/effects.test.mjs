@@ -474,7 +474,7 @@ test('new effects report boolean success for soul chaining', () => {
   const bounced = invokeSkillEffect(11, [100], mirror);
   assert.equal(bounced.succeeded, false);
   assert.equal(bounced.reason, 'reflected');
-  assert.equal(applyStatusResult(mirror.target, 1, null, () => {}, mirror.self).reason, 'reflected');
+  assert.equal(applyStatusResult(mirror.target, 1, null, () => {}, mirror.self, () => 0.5).reason, 'reflected');
 });
 
 test('effects 58 and 1220 with arg 1 make the next round crit, not the one after', () => {
