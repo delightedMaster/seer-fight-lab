@@ -11,6 +11,7 @@ import {DEFENSE_SHAPES, buildConditionalDefense} from './conditional-defense.mjs
 import {CRIT_PRIORITY_SHAPES, buildConditionalCritPriority} from './conditional-crit-priority.mjs';
 import {TRIGGERED_SHAPES, buildConditionalTriggered} from './conditional-triggered.mjs';
 import {EXECUTE_SHAPES, buildConditionalExecute} from './conditional-execute.mjs';
+import {ROUND_CLEAR_SHAPES, buildConditionalRoundClear} from './conditional-round-clear.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
@@ -38,6 +39,7 @@ export const SHAPES = {
   ...CRIT_PRIORITY_SHAPES,
   ...TRIGGERED_SHAPES,
   ...EXECUTE_SHAPES,
+  ...ROUND_CLEAR_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -133,8 +135,9 @@ export function buildConditional(h) {
   const critTurns = turns => (c, a) => { c.grantMustCrit(c.self, {turns: turns(a), next: true}); return true; };
   const critHits = hits => (c, a) => { c.grantMustCrit(c.self, {hits: hits(a)}); return true; };
   // "下N回合": the aura starts next round (delayedAura), a foe-side aura sits on the opponent.
+  // A foe-side priority aura is caster-bound: stored on the caster with actsOn 'foe' (read while the foe acts).
   const priority = (side, turns, amount, attacksOnly) => {
-    const act = (c, a, _k, id) => h.delayedAura(c, id, turns(a), {op: 'priority', a: amount(a), ...(attacksOnly ? {attacksOnly: true} : {})}, who(side)(c));
+    const act = (c, a, _k, id) => h.delayedAura(c, id, turns(a), {op: 'priority', a: amount(a), ...(attacksOnly ? {attacksOnly: true} : {}), ...(side === 'foe' ? {actsOn: 'foe'} : {})}, c.self);
     act.label = '先制变化';
     return act;
   };
@@ -273,6 +276,7 @@ export function buildConditional(h) {
   for (const [id, def] of buildConditionalCritPriority(h, {clearedRound: batch6.conds.clearedRound, clearedUp: batch6.conds.clearedUp})) defs.set(id, def);
   for (const [id, def] of buildConditionalTriggered(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalExecute(h)) defs.set(id, def);
+  for (const [id, def] of buildConditionalRoundClear(h)) defs.set(id, def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {

@@ -6,7 +6,8 @@ import {classifyEffectText,familyLabel} from './effect-families.mjs';
 import {SELF_PP_RESTORE_IDS} from './effects/conditional-heal.mjs';
 
 // Effects that legitimately put PP back on the slot that was just used.
-const PP_RESTORE_EFFECTS=new Set([598,...SELF_PP_RESTORE_IDS]);
+// 1237 zeroes every move's PP (the used one included), so its PP is relaxed like a restore effect.
+const PP_RESTORE_EFFECTS=new Set([598,1237,...SELF_PP_RESTORE_IDS]);
 const RANGES=[{key:'1-2999',min:1,max:2999},{key:'3000-'+MAX_MONSTER_ID,min:3000,max:MAX_MONSTER_ID}];
 const UNSETTLED=/^效果 (\d+) 未结算(?:（[^）]*）)?：(.*)$/;
 

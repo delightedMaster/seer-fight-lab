@@ -11,6 +11,7 @@ import {
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES} from './effects/ops.mjs';
 export {GAME_STAT_NAMES};
 import {EFFECT_ARGS as ARGS, parseEffects} from './effects/validation.mjs';
+import {PARTIAL_ROUND_CLEAR} from './effects/conditional-round-clear.mjs';
 export {parseEffects} from './effects/validation.mjs';
 import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
@@ -90,7 +91,8 @@ export function experimentalPlan(move,data) {
     const values=args.slice(offset,offset+count);offset+=count;
     if(!ARGS.has(id)) {const rendered=description.replace(/\{(\d+)\}/g,(_,n)=>values[n]??'?');warnings.push(`效果 ${id} 未结算：${rendered}`);continue;}
     try {effects.push(...parseEffects({...move,SideEffect:[id],SideEffectArg:values}));}
-    catch(e) {warnings.push(`效果 ${id} 未结算（${e.message}）：${description}`);}
+    catch(e) {warnings.push(`效果 ${id} 未结算（${e.message}）：${description}`);continue;}
+    if(PARTIAL_ROUND_CLEAR.has(id)) warnings.push(`效果 ${id} 部分未结算：${PARTIAL_ROUND_CLEAR.get(id)}`);
   }
   if(positionKnown&&offset!==args.length) {effects.length=0;warnings.push('效果参数总数不匹配：本技能全部附加效果未结算');}
   if(move.Power===0&&[1,2].includes(move.Category)&&warnings.length) warnings.push('零威力攻击的特殊伤害未实现时，本技能可能不造成伤害');
@@ -123,24 +125,40 @@ function describeRoundEffect(effect) {
   return label;
 }
 
+/**
+ * Legacy round-class effects. All are bound to the caster (`bind: 'self'`) and stored on it.
+ * 46 (抵挡 N 次) and 49 (护盾点数) are 次数类: `countBased`, never cleared by 消回合.
+ */
 export function createRoundEffect(id, args) {
   if (!ROUND_CLASS_IDS.has(id)) throw Error(`效果 ${id} 不是已建模的回合类效果`);
-  if (id === 46) return {id, kind: 'round', turns: null, hits: args[0], shield: null};
-  if (id === 49) return {id, kind: 'round', turns: null, hits: null, shield: args[0]};
+  if (id === 46) return {id, kind: 'round', turns: null, hits: args[0], shield: null, bind: 'self', countBased: true};
+  if (id === 49) return {id, kind: 'round', turns: null, hits: null, shield: args[0], bind: 'self', countBased: true};
   // 821: client note says duration is increased by 1 when applied.
   const turns = id === 821 ? args[0] + 1 : args[0];
-  return {id, kind: 'round', turns, hits: null, shield: null};
+  return {id, kind: 'round', turns, hits: null, shield: null, bind: 'self'};
 }
 
 export function hasRoundProtect(fighter) {
   return fighter.effects.some(e => e.id === 821 && (e.turns == null || e.turns > 0));
 }
 
+/**
+ * 消除回合类效果 on one fighter. Effects are stored on the fighter they are bound to (see grantTurn), so this removes
+ * every clearable 回合类 effect bound to it: legacy 'round' and 'turn' kinds, timed or delayed. Count-based effects
+ * (次数类: countBased) and trait / soul / equipment effects (origin) are never removed.
+ */
+const isClearableRound = e => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin;
+// Timed grants kept as fighter counters (grantAttackImmune / grantMustCrit with turns). Only skill effects set them.
+const ROUND_COUNTER_FIELDS = ['attackImmuneTurns', 'attackDamageImmuneTurns', 'mustCritTurns'];
 export function clearRoundEffects(fighter, {force = false} = {}) {
   if (!force && hasRoundProtect(fighter)) return {cleared: 0, blocked: true, removed: []};
-  const removed = fighter.effects.filter(e => e.kind === 'round');
-  fighter.effects = fighter.effects.filter(e => e.kind !== 'round');
-  return {cleared: removed.length, blocked: false, removed};
+  const removed = fighter.effects.filter(isClearableRound);
+  fighter.effects = fighter.effects.filter(e => !isClearableRound(e));
+  let counters = 0;
+  for (const field of ROUND_COUNTER_FIELDS) {
+    if (fighter[field] > 0) { fighter[field] = 0; counters++; }
+  }
+  return {cleared: removed.length + counters, blocked: false, removed};
 }
 
 export function tickRoundEffects(fighters, log) {
@@ -150,7 +168,9 @@ export function tickRoundEffects(fighters, log) {
       if (effect.kind === 'turn') {
         if (effect.delay || effect.turns == null) { next.push(effect); continue; }
         const turns = effect.turns - 1;
-        if (turns <= 0) log(`${fighter.name} 的${turnEffectLabel(effect.id)}结束`);
+        // Caster-held foe auras (spec.actsOn 'foe') are named after the foe they act on.
+        const owner = effect.spec?.actsOn === 'foe' ? fighters.find(f => f !== fighter) : fighter;
+        if (turns <= 0) log(`${owner.name} 的${turnEffectLabel(effect.id)}结束`);
         else next.push({...effect, turns});
         continue;
       }
@@ -569,6 +589,9 @@ export function cloneBattleState(state) {
     for(let e=0;e<srcEffects.length;e++){
       const fx=srcEffects[e];
       const copied={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
+      if(fx.bind) copied.bind=fx.bind;
+      if(fx.countBased) copied.countBased=true;
+      if(fx.origin) copied.origin=fx.origin;
       if(fx.spec) copied.spec=copyEffectSpec(fx.spec);
       if(fx.delay) copied.delay=fx.delay;
       if(fx.gate) copied.gate=fx.gate;
@@ -675,7 +698,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     let value=m?.Priority ?? -999;
     if(m && fs[i].nextPriority){value+=fs[i].nextPriority; delete fs[i].nextPriority;}
     if(m && !m.item){
-      const bonus=auraPriority(fs[i], m);
+      const bonus=auraPriority(fs[i], m, fs[1-i]);
       if(bonus) value+=bonus;
       if(forcedFirst(fs[i], m)) value+=FORCED_FIRST_BONUS;
       if(moveHasPriorityHook(m)){
@@ -737,7 +760,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
-    if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log)) continue;
+    if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) continue;
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
@@ -764,7 +787,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
     applySkillHook('power', effects, strike);
     applySkillHook('outgoing', effects, strike);
-    const auraMul = auraOutgoingMul(self, move);
+    const auraMul = auraOutgoingMul(self, move, target);
     if (auraMul !== 1) strike.outgoingMul *= auraMul;
     if (auraIgnoresFoeUp(self)) strike.ignoreFoeUp = true;
     if(self.traits?.length) emit('modifyOutgoing', strike, self.traits);
@@ -967,7 +990,7 @@ export function previewTurnOrder(state, actions, data) {
       delete fs[i].nextPriority;
     }
     if (m && !m.item) {
-      const bonus = auraPriority(fs[i], m);
+      const bonus = auraPriority(fs[i], m, fs[1 - i]);
       if (bonus) value += bonus;
       if (forcedFirst(fs[i], m)) value += FORCED_FIRST_BONUS;
       if (moveHasPriorityHook(m)) {

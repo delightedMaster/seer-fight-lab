@@ -9,19 +9,20 @@ import {describeMoveEffects} from './effects/validation.mjs';
 import {FIRE_TYPE_ID, isFireTypeId} from './statuses.mjs';
 
 test('round-effect helpers encode duration, hit shields and protect +1', () => {
-  assert.deepEqual(createRoundEffect(44, [3]), {id:44, kind:'round', turns:3, hits:null, shield:null});
-  assert.deepEqual(createRoundEffect(46, [2]), {id:46, kind:'round', turns:null, hits:2, shield:null});
-  assert.deepEqual(createRoundEffect(49, [100]), {id:49, kind:'round', turns:null, hits:null, shield:100});
+  assert.deepEqual(createRoundEffect(44, [3]), {id:44, kind:'round', turns:3, hits:null, shield:null, bind:'self'});
+  assert.deepEqual(createRoundEffect(46, [2]), {id:46, kind:'round', turns:null, hits:2, shield:null, bind:'self', countBased:true});
+  assert.deepEqual(createRoundEffect(49, [100]), {id:49, kind:'round', turns:null, hits:null, shield:100, bind:'self', countBased:true});
   assert.equal(createRoundEffect(821, [2]).turns, 3);
   assert.throws(() => createRoundEffect(1, []), /不是已建模/);
 });
 
 test('clearRoundEffects respects protect and reports success', () => {
+  // 46 (抵挡 N 次) is 次数类: it is kept by 消回合.
   const fighter = {effects: [createRoundEffect(44, [2]), createRoundEffect(46, [1])]};
   const cleared = clearRoundEffects(fighter);
-  assert.equal(cleared.cleared, 2);
+  assert.equal(cleared.cleared, 1);
   assert.equal(cleared.blocked, false);
-  assert.equal(fighter.effects.length, 0);
+  assert.deepEqual(fighter.effects.map(e => e.id), [46]);
   fighter.effects = [createRoundEffect(44, [2]), createRoundEffect(821, [1])];
   assert.equal(hasRoundProtect(fighter), true);
   const blocked = clearRoundEffects(fighter);

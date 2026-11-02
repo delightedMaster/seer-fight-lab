@@ -193,7 +193,13 @@ function visit(node, ctx, path) {
   if (!hookOk) return false;
   if (node.effectId != null) {
     if (ctx.approx) return false;
-    return invokeSkillEffect(node.effectId, node.args ?? [], ctx).succeeded;
+    // Trait-granted 回合类 effects are marked origin 'trait' so 消回合 never removes them (they are not skill effects).
+    const before = new Set([...(ctx.self?.effects ?? []), ...(ctx.target?.effects ?? [])]);
+    const ok = invokeSkillEffect(node.effectId, node.args ?? [], ctx).succeeded;
+    for (const fighter of [ctx.self, ctx.target]) {
+      for (const effect of fighter?.effects ?? []) if (!before.has(effect)) effect.origin = 'trait';
+    }
+    return ok;
   }
   const fn = PRIMITIVES[node.op];
   if (!fn) throw Error(`未知特性原语 ${node.op}`);

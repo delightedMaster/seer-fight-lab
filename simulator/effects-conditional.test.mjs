@@ -117,17 +117,17 @@ test('must-crit and priority auras start next round and last N rounds', () => {
   assert.equal(prio.turns, 1);
 });
 
-test('foe-side priority aura sits on the opponent and bites next round', () => {
+test('foe-side priority aura is caster-bound: stored on the caster, read while the foe acts', () => {
   const built = lab({...FIRST, moves: [fx(723, [1, 3], {Category: 4, Power: 0}), {ID: 2, Category: 4, Power: 0}]});
   const built2 = lab({...LAST, moves: [fx(723, [2, 3], {Category: 4, Power: 0}), {ID: 2, Category: 4, Power: 0}]});
   const none = stepBattle(built.state, [1, 2], built.data);
   assert.equal(none.fighters[1].effects.length, 0);
   let state = stepBattle(built2.state, [1, 2], built2.data);
-  const aura = state.fighters[1].effects.find(e => e.id === 723);
-  assert.deepEqual([aura.spec.op, aura.spec.a, aura.turns, aura.delay], ['priority', -3, 2, 1]);
-  assert.equal(state.fighters[0].effects.length, 0);
+  const aura = state.fighters[0].effects.find(e => e.id === 723);
+  assert.deepEqual([aura.spec.op, aura.spec.a, aura.spec.actsOn, aura.turns, aura.delay, aura.bind], ['priority', -3, 'foe', 2, 1, 'self']);
+  assert.equal(state.fighters[1].effects.length, 0);
   state = stepBattle(state, [2, 2], built2.data);
-  assert.equal(state.fighters[1].effects.find(e => e.id === 723).delay, undefined);
+  assert.equal(state.fighters[0].effects.find(e => e.id === 723).delay, undefined);
 });
 
 test('doubling patterns for strengthen / weaken / chance / fixed damage', () => {

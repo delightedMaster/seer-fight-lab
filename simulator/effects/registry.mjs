@@ -165,10 +165,9 @@ reg(53, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(54, {hooks: ['afterAttack'], apply(ctx, args) {
   const labelTurns = args[0];
-  grantTurn(ctx.target, 54, labelTurns + 1, {
-    gate: 'skill',
+  grantTurn(ctx.self, 54, labelTurns + 1, {
     born: ctx.round,
-    spec: {op: 'outgoingMul', a: 1 / args[1], attacksOnly: true},
+    spec: {op: 'outgoingMul', a: 1 / args[1], attacksOnly: true, actsOn: 'foe'},
   });
   announceTurn(ctx, ctx.target, 54, labelTurns);
   return true;
@@ -552,8 +551,14 @@ function replaceEffect(fighter, effect) {
   fighter.effects.push(effect);
 }
 
+/**
+ * Grant a 回合类 / 次数类 effect. `bind` is the side it is bound to, relative to the caster: 'self' (default) or 'foe'.
+ * The effect is stored on the fighter it is bound to. Caster-bound effects that act on the foe are stored on the caster
+ * with spec.actsOn === 'foe' and read from the foe's side. `turns == null` (下N次 / charges) makes it countBased.
+ */
 function grantTurn(fighter, id, turns, fields = {}) {
-  const effect = {id, kind: 'turn', turns, hits: null, shield: null};
+  const effect = {id, kind: 'turn', turns, hits: null, shield: null, bind: fields.bind ?? 'self'};
+  if (turns == null || fields.countBased) effect.countBased = true;
   if (fields.delay) effect.delay = fields.delay;
   if (fields.gate) effect.gate = fields.gate;
   if (fields.born != null) effect.born = fields.born;
@@ -670,7 +675,8 @@ function turnGate(ctx, id, turns, spec) {
 
 function delayedAura(ctx, id, turns, spec, fighter = ctx.self) {
   grantTurn(fighter, id, turns, {delay: 1, spec});
-  announceTurn(ctx, fighter, id, turns, true);
+  // Caster-held foe auras are announced under the foe's name (the fighter they act on).
+  announceTurn(ctx, spec?.actsOn === 'foe' ? ctx.target : fighter, id, turns, true);
   return true;
 }
 
@@ -835,7 +841,7 @@ reg(598, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(679, {hooks: ['afterAttack'], apply(ctx, args) {
-  grantTurn(ctx.target, 679, args[0], {spec: {op: 'healBlock'}});
+  grantTurn(ctx.target, 679, args[0], {bind: 'foe', spec: {op: 'healBlock'}});
   announceTurn(ctx, ctx.target, 679, args[0]);
   return true;
 }});
@@ -889,7 +895,7 @@ reg(797, {hooks: ['afterAttack'], apply(ctx, args) {
   else if (result.cleared === 0) ctx.log(`${ctx.target.name} 没有可消除的回合类效果`);
   else {
     ctx.log(`${ctx.target.name} 的 ${result.cleared} 个回合类效果被消除`);
-    grantTurn(ctx.target, 797, args[0], {spec: {op: 'healBlock'}});
+    grantTurn(ctx.target, 797, args[0], {bind: 'foe', spec: {op: 'healBlock'}});
     announceTurn(ctx, ctx.target, 797, args[0]);
   }
   return result.cleared > 0;
@@ -1062,10 +1068,19 @@ export function procOnUse(effects, ctx) {
   applySkillHook('onUse', effects, ctx);
 }
 
-export function auraPriority(fighter, move) {
+/** Caster-held auras that act on the foe (spec.actsOn === 'foe'), read while the foe acts. */
+function foeActingAuras(foe, op) {
+  return (foe?.effects || []).filter(effect => activeTurn(effect) && effect.spec?.op === op && effect.spec.actsOn === 'foe');
+}
+
+export function auraPriority(fighter, move, foe = null) {
   let bonus = 0;
   for (const effect of fighter.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'priority') continue;
+    if (!activeTurn(effect) || effect.spec?.op !== 'priority' || effect.spec.actsOn) continue;
+    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+    bonus += effect.spec.a;
+  }
+  for (const effect of foeActingAuras(foe, 'priority')) {
     if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
     bonus += effect.spec.a;
   }
@@ -1134,10 +1149,15 @@ export function auraIgnoresFoeUp(fighter) {
   return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'ignoreFoeUp');
 }
 
-export function auraOutgoingMul(fighter, move) {
+export function auraOutgoingMul(fighter, move, foe = null) {
   let mul = 1;
   for (const effect of fighter.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul') continue;
+    if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul' || effect.spec.actsOn) continue;
+    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+    if (effect.spec.moveType != null && move?.Type !== effect.spec.moveType) continue;
+    mul *= effect.spec.a;
+  }
+  for (const effect of foeActingAuras(foe, 'outgoingMul')) {
     if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
     if (effect.spec.moveType != null && move?.Type !== effect.spec.moveType) continue;
     mul *= effect.spec.a;
@@ -1178,11 +1198,13 @@ export function procDamageReflect(target, attacker, amount, ctx) {
   }
 }
 
-/** 属性技能无效（478 / 695 / 781 / 1019 / 936）：a Category 4 move by a holder with a live blockStatus aura does nothing. */
-export function statusMoveBlockedByAura(fighter, move, random, log) {
+/**
+ * 属性技能无效（478 / 695 / 781 / 1019 / 936）: the restriction is caster-bound. It sits on the caster (foe argument)
+ * as a foe-acting aura, and a Category 4 move by `fighter` does nothing while it is live.
+ */
+export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) {
   if (Number(move?.Category) !== 4) return false;
-  for (const effect of fighter.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'blockStatus') continue;
+  for (const effect of foeActingAuras(foe, 'blockStatus')) {
     if (effect.spec.chance < 100 && random() * 100 >= effect.spec.chance) continue;
     log(`${fighter.name} 因属性技能无效，「${move.Name}」未生效`);
     return true;

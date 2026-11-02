@@ -42,12 +42,14 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
 
   // Aura counted from this round (施放当回合计入, as in batch 8): N rounds including the current one.
-  const lasting = (c, holder, id, turns, spec) => {
+  const lasting = (c, holder, id, turns, spec, shown = holder) => {
     h.grantTurn(holder, id, turns, {spec});
-    h.announceTurn(c, holder, id, turns);
+    h.announceTurn(c, shown, id, turns);
     return true;
   };
-  const block = (c, id, holder, turns, chance) => lasting(c, holder, id, turns, {op: 'blockStatus', chance});
+  // 属性技能无效 is caster-bound (478 family): stored on the caster, read when the foe uses a status move.
+  // Announced under the foe's name, as before.
+  const block = (c, id, turns, chance) => lasting(c, c.self, id, turns, {op: 'blockStatus', chance, actsOn: 'foe'}, c.target);
   // Holder-side trigger aura. The grant half of a trigger effect lands here (on the user's afterAttack).
   const trigger = (c, id, on, a) => lasting(c, c.self, id, a[0], {op: 'trigger', on, id, args: a.slice()});
   // A trigger effect: the grant half runs on afterAttack, the action half when the aura fires (ctx.hook === 'trigger').
@@ -73,16 +75,16 @@ export function buildConditionalTriggered(h, {clearedRound}) {
     return removed > 0 || gained > 0;
   };
 
-  // ---- status-move block: the restriction sits on the foe (the holder whose status moves are 无效).
-  def(478, '属性技能无效', ['afterAttack'], (c, a) => block(c, 478, c.target, a[0], 100));
-  def(695, '属性技能概率无效', ['afterAttack'], (c, a) => block(c, 695, c.target, a[0], a[1]));
+  // ---- status-move block (caster-bound): the foe's status (Category 4) moves are 无效 while the aura lives.
+  def(478, '属性技能无效', ['afterAttack'], (c, a) => block(c, 478, a[0], 100));
+  def(695, '属性技能概率无效', ['afterAttack'], (c, a) => block(c, 695, a[0], a[1]));
   // 781 clears the foe's round-class effects first; the restriction applies only if that clear succeeded.
-  def(781, '消除成功则属性技能无效', ['afterAttack'], (c, a) => (clearedRound(c) ? block(c, 781, c.target, a[0], 100) : false));
-  def(1019, '高伤害则属性技能无效', ['afterAttack'], (c, a) => (c.dealt > a[0] ? block(c, 1019, c.target, a[1], 100) : false));
+  def(781, '消除成功则属性技能无效', ['afterAttack'], (c, a) => (clearedRound(c) ? block(c, 781, a[0], 100) : false));
+  def(1019, '高伤害则属性技能无效', ['afterAttack'], (c, a) => (c.dealt > a[0] ? block(c, 1019, a[1], 100) : false));
   // 936: the status roll; if it does not apply (roll failed or immune), the restriction applies instead.
   def(936, '概率异常，未触发则属性技能无效', ['afterAttack'], (c, a) => {
     if (roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
-    return block(c, 936, c.target, a[2], 100);
+    return block(c, 936, a[2], 100);
   });
 
   // ---- foe's move triggers: `c.self` is the holder, `c.target` is the foe that just moved.
