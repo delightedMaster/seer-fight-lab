@@ -22,7 +22,7 @@
 import {hasStatUp, clearStageSign} from './ops.mjs';
 
 export const DEFENSE_SHAPES = {
-  408: 'tn', 463: 'tn', 125: 'tn', 576: 'tn', 741: 'tn', 874: 'tn', 599: 'tKc', 127: 'ct', 525: 'tc',
+  408: 'tn', 463: 'tn', 125: 'tn', 576: 'tn', 741: 'tn', 874: 'tn', 599: 'tAc', 127: 'ct', 525: 'tc',
   1475: 'tc', 2228: 'tc', 491: 'tc', 2576: 'tn', 68: 't', 766: 'tn', 624: 'tn', 1153: 'tn', 1171: 'tn',
   665: 'ntn', 1548: 'c', 1584: 'c', 969: 'n', 1034: 't', 811: '', 1202: 'ntn', 1265: 'tc', 1121: 'tc',
   8: '',
@@ -154,7 +154,8 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
   lasting(576, '免疫低于阈值的攻击伤害', {turns: A(0), spec: a => inc({kind: ATTACK, immuneBelow: a[1]})});
   lasting(741, '免疫高于阈值的攻击伤害', {turns: A(0), spec: a => inc({kind: ATTACK, immuneAbove: a[1]})});
   lasting(874, '免疫低于阈值的伤害', {turns: A(0), spec: a => inc({kind: ATTACK, immuneBelow: a[1]})});
-  lasting(599, '指定类别伤害减少', {turns: A(0), spec: a => inc({kind: ATTACK, category: a[1], pct: a[2]})});
+  // Category 0 means every attack ("受到伤害减少": a 100% cut is only sensible for all categories), 1 / 2 one category.
+  lasting(599, '指定类别伤害减少', {turns: A(0), spec: a => inc({kind: ATTACK, category: a[1] || null, pct: a[2]})});
   lasting(525, '概率免疫攻击伤害', {turns: A(0), spec: a => inc({kind: ATTACK, immuneChance: a[1]})});
   lasting(1475, '固定与百分比伤害减少', {turns: A(0), spec: a => inc({kind: PINK, pct: a[1]})});
   lasting(2228, '对手固定与百分比伤害减少', {turns: A(0), spec: a => inc({kind: PINK, pct: a[1]})});

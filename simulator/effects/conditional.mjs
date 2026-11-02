@@ -18,6 +18,7 @@ import {ROUND_CLEAR_SHAPES, buildConditionalRoundClear} from './conditional-roun
  * c chance 0-100 | t turns>=1 | s stat 0-5 | S client status index (turns supplied by the effect)
  * D client status index (default duration) | n number>=0 | p percent>=0 | f denominator>0
  * d non-zero integer | i integer | v stage -6..6 | b 0/1 | q count 1-6 | K attack category 1 (physical) or 2 (special)
+ * w stage delta, non-zero -6..6 (real data writes a loss as a negative number) | A attack category filter: 0 = all, 1 physical, 2 special
  */
 export const SHAPES = {
   582: 't', 1283: 'd', 833: 'f', 405: 'n', 402: 'n', 186: 'scd', 148: 'scd', 122: 'scd', 474: 'scd', 158: 'scd',
@@ -49,6 +50,7 @@ const CHECKS = {
   c: v => v >= 0 && v <= 100, t: v => int(v) && v >= 1, s: v => int(v) && v >= 0 && v <= 5,
   n: v => v >= 0, p: v => v >= 0, f: v => v > 0, d: v => int(v) && v !== 0, i: v => int(v),
   v: v => int(v) && v >= -6 && v <= 6, b: v => v === 0 || v === 1, q: v => int(v) && v >= 1 && v <= 6, K: v => v === 1 || v === 2,
+  w: v => int(v) && v !== 0 && v >= -6 && v <= 6, A: v => v === 0 || v === 1 || v === 2,
   S: v => engineStatusFromClient(v) != null,
   D: v => engineStatusFromClient(v) != null && !statusNeedsTurns(engineStatusFromClient(v)),
   P: v => engineStatusFromClient(v) != null,
