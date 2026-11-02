@@ -74,13 +74,30 @@ test('streak: 429 fixed damage ramps per consecutive use and caps', () => {
   assert.deepEqual(after, [290, 270, 245]);
 });
 
-test('skill aura: 611 fires on a later attack, never on the applying move', () => {
+test('skill aura: 611 never fires on the applying move, fires on the next attack-skill use, not on status skills', () => {
   const attack = {Category: 1, Power: 0, SideEffect: [611], SideEffectArg: [2, 30]};
-  const [first, second] = rounds({move: attack}, 2);
-  assert.equal(first.fighters[1].hp, 300);
-  assert.equal(second.fighters[1].hp, 270);
+  const [applied, next] = rounds({move: attack}, 2);
+  assert.equal(applied.fighters[1].hp, 300);
+  assert.equal(next.fighters[1].hp, 270);
+  // Round 2 with a status skill (move 2): the aura granted in round 1 must stay silent.
+  const {state, data} = lab({move: attack});
+  const r1 = stepBattle(state, [1, 2], data);
+  const r2 = stepBattle(r1, [2, 2], data);
+  assert.equal(r1.fighters[1].hp, 300);
+  assert.equal(r2.fighters[1].hp, 300);
   const status = rounds({move: fx(611, [2, 30])}, 2)[1];
   assert.equal(status.fighters[1].hp, 300);
+});
+
+test('skill aura: 1004 (N回合内) fires on the applying move too, doubled when self HP is above the foe', () => {
+  const move = fx(1004, [2, 30]);
+  const [applied, next] = rounds({move}, 2);
+  assert.equal(applied.fighters[1].hp, 270);
+  // Round 2: the aura from round 1 fires before the move (self 300 > foe 270, doubled to 60), then the applying move re-grants and fires once more (60): 270 - 120 = 150.
+  assert.equal(next.fighters[1].hp, 150);
+  // Self HP 300 vs foe 200 is above, so the fixed damage doubles on the applying move.
+  const [doubled] = rounds({move, hp: [300, 200]}, 1);
+  assert.equal(doubled.fighters[1].hp, 140);
 });
 
 test('power hook: 1443 ramps power with the consecutive-use streak and caps it', () => {
