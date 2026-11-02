@@ -12,6 +12,7 @@ import {CRIT_PRIORITY_SHAPES, buildConditionalCritPriority} from './conditional-
 import {TRIGGERED_SHAPES, buildConditionalTriggered} from './conditional-triggered.mjs';
 import {EXECUTE_SHAPES, buildConditionalExecute} from './conditional-execute.mjs';
 import {ROUND_CLEAR_SHAPES, buildConditionalRoundClear} from './conditional-round-clear.mjs';
+import {MISC_SHAPES, buildConditionalMisc} from './conditional-misc.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
@@ -40,6 +41,7 @@ export const SHAPES = {
   ...TRIGGERED_SHAPES,
   ...EXECUTE_SHAPES,
   ...ROUND_CLEAR_SHAPES,
+  ...MISC_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -277,6 +279,7 @@ export function buildConditional(h) {
   for (const [id, def] of buildConditionalTriggered(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalExecute(h)) defs.set(id, def);
   for (const [id, def] of buildConditionalRoundClear(h)) defs.set(id, def);
+  for (const [id, def] of buildConditionalMisc(h)) defs.set(id, def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {
