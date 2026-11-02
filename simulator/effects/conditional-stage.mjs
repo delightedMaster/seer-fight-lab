@@ -16,7 +16,7 @@ import {STAT_KEYS, GAME_STAT_KEYS} from './ops.mjs';
 export const STAGE_SHAPES = {
   911: 'd', 1338: 'd', 1020: 'd', 952: 'd',
   195: '', 494: '', 486: 't',
-  425: 'qn', 198: 'qn', 446: '', 849: 'tq', 677: 't',
+  425: 'qw', 198: 'qw', 446: '', 849: 'tq', 677: 't',
   143: '', 1061: '', 1232: '', 835: '', 1167: '',
   1044: 't', 1010: 'tp', 1012: 'n', 1025: 'f', 1062: 'f', 1022: 'n', 1052: 'd', 1009: 'd', 1170: 'n', 1261: 'n', 1199: 't',
   842: 'p', 1103: 'p', 1152: 'p', 1021: 'p', 1439: 'p', 1198: 'p', 431: '', 413: 'n', 808: 'n', 628: 'p',
@@ -174,8 +174,10 @@ export function buildConditionalStage(h, k) {
   }, '无视对手能力提升');
 
   // Random stats.
-  AFTER(425, (c, a) => randomStatShift(c, a[0], a[1], true));
-  AFTER(198, (c, a) => randomStatShift(c, a[0], a[1], false));
+  // Arg 1 is the stage delta for the foe. Real data writes it as a negative number ("-2"), so the magnitude is
+  // taken with abs: the foe loses that many levels on each picked stat, and 425 gives self the same amount back.
+  AFTER(425, (c, a) => randomStatShift(c, a[0], Math.abs(a[1]), true));
+  AFTER(198, (c, a) => randomStatShift(c, a[0], Math.abs(a[1]), false));
   AFTER(446, c => {
     const chosen = h.pickSome(STAT_KEYS, 3, c.random);
     const delta = Object.fromEntries(chosen.map(k => [k, 1]));
