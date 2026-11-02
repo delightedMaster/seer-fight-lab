@@ -3,6 +3,8 @@ import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './
 import {traitApprox} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
+import {forcedFirst, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
+import {hasStatUp} from './effects/ops.mjs';
 import {IGNORE_FOE_UP_IDS} from './effects/conditional-stage.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
@@ -88,7 +90,7 @@ function probeOf(target) {
 }
 function sequentialHitTotal(perHit, hitCount, target, effects, commit, move) {
   if ((target.attackImmuneTurns || 0) > 0 || (target.attackDamageImmuneTurns || 0) > 0) return 0;
-  const ignoreShield = effects.some((e) => e.id === 1568);
+  const ignoreShield = effects.some((e) => e.id === 1568 || (e.id === 2079 && (target.shield || 0) > 0));
   const probe = probeOf(target);
   const blockFx = target.effects?.find((e) => e.id === 46 && e.hits > 0);
   const pointFx = target.effects?.find((e) => e.id === 49 && e.shield > 0);
@@ -162,9 +164,12 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   }
   const bonus = auraPriority(fighter, move);
   if (bonus) value += bonus;
+  if (forcedFirst(fighter, move)) value += FORCED_FIRST_BONUS;
   if (moveHasPriorityHook(move)) {
     const foe = state.fighters[1 - side];
-    const ctx = {self: fighter, target: foe, foe, move, priorityAdd: 0, random: random || (() => 0), log() {}};
+    // approx: a percent priority chance (482) counts as taken when its chance is at least 50.
+    const ctx = {self: fighter, target: foe, foe, move, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
+    Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(foe.type, fighter.type, data) > 1});
     const fromMove = movePriorityAdd(move, ctx);
     if (fromMove) value += fromMove;
   }
@@ -210,6 +215,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   let power=move.Power||0;
   for(const e of effects){
     if(e.id===2 && target.hp<target.maxHp/2) power*=2;
+    else if(e.id===539 && hasStatUp(target)) power*=2;
     else if(e.id===35) power+=punishmentPowerBonus(move, target);
   }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
