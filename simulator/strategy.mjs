@@ -1,7 +1,8 @@
-import {stepBattle, effectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox} from './traits/index.mjs';
-import {auraOutgoingMul, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus} from './effects/registry.mjs';
+import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus} from './effects/registry.mjs';
+import {IGNORE_FOE_UP_IDS} from './effects/conditional-stage.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
 export function legalActions(state,side){
@@ -194,6 +195,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
   let outgoingMul=auraOutgoingMul(self, move),incomingMul=1,traitHeal=0,attackBonus=0;
+  const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id));
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
     outgoingMul*=out.outgoingMul;
@@ -208,7 +210,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     const factor=effectiveness(move.Type,target.type,data);
     if(factor!==0){
       const stab=stabMultiplier(self.type,move.Type,data);
-      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=stagedStat(target,move.Category===1?'def':'spDef');
+      const atk=stagedStat(self,move.Category===1?'atk':'spAtk'),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp);
       let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, outgoingMul);
       perHit=Math.max(1, perHit);
       if(incomingMul!==1) perHit=Math.max(0, perHit*incomingMul);
