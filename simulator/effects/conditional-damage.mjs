@@ -1,0 +1,137 @@
+// Batch 9: conditional damage (fixed / percent damage with 天敌, HP, streak and self-stat conditions).
+// Registered through conditional.mjs (single registration path). Same argument-kind letters as SHAPES.
+// Streak counting reuses effect 9's moveStreak (bumped on 'onUse', read after the attack or in the power hook).
+import {bumpStreak, streakCount} from './conditional-heal.mjs';
+import {stagedStatOf} from './ops.mjs';
+
+export const DAMAGE_SHAPES = {
+  428: 'n', 990: 'n', 422: 'p', 534: '', 943: 'p', 459: 'p', 455: 'fn', 774: 'f',
+  1155: 'ppp', 411: 'ppp', 1072: 'ppp', 1163: 'ppp', 429: 'nnn', 497: 'nnn',
+  645: 'ff', 132: '', 845: 'fp', 1652: 'fn', 1443: 'pp', 1360: 'p', 488: 'np', 567: '',
+  611: 'tn', 1004: 'tn',
+};
+
+// Skill-gated fixed damage (611 / 1004): fires on later skill uses by the holder, never on the applying move.
+export function runFixedAura(h, spec, c) {
+  if (spec.attackOnly && ![1, 2].includes(c.move?.Category)) return false;
+  const amount = spec.dbl && c.self.hp > c.target.hp ? spec.a * 2 : spec.a;
+  const n = h.hurt(c, c.target, {fixed: amount}, 'fixed');
+  c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
+  return n > 0;
+}
+
+export function buildConditionalDamage(h, k) {
+  const {clearedRound} = k;
+  const A = i => (c, a) => a[i];
+  const always = () => true;
+  const foeCounter = c => c.foeCounters === true;
+  const selfHigher = c => c.self.hp > c.target.hp;
+  const selfLower = c => c.self.hp < c.target.hp;
+  const lostHp = c => c.self.maxHp - c.self.hp;
+
+  const fixed = amount => (c, a) => {
+    const n = h.hurt(c, c.target, {fixed: amount(c, a)}, 'fixed');
+    c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
+    return n > 0;
+  };
+  const pink = amount => (c, a) => {
+    const n = h.applyPink(c, c.target, amount(c, a));
+    c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
+    return n > 0;
+  };
+  const defSum = fighter => stagedStatOf(fighter, 'def') + stagedStatOf(fighter, 'spDef');
+  // Streak value: base + step per consecutive use, capped. The first use gets the base value.
+  const ramp = (a, n) => Math.min(a[2], a[0] + (n - 1) * a[1]);
+
+  // Plain afterAttack effects: [condition, action].
+  const AFTER = {
+    428: [foeCounter, fixed(A(0))],
+    990: [clearedRound, fixed(A(0))],
+    422: [always, fixed((c, a) => c.dealt * a[0] / 100)],
+    534: [always, pink(c => defSum(c.self) * 10 / 100)],
+    943: [always, pink((c, a) => defSum(c.self) * a[0] / 100)],
+    459: [always, pink((c, a) => stagedStatOf(c.target, 'def') * a[0] / 100)],
+    455: [always, fixed((c, a) => Math.floor(lostHp(c) / a[0]) * a[1])],
+    774: [selfHigher, pink((c, a) => c.target.maxHp / a[0])],
+  };
+  // Escalating effects: a per-use value read from the streak counter (n = consecutive uses of this move).
+  // 1155 / 411 / 1072 / 1163 ramp a percentage (a = [base%, step%, cap%]); 429 / 497 ramp flat damage.
+  const STREAK = {
+    1155: ['pink', (c, a, n) => c.self.maxHp * ramp(a, n) / 100],
+    411: ['pink', (c, a, n) => c.target.hp * ramp(a, n) / 100],
+    1072: ['pink', (c, a, n) => c.self.hp * ramp(a, n) / 100],
+    1163: ['pink', (c, a, n) => (stagedStatOf(c.self, 'spAtk') + stagedStatOf(c.self, 'spd')) * ramp(a, n) / 100],
+    429: ['fixed', (c, a, n) => ramp(a, n)],
+    497: ['fixed', (c, a, n) => ramp(a, n) * (foeCounter(c) ? 2 : 1)],
+  };
+
+  const defs = new Map();
+  for (const [idText, [cond, act]] of Object.entries(AFTER)) {
+    const id = Number(idText);
+    defs.set(id, {hooks: ['afterAttack'], apply(c, a) { return cond(c, a) && act(c, a); }});
+  }
+  // Streak effects need the 'onUse' bump before their own hook reads the counter.
+  for (const [idText, [kind, amount]] of Object.entries(STREAK)) {
+    const act = kind === 'pink' ? pink : fixed;
+    const run = act((c, a) => amount(c, a, streakCount(c)));
+    defs.set(Number(idText), {hooks: ['onUse', 'afterAttack'], apply(c, a) {
+      if (c.hook === 'onUse') return bumpStreak(c);
+      return run(c, a);
+    }});
+  }
+
+  // Power hook (runs before outgoing multipliers, on the strike context).
+  const POW = {
+    645: [(c, a) => c.self.hp < c.self.maxHp / a[0], (c, a) => { c.power *= a[1]; return true; }],
+    132: [selfLower, c => { c.power *= 2; return true; }],
+    845: [(c, a) => c.self.hp > c.self.maxHp / a[0], (c, a) => { c.power *= 1 + a[1] / 100; return true; }],
+    1652: [always, (c, a) => {
+      const steps = Math.floor((lostHp(c) / c.self.maxHp * 100) / a[0]);
+      if (steps <= 0) return false;
+      c.power += steps * a[1];
+      return true;
+    }],
+  };
+  for (const [idText, [cond, act]] of Object.entries(POW)) {
+    defs.set(Number(idText), {hooks: ['power'], apply(c, a) { return cond(c, a) && act(c, a); }});
+  }
+  // 1443: consecutive-use power ramp (streak bumped on 'onUse').
+  defs.set(1443, {hooks: ['onUse', 'power'], apply(c, a) {
+    if (c.hook === 'onUse') return bumpStreak(c);
+    const pct = Math.min(a[1], a[0] * (streakCount(c) - 1));
+    if (pct <= 0) return false;
+    c.power *= 1 + pct / 100;
+    return true;
+  }});
+
+  // Outgoing damage multipliers.
+  const OUT = {
+    1360: [selfHigher, (c, a) => 1 + a[0] / 100],
+    488: [(c, a) => c.target.hp < a[0], (c, a) => 1 + a[1] / 100],
+    567: [foeCounter, () => 2],
+  };
+  for (const [idText, [cond, mul]] of Object.entries(OUT)) {
+    defs.set(Number(idText), {hooks: ['outgoing'], apply(c, a) {
+      if (!cond(c, a)) return false;
+      const before = c.outgoingMul;
+      c.outgoingMul *= mul(c, a);
+      return c.outgoingMul !== before;
+    }});
+  }
+
+  // Skill-gated fixed damage for N rounds after the applying move (the applying move does not trigger it).
+  const skillFixedAura = (spec, label) => {
+    const act = (c, a, _k, id) => {
+      h.grantTurn(c.self, id, a[0] + 1, {gate: 'skill', born: c.round, spec: spec(a)});
+      h.announceTurn(c, c.self, id, a[0]);
+      return true;
+    };
+    act.label = label;
+    return act;
+  };
+  const auraDef = (id, act) => ({hooks: ['afterAttack'], label: act.label, apply(c, a) { return act(c, a, 1, id); }});
+  defs.set(611, auraDef(611, skillFixedAura(a => ({op: 'fixedAura', a: a[1], attackOnly: true}), '攻击附加固定伤害')));
+  defs.set(1004, auraDef(1004, skillFixedAura(a => ({op: 'fixedAura', a: a[1], dbl: 'selfHigher'}), '技能附加固定伤害')));
+
+  return defs;
+}
