@@ -1197,6 +1197,11 @@ export function procStatOnOpponentStatus(holder, move, ctx) {
   }
 }
 
+/** True when any parsed skill effect registers the given hook (e.g. 'accuracy'). */
+export function effectsHaveHook(effects, hook) {
+  return (effects || []).some(effect => SKILL_EFFECTS.get(effect.id)?.hooks?.includes(hook));
+}
+
 export function skillHitCount(move, effects, random) {
   for (const effect of effects || []) {
     const read = SKILL_EFFECTS.get(effect.id)?.hitCount;
