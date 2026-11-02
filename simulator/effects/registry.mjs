@@ -6,6 +6,7 @@ import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
 import {runHitSpec} from './conditional-status.mjs';
 import {runFixedAura} from './conditional-damage.mjs';
+import {runStageSpec} from './conditional-stage.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -643,6 +644,8 @@ function runSpec(spec, ctx) {
     applyStageVector(ctx, spec.foe ? ctx.target : ctx.self, spec.vec);
   } else if (spec.op === 'fixedAura') {
     runFixedAura(CONDITIONAL_HELPERS, spec, ctx);
+  } else if (spec.op === 'stageOps') {
+    runStageSpec(CONDITIONAL_HELPERS, spec, ctx);
   } else {
     runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
@@ -1120,6 +1123,11 @@ export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experime
       def.apply(makeCtx(self, target, { move, side }), effect.args);
     }
   }
+}
+
+/** 效果 195 / 494 / 486：本方出招时无视对手的能力提升（对手正向能力等级按 0 计算伤害）。 */
+export function auraIgnoresFoeUp(fighter) {
+  return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'ignoreFoeUp');
 }
 
 export function auraOutgoingMul(fighter, move) {
