@@ -4,7 +4,7 @@
 import {hasStatUp} from './ops.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
 import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} from './conditional-status.mjs';
-import {STATUS_DEFS, engineStatusFromClient, statusNeedsTurns, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
+import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
 import {DAMAGE_SHAPES, buildConditionalDamage} from './conditional-damage.mjs';
 import {STAGE_SHAPES, buildConditionalStage} from './conditional-stage.mjs';
 import {DEFENSE_SHAPES, buildConditionalDefense} from './conditional-defense.mjs';
@@ -54,7 +54,7 @@ const CHECKS = {
   v: v => int(v) && v >= -6 && v <= 6, b: v => v === 0 || v === 1, q: v => int(v) && v >= 1 && v <= 6, K: v => v === 1 || v === 2,
   w: v => int(v) && v !== 0 && v >= -6 && v <= 6, A: v => v === 0 || v === 1 || v === 2,
   S: v => engineStatusFromClient(v) != null,
-  D: v => engineStatusFromClient(v) != null && !statusNeedsTurns(engineStatusFromClient(v)),
+  D: v => engineStatusFromClient(v) != null,
   P: v => engineStatusFromClient(v) != null,
 };
 

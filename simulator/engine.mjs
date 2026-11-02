@@ -912,7 +912,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       procOnHit(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}));
     if (attackResolved) {
       maybeWakeFromSleep(target, move, log);
-      maybeConvertFlammable(target, move, data, log, {blocksStatus:(f,id)=>traitBlocks(f,self,state,'status',id)});
+      maybeConvertFlammable(target, move, data, log, {random:()=>battleRandom(state)});
     }
     const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
     Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});

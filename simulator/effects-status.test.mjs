@@ -71,7 +71,7 @@ test('random-from-list uses the seeded RNG and rejects unmodelled members', () =
   assert.ok(seen.size >= 3);
   assert.deepEqual(foeIds(withFoe({}, fa(176, [0]))), []);
   assert.throws(() => validateStatusNames(['烧伤', '山神守护']), /未建模/);
-  assert.throws(() => parseEffects({SideEffect: [549], SideEffectArg: [2]}), /未建模或需指定回合/); // list holds 疲惫
+  assert.doesNotThrow(() => parseEffects({SideEffect: [549], SideEffectArg: [2]})); // list holds 疲惫: rolled 2~3 without turns
   assert.throws(() => parseEffects({SideEffect: [451], SideEffectArg: [30, 4]}), /个数无效/);
   assert.doesNotThrow(() => parseEffects({SideEffect: [851], SideEffectArg: [2]}));
 });
