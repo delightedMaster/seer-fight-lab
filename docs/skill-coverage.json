@@ -9,13 +9,13 @@
       "played": 13011,
       "staticOnly": 0,
       "invalidPp": [],
-      "strictSupported": 11782,
-      "limitedSkills": 1229,
+      "strictSupported": 11788,
+      "limitedSkills": 1223,
       "families": {
         "other": {
           "label": "其他",
-          "effects": 49,
-          "skills": 305
+          "effects": 47,
+          "skills": 295
         },
         "conditional-damage": {
           "label": "条件增伤（威力/固定/百分比）",
@@ -308,12 +308,6 @@
           "effectId": 648,
           "text": "若对手下次使用的攻击技能未命中则令对手8",
           "family": "status",
-          "skills": 8
-        },
-        {
-          "effectId": 760,
-          "text": "攻击时造成的伤害不会出现微弱（克制关系为微弱时都变成普通）",
-          "family": "other",
           "skills": 8
         },
         {
@@ -1293,6 +1287,12 @@
           "text": "命中后40%使对手72回合,遇到天敌概率翻倍",
           "family": "status",
           "skills": 2
+        },
+        {
+          "effectId": 642,
+          "text": "5回合内若对手攻击技能命中则己方在场精灵70%做出0",
+          "family": "out-of-scope",
+          "skills": 2
         }
       ],
       "failures": []
@@ -1312,8 +1312,8 @@
         37460,
         38387
       ],
-      "strictSupported": 10671,
-      "limitedSkills": 7879,
+      "strictSupported": 10911,
+      "limitedSkills": 7639,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
@@ -1322,8 +1322,8 @@
         },
         "other": {
           "label": "其他",
-          "effects": 249,
-          "skills": 1961
+          "effects": 242,
+          "skills": 1562
         },
         "conditional-damage": {
           "label": "条件增伤（威力/固定/百分比）",
@@ -1332,8 +1332,8 @@
         },
         "status": {
           "label": "附加/解除异常",
-          "effects": 172,
-          "skills": 899
+          "effects": 171,
+          "skills": 868
         },
         "heal": {
           "label": "恢复/吸血",
@@ -1409,28 +1409,10 @@
           "skills": 142
         },
         {
-          "effectId": 1014,
-          "text": "全属性+1，自身当前体力高于最大体力的1/2时强化效果翻倍",
-          "family": "other",
-          "skills": 103
-        },
-        {
-          "effectId": 893,
-          "text": "全属性+1，自身满体力时强化效果翻倍",
-          "family": "other",
-          "skills": 96
-        },
-        {
           "effectId": null,
           "text": "效果参数总数不匹配：本技能全部附加效果未结算",
           "family": "other",
           "skills": 90
-        },
-        {
-          "effectId": 1397,
-          "text": "全属性+1，自身体力低于1/2时强化效果翻倍",
-          "family": "other",
-          "skills": 83
         },
         {
           "effectId": null,
@@ -1451,22 +1433,10 @@
           "skills": 73
         },
         {
-          "effectId": 760,
-          "text": "攻击时造成的伤害不会出现微弱（克制关系为微弱时都变成普通）",
-          "family": "other",
-          "skills": 72
-        },
-        {
           "effectId": 928,
           "text": "消除对手回合类效果，消除成功则己方免疫下1次受到的异常状态",
           "family": "out-of-scope",
           "skills": 58
-        },
-        {
-          "effectId": 795,
-          "text": "每次使用则当回合造成的攻击伤害额外提升10%，最高额外提升50%",
-          "family": "other",
-          "skills": 56
         },
         {
           "effectId": 980,
@@ -1637,12 +1607,6 @@
           "skills": 33
         },
         {
-          "effectId": 1326,
-          "text": "全属性+1，自身处于护盾状态时强化效果翻倍",
-          "family": "status",
-          "skills": 33
-        },
-        {
           "effectId": 907,
           "text": "反转自身能力下降状态，反转成功则使对手随机1个技能PP归零",
           "family": "pp",
@@ -1658,12 +1622,6 @@
           "effectId": 663,
           "text": "3回合内若对手使用攻击技能则100%使对手2",
           "family": "triggered",
-          "skills": 31
-        },
-        {
-          "effectId": 1086,
-          "text": "自身体力低于对手时造成的伤害提高50%",
-          "family": "other",
           "skills": 31
         },
         {
@@ -2600,6 +2558,48 @@
           "effectId": 816,
           "text": "免疫对手下1次攻击技能造成的伤害并直接扣除对手等量体力",
           "family": "mitigation",
+          "skills": 14
+        },
+        {
+          "effectId": 511,
+          "text": "30%概率威力翻倍 体力低于1/2时概率增加60%",
+          "family": "conditional-damage",
+          "skills": 14
+        },
+        {
+          "effectId": 951,
+          "text": "反转对手能力提升状态，反转成功则己方免疫下1次受到的异常状态",
+          "family": "out-of-scope",
+          "skills": 14
+        },
+        {
+          "effectId": 991,
+          "text": "未击败对手则对方下1次攻击技能将100%被己方闪避",
+          "family": "out-of-scope",
+          "skills": 14
+        },
+        {
+          "effectId": 1073,
+          "text": "3回合内受到的技能伤害大于300则主动恢复自身全部体力并造成等同于恢复量的固定伤害",
+          "family": "heal",
+          "skills": 14
+        },
+        {
+          "effectId": 55,
+          "text": "5回合内，自身与对方反转战斗时属性",
+          "family": "stage-ops",
+          "skills": 14
+        },
+        {
+          "effectId": 1108,
+          "text": "自身每处于一种强化状态则技能连击数+1，对手每处于一种弱化状态则技能连击数+1",
+          "family": "stage-ops",
+          "skills": 14
+        },
+        {
+          "effectId": 1181,
+          "text": "3回合内每回合使用技能80%令对手20，未触发则令对手全属性-1",
+          "family": "status",
           "skills": 14
         }
       ],
