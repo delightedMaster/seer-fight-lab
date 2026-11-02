@@ -9,8 +9,8 @@
       "played": 13011,
       "staticOnly": 0,
       "invalidPp": [],
-      "strictSupported": 11766,
-      "limitedSkills": 1245,
+      "strictSupported": 11782,
+      "limitedSkills": 1229,
       "families": {
         "other": {
           "label": "其他",
@@ -24,8 +24,8 @@
         },
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
-          "effects": 69,
-          "skills": 231
+          "effects": 68,
+          "skills": 215
         },
         "heal": {
           "label": "恢复/吸血",
@@ -74,8 +74,8 @@
         },
         "mitigation": {
           "label": "减伤/伤害上限/免疫伤害",
-          "effects": 9,
-          "skills": 15
+          "effects": 8,
+          "skills": 13
         },
         "pp": {
           "label": "PP 操作",
@@ -158,12 +158,6 @@
           "effectId": null,
           "text": "零威力攻击的特殊伤害未实现时，本技能可能不造成伤害",
           "family": "other",
-          "skills": 16
-        },
-        {
-          "effectId": 425,
-          "text": "随机吸取对手{0}项属性{1}，并将该属性附加给自己",
-          "family": "stage-ops",
           "skills": 16
         },
         {
@@ -1271,12 +1265,6 @@
           "skills": 2
         },
         {
-          "effectId": 599,
-          "text": "{0}回合内受到{1}伤害减少{2}%",
-          "family": "mitigation",
-          "skills": 2
-        },
-        {
           "effectId": 613,
           "text": "2回合内自身令对手使用的5系攻击技能无效",
           "family": "triggered",
@@ -1292,6 +1280,18 @@
           "effectId": 617,
           "text": "消耗自身全部体力给对手造成300-400点伤害,若造成伤害大于对手体力，则对手必定留1点血",
           "family": "conditional-damage",
+          "skills": 2
+        },
+        {
+          "effectId": 630,
+          "text": "3回合内，0状态被消除，则有50%概率使对手-1",
+          "family": "status",
+          "skills": 2
+        },
+        {
+          "effectId": 640,
+          "text": "命中后40%使对手72回合,遇到天敌概率翻倍",
+          "family": "status",
           "skills": 2
         }
       ],
@@ -1312,13 +1312,13 @@
         37460,
         38387
       ],
-      "strictSupported": 10615,
-      "limitedSkills": 7935,
+      "strictSupported": 10671,
+      "limitedSkills": 7879,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
-          "effects": 268,
-          "skills": 2083
+          "effects": 267,
+          "skills": 2022
         },
         "other": {
           "label": "其他",
@@ -1370,15 +1370,15 @@
           "effects": 57,
           "skills": 361
         },
-        "mitigation": {
-          "label": "减伤/伤害上限/免疫伤害",
-          "effects": 45,
-          "skills": 343
-        },
         "ko": {
           "label": "击败/未击败条件",
           "effects": 50,
           "skills": 343
+        },
+        "mitigation": {
+          "label": "减伤/伤害上限/免疫伤害",
+          "effects": 44,
+          "skills": 338
         },
         "reflect": {
           "label": "反弹/反馈伤害",
@@ -1455,12 +1455,6 @@
           "text": "攻击时造成的伤害不会出现微弱（克制关系为微弱时都变成普通）",
           "family": "other",
           "skills": 72
-        },
-        {
-          "effectId": 425,
-          "text": "随机吸取对手{0}项属性{1}，并将该属性附加给自己",
-          "family": "stage-ops",
-          "skills": 68
         },
         {
           "effectId": 928,
@@ -2601,6 +2595,12 @@
           "text": "自身主动切换下场后令己方下只精灵出战时恢复200点体力",
           "family": "out-of-scope",
           "skills": 15
+        },
+        {
+          "effectId": 816,
+          "text": "免疫对手下1次攻击技能造成的伤害并直接扣除对手等量体力",
+          "family": "mitigation",
+          "skills": 14
         }
       ],
       "failures": []
