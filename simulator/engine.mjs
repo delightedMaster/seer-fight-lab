@@ -733,10 +733,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
-    // Defender-held misses (432 / 78 / 426 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
+    // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
-    const avoid = missAvoidance(target, move);
-    if (avoid.all) {log('未命中');continue;}
+    const avoidDodge = missAvoidance(target, move);
     let mustHitByMove = false;
     if (effectsHaveHook(effects, 'accuracy')) {
       const accuracyCtx = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i});
@@ -745,7 +744,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     const sure = Boolean(move.MustHit) || mustHitByMove || sureHitAura(self, move);
     const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
-    const dodged = () => avoid.dodge >= 100 || (avoid.dodge > 0 && battleRandom(state) * 100 < avoid.dodge);
+    const dodged = () => avoidDodge >= 100 || (avoidDodge > 0 && battleRandom(state) * 100 < avoidDodge);
     if (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitChance)) {log('未命中');continue;}
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});

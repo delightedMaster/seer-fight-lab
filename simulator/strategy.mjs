@@ -203,10 +203,9 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   const effects=knownEffects(move);
   // Defender-held evasion (426 / 78 / 432 ...) and attacker-held sure hits (81, 1860 ...), as in engine.mjs.
   const sure=Boolean(move.MustHit)||accuracyMustHit(effects,self,target)||sureHitAura(self,move);
-  const avoid=missAvoidance(target,move);
-  if(avoid.all)return noBlow();
+  const avoidDodge=missAvoidance(target,move);
   if(extra.forceMiss && !sure)return noBlow();
-  const hitProb=sure?1:expectedHitProbability(move,self)*(1-avoid.dodge/100);
+  const hitProb=sure?1:expectedHitProbability(move,self)*(1-avoidDodge/100);
   const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
   for(const e of effects){
