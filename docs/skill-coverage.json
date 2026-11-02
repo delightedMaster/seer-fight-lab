@@ -1312,23 +1312,23 @@
         37460,
         38387
       ],
-      "strictSupported": 10612,
-      "limitedSkills": 7937,
+      "strictSupported": 10615,
+      "limitedSkills": 7935,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
-          "effects": 269,
-          "skills": 2084
+          "effects": 268,
+          "skills": 2083
         },
         "other": {
           "label": "其他",
-          "effects": 250,
-          "skills": 1956
+          "effects": 249,
+          "skills": 1961
         },
         "conditional-damage": {
           "label": "条件增伤（威力/固定/百分比）",
-          "effects": 207,
-          "skills": 1261
+          "effects": 206,
+          "skills": 1254
         },
         "status": {
           "label": "附加/解除异常",
@@ -1342,8 +1342,8 @@
         },
         "pp": {
           "label": "PP 操作",
-          "effects": 122,
-          "skills": 589
+          "effects": 121,
+          "skills": 585
         },
         "triggered": {
           "label": "回合内触发（受击/对手出招）",
@@ -1352,7 +1352,7 @@
         },
         "out-of-scope": {
           "label": "换宠/组队/场外（单挑不做）",
-          "effects": 129,
+          "effects": 128,
           "skills": 548
         },
         "priority": {
@@ -1362,8 +1362,8 @@
         },
         "order": {
           "label": "先/后出手条件",
-          "effects": 37,
-          "skills": 378
+          "effects": 36,
+          "skills": 377
         },
         "crit": {
           "label": "致命一击",
@@ -1406,7 +1406,7 @@
           "effectId": null,
           "text": "零威力攻击的特殊伤害未实现时，本技能可能不造成伤害",
           "family": "other",
-          "skills": 143
+          "skills": 142
         },
         {
           "effectId": 1014,

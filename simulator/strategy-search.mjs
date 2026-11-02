@@ -262,19 +262,19 @@ function armExpectedEffects(self, foe, move, round) {
   try { effects = parseEffects(move); } catch { return; }
   const replace = (fighter, id, turns, spec) => {
     fighter.effects = (fighter.effects || []).filter((entry) => entry.id !== id);
-    fighter.effects.push({id, kind: 'turn', turns, hits: null, shield: null, gate: 'skill', born: round, spec});
+    fighter.effects.push({id, kind: 'turn', turns, hits: null, shield: null, bind: 'self', gate: 'skill', born: round, spec});
   };
   for (const effect of effects) {
     if (effect.id === 41) {
       const turns = (effect.args[0] + effect.args[1]) / 2;
       self.effects = (self.effects || []).filter((entry) => entry.id !== 41);
-      self.effects.push({id: 41, kind: 'round', turns, hits: null, shield: null});
+      self.effects.push({id: 41, kind: 'round', turns, hits: null, shield: null, bind: 'self'});
     } else if (effect.id === 52) {
       replace(self, 52, effect.args[0] + 1, {op: 'foeForceMiss'});
     } else if (effect.id === 53) {
       replace(self, 53, effect.args[0] + 1, {op: 'outgoingMul', a: effect.args[1], attacksOnly: true});
     } else if (effect.id === 54) {
-      replace(foe, 54, effect.args[0] + 1, {op: 'outgoingMul', a: 1 / effect.args[1], attacksOnly: true});
+      replace(self, 54, effect.args[0] + 1, {op: 'outgoingMul', a: 1 / effect.args[1], attacksOnly: true, actsOn: 'foe'});
     }
   }
 }
