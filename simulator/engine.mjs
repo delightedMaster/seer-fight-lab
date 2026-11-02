@@ -743,15 +743,22 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     // checks below consume exactly the same random draws as before.
     const avoidDodge = missAvoidance(target, move);
     let mustHitByMove = false;
+    let mustMissByMove = false;
     if (effectsHaveHook(effects, 'accuracy')) {
       const accuracyCtx = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i});
       applySkillHook('accuracy', effects, accuracyCtx);
       mustHitByMove = accuracyCtx.mustHit === true;
+      mustMissByMove = accuracyCtx.mustMiss === true;
     }
     const sure = Boolean(move.MustHit) || mustHitByMove || sureHitAura(self, move);
     const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
     const dodged = () => avoidDodge >= 100 || (avoidDodge > 0 && battleRandom(state) * 100 < avoidDodge);
-    if (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitChance)) {log('未命中');continue;}
+    if (mustMissByMove || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitChance))) {
+      log('未命中');
+      // Miss hook (1282): runs only when a move with that effect misses.
+      if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      continue;
+    }
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
     Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});

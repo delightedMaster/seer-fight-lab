@@ -51,6 +51,8 @@ function validateBatch(id, values) {
   if (id === 598 && (!Number.isInteger(values[1]) || values[1] <= 0)) throw Error('效果参数无效');
   if ([1001, 946, 885, 962].includes(id) && !Number.isInteger(values[0])) throw Error('能力变化参数超出范围');
   if (id === 1220 && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('回合类效果参数无效');
+  if (id === 118 && (values[0] < 0 || values[1] < values[0])) throw Error('随机威力区间无效');
+  if (id === 604 && (values[0] < 0 || values[1] < values[0] || values[2] < 0 || values[3] < 0)) throw Error('随机威力参数无效');
   if ([101, 1048, 925, 986].includes(id) && !(values[0] >= 0)) throw Error('伤害比例无效');
   if (id === 1084 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('固定伤害无效');
   if (id === 585) validateStageVector(values);

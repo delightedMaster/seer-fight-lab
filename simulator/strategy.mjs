@@ -210,6 +210,8 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   const sure=Boolean(move.MustHit)||accuracyMustHit(effects,self,target)||sureHitAura(self,move);
   const avoidDodge=missAvoidance(target,move);
   if(extra.forceMiss && !sure)return noBlow();
+  // 7: can only hit when the foe has more HP than the user (approx: a miss otherwise).
+  if(effects.some(e=>e.id===7) && !(target.hp>self.hp))return noBlow();
   const hitProb=sure?1:expectedHitProbability(move,self)*(1-avoidDodge/100);
   const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
@@ -217,6 +219,10 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     if(e.id===2 && target.hp<target.maxHp/2) power*=2;
     else if(e.id===539 && hasStatUp(target)) power*=2;
     else if(e.id===35) power+=punishmentPowerBonus(move, target);
+    // Batch 9 (approx): random power uses the mean of its range; a streak (604) is not modelled.
+    else if(e.id===61) power=100;
+    else if(e.id===70) power=185;
+    else if(e.id===118||e.id===604) power=(e.args[0]+e.args[1])/2;
   }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
   let outgoingMul=auraOutgoingMul(self, move),incomingMul=1,traitHeal=0,attackBonus=0;
@@ -260,6 +266,12 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===11)pink+=(a[0]/100)*hitProb*(target.maxHp/8);
     else if(e.id===29)pink+=a[0];
     else if(e.id===1528)dealt+=a[0];
+    // Batch 9 (approx): kill chance counts as the foe's remaining HP times the chance (1318/1591/1673 roll first, then their alternative).
+    else if(e.id===36||e.id===1318||e.id===1591)dealt+=target.hp*a[0]/100*hitProb;
+    else if(e.id===1673)dealt+=target.hp*a[0]/100*hitProb+Math.max(0,a[1]-attackDealt)*(1-a[0]/100)*hitProb;
+    else if(e.id===1282)dealt+=a[0]*hitProb;
+    else if(e.id===423)dealt+=Math.floor(defenseStat(target,'def',ignoreFoeUp))*hitProb;
+    else if(e.id===7)dealt+=Math.max(0,target.hp-self.hp)*hitProb;
     else if(e.id===831)pink+=self.maxHp*a[0]/100;
     else if(e.id===906)pink+=target.maxHp*a[0]/100;
     else if(e.id===436)pink+=(self.maxHp-self.hp)*a[0]/100;
