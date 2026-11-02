@@ -9,18 +9,13 @@
       "played": 13011,
       "staticOnly": 0,
       "invalidPp": [],
-      "strictSupported": 11448,
-      "limitedSkills": 1563,
+      "strictSupported": 11726,
+      "limitedSkills": 1285,
       "families": {
         "other": {
           "label": "其他",
           "effects": 49,
           "skills": 324
-        },
-        "triggered": {
-          "label": "回合内触发（受击/对手出招）",
-          "effects": 42,
-          "skills": 321
         },
         "conditional-damage": {
           "label": "条件增伤（威力/固定/百分比）",
@@ -37,10 +32,10 @@
           "effects": 20,
           "skills": 129
         },
-        "reflect": {
-          "label": "反弹/反馈伤害",
-          "effects": 12,
-          "skills": 110
+        "triggered": {
+          "label": "回合内触发（受击/对手出招）",
+          "effects": 28,
+          "skills": 90
         },
         "status": {
           "label": "附加/解除异常",
@@ -66,6 +61,11 @@
           "label": "先制/先手",
           "effects": 19,
           "skills": 38
+        },
+        "reflect": {
+          "label": "反弹/反馈伤害",
+          "effects": 7,
+          "skills": 25
         },
         "accuracy": {
           "label": "命中/闪避/MISS",
@@ -100,12 +100,6 @@
       },
       "topUnsettled": [
         {
-          "effectId": 469,
-          "text": "3回合内若对手使用属性技能则100%概率令对手6",
-          "family": "triggered",
-          "skills": 44
-        },
-        {
           "effectId": null,
           "text": "效果参数总数不匹配：本技能全部附加效果未结算",
           "family": "other",
@@ -116,12 +110,6 @@
           "text": "零威力攻击的特殊伤害未实现时，本技能可能不造成伤害",
           "family": "other",
           "skills": 35
-        },
-        {
-          "effectId": 63,
-          "text": "将能力下降状态反馈给对手",
-          "family": "reflect",
-          "skills": 34
         },
         {
           "effectId": null,
@@ -136,33 +124,9 @@
           "skills": 33
         },
         {
-          "effectId": 462,
-          "text": "3回合内受攻击时反弹50点固定伤害",
-          "family": "reflect",
-          "skills": 33
-        },
-        {
-          "effectId": 478,
-          "text": "2回合内令对手使用的属性技能无效",
-          "family": "triggered",
-          "skills": 28
-        },
-        {
-          "effectId": 406,
-          "text": "5回合内受到攻击50%概率恢复50点体力",
-          "family": "triggered",
-          "skills": 26
-        },
-        {
           "effectId": 523,
           "text": "攻击结束时自身0",
           "family": "other",
-          "skills": 25
-        },
-        {
-          "effectId": 152,
-          "text": "5回合内，若对方使用属性技能，则100%使对方2",
-          "family": "triggered",
           "skills": 25
         },
         {
@@ -202,27 +166,9 @@
           "skills": 17
         },
         {
-          "effectId": 703,
-          "text": "2回合内若对手使用属性技能降低对手最大体力的1/2",
-          "family": "triggered",
-          "skills": 17
-        },
-        {
-          "effectId": 695,
-          "text": "3回合内50%令对手使用的属性技能无效",
-          "family": "triggered",
-          "skills": 16
-        },
-        {
           "effectId": 425,
           "text": "随机吸取对手{0}项属性{1}，并将该属性附加给自己",
           "family": "stage-ops",
-          "skills": 16
-        },
-        {
-          "effectId": 526,
-          "text": "5回合内若对手成功使用属性技能则受到150点固定伤害",
-          "family": "triggered",
           "skills": 16
         },
         {
@@ -244,27 +190,9 @@
           "skills": 15
         },
         {
-          "effectId": 580,
-          "text": "2回合内自身受到直接攻击伤害的40%反馈给对手",
-          "family": "reflect",
-          "skills": 15
-        },
-        {
-          "effectId": 545,
-          "text": "3回合内若受到伤害高于200则对手1",
-          "family": "triggered",
-          "skills": 14
-        },
-        {
           "effectId": 167,
           "text": "若对手处于能力下降状态则附加100点伤害",
           "family": "stage-ops",
-          "skills": 13
-        },
-        {
-          "effectId": 187,
-          "text": "3回合内，若对手使用属性技能，则自身恢复1/3最大体力值",
-          "family": "triggered",
           "skills": 13
         },
         {
@@ -310,12 +238,6 @@
           "skills": 10
         },
         {
-          "effectId": 163,
-          "text": "3回合内，若对手使用属性技能则随机附加烧伤、冻伤、中毒、麻痹、害怕、睡眠中的一种异常状态",
-          "family": "triggered",
-          "skills": 10
-        },
-        {
           "effectId": 407,
           "text": "下回合起，每回合0等级+1，持续2回合",
           "family": "other",
@@ -337,12 +259,6 @@
           "effectId": 135,
           "text": "造成的伤害不会低于80",
           "family": "other",
-          "skills": 9
-        },
-        {
-          "effectId": 775,
-          "text": "2回合内若受到的伤害大于300，则恢复自身全部体力",
-          "family": "triggered",
           "skills": 9
         },
         {
@@ -640,12 +556,6 @@
           "skills": 6
         },
         {
-          "effectId": 781,
-          "text": "消除对手回合类效果，消除成功则2回合内令对手使用的属性技能无效",
-          "family": "triggered",
-          "skills": 6
-        },
-        {
           "effectId": 64,
           "text": "自身在烧伤、冻伤、中毒状态下造成的伤害反而加倍",
           "family": "status",
@@ -709,12 +619,6 @@
           "effectId": 528,
           "text": "先出手时2回合内不受能力下降技能影响",
           "family": "stage-ops",
-          "skills": 5
-        },
-        {
-          "effectId": 535,
-          "text": "3回合内若受到攻击则自身防御+1 特防+1",
-          "family": "triggered",
           "skills": 5
         },
         {
@@ -901,12 +805,6 @@
           "effectId": 715,
           "text": "若下回合受到攻击，则对手随机1项能力值-2",
           "family": "stage-ops",
-          "skills": 4
-        },
-        {
-          "effectId": 724,
-          "text": "4回合内受到攻击100%恢复1/3体力",
-          "family": "triggered",
           "skills": 4
         },
         {
@@ -1132,12 +1030,6 @@
           "skills": 3
         },
         {
-          "effectId": 764,
-          "text": "3回合内若对手使用攻击技能降低对手最大体力的1/3",
-          "family": "triggered",
-          "skills": 3
-        },
-        {
           "effectId": 756,
           "text": "命中后{0}%令对手{1}",
           "family": "other",
@@ -1171,12 +1063,6 @@
           "effectId": 804,
           "text": "3回合内自身能力提升状态被消除或吸取时，令对手全属性-1",
           "family": "stage-ops",
-          "skills": 3
-        },
-        {
-          "effectId": 806,
-          "text": "3回合内若对手使用攻击技能则使用后令自身全属性+1",
-          "family": "triggered",
           "skills": 3
         },
         {
@@ -1298,6 +1184,120 @@
           "text": "恢复自身全部体力，解除自身能力下降状态，令自身睡眠2回合",
           "family": "stage-ops",
           "skills": 2
+        },
+        {
+          "effectId": 156,
+          "text": "5回合内，使得对手所有能力增强效果失效",
+          "family": "other",
+          "skills": 2
+        },
+        {
+          "effectId": 157,
+          "text": "3回合内，若受到攻击，对手防御等级-1、特防等级-1、命中等级-1",
+          "family": "triggered",
+          "skills": 2
+        },
+        {
+          "effectId": 161,
+          "text": "50%降低自身当前体力值的1/2",
+          "family": "other",
+          "skills": 2
+        },
+        {
+          "effectId": 197,
+          "text": "3回合内若被对方击败，则对手所有能力加强状态消失",
+          "family": "ko",
+          "skills": 2
+        },
+        {
+          "effectId": 196,
+          "text": "10%令对方5等级-1；若先出手，则20%使对方5等级-2",
+          "family": "priority",
+          "skills": 2
+        },
+        {
+          "effectId": 416,
+          "text": "2回合内，受到任何伤害，对手5降低-1个等级",
+          "family": "triggered",
+          "skills": 2
+        },
+        {
+          "effectId": 420,
+          "text": "使用了该技能后，若受到消除强化类技能攻击，则对方攻击和特攻等级-1",
+          "family": "other",
+          "skills": 2
+        },
+        {
+          "effectId": 421,
+          "text": "当次攻击击败对方出战精灵时，则对手的能力提升效果转化到自己身上",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 442,
+          "text": "100%另对手2，每次造成的伤害值都将恢复自身体力",
+          "family": "heal",
+          "skills": 2
+        },
+        {
+          "effectId": 445,
+          "text": "使用后在战斗结束时可以获得500赛尔豆，每日上限5000",
+          "family": "out-of-scope",
+          "skills": 2
+        },
+        {
+          "effectId": 460,
+          "text": "40%概率令对手害怕，若对手处于能力强化状态则额外附加20%概率",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 464,
+          "text": "遇到天敌时100%令对手烧伤",
+          "family": "status",
+          "skills": 2
+        },
+        {
+          "effectId": 510,
+          "text": "当对手处于防御能力提升时，恢复200点体力值",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 512,
+          "text": "自身1,40%概率强化翻倍",
+          "family": "other",
+          "skills": 2
+        },
+        {
+          "effectId": 561,
+          "text": "先出手时当回合对手使用技能后若自身体力为0，则令自身体力等于最大体力",
+          "family": "order",
+          "skills": 2
+        },
+        {
+          "effectId": 542,
+          "text": "对手每处于一种能力下降状态时附加70点固定伤害",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 545,
+          "text": "{0}回合内若受到伤害高于{1}则对手{2}",
+          "family": "triggered",
+          "skills": 2
+        },
+        {
+          "effectId": 569,
+          "text": "吞噬对手的能力提升效果并双倍转移到自己身上",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 574,
+          "text": "消耗自身全部体力，令己方下次使用的技能必定先手、必定命中，下次命中的攻击技能必定打出致命一击",
+          "family": "out-of-scope",
+          "skills": 2
         }
       ],
       "failures": []
@@ -1317,8 +1317,8 @@
         37460,
         38387
       ],
-      "strictSupported": 10130,
-      "limitedSkills": 8419,
+      "strictSupported": 10513,
+      "limitedSkills": 8036,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
@@ -1328,17 +1328,12 @@
         "other": {
           "label": "其他",
           "effects": 250,
-          "skills": 2005
+          "skills": 2004
         },
         "conditional-damage": {
           "label": "条件增伤（威力/固定/百分比）",
           "effects": 212,
           "skills": 1341
-        },
-        "triggered": {
-          "label": "回合内触发（受击/对手出招）",
-          "effects": 98,
-          "skills": 1075
         },
         "status": {
           "label": "附加/解除异常",
@@ -1354,6 +1349,11 @@
           "label": "PP 操作",
           "effects": 122,
           "skills": 589
+        },
+        "triggered": {
+          "label": "回合内触发（受击/对手出招）",
+          "effects": 83,
+          "skills": 583
         },
         "out-of-scope": {
           "label": "换宠/组队/场外（单挑不做）",
@@ -1375,11 +1375,6 @@
           "effects": 57,
           "skills": 361
         },
-        "reflect": {
-          "label": "反弹/反馈伤害",
-          "effects": 35,
-          "skills": 355
-        },
         "mitigation": {
           "label": "减伤/伤害上限/免疫伤害",
           "effects": 45,
@@ -1389,6 +1384,11 @@
           "label": "击败/未击败条件",
           "effects": 50,
           "skills": 343
+        },
+        "reflect": {
+          "label": "反弹/反馈伤害",
+          "effects": 28,
+          "skills": 209
         },
         "accuracy": {
           "label": "命中/闪避/MISS",
@@ -1411,7 +1411,7 @@
           "effectId": null,
           "text": "零威力攻击的特殊伤害未实现时，本技能可能不造成伤害",
           "family": "other",
-          "skills": 192
+          "skills": 191
         },
         {
           "effectId": 1014,
@@ -1450,12 +1450,6 @@
           "skills": 80
         },
         {
-          "effectId": 781,
-          "text": "消除对手回合类效果，消除成功则2回合内令对手使用的属性技能无效",
-          "family": "triggered",
-          "skills": 76
-        },
-        {
           "effectId": 717,
           "text": "5回合内每回合使用技能吸取对手最大体力的1/4，恢复体力时若自身体力低于最大体力的1/3则恢复效果翻倍",
           "family": "heal",
@@ -1466,12 +1460,6 @@
           "text": "攻击时造成的伤害不会出现微弱（克制关系为微弱时都变成普通）",
           "family": "other",
           "skills": 72
-        },
-        {
-          "effectId": 478,
-          "text": "2回合内令对手使用的属性技能无效",
-          "family": "triggered",
-          "skills": 70
         },
         {
           "effectId": 425,
@@ -1522,18 +1510,6 @@
           "skills": 50
         },
         {
-          "effectId": 1019,
-          "text": "造成的攻击伤害若高于300则令对手2回合内使用的属性技能无效",
-          "family": "triggered",
-          "skills": 45
-        },
-        {
-          "effectId": 695,
-          "text": "4回合内50%令对手使用的属性技能无效",
-          "family": "triggered",
-          "skills": 44
-        },
-        {
           "effectId": 840,
           "text": "击败对手则对方下只精灵出战时己方在场精灵吸取其最大体力的1/3",
           "family": "out-of-scope",
@@ -1544,12 +1520,6 @@
           "text": "造成的攻击伤害若高于300则自身免疫下1次受到的异常状态",
           "family": "status",
           "skills": 42
-        },
-        {
-          "effectId": 806,
-          "text": "3回合内若对手使用攻击技能则使用后令自身全属性+1",
-          "family": "triggered",
-          "skills": 41
         },
         {
           "effectId": 948,
@@ -1610,12 +1580,6 @@
           "text": "反转对手能力提升状态，若该效果未满足条件或反转失败则消除对手能力提升状态和回合类效果",
           "family": "stage-ops",
           "skills": 38
-        },
-        {
-          "effectId": 63,
-          "text": "将能力下降状态反馈给对手",
-          "family": "reflect",
-          "skills": 37
         },
         {
           "effectId": 1032,
@@ -1702,18 +1666,6 @@
           "skills": 32
         },
         {
-          "effectId": 580,
-          "text": "2回合内自身受到直接攻击伤害的40%反馈给对手",
-          "family": "reflect",
-          "skills": 31
-        },
-        {
-          "effectId": 469,
-          "text": "3回合内若对手使用属性技能则100%概率令对手6",
-          "family": "triggered",
-          "skills": 31
-        },
-        {
           "effectId": 857,
           "text": "50%使对手全属性-1，若先出手则100%使对手全属性-1",
           "family": "priority",
@@ -1729,12 +1681,6 @@
           "effectId": 1086,
           "text": "自身体力低于对手时造成的伤害提高50%",
           "family": "other",
-          "skills": 31
-        },
-        {
-          "effectId": 1188,
-          "text": "2回合内自身受到攻击则使对手15，未触发则吸取对手最大体力的1/3",
-          "family": "triggered",
           "skills": 31
         },
         {
@@ -1765,12 +1711,6 @@
           "effectId": 716,
           "text": "4回合内对手使用攻击技能，则使对手随机1个技能的PP值归零",
           "family": "pp",
-          "skills": 29
-        },
-        {
-          "effectId": 703,
-          "text": "3回合内若对手使用属性技能降低对手最大体力的1/3",
-          "family": "triggered",
           "skills": 29
         },
         {
@@ -1855,12 +1795,6 @@
           "effectId": 477,
           "text": "3回合内若受到攻击，则对手0",
           "family": "triggered",
-          "skills": 26
-        },
-        {
-          "effectId": 813,
-          "text": "将自身的能力下降状态双倍反馈给对手",
-          "family": "reflect",
           "skills": 26
         },
         {
@@ -1966,12 +1900,6 @@
           "skills": 24
         },
         {
-          "effectId": 764,
-          "text": "3回合内若对手使用攻击技能降低对手最大体力的1/3",
-          "family": "triggered",
-          "skills": 24
-        },
-        {
           "effectId": 956,
           "text": "未击败对手则下回合使用技能后附加200点固定伤害，遇到天敌时附加的固定伤害翻倍",
           "family": "ko",
@@ -2029,12 +1957,6 @@
           "effectId": 934,
           "text": "击败对手则对手下只出场精灵2回合内先制-1",
           "family": "out-of-scope",
-          "skills": 23
-        },
-        {
-          "effectId": 936,
-          "text": "40%令对手2，未触发则令对手2回合内使用的属性技能无效",
-          "family": "triggered",
           "skills": 23
         },
         {
@@ -2182,12 +2104,6 @@
           "skills": 20
         },
         {
-          "effectId": 1200,
-          "text": "4回合内受到攻击则100%对手0，未触发则消除对手回合类效果",
-          "family": "triggered",
-          "skills": 20
-        },
-        {
           "effectId": 1683,
           "text": "3回合内，自身的能力提升状态无法被消除或吸取",
           "family": "stage-ops",
@@ -2210,18 +2126,6 @@
           "text": "1回合做4-8次攻击，对手处于异常状态时连击上限为10",
           "family": "status",
           "skills": 20
-        },
-        {
-          "effectId": 462,
-          "text": "2回合内受攻击时反弹100点固定伤害",
-          "family": "reflect",
-          "skills": 19
-        },
-        {
-          "effectId": 535,
-          "text": "3回合内若受到攻击则自身防御+1 特防+1",
-          "family": "triggered",
-          "skills": 19
         },
         {
           "effectId": 76,
@@ -2266,12 +2170,6 @@
           "skills": 19
         },
         {
-          "effectId": 1151,
-          "text": "3回合内，若对手使用攻击技能则自身全属性+1",
-          "family": "triggered",
-          "skills": 19
-        },
-        {
           "effectId": 1165,
           "text": "3回合内若对手使用攻击技能，则使用攻击技能后的下2回合属性技能命中效果失效",
           "family": "triggered",
@@ -2299,12 +2197,6 @@
           "effectId": 790,
           "text": "3回合内自身所有攻击无视伤害限制效果",
           "family": "mitigation",
-          "skills": 18
-        },
-        {
-          "effectId": 406,
-          "text": "3回合内受到攻击100%概率恢复150点体力",
-          "family": "triggered",
           "skills": 18
         },
         {
@@ -2360,12 +2252,6 @@
           "text": "消除对手能力提升状态，消除成功则下1回合令对手使用的攻击技能无效",
           "family": "stage-ops",
           "skills": 18
-        },
-        {
-          "effectId": 775,
-          "text": "2回合内若受到的伤害大于300，则恢复自身全部体力",
-          "family": "triggered",
-          "skills": 17
         },
         {
           "effectId": 878,
@@ -2605,6 +2491,120 @@
           "effectId": 710,
           "text": "解除自身能力下降状态，若解除成功则3回合内免疫能力下降状态",
           "family": "stage-ops",
+          "skills": 15
+        },
+        {
+          "effectId": 896,
+          "text": "双倍反转自身的能力下降",
+          "family": "stage-ops",
+          "skills": 15
+        },
+        {
+          "effectId": 937,
+          "text": "命中后{0}%使对手{1}，未触发则对手下{2}回合先制-{3}",
+          "family": "priority",
+          "skills": 15
+        },
+        {
+          "effectId": 750,
+          "text": "先出手时无视伤害限制效果",
+          "family": "mitigation",
+          "skills": 15
+        },
+        {
+          "effectId": 804,
+          "text": "2回合内自身能力提升状态被消除或吸取时，令对手全属性-1",
+          "family": "stage-ops",
+          "skills": 15
+        },
+        {
+          "effectId": 1035,
+          "text": "命中后{0}%使对手{1}，未触发则下{2}回合攻击有{3}%概率使对手{4}",
+          "family": "other",
+          "skills": 15
+        },
+        {
+          "effectId": 1057,
+          "text": "3回合内若自身能力强化状态消失，则消除对手回合类效果",
+          "family": "stage-ops",
+          "skills": 15
+        },
+        {
+          "effectId": 742,
+          "text": "3回合内若对手造成的伤害低于300，则对手6",
+          "family": "other",
+          "skills": 15
+        },
+        {
+          "effectId": 1752,
+          "text": "获得500点护盾，护盾消失时吸取对手200点体力且令对手随机2个技能的PP值归零",
+          "family": "pp",
+          "skills": 15
+        },
+        {
+          "effectId": 1252,
+          "text": "自身体力低于1/2时造成的伤害为2倍，低于1/3时伤害为3倍",
+          "family": "conditional-damage",
+          "skills": 15
+        },
+        {
+          "effectId": 684,
+          "text": "双方任意一方处于能力下降状态均会附加450点固定伤害，同时解除自身能力下降状态",
+          "family": "stage-ops",
+          "skills": 15
+        },
+        {
+          "effectId": 1291,
+          "text": "造成的伤害高于300则70%概率随机附加1种异常状态",
+          "family": "status",
+          "skills": 15
+        },
+        {
+          "effectId": 727,
+          "text": "后出手时将自身能力等级返回至上一回合结束时",
+          "family": "order",
+          "skills": 15
+        },
+        {
+          "effectId": 1387,
+          "text": "获得250点护盾，护盾消失时附加250点固定伤害",
+          "family": "conditional-damage",
+          "skills": 15
+        },
+        {
+          "effectId": 1686,
+          "text": "先出手时造成的攻击伤害提升60%，若对手当前体力值高于自身则伤害额外提升60%",
+          "family": "order",
+          "skills": 15
+        },
+        {
+          "effectId": 1365,
+          "text": "命中后80%令对手8，自身每损失20%的体力概率都提升5%",
+          "family": "status",
+          "skills": 15
+        },
+        {
+          "effectId": 1381,
+          "text": "消除对手回合类效果，消除成功则自身3回合内免疫并反弹异常状态",
+          "family": "reflect",
+          "skills": 15
+        },
+        {
+          "effectId": 1508,
+          "text": "先出手时无视攻击免疫效果",
+          "family": "stage-ops",
+          "skills": 15
+        },
+        {
+          "effectId": 1779,
+          "text": "对手下1次主动切换或死亡切换精灵时，在场精灵吸取对手下只出场精灵最大体力的1/3",
+          "family": "out-of-scope",
+          "skills": 15
+        },
+        {
+          "effectId": 1659,
+          "text": "随机附加给对手150-300点固定伤害，若打出致命一击则效果转变为吸取对手150-300点体力",
+          "family": "crit",
           "skills": 15
         }
       ],
