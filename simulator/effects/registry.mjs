@@ -259,7 +259,7 @@ function applyRound(ctx, args, id) {
   ctx.self.effects.push(created);
   ctx.log(`${ctx.self.name} 获得${ctx.describeRound(created)}`); return true;
 }
-for (const id of [44, 46, 47, 48, 49, 50, 821]) {
+for (const id of [44, 45, 46, 47, 48, 49, 50, 51, 821]) {
   reg(id, {hooks: ['afterAttack'], apply(ctx, args) { return applyRound(ctx, args, id); }});
 }
 
