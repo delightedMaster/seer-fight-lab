@@ -5,6 +5,7 @@ import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '..
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
 import {runHitSpec} from './conditional-status.mjs';
+import {EXECUTE_SPEC_OPS, runExecuteSpec} from './conditional-execute.mjs';
 import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
 
@@ -646,6 +647,8 @@ function runSpec(spec, ctx) {
     runFixedAura(CONDITIONAL_HELPERS, spec, ctx);
   } else if (spec.op === 'stageOps') {
     runStageSpec(CONDITIONAL_HELPERS, spec, ctx);
+  } else if (EXECUTE_SPEC_OPS.has(spec.op)) {
+    runExecuteSpec(CONDITIONAL_HELPERS, spec, ctx);
   } else {
     runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
@@ -1041,6 +1044,7 @@ export function procDealtAuras(fighter, ctx) {
       const gained = skillHeal(ctx, fighter, ctx.dealt * effect.spec.pct / 100);
       ctx.log(`${fighter.name} 因造成伤害恢复 ${gained} 点体力`);
     } else if (effect.spec?.op === 'inflictOnHit') runHitSpec(effect.spec, ctx);
+    else if (effect.spec?.op === 'executeOnHit') runExecuteSpec(CONDITIONAL_HELPERS, effect.spec, ctx);
   }
 }
 
