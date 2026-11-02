@@ -107,15 +107,16 @@ export function describeStatus(status) {
  * Attach a status. `turns` null = not declared by the effect: rolled 2~3 with the battle RNG after immunity / reflect checks.
  * Re-applying the same status replaces its duration (helper.json 4002/126: refreshed to the latest duration).
  */
-export function applyStatus(fighter, statusId, turns, log, source, reflected, random) {
+export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false} = {}) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
-  if (hasStatusImmunity(fighter)) {
+  // Conversions (转化, helper 4002/122 and 130) are not 附加: immunity and reflect do not respond to them.
+  if (!convert && hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，${def.name}未生效`);
     return false;
   }
-  if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
+  if (!convert && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
     log(`${fighter.name} 免疫并反弹${def.name}`);
     applyStatus(source, statusId, turns, log, fighter, true, random);
     return false;
@@ -267,13 +268,15 @@ export function maybeWakeFromSleep(target, move, log) {
   if (clearStatus(target, 8)) log(`${target.name} 的睡眠被攻击解除`);
 }
 
-export function maybeConvertFlammable(target, move, data, log, {blocksStatus, random} = {}) {
-  if (!(target.statuses || []).some((s) => s.id === 19)) return;
+/** 易燃 converts to 烧伤 keeping its remaining turns (helper 4002/130); no RNG draw unless 易燃 had none. */
+export function maybeConvertFlammable(target, move, data, log, {random} = {}) {
+  const flammable = (target.statuses || []).find((s) => s.id === 19);
+  if (!flammable) return;
   if (![1, 2].includes(move.Category)) return;
   if (!isFireMove(move, data)) return;
   clearStatus(target, 19);
   log(`${target.name} 的易燃转化为烧伤`);
-  if (!blocksStatus?.(target, 3)) applyStatus(target, 3, null, log, undefined, false, random);
+  applyStatus(target, 3, flammable.turns, log, undefined, false, random, {convert: true});
 }
 
 function dropStage(fighter, key, log, ctx) {
@@ -295,7 +298,7 @@ function resolveStatusEnd(fighter, status, ctx) {
   }
   if (kind === 'infect') {
     log(`${fighter.name} 的感染结束，转化为中毒`);
-    if (!ctx.blocksStatus?.(fighter, 1)) applyStatus(fighter, 1, null, log, undefined, false, ctx.random);
+    applyStatus(fighter, 1, null, log, undefined, false, ctx.random, {convert: true});
     dropStage(fighter, 'atk', log, ctx);
     dropStage(fighter, 'spAtk', log, ctx);
   } else if (kind === 'bind') {
@@ -303,16 +306,16 @@ function resolveStatusEnd(fighter, status, ctx) {
     log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
   } else if (kind === 'ice') {
     log(`${fighter.name} 的冰封结束，转化为冻伤`);
-    if (!ctx.blocksStatus?.(fighter, 2)) applyStatus(fighter, 2, null, log, undefined, false, ctx.random);
+    applyStatus(fighter, 2, null, log, undefined, false, ctx.random, {convert: true});
     dropStage(fighter, 'spd', log, ctx);
   } else if (kind === 'ash') {
     log(`${fighter.name} 的焚烬结束，转化为烧伤`);
-    if (!ctx.blocksStatus?.(fighter, 3)) applyStatus(fighter, 3, null, log, undefined, false, ctx.random);
+    applyStatus(fighter, 3, null, log, undefined, false, ctx.random, {convert: true});
     dropStage(fighter, 'accuracy', log, ctx);
   } else if (kind === 'curse') {
     const pick = [22, 23, 24][Math.floor(random() * 3)];
     log(`${fighter.name} 的诅咒结束，转化为${STATUS_DEFS[pick].name}`);
-    if (!ctx.blocksStatus?.(fighter, pick)) applyStatus(fighter, pick, null, log, undefined, false, ctx.random);
+    applyStatus(fighter, pick, null, log, undefined, false, ctx.random, {convert: true});
   }
 }
 
