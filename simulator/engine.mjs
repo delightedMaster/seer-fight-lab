@@ -730,6 +730,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (!move.MustHit && (auraMiss || battleRandom(state) * 100 >= hitChance)) {log('未命中');continue;}
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
+    Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
     applySkillHook('power', effects, strike);
     applySkillHook('outgoing', effects, strike);
     const auraMul = auraOutgoingMul(self, move);
@@ -846,6 +847,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       maybeConvertFlammable(target, move, data, log, {blocksStatus:(f,id)=>traitBlocks(f,self,state,'status',id)});
     }
     const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
+    Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
     applySkillHook('afterAttack', effects, actx);
     if (self.effects?.length) procDealtAuras(self, actx);
     if (Number(move?.Category) === 4 && move.item == null) {

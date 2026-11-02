@@ -5,6 +5,7 @@ import {hasStatUp} from './ops.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
 import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} from './conditional-status.mjs';
 import {STATUS_DEFS, engineStatusFromClient, statusNeedsTurns, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
+import {DAMAGE_SHAPES, buildConditionalDamage} from './conditional-damage.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
@@ -26,6 +27,7 @@ export const SHAPES = {
   678: 'tsd', 793: 'ntn', 1316: 'qd', 1467: 'qd',
   ...HEAL_SHAPES,
   ...STATUS_SHAPES,
+  ...DAMAGE_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -255,6 +257,7 @@ export function buildConditional(h) {
     allOf, statOf, priority, fixed, pink, roll, fail, hasStatUp, ...batch6.conds});
   Object.assign(T, batch6.T, batch8.T);
   const defs = new Map([...batch6.defs, ...batch8.defs]);
+  for (const [id, def] of buildConditionalDamage(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {
