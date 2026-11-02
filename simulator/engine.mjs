@@ -17,8 +17,9 @@ import {
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
   auraOutgoingMul, auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
-  skillHitCount, attackDamageFloor, turnEffectLabel,
+  skillHitCount, attackDamageFloor, turnEffectLabel, effectsHaveHook,
 } from './effects/registry.mjs';
+import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
@@ -363,7 +364,8 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
 /** 粉伤（固定 / 百分比）：只吃护罩，不吃护盾与攻击免疫。 */
 export function applyPinkDamage(target, amount, log) {
   ensureGuardFields(target);
-  return absorbResource(target, 'barrier', Math.max(0, Math.floor(amount)), '护罩', log);
+  const reduced = incomingAdjust(target, {kind: 'pink', amount: Math.max(0, Math.floor(amount)), log});
+  return absorbResource(target, 'barrier', reduced, '护罩', log);
 }
 
 /** 真实伤害：无视护盾、护罩与攻击类免疫。 */
@@ -731,8 +733,20 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
+    // Defender-held misses (432 / 78 / 426 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
+    // checks below consume exactly the same random draws as before.
+    const avoid = missAvoidance(target, move);
+    if (avoid.all) {log('未命中');continue;}
+    let mustHitByMove = false;
+    if (effectsHaveHook(effects, 'accuracy')) {
+      const accuracyCtx = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i});
+      applySkillHook('accuracy', effects, accuracyCtx);
+      mustHitByMove = accuracyCtx.mustHit === true;
+    }
+    const sure = Boolean(move.MustHit) || mustHitByMove || sureHitAura(self, move);
     const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
-    if (!move.MustHit && (auraMiss || battleRandom(state) * 100 >= hitChance)) {log('未命中');continue;}
+    const dodged = () => avoid.dodge >= 100 || (avoid.dodge > 0 && battleRandom(state) * 100 < avoid.dodge);
+    if (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitChance)) {log('未命中');continue;}
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
     const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
     Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
@@ -787,7 +801,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incoming = Math.floor(incoming * incomingCtx.incomingMul);
       const floorN = attackDamageFloor(effects);
       if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-      const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types});
+      incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
+      const piped = enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log});
       strikeDamage += piped;
       dealt = damage(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
@@ -828,7 +843,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         applySkillHook('incoming', effects, incomingCtx);
         incoming = Math.floor(incoming * incomingCtx.incomingMul);
         if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-        const piped = applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types});
+        incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
+        const piped = enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log});
         strikeDamage += piped;
         const part = damage(target, piped);
         if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));

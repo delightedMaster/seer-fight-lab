@@ -7,12 +7,13 @@ import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} 
 import {STATUS_DEFS, engineStatusFromClient, statusNeedsTurns, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
 import {DAMAGE_SHAPES, buildConditionalDamage} from './conditional-damage.mjs';
 import {STAGE_SHAPES, buildConditionalStage} from './conditional-stage.mjs';
+import {DEFENSE_SHAPES, buildConditionalDefense} from './conditional-defense.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
  * c chance 0-100 | t turns>=1 | s stat 0-5 | S client status index (turns supplied by the effect)
  * D client status index (default duration) | n number>=0 | p percent>=0 | f denominator>0
- * d non-zero integer | i integer | v stage -6..6 | b 0/1 | q count 1-6
+ * d non-zero integer | i integer | v stage -6..6 | b 0/1 | q count 1-6 | K attack category 1 (physical) or 2 (special)
  */
 export const SHAPES = {
   582: 't', 1283: 'd', 833: 'f', 405: 'n', 402: 'n', 186: 'scd', 148: 'scd', 122: 'scd', 474: 'scd', 158: 'scd',
@@ -30,6 +31,7 @@ export const SHAPES = {
   ...STATUS_SHAPES,
   ...DAMAGE_SHAPES,
   ...STAGE_SHAPES,
+  ...DEFENSE_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -38,7 +40,7 @@ const int = v => Number.isInteger(v);
 const CHECKS = {
   c: v => v >= 0 && v <= 100, t: v => int(v) && v >= 1, s: v => int(v) && v >= 0 && v <= 5,
   n: v => v >= 0, p: v => v >= 0, f: v => v > 0, d: v => int(v) && v !== 0, i: v => int(v),
-  v: v => int(v) && v >= -6 && v <= 6, b: v => v === 0 || v === 1, q: v => int(v) && v >= 1 && v <= 6,
+  v: v => int(v) && v >= -6 && v <= 6, b: v => v === 0 || v === 1, q: v => int(v) && v >= 1 && v <= 6, K: v => v === 1 || v === 2,
   S: v => engineStatusFromClient(v) != null,
   D: v => engineStatusFromClient(v) != null && !statusNeedsTurns(engineStatusFromClient(v)),
   P: v => engineStatusFromClient(v) != null,
@@ -261,6 +263,7 @@ export function buildConditional(h) {
   const defs = new Map([...batch6.defs, ...batch8.defs]);
   for (const [id, def] of buildConditionalDamage(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalStage(h, {clearedUp: batch6.conds.clearedUp})) defs.set(id, def);
+  for (const [id, def] of buildConditionalDefense(h, {clearedRound: batch6.conds.clearedRound, clearedUp: batch6.conds.clearedUp})) defs.set(id, def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {
