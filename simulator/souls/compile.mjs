@@ -1,6 +1,7 @@
 // Closed, whole-description grammar. Every clause must match; no NLP candidate
 // or unmatched remainder is executable. All numbers remain literal parameters.
 import {validateTraits} from '../traits/index.mjs';
+import {parsePermanentStat, PERMANENT_STAT_OP} from './grammar-stat-bonus.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -80,7 +81,7 @@ function atom(text, inheritedHook) {
   if((m=text.match(/^(攻击造成的伤害|造成伤害)的(\d+)%恢复自身体力$/)))
     return {family:'attack-damage-heal',rules:[{hook:'afterAttackDamage',op:'heal',ofDamage:Number(m[2])}],
       assumptions:m[1]==='造成伤害'?[DAMAGE_HEAL_ASSUMPTION]:[]};
-  if(!hook)return null;
+  if(!hook)return parsePermanentStat(text);
   let actions=stageActions(text,hook);
   if(actions)return {family:'timed-stage',rules:actions};
   if((m=text.match(/^恢复(?:自身)?(?:最大体力的?1\/(\d+)|(\d+)点体力|最大体力的?(\d+)%)$/))){
@@ -125,6 +126,8 @@ function clause(text, inheritedHook) {
   else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
   const parsed=atom(text,hook);
   if(!parsed)return null;
+  // A permanent panel bonus has no timing or activation; a condition on it cannot be honored.
+  if(predicates.length&&parsed.rules.some(n=>n.op===PERMANENT_STAT_OP))return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
   if(hook&&parsed.rules.some(n=>n.hook!==hook))return null;
   return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[])],rules:parsed.rules.map(node=>conditional(node,predicates))};
@@ -175,6 +178,6 @@ export function compatibleDescriptions(primary, secondary) {
 
 export function ruleRequirements(nodes) {
   const found=new Set();
-  const walk=list=>{for(const n of list){if(n.if?.some(p=>p.op==='gender'))found.add('foe.gender');for(const key of ['then','else','actions'])if(n[key])walk(n[key]);}};
+  const walk=list=>{for(const n of list){if(n.if?.some(p=>p.op==='gender'))found.add('foe.gender');if(n.form==='evolved')found.add('form.evolved');for(const key of ['then','else','actions'])if(n[key])walk(n[key]);}};
   walk(nodes);return [...found];
 }

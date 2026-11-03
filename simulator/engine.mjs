@@ -1,6 +1,7 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
 import { buildPresetStats } from './stat-presets.mjs';
 import {resolveEquipment} from './equipment/index.mjs';
+import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
@@ -448,6 +449,11 @@ function fighter(config,data,mode) {
   }
   if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
   if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));}
+  if(traits?.some(n=>n.op==='permanentStat')){
+    // Soul panel bonus: 体力 goes into max HP and the starting HP together, since both come from the panel.
+    const panel=applyPermanentStats(stats,traits);
+    Object.assign(fighterState,{stats:panel,hp:panel.hp,maxHp:panel.hp});
+  }
   if(equipped) fighterState.equipment=immutable(equipped.meta);
   if(config.gender!=null){
     if(!['male','female'].includes(config.gender)) throw Error('性别无效');
@@ -479,6 +485,8 @@ export function createBattle(config,data) {
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
       limitations.push({side,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
+    if(f.soul?.requirements?.includes('form.evolved'))
+      limitations.push({side,name:f.name,kind:'soul-input',warnings:['魂印的进化形态条件不由引擎判定，已按进化形态的面板加成计入；未进化的精灵请关闭本魂印。']});
     if(f.equipment){
       const parts=[];
       if(f.equipment.suit) parts.push(`套装 ${f.equipment.suit.name}`);

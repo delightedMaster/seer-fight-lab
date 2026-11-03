@@ -62,6 +62,10 @@ export const PRIMITIVES = {
   immuneStatus() {
     return false;
   },
+  // Passive panel bonus: applied to the panel at battle start (see souls/grammar-stat-bonus.mjs), not per hook.
+  permanentStat() {
+    return false;
+  },
   stage(node, ctx) {
     if (ctx.approx) return false;
     const fighter = who(ctx, node.target);
@@ -176,6 +180,11 @@ export function validatePrimitive(node) {
     const id=statusId(node.status); if(!STATUS_DEFS[id]) throw Error('异常状态无效');
     if(node.chance!=null) {finite(node.chance); if(node.chance>100) throw Error('异常概率无效');}
     if(node.turns!=null) integer(node.turns,1);
+  }
+  if (node.op==='permanentStat') {
+    const keys=['hp','atk','def','spAtk','spDef','spd'];
+    if(!node.bonus||typeof node.bonus!=='object'||!Object.keys(node.bonus).length) throw Error('常驻能力参数无效');
+    for(const [k,v] of Object.entries(node.bonus)){if(!keys.includes(k))throw Error('常驻能力项无效');integer(v,1);}
   }
   if (node.op==='mustCrit') {finite(node.chancePercent);if(node.chancePercent>100)throw Error('致命概率无效');}
   if (node.op==='immuneStatus') {
