@@ -13,6 +13,7 @@ import {miscAtom, joinedClause} from './grammar-misc.mjs'; // batch 29 step 5 mi
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
 import {damageR2Atom, scopeBossParts} from './grammar-damage-r2.mjs'; // batch 29 r2 damage forms and boss scope
 import {statefulAtom} from './grammar-stateful.mjs'; // batch 29 round 2: counters and next-turn windows
+import {finalAtom, FULL_HP_TURN_ASSUMPTION} from './grammar-final.mjs'; // batch 29 round 2 closing forms (soul-rules-8)
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -76,6 +77,7 @@ function atom(text, inheritedHook) {
   const r2Damage=damageR2Atom(text,hook);if(r2Damage)return r2Damage; // batch 29 r2 damage forms (grammar-damage-r2.mjs)
   const immunity=immunityAtom(text,hook);if(immunity)return immunity; // batch 29 r2 group B immunity (grammar-immunity.mjs)
   const stateful=statefulAtom(text,hook);if(stateful)return stateful; // batch 29 round 2 (grammar-stateful.mjs)
+  const final=finalAtom(text,hook);if(final)return final; // batch 29 round 2 closing forms (grammar-final.mjs)
   const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
@@ -152,6 +154,9 @@ function clause(text, inheritedHook) {
     ordered=true;hook='afterSkill';predicates.push({op:'movedFirst',value:m[1]==='先'});text=m[2];
     // Only explicit effects with this timing are allowed, not permanent modifiers.
   }
+  // 69: 满体力时对手防御-N is a turn-start effect (decision: 每回合开始时 check), recorded as a model assumption.
+  const wrapAssumptions=[];
+  if(!hook&&(m=text.match(/^满体力时(对手(?:攻击|防御|特攻|特防|速度|命中|双防|全属性)[+-]\d+)$/))){hook='turnStart';predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];wrapAssumptions.push(FULL_HP_TURN_ASSUMPTION);}
   if((m=text.match(/^(?:自身)?满体力时(.+)$/))){predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];}
   else if((m=text.match(/^(?:自身)?体力(?:低于|小于)(?:最大体力的)?1\/(\d+)时(.+)$/))){predicates.push({op:'hpBelow',fraction:Number(m[1]),compare:'lt'});text=m[2];}
   else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
@@ -165,7 +170,7 @@ function clause(text, inheritedHook) {
   if(predicates.length&&parsed.rules.some(n=>n.op===PERMANENT_STAT_OP))return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
   if(hook&&!parsed.engine&&parsed.rules.some(n=>n.hook!==hook))return null;
-  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[])],rules:parsed.rules.map(node=>conditional(node,predicates))};
+  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[]),...wrapAssumptions],rules:parsed.rules.map(node=>conditional(node,predicates))};
 }
 
 // The panel bonus is applied once at battle start from top-level nodes only; a timed or
