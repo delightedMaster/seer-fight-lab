@@ -56,7 +56,9 @@ export const PRIMITIVES = {
     if(victim.hp<=0)return false;
     const id = statusId(node.status);
     // bypassTraitImmunity (soul note "无视boss特效中的免疫异常状态") skips only trait/soul immunity, not skill effects.
-    if ((!node.bypassTraitImmunity && ctx.blocksStatus?.(victim, id)) || hasStatusImmunity(victim)) {
+    // Batch 29 r2 (321): a boss-tier (高级) immunity is not bypassed; only low-tier immunity is.
+    const blocked = node.bypassTraitImmunity ? ctx.blocksStatus?.(victim, id, {bossOnly: true}) : ctx.blocksStatus?.(victim, id);
+    if (blocked || hasStatusImmunity(victim)) {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
@@ -269,6 +271,7 @@ export function validatePrimitive(node) {
     if(node.kind!=null&&node.kind!=='statDown') throw Error('免疫类别无效');
     if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
     if(node.chancePercent!=null&&(!Number.isFinite(node.chancePercent)||node.chancePercent<=0||node.chancePercent>=100)) throw Error('免疫概率无效');
+    if(node.tier!=null&&!['boss','low'].includes(node.tier)) throw Error('免疫等级无效');
   }
   if (node.op==='immuneFoeCrit') {
     if(node.chancePercent!=null&&(!Number.isFinite(node.chancePercent)||node.chancePercent<=0||node.chancePercent>100)) throw Error('免疫致命概率无效');

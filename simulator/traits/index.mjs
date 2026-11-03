@@ -374,11 +374,13 @@ function spendCharge(fighter, path) {
  * A probabilistic node (chancePercent) is rolled with `random` only when the caller passes it; a deterministic-only
  * caller never draws. A blocking 次数类 window spends one charge. `turn`: {move: the foe's move, movedFirst: holder's order}.
  */
-export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null) {
+export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false} = {}) {
   if (!fighter?.traits?.length) return false;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;
+    // bossOnly: only boss-tier (高级) immunity counts (used when a bypass note is in force).
+    if (bossOnly && node.tier !== 'boss') return null;
     if (node.chancePercent != null && node.chancePercent < 100) {
       if (!random || random() * 100 >= node.chancePercent) return null;
     }

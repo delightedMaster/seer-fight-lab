@@ -7,6 +7,7 @@ export const FOE_ABNORMAL_END_ASSUMPTION = '“每回合结束时，如果对手
 export const FIRST_TURN_PRIORITY_ASSUMPTION = '“出战时第一回合”指战斗第 1 回合：该回合持有者的所有技能（含状态技能）先制 +1，之后不生效。';
 export const PERMANENT_ATTACK_ASSUMPTION = '“激活特效攻击力增加8%”按常驻效果理解：攻击类伤害 +8%（与“攻击伤害提升”同一规则），整场生效。';
 export const SELF_PP_REFUND_ASSUMPTION = '“自身处于能力提升时使用技能不消耗PP”：使用技能时若持有者处于任一能力提升状态，本次出招消耗的 PP 全部返还（skillCast 后返还）。';
+export const BOSS_TIER_IMMUNITY_ASSUMPTION = '“免疫所有异常状态（boss免疫）”按高级免疫理解（decision 2026-11-03）：与 boss 的免疫同级，无视免疫的效果（bypassTraitImmunity，如“无视boss特效中的免疫异常状态”）也无法穿透；其余“回合开始时免疫异常”等低级免疫仍可被无视。';
 export const BURN_WINDOW_ASSUMPTION = '“当回合若自身/对手处于烧伤状态”以判定时点的烧伤状态为准：自身烧伤时造成的伤害 +50%；对手烧伤时，回合结束后自身恢复 1/3 最大体力。';
 
 const statusId = name => Object.values(STATUS_DEFS).find(def => def.name === name)?.id;
@@ -50,6 +51,12 @@ export function finalAtom(text, hook) {
   if (!hook && (m = text.match(/^当回合若对手处于烧伤状态[，,]则当回合结束后自身恢复1\/(\d+)最大HP$/))) {
     return {family: 'burn-window', engine: true, assumptions: [BURN_WINDOW_ASSUMPTION], rules: [
       {hook: 'turnEnd', if: [{op: 'hasStatus', who: 'foe', id: BURN}], then: [{op: 'heal', fraction: Number(m[1])}]},
+    ]};
+  }
+  // 321: 免疫所有异常状态（boss免疫）: high-tier (高级) immunity, see BOSS_TIER_IMMUNITY_ASSUMPTION.
+  if (!hook && text === '免疫所有异常状态（boss免疫）') {
+    return {family: 'status-immunity-boss', engine: true, assumptions: [BOSS_TIER_IMMUNITY_ASSUMPTION], rules: [
+      {op: 'immuneStatus', tier: 'boss'},
     ]};
   }
   return null;
