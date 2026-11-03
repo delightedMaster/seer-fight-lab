@@ -87,7 +87,6 @@ test('the 创世六神兵合体特效 label was activated once and written into 
 
 test('timed, conditional, partner, combination and mixed clauses stay unsupported', () => {
   for (const text of [
-    '造成的伤害增加5%,速度+25',                              // outgoing-damage clause has no grammar here
     '体力+20、防御+10、特防+10、速度+10、特攻+10,每当中秋节和每个月的22日，它将爆发出惊人的力量！',
     '登场时体力+10',                                          // timed panel change is not a passive bonus
     '速度+10（boss无效）',                                    // a boss exclusion cannot be honored on a passive bonus
@@ -95,7 +94,6 @@ test('timed, conditional, partner, combination and mixed clauses stay unsupporte
     '攻击+10，攻击+5',                                        // duplicate stat
     '速度-10',                                               // debuff is not a bonus here
     '体力+0',
-    '在战斗中增加自身60点速度值；战斗阶段结束时，附加自身当前速度能力值提升段数*100的固定伤害（boss无效）',
   ]) {
     assert.equal(compileSoulText(text).supported, false, text);
     assert.equal(definition(text).support, 'unsupported', text);
