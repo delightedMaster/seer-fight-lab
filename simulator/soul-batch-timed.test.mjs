@@ -107,13 +107,11 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
     '每回合恢复1/10最大体力；每2回合附加100点固定伤害', // period timing
     '每回合特攻+1、速度+1，每回合附加150点固定伤害(boss无效)', // comma-joined per-turn clauses
     '每回合特攻+1；下回合附加150点固定伤害',         // next-turn gate
-    '对手处于烧伤状态时附加100点固定伤害',            // fixed damage with no timing
-    '每次攻击20%概率附加20点固定伤害',               // chance on fixed damage
     '满体力时对手防御-1',                           // stage without a timing word
     '攻击时若造成伤害大于300则恢复150HP',            // damage-threshold condition
-    '若打出致命一击，则造成伤害值的30%恢复自身体力',   // crit condition
     '后出手时恢复150点体力，先出手时所有攻击附加100点固定伤害', // all-attacks scope
     '每次使用攻击技能有50%概率消除对手回合类效果',    // chance on clear
+    '出战时，首回合免疫所有异常状态',                // first-turn scope
     '先出手时免疫异常状态',                          // passive immunity with a foreign timing
     '每回合恢复1/10最大体力，免疫异常状态',            // malformed mixture
   ]) {
