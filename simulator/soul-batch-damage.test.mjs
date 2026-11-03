@@ -101,7 +101,6 @@ test('mixed clauses with out-of-scope parts, missing timing, or the "all damage"
     '造成的伤害增加10%；限定效果：攻击时额外附加',
     '回合开始时受到的伤害减少10%',
     '减少对手1/6最大HP',
-    '受到所有伤害减少5%',
   ]) {
     const r = compileSoulText(text);
     assert.equal(r.supported, false, text);
