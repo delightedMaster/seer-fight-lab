@@ -2,6 +2,8 @@
 import {healAmount, damageAmount, applyChanneledDamage, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
 import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
+import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
+import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-ops.mjs';
 
 function who(ctx, target) {
   if (target === 'foe') return ctx.foe;
@@ -22,6 +24,23 @@ export const PRIMITIVES = {
     ctx.outgoingMul *= factor;
     if (factor !== 1 && !ctx.approx) ctx.log?.(`特性：造成的伤害 ×${factor}`);
     return factor !== 1;
+  },
+  // Batch 29 r2 (362): outgoing damage +per% for each 1% of max HP the holder has lost, counted only between from% and to%.
+  // Approximations return nothing (strategy prediction does not model this yet).
+  mulOutgoingPerMissing(node, ctx) {
+    if (ctx.approx) return false;
+    const self = ctx.self;
+    const lost = Math.floor(((self.maxHp - self.hp) * 100) / self.maxHp);
+    const steps = Math.max(0, Math.min(lost, node.to) - node.from);
+    const bonus = steps * node.per;
+    if (bonus <= 0) return false;
+    // The segments add up (not multiply): the holder's total lost-HP bonus so far lives on this emission's ctx, and each
+    // rule multiplies only the difference, so two clauses of one soul give 1 + (A + B) / 100 in total.
+    const prior = ctx.lostHpBonus ?? 0;
+    const next = prior + bonus;
+    ctx.outgoingMul *= (1 + next / 100) / (1 + prior / 100);
+    ctx.lostHpBonus = next;
+    return true;
   },
   mulIncoming(node, ctx) {
     const factor = 1 + node.pct / 100;
@@ -45,6 +64,19 @@ export const PRIMITIVES = {
     if (gained) ctx.log(`${fighter.name} 因特性恢复 ${gained} 点体力`);
     return gained > 0;
   },
+  // Batch 29 r2 (103): on the holder's KO, each of its own abnormal statuses is applied to the foe through inflict
+  // (so immunity and the usual apply checks still run). Approximations do not apply statuses.
+  reflectOwnStatus(node, ctx) {
+    const foe = who(ctx, 'foe');
+    if (ctx.approx || foe.hp <= 0) return false;
+    let any = false;
+    for (const status of [...(ctx.self.statuses || [])]) {
+      const def = STATUS_DEFS[status.id];
+      if (!def) continue;
+      if (PRIMITIVES.inflict({op: 'inflict', target: 'foe', status: def.name}, ctx)) any = true;
+    }
+    return any;
+  },
   inflict(node, ctx) {
     if (ctx.approx) return false;
     const chance = node.chance ?? 100;
@@ -54,7 +86,9 @@ export const PRIMITIVES = {
     if(victim.hp<=0)return false;
     const id = statusId(node.status);
     // bypassTraitImmunity (soul note "无视boss特效中的免疫异常状态") skips only trait/soul immunity, not skill effects.
-    if ((!node.bypassTraitImmunity && ctx.blocksStatus?.(victim, id)) || hasStatusImmunity(victim)) {
+    // Batch 29 r2 (321): a boss-tier (高级) immunity is not bypassed; only low-tier immunity is.
+    const blocked = node.bypassTraitImmunity ? ctx.blocksStatus?.(victim, id, {bossOnly: true}) : ctx.blocksStatus?.(victim, id);
+    if (blocked || hasStatusImmunity(victim)) {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
@@ -63,6 +97,24 @@ export const PRIMITIVES = {
   },
   immuneStatus() {
     return false;
+  },
+  // Passive crit immunity: read by traitCritImmunity on the crit path of engine.mjs (defender side).
+  immuneFoeCrit() {
+    return false;
+  },
+  // Batch 29 r2 (group B): the holder's status duration is capped at node.turns. Set at entry; read by applyStatus.
+  statusTurnCap(node, ctx) {
+    if (ctx.approx) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    ctx.self.traitState['cap:status'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0, turns: node.turns};
+    return true;
+  },
+  // Batch 29 r2 (group B): the holder's round-class effects cannot be cleared; read by hasRoundProtect (engine.mjs).
+  protectRoundEffects(node, ctx) {
+    if (ctx.approx) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    ctx.self.traitState['guard:round'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+    return true;
   },
   // Passive panel bonus: applied to the panel at battle start (see souls/grammar-stat-bonus.mjs), not per hook.
   permanentStat() {
@@ -142,7 +194,13 @@ export const PRIMITIVES = {
     if (node.chance != null && node.chance < 100 && ctx.random() * 100 >= node.chance) return false;
     const fighter = who(ctx, node.target);
     let changed = false;
-    if (node.what === 'statUp') changed = clearStageSign(fighter, 'up');
+    // Batch 29r2: with `stat`, only that one ability's stage is cleared (e.g. the accuracy drop only).
+    if (node.stat != null) {
+      const level = fighter.stages[node.stat];
+      changed = node.what === 'statUp' ? level > 0 : level < 0;
+      if (changed) fighter.stages[node.stat] = 0;
+    }
+    else if (node.what === 'statUp') changed = clearStageSign(fighter, 'up');
     else if (node.what === 'statDown') changed = clearStageSign(fighter, 'down');
     else if (node.what === 'status') {
       changed = (fighter.statuses?.length ?? 0) > 0;
@@ -158,6 +216,10 @@ export const PRIMITIVES = {
       fighter.barrier = 0;
     } else throw Error(`清除项无效：${node.what}`);
     const clearedName = {statUp:'能力提升', statDown:'能力下降', status:'异常状态', turnEffect:'回合类效果', shield:'护盾', barrier:'护罩'}[node.what];
+    if (node.stat != null) {
+      if (changed) ctx.log(`${fighter.name} 的${STAT_NAMES[STAT_KEYS.indexOf(node.stat)]}${clearedName}被特性清除`);
+      return changed;
+    }
     if (changed) ctx.log(`${fighter.name} 的${clearedName}被特性清除`);
     return changed;
   },
@@ -183,6 +245,8 @@ export const PRIMITIVES = {
 };
 
 installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
+installDamageR2Primitives(PRIMITIVES); // batch 29 r2: crit damage, defence ignore, power floor, PP refund, panel percent
+installStatefulPrimitives(PRIMITIVES); // batch 29 round 2: counters and speed stage (stateful-ops.mjs)
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);
@@ -190,6 +254,8 @@ export function knownPrimitive(op) {
 
 export function validatePrimitive(node) {
   validateEnginePrimitive(node);
+  validateDamageR2Primitive(node);
+  validateStatefulPrimitive(node);
   if (node.target != null && !['self', 'foe'].includes(node.target)) throw Error('魂印目标无效');
   const finite = (n, min = 0) => { if (!Number.isFinite(n) || n < min) throw Error('魂印参数无效'); };
   const integer = (n, min = 0) => { finite(n,min); if (!Number.isInteger(n)) throw Error('魂印整数参数无效'); };
@@ -231,13 +297,25 @@ export function validatePrimitive(node) {
     for(const [k,v] of Object.entries(node.bonus)){if(!keys.includes(k))throw Error('常驻能力项无效');integer(v,1);}
   }
   if (node.op==='mustCrit') {finite(node.chancePercent);if(node.chancePercent>100)throw Error('致命概率无效');}
+  if (node.op==='mulOutgoingPerMissing') {
+    integer(node.per, 1);
+    if (!Number.isInteger(node.from) || !Number.isInteger(node.to) || node.from < 0 || node.to > 100 || node.from >= node.to) throw Error('按损失体力区间无效');
+  }
   if (node.op==='immuneStatus') {
     if(node.kind!=null&&node.kind!=='statDown') throw Error('免疫类别无效');
     if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
+    if(node.chancePercent!=null&&(!Number.isFinite(node.chancePercent)||node.chancePercent<=0||node.chancePercent>=100)) throw Error('免疫概率无效');
+    if(node.tier!=null&&!['boss','low'].includes(node.tier)) throw Error('免疫等级无效');
   }
+  if (node.op==='immuneFoeCrit') {
+    if(node.chancePercent!=null&&(!Number.isFinite(node.chancePercent)||node.chancePercent<=0||node.chancePercent>100)) throw Error('免疫致命概率无效');
+    if(node.reflect!=null&&typeof node.reflect!=='boolean') throw Error('反弹标记无效');
+  }
+  if (node.op==='statusTurnCap') integer(node.turns, 1);
   if (node.op==='shield') {integer(node.points);if(node.kind!=null&&!['shield','barrier'].includes(node.kind))throw Error('护盾类型无效');}
   if (node.op==='clearEffect'&&node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('清除概率无效');
   if (node.op==='clearEffect'&&!['statUp','statDown','status','turnEffect','shield','barrier'].includes(node.what)) throw Error('清除类别无效');
+  if (node.op==='clearEffect'&&node.stat!=null&&(!['statUp','statDown'].includes(node.what)||!STAT_KEYS.includes(node.stat))) throw Error('清除能力项无效');
 }
 
 export function statKeyList() {

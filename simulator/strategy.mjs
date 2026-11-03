@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
@@ -232,17 +232,20 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===795){const n=self.moveStreak?.id===move.ID?self.moveStreak.n+1:1;power*=1+Math.min(e.args[1],e.args[0]*n)/100;}
   }
   const approxExtra={move,power,nextRound:true,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
-  let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0;
+  let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0,defIgnorePct=0;
   const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id))||Boolean(state&&traitHasPassive(self,target,state,'ignoreFoeUp'));
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
     outgoingMul*=out.outgoingMul;
+    // Batch 29 r2: the holder's defence ignore (342) lowers the foe's defence in the roll below.
+    defIgnorePct=out.defIgnorePct;
     // Power multipliers (威力乘区) from traits enter the attack roll below.
     if(out.power!=null&&out.power!==approxExtra.power){power=out.power;approxExtra.power=out.power;}
     traitHeal+=out.heal;
   }
   if(state&&target.traits?.length){
-    incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
+    // The attacking move is passed so move-conditional reductions (e.g. 先制技能伤害减少, 353) are planned like settled.
+    incomingMul=traitApprox(target,self,'modifyIncoming',state,{move}).incomingMul;
     // Batch 5: the defender's soul can lower this attacker's skill power (damage is linear in power).
     outgoingMul*=traitApprox(target,self,'modifyFoeOutgoing',state).foePowerMul;
   }
@@ -254,7 +257,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     const factor=strikeEffectiveness({noWeak:effects.some(e=>e.id===760)},move.Type,target.type,data);
     if(factor!==0){
       const stab=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp,self);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp,self)*(1-defIgnorePct/100);
       let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, outgoingMul);
       perHit=Math.max(1, perHit);
       if(incomingMul!==1) perHit=Math.max(0, perHit*incomingMul);
@@ -268,7 +271,8 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   }
   // afterAttack traits see the foe's HP after this strike (estimate), and their damage counts like other trait damage.
   if(state&&self.traits?.length){
-    const after=traitApprox(self,target,'afterAttack',state,{...approxExtra,targetHpAfter:Math.max(0,target.hp-strike)});
+    // Batch 29 r2: the threshold riders compare the expected strike with the foe's HP before the strike.
+    const after=traitApprox(self,target,'afterAttack',state,{...approxExtra,targetHpAfter:Math.max(0,target.hp-strike),targetHpBefore:target.hp,attackDealt:strike});
     traitHeal+=after.heal;
     // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
     if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(sure?1:hitProb);
@@ -317,7 +321,7 @@ export function projectedScore(state,data,actionA,actionB){
   const actions=[actionA,actionB];
   const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data));
   const bothItems=actions.every(action=>action?.item);
-  const spd0=stagedStat(state.fighters[0],'spd'), spd1=stagedStat(state.fighters[1],'spd');
+  const spd0=actingSpeed(state.fighters[0],state.fighters[1],state), spd1=actingSpeed(state.fighters[1],state.fighters[0],state);
   const tied=!bothItems && priority[0]===priority[1] && spd0===spd1;
   const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1);
   const opening=roundStartExpectation(state.fighters, actions, data);

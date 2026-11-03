@@ -94,7 +94,6 @@ test('each new timed family has a parse test; out-of-scope neighbours stay unsup
   assert.deepEqual(rulesOf('每次受到攻击则自身双防+1').families, ['timed-stage']);
   assert.deepEqual(rulesOf('每回合恢复1/5体力，体力少于1/3时恢复效果翻倍').families, ['timed-heal']);
   for (const text of [
-    '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力', // needs a duration that starts only on the first move
     '自身攻击类技能有30%的概率使对手烧伤2回合（注意：无视boss特效中的免疫异常状态）；未知奖励', // unmatched sibling
     '若每回合先出手攻击，则造成伤害的20%恢复自身体力并附带15%概率令对手害怕(boss无效)；未知奖励', // unmatched sibling
     '每次受到攻击则自身双防+1,且战斗阶段结束时，未知奖励', // compound with an unmatched half

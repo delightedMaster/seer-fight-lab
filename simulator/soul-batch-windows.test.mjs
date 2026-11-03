@@ -43,15 +43,14 @@ test('batch-four grammar is closed: window words are accepted only with a suppor
   for (const [text] of supported) assert.equal(compileSoulText(text).supported, true, text);
   // Any unmatched clause keeps the whole description unsupported, even if another clause matches.
   for (const text of ['开场两回合内所有直接攻击都会使对手防御-1；未知奖励', '开场两回合内所有直接攻击都会使对手防御-1；所有攻击伤害提升5%',
-    '登场两回合内使对手属性技能无效',
-    '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力'])
+    '登场两回合内使对手属性技能无效'])
     assert.equal(compileSoulText(text).supported, false, text);
 });
 
 test('gate narrowing keeps the still-unsupported markers blocked', () => {
   // 组合加成 version labels are resolved by #27 (soul-team-defaults.test.mjs).
   for (const text of ['首次登场时复活一次', '重生之翼复活背包队友',
-    '神耀能量层数越多获得越多效果', '替换为其他效果', '下回合所有技能先制+2', '当回合若自身处于烧伤状态，则自身造成的伤害提升50%',
+    '神耀能量层数越多获得越多效果', '替换为其他效果', '下回合所有技能先制+2', 
     '回合结束时恢复250点体力；累计层数+1', '未触发时恢复100点体力'])
     assert.equal(compileSoulText(text).supported, false, text);
 });
@@ -201,7 +200,3 @@ test('real-source rows: support decisions for the batch-four window entries', ()
   assert.equal(catalog.definitions.filter(d => d.support !== 'unsupported').length, rows.length);
 });
 
-test('rows outside batch four stay unsupported, including the out-of-scope bodies of batch-four mechanisms', () => {
-  for (const text of ['当回合若自身处于烧伤状态，则自身造成的伤害提升50%', '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力'])
-    assert.equal(compileSoulText(text).supported, false, text);
-});

@@ -24,8 +24,8 @@ import {
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
-import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits} from './traits/index.mjs';
-import {isHealBlocked} from './traits/engine-ops.mjs';
+import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitCritImmunity, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
+import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
@@ -143,7 +143,18 @@ export function createRoundEffect(id, args) {
 }
 
 export function hasRoundProtect(fighter) {
-  return fighter.effects.some(e => e.id === 821 && (e.turns == null || e.turns > 0));
+  // 'guard:round' is the trait mark of 回合类效果无法被消除 (traits/primitives.mjs protectRoundEffects).
+  return fighter.effects.some(e => e.id === 821 && (e.turns == null || e.turns > 0)) || fighter.traitState?.['guard:round']?.a === 1;
+}
+
+// Immunity queries (traitBlocks / traitCritImmunity) need the foe's move and the holder's order for this turn.
+// Kept per battle state object (not in the state itself), set by stepBattle; absent before the first step.
+const turnPlans = new WeakMap();
+function turnInfoFor(state, fighter) {
+  const plan = turnPlans.get(state);
+  const side = state.fighters.indexOf(fighter);
+  if (!plan || side < 0) return null;
+  return {move: plan.moves[1 - side] ?? null, movedFirst: plan.order ? plan.order[0] === side : false};
 }
 
 /**
@@ -450,7 +461,7 @@ function fighter(config,data,mode) {
   }
   if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
   if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));if(traits.some(n=>n.op==='highAttack'))fighterState.highAtk=true;}
-  if(traits?.some(n=>n.op==='permanentStat')){
+  if(traits?.some(n=>n.op==='permanentStat'||n.op==='permanentStatPct')){ // batch 29 r2: percent panel bonus too
     // Soul panel bonus: 体力 goes into max HP and the starting HP together, since both come from the panel.
     const panel=applyPermanentStats(stats,traits);
     Object.assign(fighterState,{stats:panel,hp:panel.hp,maxHp:panel.hp});
@@ -522,6 +533,12 @@ export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
+// Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2).
+export function actingSpeed(fighter, foe, state) {
+  const bonus = traitSpeedBonus(fighter, foe, state);
+  if (!bonus) return stagedStat(fighter, 'spd');
+  return fighter.stats.spd * stageMultiplier(Math.max(-6, Math.min(6, fighter.stages.spd + bonus)));
+}
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
 export function attackStat(fighter, key, foe) {
   const copied = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0);
@@ -682,10 +699,11 @@ function effectContext(state, log, damage, self, target, extra) {
     grantAttackDamageImmune:(f,spec)=>grantAttackDamageImmune(f,spec,log),
     grantMustCrit:(f,spec)=>grantMustCrit(f,spec,log),
     createRound:createRoundEffect, clearRound:f=>clearRoundEffects(f), describeRound:describeRoundEffect,
-    canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,f===self?target:self,state,'statDown')),
+    // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
+    canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,f===self?target:self,state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
     applyPink:(f,n)=>applyPinkDamage(f,n,log), applyTrue:(f,n)=>applyTrueDamage(f,n),
-    blocksStatus:(victim,id)=>traitBlocks(victim, victim===self?target:self, state, 'status', id),
-    blocksStatDown:victim=>traitBlocks(victim, victim===self?target:self, state, 'statDown'),
+    blocksStatus:(victim,id,opts)=>traitBlocks(victim, victim===self?target:self, state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts),
+    blocksStatDown:victim=>traitBlocks(victim, victim===self?target:self, state, 'statDown', undefined, null, turnInfoFor(state,victim)),
   };
   // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
   ctx.heal=(f,n)=>{
@@ -707,6 +725,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   }
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
   const selected=resolveSubmittedActions(fs,actions,data);
+  turnPlans.set(state,{moves:selected,order:null});
   state.round++; const events=[];const log=(text,detail={})=>events.push({round:state.round,text,...detail});
   const fainted=new Set();
   // Batch 5: rebirth resolves inside onKo, right after the lethal damage; the fighter may fall again later.
@@ -717,7 +736,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     emit('onKo', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     if(f.hp>0){fainted.delete(f);rebirths++;}
   }
-  function damage(f,n){const actual=hurt(f,n); if(actual>0&&f.traits?.length) f.hpLostRound=state.round; if(actual>0&&f.hp<=0) noteKo(f); return actual;}
+  // Batch 29 r2: raw HP loss. Attack hits call it directly (their reduction already ran in modifyIncoming); roundDmg
+  // is the HP the holder lost this round, read by roundDamageTaken at turn end.
+  function loseHp(f,n){const actual=hurt(f,n); if(actual>0&&f.traits?.length){f.hpLostRound=state.round; const prev=f.roundDmg?.r===state.round?f.roundDmg.n:0; f.roundDmg={r:state.round,n:prev+actual};} if(actual>0&&f.hp<=0) noteKo(f); return actual;}
+  // Every other HP loss (fixed, percent, status ticks, recoil) passes the holder's modifyDamage hook first.
+  function damage(f,n){
+    let amount=n;
+    if(f.traits?.length&&n>0){
+      const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{});
+      emit('modifyDamage',mod,f.traits);
+      if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
+    }
+    return loseHp(f,amount);
+  }
   function heal(f,n){return restore(f,n);}
   // Batch 5: a lethal red hit may leave a soul-granted HP remainder. Runs after shields and skill endure (68/506...).
   function soulSurvive(target, attacker, amount, turn, move, i) {
@@ -759,17 +790,32 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   });
   const bothItems = selected.every(m => m?.item);
   if (!bothItems) {
-    const spd0 = stagedStat(fs[0], 'spd');
-    const spd1 = stagedStat(fs[1], 'spd');
+    const spd0 = actingSpeed(fs[0], fs[1], state);
+    const spd1 = actingSpeed(fs[1], fs[0], state);
     const tied = priority[0] === priority[1] && spd0 === spd1;
     const tieRoll = tied ? battleRandom(state) : 1;
     order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll);
   }
+  turnPlans.get(state).order = order;
   procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
     effectContext(state, log, damage, self, target, extra), data, experimentalPlan);
+  // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
+  // reads stage changes (stageCheck nodes) sees the stage changes made since the previous checkpoint. `lastActor` is the
+  // side whose action produced them (-1 for round-start effects and round-end ticks).
+  const stageHolders=fs.map(f=>traitsHaveHook(f.traits,'stageCheck'));
+  let lastActor=-1;
+  const stageCheckpoint=actor=>{
+    for(let h=0;h<fs.length;h++){
+      if(!stageHolders[h]) continue;
+      const ctx=effectContext(state, log, damage, fs[h], fs[1-h], {});
+      ctx.actorIsFoe=actor===1-h;
+      emit('stageCheck', ctx, fs[h].traits);
+    }
+  };
   for(let turn=0;turn<2;turn++) {
     const i=order[turn],self=fs[i],target=fs[1-i],move=selected[i];
     if(self.hp<=0||target.hp<=0) break;
+    if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=i;}
     // 「对手行动开始时」：当前行动者是对方的对手，先结算对方身上的毒/烧等。
     tickStatusesOnOpponentActionStart(target, self, {damage, heal, random:()=>battleRandom(state), log});
     if(self.hp<=0||target.hp<=0) break;
@@ -789,10 +835,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if(slot.pp<=0){log(`${self.name} 的所选技能 PP 已耗尽，无法出招`);continue;}
+    const ppBefore = slot.pp;
     const cost = ppCost(target);
     if (cost === 1) slot.pp--;
     else slot.pp = Math.max(0, slot.pp - cost);
     log(`${self.name} 使用「${move.Name}」`,{side:i,moveId:move.ID});
+    // Batch 29 r2: skillCast runs once PP is paid (refund hook); ppPaid is what this use took from the slot.
+    if (self.traits?.length) {
+      const use = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i});
+      use.ppPaid = ppBefore - slot.pp;
+      emit('skillCast', use, self.traits);
+    }
     const plan=self.experimental?experimentalPlan(move,data):{effects:parseEffects(move),warnings:[]};
     const effects=plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
@@ -832,6 +885,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       log('未命中');
       // Miss hook (1282): runs only when a move with that effect misses.
       if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      // Batch 29r2 (status): the defender's soul sees an attack that missed it (foeMiss nodes, e.g. 121).
+      if (target.traits?.length && [1, 2].includes(Number(move.Category)))
+        emit('foeMiss', effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}), target.traits);
       continue;
     }
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
@@ -863,7 +919,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(striking && hitCount===1) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
       const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
       let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
@@ -887,10 +943,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         chance=Math.max(chance,traitCrit);
         if (chance > 0) critHit = battleRandom(state) < chance;
       }
-      if (critHit && incoming > 0 && critDamageImmune(target)) {
+      // Batch 29 r2 (group B): a defender's crit immunity zeroes this hit, after the roll for the crit (see traitCritImmunity).
+      const foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
+      if (foeCritImmune) {
+        const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) : 0;
+        incoming = 0;
+        log(`${target.name} 免疫了致命一击造成的伤害`);
+        if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
+      } else if (critHit && incoming > 0 && critDamageImmune(target)) {
         log(`${target.name} 免疫致命一击的伤害加成`);
       } else if (critHit && incoming > 0) {
-        incoming = Math.floor(incoming * 2);
+        incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
         log(`${self.name} 打出致命一击`);
       }
       const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
@@ -903,15 +966,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
       const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
       strikeDamage += piped;
-      dealt = damage(target, piped);
+      dealt = loseHp(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
-      if (critHit) applyCritDefenseBreak(target, move.Category, log);
+      if (critHit && !foeCritImmune) applyCritDefenseBreak(target, move.Category, log);
     } else if (striking) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const floorN = attackDamageFloor(effects);
       const rebirthMark = rebirths;
       // A rebirth ends the rest of the current multi-hit attack (REBIRTH_ENDS_MULTIHIT).
@@ -939,10 +1002,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
           chance=Math.max(chance,traitCrit);
           if (chance > 0) hitCrit = battleRandom(state) < chance;
         }
-        if (hitCrit && incoming > 0 && critDamageImmune(target)) {
+        // Each hit rolls its own crit immunity (batch 29 r2 group B); an immune hit deals 0 and may reflect.
+        const foeCritImmune = hitCrit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
+        if (foeCritImmune) {
+          const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) : 0;
+          incoming = 0;
+          log(`${target.name} 免疫了致命一击造成的伤害`);
+          if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
+        } else if (hitCrit && incoming > 0 && critDamageImmune(target)) {
           log(`${target.name} 免疫致命一击的伤害加成`);
         } else if (hitCrit && incoming > 0) {
-          incoming = Math.floor(incoming * 2);
+          incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
           log(`${self.name} 打出致命一击`);
         }
         const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
@@ -954,12 +1024,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
         const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
         strikeDamage += piped;
-        const part = damage(target, piped);
+        const part = loseHp(target, piped);
         if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
         dealt += part;
         if (hitCrit) critHit = true;
         log(`${target.name} 受到 ${part} 点伤害（克制 ×${factor}${hitCrit?' · 致命一击':''} · 第 ${hit + 1}/${hitCount} 段）`,{damage:part,factor,roll,crit:hitCrit});
-        if (hitCrit) applyCritDefenseBreak(target, move.Category, log);
+        if (hitCrit && !foeCritImmune) applyCritDefenseBreak(target, move.Category, log);
       }
       attackResolved = true;
     } else if ([1, 2].includes(move.Category)) {
@@ -969,7 +1039,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     // No shield absorption/overkill/pink/true/DoT amounts enter this event.
     // A multi-hit move emits once, with the sum of HP removed by every hit that landed.
     if(dealt>0 && self.hp>0 && self.traits?.length)
-      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:turn,move,side:i,dealt,crit:critHit,hit:true,movedFirst:order[0]===i}),self.traits);
+      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:turn,move,side:i,dealt,crit:critHit,hit:true,movedFirst:order[0]===i,targetHpBefore:hpBeforeHit}),self.traits);
     if (attackResolved && [1, 2].includes(move.Category) && hasOnHitAura(target))
       procOnHit(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}));
     if (attackResolved) {
@@ -1002,6 +1072,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
   }
   if (fs.every(f => f.hp > 0)) {
+    if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
     for(const f of fs) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     endTraitTurn(fs, state.round);
     if (fs.every(f => f.hp > 0)) {
@@ -1009,8 +1080,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       tickRoundEffects(fs, log);
       tickGuardTimers(fs, log);
       tickStatusDurations(fs, {damage, heal, random: () => battleRandom(state), log,
-        canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown')),
-        blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id)});
+        canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
+        blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f))});
     }
   }
   if(fs[0].hp<=0 && fs[1].hp<=0) state.result='draw';
@@ -1077,8 +1148,8 @@ export function previewTurnOrder(state, actions, data) {
   if (selected.every((m) => m?.item)) {
     return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
   }
-  const spd0 = stagedStat(fs[0], 'spd');
-  const spd1 = stagedStat(fs[1], 'spd');
+  const spd0 = actingSpeed(fs[0], fs[1], probe);
+  const spd1 = actingSpeed(fs[1], fs[0], probe);
   if (priority[0] === priority[1] && spd0 === spd1) {
     return {
       first: null,
