@@ -142,7 +142,13 @@ export const PRIMITIVES = {
     if (node.chance != null && node.chance < 100 && ctx.random() * 100 >= node.chance) return false;
     const fighter = who(ctx, node.target);
     let changed = false;
-    if (node.what === 'statUp') changed = clearStageSign(fighter, 'up');
+    // Batch 29r2: with `stat`, only that one ability's stage is cleared (e.g. the accuracy drop only).
+    if (node.stat != null) {
+      const level = fighter.stages[node.stat];
+      changed = node.what === 'statUp' ? level > 0 : level < 0;
+      if (changed) fighter.stages[node.stat] = 0;
+    }
+    else if (node.what === 'statUp') changed = clearStageSign(fighter, 'up');
     else if (node.what === 'statDown') changed = clearStageSign(fighter, 'down');
     else if (node.what === 'status') {
       changed = (fighter.statuses?.length ?? 0) > 0;
@@ -158,6 +164,10 @@ export const PRIMITIVES = {
       fighter.barrier = 0;
     } else throw Error(`清除项无效：${node.what}`);
     const clearedName = {statUp:'能力提升', statDown:'能力下降', status:'异常状态', turnEffect:'回合类效果', shield:'护盾', barrier:'护罩'}[node.what];
+    if (node.stat != null) {
+      if (changed) ctx.log(`${fighter.name} 的${STAT_NAMES[STAT_KEYS.indexOf(node.stat)]}${clearedName}被特性清除`);
+      return changed;
+    }
     if (changed) ctx.log(`${fighter.name} 的${clearedName}被特性清除`);
     return changed;
   },
@@ -238,6 +248,7 @@ export function validatePrimitive(node) {
   if (node.op==='shield') {integer(node.points);if(node.kind!=null&&!['shield','barrier'].includes(node.kind))throw Error('护盾类型无效');}
   if (node.op==='clearEffect'&&node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('清除概率无效');
   if (node.op==='clearEffect'&&!['statUp','statDown','status','turnEffect','shield','barrier'].includes(node.what)) throw Error('清除类别无效');
+  if (node.op==='clearEffect'&&node.stat!=null&&(!['statUp','statDown'].includes(node.what)||!STAT_KEYS.includes(node.stat))) throw Error('清除能力项无效');
 }
 
 export function statKeyList() {

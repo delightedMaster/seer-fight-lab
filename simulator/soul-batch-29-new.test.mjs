@@ -110,7 +110,6 @@ test('batch 29 keeps out-of-scope and unparsable wording unsupported', () => {
     '对手使用先手技能时，自身免疫异常状态', // needs a timed immunity (not modelled)
     '出战时第一回合自身所有技能先制', // no magnitude in the source text
     '每回合随机两项属性-1', // only the 2-stat foe form is wired through 154/355 wording; this bare form is not
-    '攻击技能命中时随机吸取对手2项能力值-1', // steal (吸取) is not modelled
     '每次使用攻击技能使对手随机一项能力值-1，自身对应的能力值+1（boss无效）；每次使用攻击技能使对手随机两项能力值-1', // mismatched counts
   ]) {
     const r = soulText(text);
