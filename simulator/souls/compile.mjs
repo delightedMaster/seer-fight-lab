@@ -186,7 +186,8 @@ export function compileSoulText(source) {
     const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}))??triggerClause(part,inheritedHook);
     if(!parsed){
       // Batch 29 step 5: "A，B" is accepted only when each half compiles on its own (grammar-misc.mjs joinedClause).
-      const joined=joinedClause(part,compileSoulText);
+      // Halves compile without the header's inherited timing, so only untimed context may be split.
+      const joined=inheritedHook?null:joinedClause(part,compileSoulText);
       if(joined){rules.push(...joined.rules);joined.families.forEach(f=>families.add(f));for(const note of joined.assumptions)assumptions.add(note);continue;}
       return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     }

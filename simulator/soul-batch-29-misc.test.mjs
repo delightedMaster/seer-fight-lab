@@ -209,3 +209,14 @@ test('attack-applied burn with a conditional self attack rise: the rise is skipp
   assert.ok(next.fighters[1].statuses.some(status => status.id === 3), 'foe burned');
 });
 
+
+test('comma join keeps scope: no split under a timed header, and a leading condition is not dropped from the right half', () => {
+  // Each half compiles on its own, so the joined form is accepted without context.
+  assert.equal(compileSoulText('造成的伤害增加5%,速度+25').supported, true);
+  // Under 回合结束效果： the halves would lose the inherited turn-end timing.
+  const headed = compileSoulText('回合结束效果：|造成的伤害增加5%,速度+25');
+  assert.equal(headed.supported, false);
+  // 满体力时A，B: the condition may scope B as well, so the split is refused.
+  const scoped = compileSoulText('满体力时受到的伤害减少30%，速度+25');
+  assert.equal(scoped.supported, false);
+});

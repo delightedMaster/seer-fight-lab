@@ -195,7 +195,9 @@ test('every model variant preserves clone independence and replays exported assu
   for(const row of rows){
     const x=fixture(Number(row.id.split(':')[1]));let state=x.state;const actions=[];
     for(let i=0;i<10&&!state.result;i++){
-      const action=i%3===0?[1,1]:i%3===1?[3,3]:[{type:'item',item:'hp'},4];
+      // PP-draining souls (#29) can empty a planned move; fall back to the first legal action for that side.
+      const planned=i%3===0?[1,1]:i%3===1?[3,3]:[{type:'item',item:'hp'},4];
+      const action=planned.map((a,side)=>typeof a==='number'&&!legalActions(state,side).includes(a)?legalActions(state,side)[0]:a);
       const before=structuredClone(state),next=stepBattle(state,action,x.data);actions.push(action);
       assert.deepEqual(state,before);assert.deepEqual(next,stepBattle(state,action,x.data,structuredClone));state=next;
       const copied=cloneBattleState(state);assert.deepEqual(copied,structuredClone(state));copied.fighters[0].hp=0;assert.notEqual(state.fighters[0].hp,0);
