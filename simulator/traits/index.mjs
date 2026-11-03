@@ -340,7 +340,8 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     foe,
     state: battle,
     boss: battle?.boss ?? 0,
-    round: battle?.round ?? extra.round ?? 0,
+    // nextRound: the approximation is for the round about to be played (battle.round is the last finished one).
+    round: (battle?.round ?? extra.round ?? 0) + (extra.nextRound ? 1 : 0),
     dealt: extra.dealt ?? 0,
     strikeDamage: extra.strikeDamage ?? 0,
     move: extra.move ?? null,
@@ -357,8 +358,35 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     commitCharges: extra.commitCharges === true,
     targetHpAfter: extra.targetHpAfter ?? null,
     lastTriggered: null,
+    mustHit: false,
+    dodgePct: 0,
+    hitDelta: 0,
   };
   emit(hook, ctx, fighter.traits);
-  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage, power: ctx.power, foePowerMul: ctx.foePowerMul};
+  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage, power: ctx.power, foePowerMul: ctx.foePowerMul, mustHit: ctx.mustHit === true, dodgePct: ctx.dodgePct, hitDelta: ctx.hitDelta};
+}
+
+/**
+ * Batch 29: soul-held hit modifiers for one attack, read before the engine's hit roll.
+ * `ctxFor(holder, other)` builds the hook context (the engine's effectContext); no RNG is drawn here.
+ * attacker 'hitCheck': mustHit. defender 'defendHit': dodgePct (added to the avoidance chance), hitDelta (signed points added to the attacker's hit chance; negative lowers it).
+ */
+export function traitHitModifiers(attacker, defender, ctxFor) {
+  const out = {mustHit: false, dodgePct: 0, hitDelta: 0};
+  if (attacker?.traits?.length) {
+    const ctx = ctxFor(attacker, defender);
+    ctx.mustHit = false;
+    emit('hitCheck', ctx, attacker.traits);
+    out.mustHit = ctx.mustHit === true;
+  }
+  if (defender?.traits?.length) {
+    const ctx = ctxFor(defender, attacker);
+    ctx.dodgePct = 0;
+    ctx.hitDelta = 0;
+    emit('defendHit', ctx, defender.traits);
+    out.dodgePct = ctx.dodgePct;
+    out.hitDelta = ctx.hitDelta;
+  }
+  return out;
 }
 
