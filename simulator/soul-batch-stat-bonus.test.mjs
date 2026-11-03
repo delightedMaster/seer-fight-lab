@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compileSoulText} from './souls/compile.mjs';
 import {buildSoulCatalog} from './souls/catalog.mjs';
-import {EVOLVED_FORM_ASSUMPTION} from './souls/grammar-stat-bonus.mjs';
 import {createBattle, stepBattle} from './engine.mjs';
 
 const BASE = {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100};
@@ -72,19 +71,24 @@ test('catalog marks plain panel bonuses complete and keeps the rule in the defin
   assert.equal(entry.rules[0].op, 'permanentStat');
 });
 
-test('an evolved-form bonus is model with the form in requirements and an explicit assumption', () => {
+test('the 进化 label marks an upgraded tier, not a battle condition, so the bonus is complete', () => {
   const entry = definition('天府星守护者阿苏亚专属特性 进化 攻击+10 速度+10 防御+10 特防+10');
-  assert.equal(entry.support, 'model');
-  assert.deepEqual(entry.requirements, ['form.evolved']);
-  assert.ok(entry.assumptions.includes(EVOLVED_FORM_ASSUMPTION));
-  assert.equal(entry.rules[0].form, 'evolved');
+  assert.equal(entry.support, 'complete');
+  assert.deepEqual(entry.requirements, []);
+  assert.deepEqual(entry.assumptions, []);
+  assert.deepEqual(entry.rules[0], {op: 'permanentStat', bonus: {atk: 10, spd: 10, def: 10, spDef: 10}});
+});
+
+test('the 创世六神兵合体特效 label was activated once and written into the soul, so the bonus is complete', () => {
+  const entry = definition('创世六神兵合体特效，六项能力值全部+5');
+  assert.equal(entry.support, 'complete');
+  assert.deepEqual(entry.rules[0].bonus, {hp: 5, atk: 5, def: 5, spAtk: 5, spDef: 5, spd: 5});
 });
 
 test('timed, conditional, partner, combination and mixed clauses stay unsupported', () => {
   for (const text of [
     '造成的伤害增加5%,速度+25',                              // outgoing-damage clause has no grammar here
     '体力+20、防御+10、特防+10、速度+10、特攻+10,每当中秋节和每个月的22日，它将爆发出惊人的力量！',
-    '创世六神兵合体特效，六项能力值全部+5',                   // combination (合体) effect
     '登场时体力+10',                                          // timed panel change is not a passive bonus
     '速度+10（boss无效）',                                    // a boss exclusion cannot be honored on a passive bonus
     '攻击+10，队友速度+10',                                    // teammate scope
@@ -128,10 +132,9 @@ test('the raised attack changes real damage, not only the displayed panel', () =
   assert.ok(boostedFoe < plainFoe, 'a +100 attack bonus must deal more damage than no bonus');
 });
 
-test('a model entry is only accepted when model mode is selected and reports the form limitation', () => {
+test('an evolved-tier bonus runs in complete mode without a form warning', () => {
   const text = '天府星守护者阿苏亚专属特性 进化 攻击+10 速度+10 防御+10 特防+10';
-  assert.throws(() => setup(text, {mode: 'complete'}), /显式选择 model/);
-  const {state} = setup(text, {mode: 'model'});
+  const {state} = setup(text, {mode: 'complete'});
   assert.equal(state.fighters[0].stats.atk, 110);
-  assert.ok(state.limitations.some(l => l.kind === 'soul-input' && l.warnings.some(w => w.includes('进化形态'))));
+  assert.ok(!state.limitations.some(l => l.kind === 'soul-input'));
 });
