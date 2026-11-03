@@ -307,6 +307,8 @@ export function expectedStepState(state, actions, data) {
     next.fighters[side].moves.forEach((slot, index) => { slot.pp = opening.pp[side][index]; });
   }
   const struck = [false, false];
+  // Expected HP loss this round, mirrored into hpLostRound so damagedThisRound souls (33/104/105) see it at turn end.
+  const lost = [false, false];
   for (const i of order) {
     if (hp[0] <= 0 || hp[1] <= 0) break;
     const action = actions[i];
@@ -344,13 +346,16 @@ export function expectedStepState(state, actions, data) {
     }
     const scale = opening.act[i];
     hp[1 - i] = Math.max(0, hp[1 - i] - blow.dealt * scale);
+    if (blow.dealt * scale > 0) lost[1 - i] = true;
     if (blow.recoil) hp[i] = Math.max(0, hp[i] - blow.recoil * scale);
+    if (blow.recoil * scale > 0) lost[i] = true;
     if (blow.attacked) struck[1 - i] = true;
     heal[i] += blow.heal * scale;
   }
   const endDamage = [0, 0];
   for (let i = 0; i < 2; i++) {
     const fighter = next.fighters[i];
+    if (lost[i] && fighter.traits?.length) fighter.hpLostRound = next.round;
     if (struck[i] && fighter.traits?.length) {
       if (!fighter.traitState) fighter.traitState = {};
       fighter.traitState['mark:struck'] = {k: 'mark', a: 1, p: 0, l: 0, b: next.round, e: 0};
