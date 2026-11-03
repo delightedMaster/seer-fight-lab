@@ -41,7 +41,9 @@ export const PREDICATES = {
     return compare(relation(node), ctx.self.hp, line);
   },
   turnAtLeast(node, ctx) {
-    return (ctx.state?.round ?? ctx.round ?? 0) >= node.n;
+    // Approximations (traitApprox with nextRound) carry the round about to be played in ctx.round; the battle
+    // state still holds the last finished round there. The engine sets state.round before playing a round.
+    return (ctx.approx ? (ctx.round ?? 0) : (ctx.state?.round ?? ctx.round ?? 0)) >= node.n;
   },
   isAdv(node, ctx) {
     return ctx.self.isAdv === node.value;
@@ -64,6 +66,10 @@ export const PREDICATES = {
   },
   movedFirst(node, ctx) {
     return ctx.movedFirst === node.value;
+  },
+  // Batch 29 step 2: this strike was a critical hit (afterAttack / afterAttackDamage contexts carry crit).
+  crit(node, ctx) {
+    return Boolean(ctx.crit) === node.value;
   },
   untriggered(node, ctx) {
     return ctx.lastTriggered === false;
@@ -112,6 +118,7 @@ export function validatePredicate(node) {
   if(node.op==='isAdv'&&![0,1].includes(node.value))throw Error('魂印进阶条件无效');
   if(node.op==='affectedBoss'&&![0,1,2].includes(node.value))throw Error('魂印 BOSS 条件无效');
   if(node.op==='movedFirst'&&typeof node.value!=='boolean')throw Error('魂印先手条件无效');
+  if(node.op==='crit'&&typeof node.value!=='boolean')throw Error('魂印暴击条件无效');
   if(node.op==='hasStatus') {
     if(node.stat!=null&&!STAT_KEYS.includes(node.stat))throw Error('魂印能力条件无效');
     if(node.present!=null&&typeof node.present!=='boolean')throw Error('魂印状态条件无效');

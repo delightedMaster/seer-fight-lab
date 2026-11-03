@@ -1,6 +1,7 @@
 // Whole-description compilation is independent of the NLP candidate files.
 import {compileSoulText, compatibleDescriptions, ruleRequirements} from './compile.mjs';
-export const SOUL_RULE_VERSION = 'soul-rules-5';
+import {SOUL_TEXT_OVERRIDES} from './text-overrides.mjs';
+export const SOUL_RULE_VERSION = 'soul-rules-6';
 export const SOUL_DATA_REVISION = 'c0bc740d7d0a6dec01330e73c60d1870f101ca26';
 
 export function plainText(text) {
@@ -22,7 +23,7 @@ export function buildSoulCatalog(effectIcons, petEffects) {
     if (!longs.has(key)) longs.set(key, []);
     longs.get(key).push(row);
   }
-  const compiled=new Map(effectIcons.map(icon=>[icon.Id,compileSoulText(icon.tips)]));
+  const compiled=new Map(effectIcons.map(icon=>[icon.Id,compileSoulText(SOUL_TEXT_OVERRIDES.get(icon.Id)?.text ?? icon.tips)]));
   const definitions = [];
   for (const icon of effectIcons) for (const petId of new Set([...(icon.petId ?? []), ...petEffects.filter(r=>r.effecticonid===icon.Id).map(r=>r.petid)])) {
     const long = longs.get(`${icon.Id}:${petId}`) ?? [];
@@ -47,6 +48,7 @@ export function buildSoulCatalog(effectIcons, petEffects) {
       assumptions:supported?[...assumptions]:[],
       families:supported?rule.families:[],requirements:supported?ruleRequirements(rule.rules):[],
       calibrated:false,rules:supported?structuredClone(rule.rules):[],
+      ...(SOUL_TEXT_OVERRIDES.has(icon.Id) ? {textOverride: {...SOUL_TEXT_OVERRIDES.get(icon.Id)}} : {}),
     });
   }
   return {version: SOUL_RULE_VERSION, reviewedAgainst: SOUL_DATA_REVISION, available: true, definitions};
