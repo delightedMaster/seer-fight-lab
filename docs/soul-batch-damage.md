@@ -1,6 +1,6 @@
 # 第三批魂印：伤害修正类
 
-本批只扩充七个伤害修正规则族，每个新增写法都由 `simulator/souls/grammar-damage.mjs` 的闭合模式识别。规则版本 `SOUL_RULE_VERSION` 与 `docs/soul-coverage.json` 本批未改动，由主会话合并时统一重新生成。
+本批只扩充七个伤害修正规则族，每个新增写法都由 `simulator/souls/grammar-damage.mjs` 的闭合模式识别。合并后规则版本为 `soul-rules-4`（第 1–5 批统一升级）。
 
 ## 范围
 

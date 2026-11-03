@@ -1,6 +1,6 @@
 # 第二批魂印：扩充时点类规则写法
 
-本批只为已有规则族（timed-status、timed-stage、timed-heal、timed-fixed-damage、timed-clear、timed-drain、attack-status、attack-damage-heal、status-immunity、stage-immunity）增加新的文字写法。新语法放在 `simulator/souls/grammar-timed.mjs`，`compile.mjs` 只在原有闭合语法拒绝某个子句时调用它一次；原有写法的解析结果不变。规则版本 `SOUL_RULE_VERSION` 与 `docs/soul-coverage.json` 未改动，待主会话合并时统一重新生成。
+本批只为已有规则族（timed-status、timed-stage、timed-heal、timed-fixed-damage、timed-clear、timed-drain、attack-status、attack-damage-heal、status-immunity、stage-immunity）增加新的文字写法。新语法放在 `simulator/souls/grammar-timed.mjs`，`compile.mjs` 只在原有闭合语法拒绝某个子句时调用它一次；原有写法的解析结果不变。合并后规则版本为 `soul-rules-4`（第 1–5 批统一升级）。
 
 ## 统计口径
 
