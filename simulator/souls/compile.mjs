@@ -6,6 +6,7 @@ import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix, triggerClause, stripSoulNamePrefix} from './grammar-damage.mjs';
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
+import {immunityAtom} from './grammar-immunity.mjs'; // batch 29 round 2 group B: immunity forms
 import {newFamilyAtom} from './grammar-new.mjs'; // batch 29 step 3 families
 import {miscAtom, joinedClause} from './grammar-misc.mjs'; // batch 29 step 5 misc forms and comma-joined clauses
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
@@ -68,6 +69,7 @@ function atom(text, inheritedHook) {
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
   }
   const engine=engineAtom(text,hook);if(engine)return engine; // batch 5 engine mechanisms (grammar-engine.mjs)
+  const immunity=immunityAtom(text,hook);if(immunity)return immunity; // batch 29 r2 group B immunity (grammar-immunity.mjs)
   const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
