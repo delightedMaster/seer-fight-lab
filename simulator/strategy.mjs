@@ -173,7 +173,8 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
     const fromMove = movePriorityAdd(move, ctx);
     if (fromMove) value += fromMove;
   }
-  if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state).priorityAdd;
+  // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
+  if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state, {move, nextRound: true}).priorityAdd;
   return value;
 }
 /** Effect 39: expected PP after the round-start drain, and the chance each side still has PP to act. Does not mutate. */
@@ -207,12 +208,16 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   if(slot?.fifth&&blocksFifthSkill(self))return noBlow();
   const effects=knownEffects(move);
   // Defender-held evasion (426 / 78 / 432 ...) and attacker-held sure hits (81, 1860 ...), as in engine.mjs.
-  const sure=Boolean(move.MustHit)||accuracyMustHit(effects,self,target)||sureHitAura(self,move);
-  const avoidDodge=missAvoidance(target,move);
+  // Batch 29 (approx): soul hit modifiers for the round about to be played, mirroring traitHitModifiers in engine.mjs.
+  const soulMust=Boolean(state&&self.traits?.length&&traitApprox(self,target,'hitCheck',state,{move,nextRound:true}).mustHit);
+  const soulDef=state&&target.traits?.length?traitApprox(target,self,'defendHit',state,{move,nextRound:true}):{dodgePct:0,hitDelta:0};
+  const sure=Boolean(move.MustHit)||accuracyMustHit(effects,self,target)||sureHitAura(self,move)||soulMust;
+  const missDodge=missAvoidance(target,move);
+  const avoidDodge=soulDef.dodgePct?Math.min(100,missDodge+soulDef.dodgePct):missDodge;
   if(extra.forceMiss && !sure)return noBlow();
   // 7: can only hit when the foe has more HP than the user (approx: a miss otherwise).
   if(effects.some(e=>e.id===7) && !(target.hp>self.hp))return noBlow();
-  const hitProb=sure?1:expectedHitProbability(move,self)*(1-avoidDodge/100);
+  const hitProb=sure?1:Math.max(0,expectedHitProbability(move,self)+soulDef.hitDelta/100)*(1-avoidDodge/100);
   const hitCount=expectedHitCount(effects,move);
   let power=move.Power||0;
   for(const e of effects){
@@ -226,7 +231,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     // Batch 10 (approx): 795 ramps power by min(cap, step × uses); uses counts this use on the shared moveStreak.
     else if(e.id===795){const n=self.moveStreak?.id===move.ID?self.moveStreak.n+1:1;power*=1+Math.min(e.args[1],e.args[0]*n)/100;}
   }
-  const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
+  const approxExtra={move,power,nextRound:true,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
   let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0;
   const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id))||Boolean(state&&traitHasPassive(self,target,state,'ignoreFoeUp'));
   if(state&&self.traits?.length){

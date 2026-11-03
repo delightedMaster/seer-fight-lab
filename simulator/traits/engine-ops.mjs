@@ -1,13 +1,30 @@
 // Batch 5 engine mechanisms: primitives and predicates that need engine hooks
 // (rebirth, lethal-hit survival, heal block, timed shields, skill lockout, flags, power edits).
 // Registered into PRIMITIVES / PREDICATES by install* so primitives.mjs / predicates.mjs stay small.
-import {clearStageSign, STAT_KEYS} from '../effects/ops.mjs';
+import {clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
 
 // Passive (hook-less) root nodes the trait validator must accept.
 export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp']);
 
 // Hooks added by this batch (appended to HOOKS in traits/index.mjs).
-export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing'];
+// Batch 29 (step 3): hitCheck runs on the attacker before the hit roll, defendHit on the defender (see traitHitModifiers).
+export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit'];
+
+// Attack categories (1 physical, 2 special). Category 4 is a status move.
+const isAttackMove = move => Boolean(move) && [1, 2].includes(Number(move.Category));
+
+// Batch 29: picks `count` distinct items with the battle RNG (same draw pattern as effect 626's pickSome).
+function pickDistinct(items, count, random) {
+  const pool = items.slice();
+  const n = Math.min(count, pool.length);
+  const chosen = [];
+  for (let i = 0; i < n; i++) {
+    const j = i + Math.floor(random() * (pool.length - i));
+    const swap = pool[i]; pool[i] = pool[j]; pool[j] = swap;
+    chosen.push(pool[i]);
+  }
+  return chosen;
+}
 
 // Conventions shared by the engine, the grammar and the docs.
 export const REBIRTH_HP = 'full';               // rebirth restores HP to maxHp
@@ -155,6 +172,82 @@ export function installEnginePrimitives(PRIMITIVES) {
     },
     highAttack() { return false; },
     ignoreFoeUp() { return false; },
+    // --- batch 29 (step 3) -----------------------------------------------------------------------------------
+    // hitCheck (attacker): the attack cannot miss. Read by traitHitModifiers; the engine skips the hit roll.
+    mustHitTrait(node, ctx) { ctx.mustHit = true; return true; },
+    // defendHit (defender): adds a dodge chance (percent) against this attack. Attack categories only.
+    dodgeChance(node, ctx) {
+      if (!isAttackMove(ctx.move)) return false;
+      ctx.dodgePct = (ctx.dodgePct ?? 0) + node.pct;
+      return node.pct !== 0;
+    },
+    // defendHit (defender): changes the attacker's hit chance by a number of percentage points.
+    foeHitDelta(node, ctx) {
+      ctx.hitDelta = (ctx.hitDelta ?? 0) + node.delta;
+      return node.delta !== 0;
+    },
+    // Lowers every PP of the foe's moves (never below 0). Only the real battle changes PP.
+    reducePP(node, ctx) {
+      if (ctx.approx) return false;
+      if (!chanceOf(node, ctx)) return false;
+      let changed = false;
+      for (const slot of ctx.foe.moves ?? []) {
+        const before = slot.pp;
+        slot.pp = Math.max(0, slot.pp - node.n);
+        changed = changed || slot.pp !== before;
+      }
+      if (changed) ctx.log(`${ctx.foe.name} 的所有技能 PP 减少 ${node.n} 点`);
+      return changed;
+    },
+    // Random stat change on one side: `count` distinct stats (battle RNG) move by delta.
+    randomStage(node, ctx) {
+      if (ctx.approx) return false;
+      const fighter = node.target === 'foe' ? ctx.foe : ctx.self;
+      const keys = pickDistinct(STAT_KEYS, node.count, ctx.random);
+      let changed = false;
+      for (const key of keys) {
+        if (node.delta < 0 && (!ctx.canStage(fighter, node.delta) || ctx.blocksStatDown?.(fighter))) continue;
+        const before = fighter.stages[key];
+        addStage(fighter, key, node.delta);
+        changed = changed || fighter.stages[key] !== before;
+      }
+      if (changed) ctx.log(`${fighter.name} 的 ${keys.length} 项能力随机变化 ${node.delta > 0 ? '+' : ''}${node.delta}`);
+      return changed;
+    },
+    // Random mirror: the same `count` stats move by delta on the foe and by -delta on the user.
+    // A stat the foe cannot lower (immunity) is skipped on both sides.
+    randomMirror(node, ctx) {
+      if (ctx.approx) return false;
+      const keys = pickDistinct(STAT_KEYS, node.count, ctx.random);
+      let changed = false;
+      for (const key of keys) {
+        if (node.delta < 0 && (!ctx.canStage(ctx.foe, node.delta) || ctx.blocksStatDown?.(ctx.foe))) continue;
+        const foeBefore = ctx.foe.stages[key];
+        const selfBefore = ctx.self.stages[key];
+        addStage(ctx.foe, key, node.delta);
+        if (ctx.canStage(ctx.self, -node.delta)) addStage(ctx.self, key, -node.delta);
+        changed = changed || ctx.foe.stages[key] !== foeBefore || ctx.self.stages[key] !== selfBefore;
+      }
+      if (changed) ctx.log(`${ctx.self.name} 与对手的能力随机对应变化`);
+      return changed;
+    },
+    // Heals a fraction of the HP the user has lost (1/fraction of missing HP).
+    healMissing(node, ctx) {
+      const fighter = ctx.self;
+      const amount = Math.floor((fighter.maxHp - fighter.hp) / node.fraction);
+      if (ctx.approx) { ctx.healTotal = (ctx.healTotal ?? 0) + Math.max(0, amount); return amount > 0; }
+      const gained = ctx.heal(fighter, amount);
+      if (gained) ctx.log(`${fighter.name} 因特性恢复 ${gained} 点体力`);
+      return gained > 0;
+    },
+    // onKo: lowers the killer's HP to at most `hp` (the KO'd holder's soul).
+    capFoeHp(node, ctx) {
+      if (ctx.approx) return false;
+      if (ctx.foe.hp <= node.hp) return false;
+      ctx.foe.hp = node.hp;
+      ctx.log(`${ctx.foe.name} 的体力被特性降为 ${node.hp} 点`);
+      return true;
+    },
   });
 }
 
@@ -172,6 +265,16 @@ export function validateEnginePrimitive(node) {
     case 'powerPct': case 'foePowerPct': finite(node.pct, -100); break;
     case 'powerAddRandom': integer(node.min, 0); integer(node.max, node.min); break;
     case 'flatIncoming': finite(node.n, 0); break;
+    case 'dodgeChance': finite(node.pct, 0); if (node.pct > 100) throw Error('闪避概率无效'); break;
+    case 'foeHitDelta': finite(node.delta, -100); if (node.delta > 100) throw Error('命中修正无效'); break;
+    case 'reducePP': integer(node.n, 1); if (node.chancePercent != null) { finite(node.chancePercent, 0); if (node.chancePercent > 100) throw Error('PP 概率无效'); } break;
+    case 'randomStage': case 'randomMirror':
+      integer(node.count, 1); if (node.count > STAT_KEYS.length) throw Error('随机能力项数无效');
+      if (!Number.isInteger(node.delta) || node.delta === 0) throw Error('随机能力变化幅度无效');
+      if (node.op === 'randomStage' && node.target != null && !['self', 'foe'].includes(node.target)) throw Error('随机能力对象无效');
+      break;
+    case 'healMissing': if (!(Number.isFinite(node.fraction) && node.fraction > 0)) throw Error('损失体力比例无效'); break;
+    case 'capFoeHp': integer(node.hp, 0); break;
     default: break;
   }
 }
@@ -190,10 +293,31 @@ export function installEnginePredicates(PREDICATES) {
     },
     previousTriggered(node, ctx) { return ctx.lastTriggered === true; },
     attackFailedCrit(node, ctx) { return !(ctx.crit && ctx.dealt > 0); },
+    // --- batch 29 (step 3) -----------------------------------------------------------------------------------
+    attackMove(node, ctx) { return isAttackMove(ctx.move); },
+    statusMove(node, ctx) { return Boolean(ctx.move) && Number(ctx.move.Category) === 4; },
+    moveCategory(node, ctx) { return Boolean(ctx.move) && Number(ctx.move.Category) === node.value; },
+    movePriorityAbove(node, ctx) { return Number(ctx.move?.Priority ?? 0) > node.n; },
+    foeHpBelowFlat(node, ctx) { return ctx.foe.hp < node.n; },
+    foeHpBelowOwnMax(node, ctx) { return ctx.foe.hp < ctx.self.maxHp / node.fraction; },
+    // Round number of the battle. Approx callers pass nextRound, so the round being predicted is `round`.
+    battleRound(node, ctx) { return (ctx.approx ? (ctx.round ?? 0) : (ctx.state?.round ?? ctx.round ?? 0)) === node.n; },
+    anyOf(node, ctx) { return node.of.some(p => PREDICATES[p.op]?.(p, ctx) === true); },
   });
 }
 
 export function validateEnginePredicate(node) {
   if (node.op === 'flag' && (typeof node.key !== 'string' || !/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('标记名无效');
   if (['damagedThisRound', 'flag'].includes(node.op) && node.present != null && typeof node.present !== 'boolean') throw Error('条件参数无效');
+  switch (node.op) {
+    case 'moveCategory': if (![1, 2, 4].includes(node.value)) throw Error('招式类别条件无效'); break;
+    case 'movePriorityAbove': integer(node.n, 0); break;
+    case 'foeHpBelowFlat': integer(node.n, 1); break;
+    case 'foeHpBelowOwnMax': if (!(Number.isFinite(node.fraction) && node.fraction > 0)) throw Error('体力条件分母无效'); break;
+    case 'battleRound': integer(node.n, 0); break;
+    case 'anyOf':
+      if (!Array.isArray(node.of) || !node.of.length || !node.of.every(p => p && typeof p.op === 'string')) throw Error('或条件参数无效');
+      break;
+    default: break;
+  }
 }
