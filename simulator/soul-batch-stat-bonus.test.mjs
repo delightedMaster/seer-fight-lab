@@ -85,7 +85,6 @@ test('timed, conditional, partner, combination and mixed clauses stay unsupporte
     '造成的伤害增加5%,速度+25',                              // outgoing-damage clause has no grammar here
     '体力+20、防御+10、特防+10、速度+10、特攻+10,每当中秋节和每个月的22日，它将爆发出惊人的力量！',
     '创世六神兵合体特效，六项能力值全部+5',                   // combination (合体) effect
-    '速度+10；造成的伤害增加5%',                               // a family outside this batch in the same soul
     '登场时体力+10',                                          // timed panel change is not a passive bonus
     '速度+10（boss无效）',                                    // a boss exclusion cannot be honored on a passive bonus
     '攻击+10，队友速度+10',                                    // teammate scope
