@@ -1,6 +1,6 @@
 {
   "schema": "soul-coverage-2",
-  "rulesVersion": "soul-rules-6",
+  "rulesVersion": "soul-rules-7",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -8,11 +8,11 @@
     5000
   ],
   "inRange": 2258,
-  "supportedVariants": 140,
+  "supportedVariants": 142,
   "supportedPets": 99,
-  "modelVariants": 238,
-  "modelPets": 215,
-  "unsupportedVariants": 1880,
+  "modelVariants": 242,
+  "modelPets": 219,
+  "unsupportedVariants": 1874,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
@@ -30,12 +30,13 @@
     "power-boost": 2,
     "attack-heal": 3,
     "status-move-fixed-damage": 1,
+    "no-battle-effect": 2,
     "sure-hit-special": 1,
     "critical-chance": 1,
     "timed-drain": 2
   },
   "reasons": {
-    "未完整解析": 667,
+    "未完整解析": 661,
     "含未支持的限定、持续、组合或专属机制": 1209,
     "长说明含未支持的规则": 1,
     "短长说明的精灵关联冲突，待核对": 3
@@ -2618,6 +2619,82 @@
       ]
     },
     {
+      "monsterId": 1481,
+      "id": "effectIcon:233",
+      "description": "先手攻击",
+      "families": [
+        "first-round-priority"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 233
+        }
+      ],
+      "assumptions": [
+        "“首次登场后第1回合”按战斗的第 1 回合处理（单挑中只登场一次）；先制加值作用于该回合使用的所有技能。",
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1482,
+      "id": "effectIcon:233",
+      "description": "先手攻击",
+      "families": [
+        "first-round-priority"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 233
+        }
+      ],
+      "assumptions": [
+        "“首次登场后第1回合”按战斗的第 1 回合处理（单挑中只登场一次）；先制加值作用于该回合使用的所有技能。",
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1498,
+      "id": "effectIcon:234",
+      "description": "先手攻击",
+      "families": [
+        "first-round-priority"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 234
+        }
+      ],
+      "assumptions": [
+        "“首次登场后第1回合”按战斗的第 1 回合处理（单挑中只登场一次）；先制加值作用于该回合使用的所有技能。",
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1499,
+      "id": "effectIcon:234",
+      "description": "先手攻击",
+      "families": [
+        "first-round-priority"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 234
+        }
+      ],
+      "assumptions": [
+        "“首次登场后第1回合”按战斗的第 1 回合处理（单挑中只登场一次）；先制加值作用于该回合使用的所有技能。",
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
       "monsterId": 1535,
       "id": "effectIcon:235",
       "description": "受到攻击将消除对手能力提升状态",
@@ -5143,6 +5220,36 @@
         {
           "table": "effectIcon",
           "id": 215
+        }
+      ]
+    },
+    {
+      "monsterId": 1178,
+      "id": "effectIcon:224",
+      "description": "火眼金睛",
+      "families": [
+        "no-battle-effect"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 224
+        }
+      ]
+    },
+    {
+      "monsterId": 1179,
+      "id": "effectIcon:224",
+      "description": "火眼金睛",
+      "families": [
+        "no-battle-effect"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 224
         }
       ]
     },
