@@ -1,6 +1,7 @@
 // Generic trait actions. Skill effects with the same math call effects/ops.mjs too.
 import {healAmount, damageAmount, applyChanneledDamage, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
+import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 
 function who(ctx, target) {
   if (target === 'foe') return ctx.foe;
@@ -176,11 +177,14 @@ export const PRIMITIVES = {
   },
 };
 
+installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
+
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);
 }
 
 export function validatePrimitive(node) {
+  validateEnginePrimitive(node);
   if (node.target != null && !['self', 'foe'].includes(node.target)) throw Error('魂印目标无效');
   const finite = (n, min = 0) => { if (!Number.isFinite(n) || n < min) throw Error('魂印参数无效'); };
   const integer = (n, min = 0) => { finite(n,min); if (!Number.isInteger(n)) throw Error('魂印整数参数无效'); };
