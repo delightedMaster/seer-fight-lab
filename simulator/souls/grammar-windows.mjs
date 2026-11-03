@@ -39,6 +39,10 @@ function windowBody(body, deps) {
     return {family: 'attack-damage-heal', assumptions: [deps.damageHealAssumption],
       nodes: [{hook: 'afterAttackDamage', op: 'heal', ofDamage: Number(m[1])}]};
   }
+  // Batch 29 step 5: "首次上场两回合免疫异常状态" (same shape as the 首回合 immunity in grammar-timed).
+  if ((m = body.match(/^免疫(?:所有)?异常状态$/))) {
+    return {family: 'status-immunity', assumptions: [], nodes: [{op: 'immuneStatus'}]};
+  }
   if (body === '受到攻击则对手能力增强效果消失') {
     return {family: 'hit-trigger', assumptions: [],
       nodes: [{hook: 'afterHit', op: 'clearEffect', target: 'foe', what: 'statUp'}]};
