@@ -2,13 +2,16 @@
 // (rebirth, lethal-hit survival, heal block, timed shields, skill lockout, flags, power edits).
 // Registered into PRIMITIVES / PREDICATES by install* so primitives.mjs / predicates.mjs stay small.
 import {clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {STATUS_DEFS} from '../statuses.mjs';
 
 // Passive (hook-less) root nodes the trait validator must accept.
 export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp']);
 
 // Hooks added by this batch (appended to HOOKS in traits/index.mjs).
 // Batch 29 (step 3): hitCheck runs on the attacker before the hit roll, defendHit on the defender (see traitHitModifiers).
-export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit'];
+// Batch 29r2 (status): foeMiss runs on the defender when an attack misses it; stageCheck runs on each holder at the
+// stage checkpoints (before each action and before the battle-phase end), see engine.mjs stageCheckpoint.
+export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck'];
 
 // Attack categories (1 physical, 2 special). Category 4 is a status move.
 const isAttackMove = move => Boolean(move) && [1, 2].includes(Number(move.Category));
@@ -287,6 +290,147 @@ export function installEnginePrimitives(PRIMITIVES) {
       return PRIMITIVES.inflict({op: 'inflict', target: 'foe', status, chance: 100}, ctx);
     },
   });
+  installStatusPrimitives(PRIMITIVES);
+}
+
+// --- batch 29r2 (status and ability events) ----------------------------------------------------------------------------
+// Stage snapshots live in the holder's traitState: SNAP_ROUND is written at the holder's turnStart (baseline for the
+// battle-phase end checks of 108 / 113); SNAP_CHECK is written at each stage checkpoint (baseline for 110 / 163).
+// Both records are inert (a = 0) and hold only plain numbers, so cloneTraitState copies them unchanged.
+const SNAP_ROUND = 'snap:round';
+const SNAP_CHECK = 'snap:check';
+const QUEUE_CUT = 'queue:foeCut';
+const zeroStages = () => Object.fromEntries(STAT_KEYS.map(key => [key, 0]));
+const copyStages = fighter => Object.fromEntries(STAT_KEYS.map(key => [key, fighter.stages[key] ?? 0]));
+function putSnap(fighter, key, value) {
+  if (!fighter.traitState) fighter.traitState = {};
+  fighter.traitState[key] = {k: 'snap', a: 0, p: 0, l: 0, b: 0, e: 0, v: value};
+}
+const isStatusName = name => Object.values(STATUS_DEFS).some(def => def.name === name);
+
+// True when a trait list holds a node for `hook`, including nodes inside conditionals and durations. Used by the engine
+// to skip stage checkpoints for holders whose souls never read stage changes.
+export function traitsHaveHook(nodes, hook) {
+  if (!Array.isArray(nodes)) return false;
+  return nodes.some(node => node?.hook === hook || traitsHaveHook(node?.then, hook)
+    || traitsHaveHook(node?.else, hook) || traitsHaveHook(node?.actions, hook));
+}
+
+function installStatusPrimitives(PRIMITIVES) {
+  // Inflicts `status` with `chance` percent (battle RNG drawn only when chance < 100), same ordering as inflict.
+  const rollInflict = (status, chance, ctx) => {
+    if (chance <= 0) return false;
+    if (chance < 100 && ctx.random() * 100 >= chance) return false;
+    return PRIMITIVES.inflict({op: 'inflict', target: 'foe', status, chance: 100}, ctx);
+  };
+  Object.assign(PRIMITIVES, {
+    // turnStart (holder): records the foe's stage levels at the start of the round.
+    snapRoundStages(node, ctx) {
+      if (ctx.approx) return false;
+      putSnap(ctx.self, SNAP_ROUND, copyStages(ctx.foe));
+      return false;
+    },
+    // stageCheck (holder, first node of a checkpoint list): diffs both sides against the previous checkpoint and stores
+    // the diff in ctx.stageDiff for the nodes after it. foeRaised counts foe stats whose level rose (one per stat).
+    // selfDropped maps holder stats whose level fell to the amount fallen. actorIsFoe is true when the foe made the change
+    // since the previous checkpoint (the engine passes it in).
+    captureStages(node, ctx) {
+      if (ctx.approx) return false;
+      const holder = ctx.self, foe = ctx.foe;
+      const prev = holder.traitState?.[SNAP_CHECK]?.v ?? {self: zeroStages(), foe: zeroStages()};
+      const foeRaised = STAT_KEYS.filter(key => foe.stages[key] > prev.foe[key]).length;
+      const selfDropped = Object.fromEntries(STAT_KEYS
+        .filter(key => holder.stages[key] < prev.self[key])
+        .map(key => [key, prev.self[key] - holder.stages[key]]));
+      ctx.stageDiff = {foeRaised, selfDropped, actorIsFoe: ctx.actorIsFoe === true};
+      putSnap(holder, SNAP_CHECK, {self: copyStages(holder), foe: copyStages(foe)});
+      return false;
+    },
+    // stageCheck: each foe stat raised since the last checkpoint grants one immunity to the next attack damage.
+    grantFoeRaiseImmunity(node, ctx) {
+      if (ctx.approx) return false;
+      const hits = ctx.stageDiff?.foeRaised ?? 0;
+      if (hits <= 0) return false;
+      ctx.grantAttackDamageImmune(ctx.self, {hits});
+      return true;
+    },
+    // stageCheck: a holder stat the foe lowered (foe acted since the last checkpoint) is lowered on the foe by the same amount.
+    reflectSelfDrops(node, ctx) {
+      if (ctx.approx) return false;
+      const drops = ctx.stageDiff;
+      if (!drops?.actorIsFoe) return false;
+      let changed = false;
+      for (const [key, amount] of Object.entries(drops.selfDropped)) {
+        if (!ctx.canStage(ctx.foe, -amount) || ctx.blocksStatDown?.(ctx.foe)) continue;
+        addStage(ctx.foe, key, -amount);
+        changed = true;
+      }
+      if (changed) ctx.log(`${ctx.self.name} 反弹能力下降，${ctx.foe.name} 的能力等级同样降低`);
+      return changed;
+    },
+    // afterAttack: chance = base + per for each foe stat whose level is positive (the chance is capped at 100).
+    inflictPerFoeStatUp(node, ctx) {
+      if (ctx.approx) return false;
+      const ups = STAT_KEYS.filter(key => ctx.foe.stages[key] > 0).length;
+      return rollInflict(node.status, Math.min(100, node.base + node.per * ups), ctx);
+    },
+    // afterSkill: moves every positive foe stage to the holder (as effect 85 does) and records that it happened.
+    absorbStatUps(node, ctx) {
+      if (ctx.approx) return false;
+      let moved = false;
+      for (const key of STAT_KEYS) {
+        const up = ctx.foe.stages[key];
+        if (up <= 0) continue;
+        addStage(ctx.self, key, up);
+        ctx.foe.stages[key] = 0;
+        moved = true;
+      }
+      ctx.absorbedStatUps = moved;
+      if (moved) ctx.log(`${ctx.self.name} 吸收了 ${ctx.foe.name} 的能力提升`);
+      return moved;
+    },
+    // afterSkill, after absorbStatUps in the same list: only when that node absorbed something.
+    inflictIfAbsorbed(node, ctx) {
+      if (ctx.approx || !ctx.absorbedStatUps) return false;
+      return rollInflict(node.status, node.chance, ctx);
+    },
+    // afterAttack: one pending 1/N current-HP cut for the holder's next battle-phase end.
+    queueFoeCut(node, ctx) {
+      if (ctx.approx) return false;
+      if (!ctx.self.traitState) ctx.self.traitState = {};
+      const rec = ctx.self.traitState[QUEUE_CUT] ?? {k: 'queue', a: 0, p: 0, l: 0, b: 0, e: 0, n: 0};
+      rec.n += 1;
+      ctx.self.traitState[QUEUE_CUT] = rec;
+      return true;
+    },
+    // turnEnd: applies every queued cut in turn, each on the foe's current HP (true damage, shields do not absorb).
+    flushFoeCuts(node, ctx) {
+      if (ctx.approx) return false;
+      const rec = ctx.self.traitState?.[QUEUE_CUT];
+      if (!rec?.n) return false;
+      delete ctx.self.traitState[QUEUE_CUT];
+      let any = false;
+      for (let i = 0; i < rec.n && ctx.foe.hp > 0; i++) {
+        any = PRIMITIVES.dealDamage({op: 'dealDamage', target: 'foe', channel: 'trueDamage', fractionOfCurrent: node.fraction}, ctx) || any;
+      }
+      return any;
+    },
+  });
+}
+
+function installStatusPredicates(PREDICATES) {
+  Object.assign(PREDICATES, {
+    // The foe's stage levels differ from the holder's round-start snapshot (net, per stat).
+    foeStageChangedRound(node, ctx) {
+      const snap = ctx.self.traitState?.[SNAP_ROUND]?.v;
+      return Boolean(snap) && STAT_KEYS.some(key => ctx.foe.stages[key] !== snap[key]);
+    },
+    // A foe stat that was negative at round start is no longer negative (net, per stat).
+    foeDownRemovedRound(node, ctx) {
+      const snap = ctx.self.traitState?.[SNAP_ROUND]?.v;
+      return Boolean(snap) && STAT_KEYS.some(key => snap[key] < 0 && ctx.foe.stages[key] >= 0);
+    },
+  });
 }
 
 // Statuses that inflictRandom may pick: the same ten the closed grammar can inflict.
@@ -335,6 +479,16 @@ export function validateEnginePrimitive(node) {
     case 'inflictRandom':
       if (node.chance != null && (!Number.isFinite(node.chance) || node.chance <= 0 || node.chance > 100)) throw Error('随机异常概率无效');
       break;
+    case 'inflictPerFoeStatUp':
+      if (!isStatusName(node.status)) throw Error('异常状态无效');
+      finite(node.base, 0); finite(node.per, 0);
+      if (node.base > 100) throw Error('异常概率无效');
+      break;
+    case 'inflictIfAbsorbed':
+      if (!isStatusName(node.status)) throw Error('异常状态无效');
+      if (!Number.isFinite(node.chance) || node.chance <= 0 || node.chance > 100) throw Error('异常概率无效');
+      break;
+    case 'flushFoeCuts': integer(node.fraction, 1); break;
     default: break;
   }
 }
@@ -379,6 +533,7 @@ export function installEnginePredicates(PREDICATES) {
       return compareValue(node, ctx.incoming ?? 0, line);
     },
   });
+  installStatusPredicates(PREDICATES);
 }
 
 export function validateEnginePredicate(node) {
