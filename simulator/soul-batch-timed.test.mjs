@@ -107,7 +107,6 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
     '每回合恢复1/10最大体力；每2回合附加100点固定伤害', // period timing
     '每回合特攻+1、速度+1，每回合附加150点固定伤害(boss无效)', // comma-joined per-turn clauses
     '每回合特攻+1；下回合附加150点固定伤害',         // next-turn gate
-    '每回合恢复150HP；伙伴效果：每回合双防+2',        // partner effect
     '对手处于烧伤状态时附加100点固定伤害',            // fixed damage with no timing
     '每次攻击20%概率附加20点固定伤害',               // chance on fixed damage
     '满体力时对手防御-1',                           // stage without a timing word

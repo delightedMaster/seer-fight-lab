@@ -6,9 +6,11 @@ import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix} from './grammar-damage.mjs';
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
+import {stripVersionLabels, teamClause} from './grammar-team.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
+export const EXECUTE_ASSUMPTION = '秒杀按技能效果 691 结算：攻击技能结算后按概率造成等同对手当前体力的真实伤害。';
 export const ORDER_ASSUMPTION = '先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。';
 const statNames = {攻击:'atk',防御:'def',特攻:'spAtk',特防:'spDef',速度:'spd',命中:'accuracy',双防:'bothDefenses',全属性:'all'};
 const timings = new Map([
@@ -81,6 +83,10 @@ function atom(text, inheritedHook) {
     return {family:'status-immunity',rules:[{op:'immuneStatus',status:statusNames.indexOf(m[1])+1}]};
   if((m=text.match(/^(?:每次攻击|使用攻击技能)(\d+)%(?:的概率)?(?:令|使)对手(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)$/)))
     return {family:'attack-status',rules:[{hook:'afterAttack',op:'inflict',target:'foe',status:m[2],chance:Number(m[1])}]};
+  if((m=text.match(/^攻击时有(\d+)%的概率秒杀对手$/)))
+    return {family:'attack-execute',assumptions:[EXECUTE_ASSUMPTION],rules:[{hook:'afterAttack',op:'dealDamage',target:'foe',channel:'trueDamage',fractionOfCurrent:1,chance:Number(m[1])}]};
+  if((m=text.match(/^攻击时有(\d+)%的概率(?:(?:令|使|另)对手(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)|(中毒|冻伤|烧伤|流血|麻痹|疲惫|害怕|睡眠|石化|混乱)对手)$/)))
+    return {family:'attack-status',rules:[{hook:'afterAttack',op:'inflict',target:'foe',status:m[2]??m[3],chance:Number(m[1])}]};
   if((m=text.match(/^(\d+)%(?:概率)?打出致命一击$/)))
     return {family:'critical-chance',rules:[{op:'mustCrit',chancePercent:Number(m[1])}]};
   if((m=text.match(/^(攻击造成的伤害|造成伤害)的(\d+)%恢复自身体力$/)))
@@ -154,16 +160,24 @@ function guardPanel(parsed) {
 }
 
 export function compileSoulText(source) {
-  const text=normalizeSoulText(source);
+  const text=stripVersionLabels(normalizeSoulText(source));
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
   // These markers change scope/activation. Never discard them as formatting. A clause containing one is only
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.
   const gated=/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/;
   const gateReason={supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
-  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于))/g,';').split(/[;；。|\n]+/).filter(Boolean);
+  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean);
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
+    const team=teamClause(part); // #27 bag/teammate defaults (grammar-team.mjs)
+    if(team?.skip)continue;
+    if(team){
+      const inner=clause(team.text,inheritedHook)??guardPanel(timedClause(team.text,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
+      if(!inner)return {supported:false,reason:`未完整解析：${team.text}`,rules:[],families:[]};
+      rules.push(...inner.rules);families.add(inner.family);for(const note of [...(inner.assumptions??[]),...team.assumptions])assumptions.add(note);
+      continue;
+    }
     const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
     if(!parsed)return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     if(gated.test(part)&&!parsed.engine)return gateReason;
