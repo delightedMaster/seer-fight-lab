@@ -248,8 +248,57 @@ export function installEnginePrimitives(PRIMITIVES) {
       ctx.log(`${ctx.foe.name} 的体力被特性降为 ${node.hp} 点`);
       return true;
     },
+    // --- batch 29 (step 5) -----------------------------------------------------------------------------------
+    // modifyIncoming (holder): incoming damage falls by `pct` for each `per`% of max HP the holder has lost, capped.
+    mulIncomingPerMissing(node, ctx) {
+      const cut = Math.min(node.cap ?? 100, missingSteps(ctx.self, node.per) * node.pct);
+      if (cut <= 0) return false;
+      ctx.incomingMul *= 1 - cut / 100;
+      return true;
+    },
+    // modifyOutgoing (holder): crit-rate points rise by `pct` for each `per`% of max HP the holder has lost, capped.
+    critPerMissing(node, ctx) {
+      if (ctx.approx) return false;
+      const bonus = Math.min(node.cap ?? 100, missingSteps(ctx.self, node.per) * node.pct);
+      if (bonus <= 0) return false;
+      ctx.critBonus = (ctx.critBonus ?? 0) + bonus / 100;
+      return true;
+    },
+    // Fixed damage to the foe whose size follows the user: max HP, lost HP, or speed stage count.
+    dealFixedScaled(node, ctx) {
+      const amount = scaledAmount(ctx.self, node);
+      if (amount <= 0) return false;
+      return PRIMITIVES.dealDamage({op: 'dealDamage', fixed: amount, channel: 'fixed', target: 'foe'}, ctx);
+    },
+    // Sets the foe's current HP to the user's current HP (only while the foe is alive).
+    setFoeHpToSelf(node, ctx) {
+      if (ctx.approx || ctx.foe.hp <= 0 || ctx.foe.hp === ctx.self.hp) return false;
+      ctx.foe.hp = ctx.self.hp;
+      ctx.log(`${ctx.foe.name} 的体力被特性调整为 ${ctx.self.hp} 点`);
+      return true;
+    },
+    // Inflicts one status drawn uniformly from RANDOM_STATUS (battle RNG); the chance roll comes first.
+    inflictRandom(node, ctx) {
+      if (ctx.approx) return false;
+      const chance = node.chance ?? 100;
+      if (chance <= 0) return false;
+      if (chance < 100 && ctx.random() * 100 >= chance) return false;
+      const status = RANDOM_STATUS[Math.floor(ctx.random() * RANDOM_STATUS.length)];
+      return PRIMITIVES.inflict({op: 'inflict', target: 'foe', status, chance: 100}, ctx);
+    },
   });
 }
+
+// Statuses that inflictRandom may pick: the same ten the closed grammar can inflict.
+export const RANDOM_STATUS = ['中毒', '冻伤', '烧伤', '流血', '麻痹', '疲惫', '害怕', '睡眠', '石化', '混乱'];
+const missingSteps = (fighter, per) => Math.floor(((fighter.maxHp - fighter.hp) * 100) / (fighter.maxHp * per));
+const scaledAmount = (fighter, node) => {
+  if (node.source === 'selfSpdStage') return Math.max(0, fighter.stages?.spd ?? 0) * node.per;
+  const base = node.source === 'selfMax' ? fighter.maxHp : fighter.maxHp - fighter.hp;
+  return Math.floor((base * node.pct) / 100);
+};
+const COMPARE = {lt: (a, b) => a < b, gt: (a, b) => a > b, eq: (a, b) => a === b, lte: (a, b) => a <= b, gte: (a, b) => a >= b};
+const compareValue = (node, left, right) => COMPARE[node.compare ?? 'lt'](left, right);
 
 export function validateEnginePrimitive(node) {
   switch (node.op) {
@@ -275,6 +324,17 @@ export function validateEnginePrimitive(node) {
       break;
     case 'healMissing': if (!(Number.isFinite(node.fraction) && node.fraction > 0)) throw Error('损失体力比例无效'); break;
     case 'capFoeHp': integer(node.hp, 0); break;
+    case 'mulIncomingPerMissing': case 'critPerMissing':
+      integer(node.per, 1); finite(node.pct, 0);
+      if (node.cap != null && (!Number.isFinite(node.cap) || node.cap <= 0 || node.cap > 100)) throw Error('比例上限无效');
+      break;
+    case 'dealFixedScaled':
+      if (!['selfMax', 'selfMissing', 'selfSpdStage'].includes(node.source)) throw Error('固定伤害基数无效');
+      if (node.source === 'selfSpdStage') integer(node.per, 1); else finite(node.pct, 0);
+      break;
+    case 'inflictRandom':
+      if (node.chance != null && (!Number.isFinite(node.chance) || node.chance <= 0 || node.chance > 100)) throw Error('随机异常概率无效');
+      break;
     default: break;
   }
 }
@@ -303,6 +363,21 @@ export function installEnginePredicates(PREDICATES) {
     // Round number of the battle. Approx callers pass nextRound, so the round being predicted is `round`.
     battleRound(node, ctx) { return (ctx.approx ? (ctx.round ?? 0) : (ctx.state?.round ?? ctx.round ?? 0)) === node.n; },
     anyOf(node, ctx) { return node.of.some(p => PREDICATES[p.op]?.(p, ctx) === true); },
+    // --- batch 29 (step 5) -----------------------------------------------------------------------------------
+    // Damage this strike dealt (afterAttack / afterAttackDamage / afterHit contexts).
+    dealtDamage(node, ctx) { return compareValue(node, ctx.dealt ?? 0, node.value); },
+    foeHpAboveFlat(node, ctx) { return ctx.foe.hp > node.n; },
+    // Every n-th round (n, 2n, 3n, ...). Approximations read the round about to be played, as battleRound does.
+    roundEvery(node, ctx) {
+      const round = ctx.approx ? (ctx.round ?? 0) : (ctx.state?.round ?? ctx.round ?? 0);
+      return round > 0 && round % node.n === 0;
+    },
+    // Incoming attack damage (set on modifyIncoming contexts before the trait runs): against a value, or against a
+    // fraction of the holder's current HP.
+    incomingCompare(node, ctx) {
+      const line = node.fraction != null ? ctx.self.hp / node.fraction : node.value;
+      return compareValue(node, ctx.incoming ?? 0, line);
+    },
   });
 }
 
@@ -317,6 +392,18 @@ export function validateEnginePredicate(node) {
     case 'battleRound': integer(node.n, 0); break;
     case 'anyOf':
       if (!Array.isArray(node.of) || !node.of.length || !node.of.every(p => p && typeof p.op === 'string')) throw Error('或条件参数无效');
+      break;
+    case 'dealtDamage':
+      if (!Number.isFinite(node.value) || node.value < 0) throw Error('伤害条件阈值无效');
+      if (!Object.hasOwn(COMPARE, node.compare ?? 'lt')) throw Error('伤害条件比较符无效');
+      break;
+    case 'foeHpAboveFlat': integer(node.n, 0); break;
+    case 'roundEvery': integer(node.n, 1); break;
+    case 'incomingCompare':
+      if ((node.value != null) === (node.fraction != null)) throw Error('受伤条件须且只能指定一项');
+      if (node.value != null && (!Number.isFinite(node.value) || node.value < 0)) throw Error('受伤条件阈值无效');
+      if (node.fraction != null && (!Number.isFinite(node.fraction) || node.fraction <= 0)) throw Error('受伤条件分母无效');
+      if (!Object.hasOwn(COMPARE, node.compare ?? 'lt')) throw Error('受伤条件比较符无效');
       break;
     default: break;
   }

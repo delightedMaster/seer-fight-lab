@@ -70,6 +70,8 @@ export const PRIMITIVES = {
   },
   stage(node, ctx) {
     if (ctx.approx) return false;
+    // Optional per-use chance (batch 29 step 5), read the same way as inflict.
+    if (node.chance != null && node.chance < 100 && ctx.random() * 100 >= node.chance) return false;
     const fighter = who(ctx, node.target);
     const keys = resolveStageKey(node.stat);
     if (node.delta < 0 && (!ctx.canStage(fighter, node.delta) || ctx.blocksStatDown?.(fighter))) {
@@ -214,7 +216,10 @@ export function validatePrimitive(node) {
     if(node.of!=null&&!['self','foe'].includes(node.of)) throw Error('伤害基数对象无效');
   }
   if (node.op==='markRound'&&(typeof node.key!=='string'||!/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('标记名无效');
-  if (node.op==='stage') {resolveStageKey(node.stat);integer(node.delta,-10000);}
+  if (node.op==='stage') {
+    resolveStageKey(node.stat);integer(node.delta,-10000);
+    if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('能力概率无效');
+  }
   if (node.op==='inflict') {
     const id=statusId(node.status); if(!STATUS_DEFS[id]) throw Error('异常状态无效');
     if(node.chance!=null) {finite(node.chance); if(node.chance>100) throw Error('异常概率无效');}

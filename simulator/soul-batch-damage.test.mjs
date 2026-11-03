@@ -98,13 +98,10 @@ test('catalog labels: complete for unambiguous rules, model for scope, stacking,
 
 test('mixed clauses with out-of-scope parts, missing timing, or the "all damage" scope stay unsupported', () => {
   for (const text of [
-    '受到的伤害减少10%，每回合恢复150HP',
     '造成的伤害增加10%；限定效果：攻击时额外附加',
     '回合开始时受到的伤害减少10%',
     '减少对手1/6最大HP',
     '受到所有伤害减少5%',
-    '对手处于异常状态时威力翻倍，对手每回合减少100HP',
-    '反弹1/3受到的伤害给对手；免疫低于300的攻击伤害',
   ]) {
     const r = compileSoulText(text);
     assert.equal(r.supported, false, text);

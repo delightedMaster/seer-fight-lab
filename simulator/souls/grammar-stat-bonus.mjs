@@ -36,7 +36,8 @@ const GAIN = '\\d+点(?:体力|攻击|防御|特攻|特防|速度)值';
 const GAIN_LIST = new RegExp(`^(?:${GAIN})(?:[、，,]?(?:${GAIN}))*$`);
 const GAIN_G = /(\d+)点(体力|攻击|防御|特攻|特防|速度)值/g;
 function gainBonus(text) {
-  const m = text.match(/^在战斗中增加自身(.+)$/);
+  // 长说明写作“在战斗中自身提升”（batch 29 step 5），与短说明的“在战斗中增加自身”同义。
+  const m = text.match(/^在战斗中(?:增加|提升)自身(.+)$/) ?? text.match(/^在战斗中自身(?:增加|提升)(.+)$/);
   if (!m || !GAIN_LIST.test(m[1])) return null;
   const bonus = {};
   for (const g of m[1].matchAll(GAIN_G)) {

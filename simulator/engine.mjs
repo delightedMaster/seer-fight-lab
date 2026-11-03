@@ -871,6 +871,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       let traitFlat=0;
       if(target.traits?.length){
         const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
+        incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
         emit('modifyIncoming', incomingCtx, target.traits);
         if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
         traitFlat=incomingCtx.incomingFlat??0;
@@ -922,6 +923,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         let traitFlat=0;
         if(target.traits?.length){
           const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
+          incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
           emit('modifyIncoming', incomingCtx, target.traits);
           if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
           traitFlat=incomingCtx.incomingFlat??0;

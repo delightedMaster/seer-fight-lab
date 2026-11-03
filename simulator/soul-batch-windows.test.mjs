@@ -44,8 +44,7 @@ test('batch-four grammar is closed: window words are accepted only with a suppor
   // Any unmatched clause keeps the whole description unsupported, even if another clause matches.
   for (const text of ['开场两回合内所有直接攻击都会使对手防御-1；未知奖励', '开场两回合内所有直接攻击都会使对手防御-1；所有攻击伤害提升5%',
     '登场两回合内使对手属性技能无效',
-    '首回合受到伤害减半，2回合内任何攻击技能都将附带100点固定伤害', '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力',
-    '首次登场前2回合受到致命伤害残留1点HP'])
+    '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力'])
     assert.equal(compileSoulText(text).supported, false, text);
 });
 
@@ -203,9 +202,6 @@ test('real-source rows: support decisions for the batch-four window entries', ()
 });
 
 test('rows outside batch four stay unsupported, including the out-of-scope bodies of batch-four mechanisms', () => {
-  for (const text of ['首回合受到伤害减半，2回合内任何攻击技能都将附带100点固定伤害',
-    '上场后2回合内使对手属性技能无效 （只触发一次 ）', '首次登场前2回合受到致命伤害残留1点HP，首次登场前2回合免疫异常状态',
-    '当回合若自身处于烧伤状态，则自身造成的伤害提升50%', '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力',
-    '若对手处于能力提升状态受到伤害减少70%;首次上场两回合免疫异常状态'])
+  for (const text of ['当回合若自身处于烧伤状态，则自身造成的伤害提升50%', '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力'])
     assert.equal(compileSoulText(text).supported, false, text);
 });
