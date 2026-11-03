@@ -21,6 +21,9 @@ const timings = new Map([
   ['回合结束时','turnEnd'],['每回合结束时','turnEnd'],['每个回合结束时','turnEnd'],
   ['战斗阶段结束时','turnEnd'],['每个战斗阶段结束时','turnEnd'],['战阶结束时','turnEnd'],
 ]);
+// Display-only effects (UI information, no battle settlement). A soul made only of these compiles to no rules and is
+// complete with family 'no-battle-effect'. Closed list: add a wording only after confirming it never affects a battle.
+const DISPLAY_ONLY = [/^永久看穿敌方精灵血量$/];
 const headers = new Map([
   ['常驻效果：',null],['触发效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
   ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],
@@ -175,6 +178,7 @@ export function compileSoulText(source) {
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
+    if(DISPLAY_ONLY.some(re=>re.test(part))){families.add('no-battle-effect');continue;}
     const team=teamClause(part); // #27 bag/teammate defaults (grammar-team.mjs)
     if(team?.skip)continue;
     if(team){
@@ -194,7 +198,7 @@ export function compileSoulText(source) {
     if(gated.test(part)&&!parsed.engine)return gateReason;
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
-  if(!rules.length)return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
+  if(!rules.length&&!families.has('no-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
   try{validateTraits(rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
   return {supported:true,rules,families:[...families],assumptions:[...assumptions]};
 }
