@@ -232,10 +232,9 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
     outgoingMul*=out.outgoingMul;
-    const after=traitApprox(self,target,'afterAttack',state,approxExtra);
-    traitHeal+=out.heal+after.heal;
-    // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
-    if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(sure?1:hitProb);
+    // Power multipliers (威力乘区) from traits enter the attack roll below.
+    if(out.power!=null&&out.power!==approxExtra.power){power=out.power;approxExtra.power=out.power;}
+    traitHeal+=out.heal;
   }
   if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
   // Batch 10 (approx): 1086 adds its percent while the user's HP is below the foe's.
@@ -258,9 +257,17 @@ export function expectedDamage(self,target,move,data,state,extra={}){
       dealt=landed*(sure?1:hitProb);
     }
   }
+  // afterAttack traits see the foe's HP after this strike (estimate), and their damage counts like other trait damage.
+  if(state&&self.traits?.length){
+    const after=traitApprox(self,target,'afterAttack',state,{...approxExtra,targetHpAfter:Math.max(0,target.hp-strike)});
+    traitHeal+=after.heal;
+    // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
+    if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(sure?1:hitProb);
+  }
   let recoil=0;
   if(state&&target.traits?.length&&strike>0){
-    const back=traitApprox(target,self,'afterDamage',state,{...approxExtra,strikeDamage:strike});
+    // afterDamage receives the HP the defender actually lost (approx: the landed estimate, capped by its HP).
+    const back=traitApprox(target,self,'afterDamage',state,{...approxExtra,strikeDamage:strike,dealt:Math.min(strike,target.hp)});
     recoil=(back.bonusDamage||0)*(sure?1:hitProb);
   }
   const attackDealt=dealt;
