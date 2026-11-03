@@ -6,6 +6,7 @@ import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix} from './grammar-damage.mjs';
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
+import {newFamilyAtom} from './grammar-new.mjs'; // batch 29 step 3 families
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
@@ -63,6 +64,7 @@ function atom(text, inheritedHook) {
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
   }
   const engine=engineAtom(text,hook);if(engine)return engine; // batch 5 engine mechanisms (grammar-engine.mjs)
+  const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
     return {family:'attack-reduction',rules:[{hook:'modifyIncoming',op:'mulIncoming',pct:-Number(m[1])}]};

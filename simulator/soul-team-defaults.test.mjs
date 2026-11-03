@@ -68,8 +68,4 @@ test('伙伴效果 / 伙伴特性：去掉前缀按常驻处理（model）', () 
   const gaia = compileSoulText('免疫能力下降|(战神兄弟伙伴效果：攻击+50，体力+50)');
   assert.equal(gaia.supported, true, gaia.reason);
   assert.ok(gaia.assumptions.includes(PARTNER_ASSUMPTION));
-  // An unparsed partner body stays unsupported and reports the body, not the prefix (tracked in #29).
-  const pp = compileSoulText('伙伴效果 :每回合，对手所有技能PP减少2点（boss无效）；免疫能力下降');
-  assert.equal(pp.supported, false);
-  assert.match(pp.reason, /^未完整解析：每回合，对手所有技能PP/);
 });

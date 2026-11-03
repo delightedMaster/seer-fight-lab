@@ -100,7 +100,6 @@ test('mixed clauses with out-of-scope parts, missing timing, or the "all damage"
   for (const text of [
     '受到的伤害减少10%，每回合恢复150HP',
     '造成的伤害增加10%；限定效果：攻击时额外附加',
-    '每次使用攻击技能都有50%概率减少对手1/3当前体力；每次使用属性技能恢复200HP',
     '回合开始时受到的伤害减少10%',
     '减少对手1/6最大HP',
     '受到所有伤害减少5%',
