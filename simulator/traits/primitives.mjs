@@ -65,6 +65,24 @@ export const PRIMITIVES = {
   immuneStatus() {
     return false;
   },
+  // Passive crit immunity: read by traitCritImmunity on the crit path of engine.mjs (defender side).
+  immuneFoeCrit() {
+    return false;
+  },
+  // Batch 29 r2 (group B): the holder's status duration is capped at node.turns. Set at entry; read by applyStatus.
+  statusTurnCap(node, ctx) {
+    if (ctx.approx) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    ctx.self.traitState['cap:status'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0, turns: node.turns};
+    return true;
+  },
+  // Batch 29 r2 (group B): the holder's round-class effects cannot be cleared; read by hasRoundProtect (engine.mjs).
+  protectRoundEffects(node, ctx) {
+    if (ctx.approx) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    ctx.self.traitState['guard:round'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+    return true;
+  },
   // Passive panel bonus: applied to the panel at battle start (see souls/grammar-stat-bonus.mjs), not per hook.
   permanentStat() {
     return false;
@@ -247,7 +265,13 @@ export function validatePrimitive(node) {
   if (node.op==='immuneStatus') {
     if(node.kind!=null&&node.kind!=='statDown') throw Error('免疫类别无效');
     if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
+    if(node.chancePercent!=null&&(!Number.isFinite(node.chancePercent)||node.chancePercent<=0||node.chancePercent>=100)) throw Error('免疫概率无效');
   }
+  if (node.op==='immuneFoeCrit') {
+    if(node.chancePercent!=null&&(!Number.isFinite(node.chancePercent)||node.chancePercent<=0||node.chancePercent>100)) throw Error('免疫致命概率无效');
+    if(node.reflect!=null&&typeof node.reflect!=='boolean') throw Error('反弹标记无效');
+  }
+  if (node.op==='statusTurnCap') integer(node.turns, 1);
   if (node.op==='shield') {integer(node.points);if(node.kind!=null&&!['shield','barrier'].includes(node.kind))throw Error('护盾类型无效');}
   if (node.op==='clearEffect'&&node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('清除概率无效');
   if (node.op==='clearEffect'&&!['statUp','statDown','status','turnEffect','shield','barrier'].includes(node.what)) throw Error('清除类别无效');

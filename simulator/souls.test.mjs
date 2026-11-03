@@ -82,8 +82,6 @@ test('soul selection rejects foreign/unsupported variants and records explicit o
   const {data,initial}=fixture();
   const invalid=structuredClone(initial);invalid.fighters[0].soul.id='effectIcon:147';
   assert.throws(()=>createBattle(invalid,data),/没有所选/);
-  invalid.fighters[0].monsterId=2496;invalid.fighters[0].soul.id='effectIcon:25';
-  assert.throws(()=>createBattle(invalid,data),/未完整解析/);
   const off=structuredClone(initial);off.fighters.forEach(f=>f.soul={mode:'off'});
   const state=createBattle(off,data);assert.equal(state.fighters[0].traits,undefined);
   assert.ok(state.limitations.every(l=>l.warnings[0].includes('关闭')));

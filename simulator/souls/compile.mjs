@@ -7,6 +7,7 @@ import {damageAtom, damagePrefix, triggerClause, stripSoulNamePrefix} from './gr
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
 import {statusAtom} from './grammar-status.mjs'; // batch 29r2 group D: status and ability-event forms
+import {immunityAtom} from './grammar-immunity.mjs'; // batch 29 round 2 group B: immunity forms
 import {newFamilyAtom} from './grammar-new.mjs'; // batch 29 step 3 families
 import {miscAtom, joinedClause} from './grammar-misc.mjs'; // batch 29 step 5 misc forms and comma-joined clauses
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
@@ -72,6 +73,7 @@ function atom(text, inheritedHook) {
   const engine=engineAtom(text,hook);if(engine)return engine; // batch 5 engine mechanisms (grammar-engine.mjs)
   const status=statusAtom(text,hook);if(status)return status; // batch 29r2 group D (grammar-status.mjs)
   const r2Damage=damageR2Atom(text,hook);if(r2Damage)return r2Damage; // batch 29 r2 damage forms (grammar-damage-r2.mjs)
+  const immunity=immunityAtom(text,hook);if(immunity)return immunity; // batch 29 r2 group B immunity (grammar-immunity.mjs)
   const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
