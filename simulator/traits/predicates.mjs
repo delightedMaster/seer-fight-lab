@@ -41,7 +41,9 @@ export const PREDICATES = {
     return compare(relation(node), ctx.self.hp, line);
   },
   turnAtLeast(node, ctx) {
-    return (ctx.state?.round ?? ctx.round ?? 0) >= node.n;
+    // Approximations (traitApprox with nextRound) carry the round about to be played in ctx.round; the battle
+    // state still holds the last finished round there. The engine sets state.round before playing a round.
+    return (ctx.approx ? (ctx.round ?? 0) : (ctx.state?.round ?? ctx.round ?? 0)) >= node.n;
   },
   isAdv(node, ctx) {
     return ctx.self.isAdv === node.value;
