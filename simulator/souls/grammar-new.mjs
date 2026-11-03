@@ -7,6 +7,7 @@ export const EVADE_ASSUMPTION = '闪避约定：只作用于对手的攻击技�
 export const HIT_DELTA_ASSUMPTION = '命中率约定：按百分点从对手技能的命中率中扣除（下限 0），只作用于对手的命中判定；必中的技能不受影响。';
 export const PRIORITY_DAMAGE_ASSUMPTION = '先制技能指招式先制值大于 0 的技能；减免作用于该技能对本方造成的攻击伤害。';
 export const FIRST_ROUND_ASSUMPTION = '“登场首回合”“出战首回合”按战斗的第 1 回合处理；增加的致命一击概率按百分点计入本回合攻击。';
+export const FIRST_ENTRY_ROUND_ASSUMPTION = '“首次登场后第1回合”按战斗的第 1 回合处理（单挑中只登场一次）；先制加值作用于该回合使用的所有技能。';
 export const TURN_TIMING_ASSUMPTION = '“每回合”的结算时点按回合结束时（turnEnd）处理，与“每回合结束时”相同。';
 export const PP_ASSUMPTION = 'PP 约定：对手每个技能的剩余 PP 减去指定值（不低于 0）；“每次使用攻击技能”指攻击类技能结算后；“后出手”指本回合自身排定在对手之后且实际出招（afterSkill）。';
 export const RANDOM_STAT_ASSUMPTION = '随机能力约定：从攻击、防御、特攻、特防、命中、速度六项中均匀随机抽取不重复的项目，各按同一幅度变化，等级上下限照常生效。';
@@ -63,6 +64,9 @@ function matchBody(text, hook) {
     return {family: 'first-round-priority', assumptions: [FIRST_ROUND_ASSUMPTION], rules: [
       {hook: 'priority', if: [{op: 'battleRound', n: 1}, {op: 'attackMove'}], then: [{op: 'addPriority', n: Number(m[1])}]},
       {hook: 'modifyOutgoing', if: [{op: 'battleRound', n: 1}, {op: 'attackMove'}], then: [{op: 'critBonus', pct: Number(m[2])}]}]};
+  if ((m = text.match(/^(?:自身)?(?:首次)?登场(?:后第1回合|首回合)所有技能先制\+(\d+)$/)))
+    return {family: 'first-round-priority', assumptions: [FIRST_ENTRY_ROUND_ASSUMPTION], rules: [
+      {hook: 'priority', if: [{op: 'battleRound', n: 1}], then: [{op: 'addPriority', n: Number(m[1])}]}]};
   if ((m = text.match(/^(?:回合开始时)?体力低于对手[，,]所有技能先制\+(\d+)$/)))
     return {family: 'first-round-priority', assumptions: [PRIORITY_HP_ASSUMPTION], rules: [
       {hook: 'priority', if: [{op: 'hpCompare', compare: 'lt'}], then: [{op: 'addPriority', n: Number(m[1])}]}]};

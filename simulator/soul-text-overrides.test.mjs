@@ -39,3 +39,16 @@ test('无覆盖原文的魂印 definition 结构不变', () => {
   assert.deepEqual(Object.keys(def), ['id', 'monsterId', 'effectIconId', 'sources', 'description', 'longDescriptions', 'variant',
     'support', 'reason', 'assumptions', 'families', 'requirements', 'calibrated', 'rules']);
 });
+
+test('火眼金睛：仅界面信息的魂印编译为无战斗效果（complete，规则为空），战斗照常进行', async () => {
+  const {compileSoulText} = await import('./souls/compile.mjs');
+  const r = compileSoulText('永久看穿敌方精灵血量');
+  assert.equal(r.supported, true);
+  assert.deepEqual(r.rules, []);
+  assert.deepEqual(r.families, ['no-battle-effect']);
+  // A display-only clause never hides an unparsed clause next to it.
+  assert.equal(compileSoulText('永久看穿敌方精灵血量；未知效果').supported, false);
+  const catalog = buildSoulCatalog([{Id: 224, petId: [1], tips: '火眼金睛'}], []);
+  assert.equal(catalog.definitions[0].support, 'complete');
+  assert.deepEqual(catalog.definitions[0].families, ['no-battle-effect']);
+});
