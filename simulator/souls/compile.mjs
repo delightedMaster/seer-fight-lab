@@ -134,6 +134,13 @@ function clause(text, inheritedHook) {
   return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[])],rules:parsed.rules.map(node=>conditional(node,predicates))};
 }
 
+// The panel bonus is applied once at battle start from top-level nodes only; a timed or
+// conditional wrapper (e.g. a stripped （boss无效） suffix) would be silently ignored, so reject it.
+function guardPanel(parsed) {
+  if(!parsed)return null;
+  return parsed.rules.some(n=>n.op!==PERMANENT_STAT_OP&&JSON.stringify(n).includes(`"op":"${PERMANENT_STAT_OP}"`))?null:parsed;
+}
+
 export function compileSoulText(source) {
   const text=normalizeSoulText(source);
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
@@ -144,7 +151,7 @@ export function compileSoulText(source) {
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
-    const parsed=clause(part,inheritedHook)??timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION});
+    const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
     if(!parsed)return {supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
