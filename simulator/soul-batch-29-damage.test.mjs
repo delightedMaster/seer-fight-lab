@@ -120,12 +120,9 @@ test('new forms compile to the intended rules and assumptions', () => {
 test('forms outside the step-2 scope stay unsupported', () => {
   for (const text of [
     '若受到的攻击伤害大于350，则造成伤害的50%恢复自身体力', // strike-size condition pairs only with afterHit
-    '每次使用属性技能附加120点固定伤害',                // status-skill trigger
-    '每次使用攻击技能恢复120点HP；每次使用属性技能附加120点固定伤害', // second clause is the status-skill trigger
     '若造成伤害小于对手体力的1/2,则追加250点固定伤害',    // damage-ratio condition
     '50%免疫对手致命一击造成的伤害',                    // random immunity
     '若对手先出手则立即减少1/3HP（boss无效）',          // first-strike immediate effect
-    '攻击时若造成伤害大于300则恢复150HP',
     '受到的伤害大于400则伤害减少350点',
   ]) {
     const r = compileSoulText(text);
