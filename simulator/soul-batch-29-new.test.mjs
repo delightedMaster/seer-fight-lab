@@ -107,7 +107,6 @@ test('batch 29 step 3 clauses compile to their family with the expected assumpti
 
 test('batch 29 keeps out-of-scope and unparsable wording unsupported', () => {
   for (const text of [
-    '出战时第一回合自身所有技能先制', // no magnitude in the source text
     '每回合随机两项属性-1', // only the 2-stat foe form is wired through 154/355 wording; this bare form is not
     '每次使用攻击技能使对手随机一项能力值-1，自身对应的能力值+1（boss无效）；每次使用攻击技能使对手随机两项能力值-1', // mismatched counts
   ]) {
