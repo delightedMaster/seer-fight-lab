@@ -1,6 +1,7 @@
 // Generic trait actions. Skill effects with the same math call effects/ops.mjs too.
 import {healAmount, damageAmount, applyChanneledDamage, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
+import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 
 function who(ctx, target) {
   if (target === 'foe') return ctx.foe;
@@ -62,6 +63,10 @@ export const PRIMITIVES = {
   immuneStatus() {
     return false;
   },
+  // Passive panel bonus: applied to the panel at battle start (see souls/grammar-stat-bonus.mjs), not per hook.
+  permanentStat() {
+    return false;
+  },
   stage(node, ctx) {
     if (ctx.approx) return false;
     const fighter = who(ctx, node.target);
@@ -78,15 +83,22 @@ export const PRIMITIVES = {
   },
   dealDamage(node, ctx) {
     const target = who(ctx, node.target ?? 'foe');
+    // Optional per-use chance (batch 3). Approx mode uses the expected value and never rolls.
+    const chance = (node.chance ?? 100) / 100;
+    if (!ctx.approx && chance < 1 && ctx.random() >= chance) return false;
     const spec = {};
     if (node.fixed != null) spec.fixed = node.fixed;
     else if (node.percentMax != null) {
       spec.percentMax = node.percentMax;
       if (node.of) spec.of = node.of;
-    } else spec.ofDamage = node.ofDamage;
-    const amount = damageAmount(ctx.self, target, spec, ctx.dealt ?? 0);
+    } else if (node.fractionOfMax != null) spec.fractionOfMax = node.fractionOfMax;
+    else if (node.fractionOfDamage != null) spec.fractionOfDamage = node.fractionOfDamage;
+    else if (node.fractionOfCurrent == null) spec.ofDamage = node.ofDamage;
+    // Current HP is read at resolution time; approx reads the post-attack estimate when the caller gives one.
+    const hpNow = ctx.approx && ctx.targetHpAfter != null ? ctx.targetHpAfter : target.hp;
+    const amount = node.fractionOfCurrent != null ? hpNow / node.fractionOfCurrent : damageAmount(ctx.self, target, spec, ctx.dealt ?? 0);
     if (ctx.approx) {
-      const n = Math.max(0, Math.floor(amount));
+      const n = Math.max(0, Math.floor(amount * chance));
       ctx.bonusDamage = (ctx.bonusDamage ?? 0) + n;
       return n > 0;
     }
@@ -94,6 +106,25 @@ export const PRIMITIVES = {
     const n = applyChanneledDamage(ctx, target, amount, channel === 'fixed' && node.percentMax != null ? 'percent' : channel);
     if (n) ctx.log(`${target.name} 受到特性造成的 ${n} 点伤害`);
     return n > 0;
+  },
+  // Multiplies the skill's power (威力乘区). Approx uses the expected multiplier of a per-use chance.
+  mulPower(node, ctx) {
+    const chance = (node.chance ?? 100) / 100;
+    const factor = 1 + node.pct / 100;
+    if (ctx.approx) {
+      const expected = 1 + chance * (factor - 1);
+      ctx.power = (ctx.power ?? 0) * expected;
+      return expected !== 1;
+    }
+    if (chance < 1 && ctx.random() >= chance) return false;
+    ctx.power = (ctx.power ?? 0) * factor;
+    return factor !== 1;
+  },
+  // Additive crit-rate percentage points, read by critWithBonuses on the same strike.
+  critBonus(node, ctx) {
+    if (ctx.approx) return false;
+    ctx.critBonus = (ctx.critBonus ?? 0) + node.pct / 100;
+    return true;
   },
   drain(node, ctx) {
     if (ctx.approx) return false;
@@ -146,11 +177,14 @@ export const PRIMITIVES = {
   },
 };
 
+installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
+
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);
 }
 
 export function validatePrimitive(node) {
+  validateEnginePrimitive(node);
   if (node.target != null && !['self', 'foe'].includes(node.target)) throw Error('魂印目标无效');
   const finite = (n, min = 0) => { if (!Number.isFinite(n) || n < min) throw Error('魂印参数无效'); };
   const integer = (n, min = 0) => { finite(n,min); if (!Number.isInteger(n)) throw Error('魂印整数参数无效'); };
@@ -159,14 +193,20 @@ export function validatePrimitive(node) {
     if(present.length!==1) throw Error('魂印数值参数须且只能指定一项');
     const k=present[0];
     if(k==='full') {if(node.full!==true) throw Error('恢复全部体力参数无效');}
-    else finite(node[k], k==='fraction' ? Number.MIN_VALUE : 0);
+    else finite(node[k], (k==='fraction'||k.startsWith('fractionOf')) ? Number.MIN_VALUE : 0);
   };
   if (['mulOutgoing','mulIncoming'].includes(node.op)) finite(node.pct,-100);
   if (node.op==='addPriority') integer(node.n,-10000);
   if (node.op==='heal') amount(['flat','fraction','percentMax','full','ofDamage']);
   if (node.op==='drain') amount(['flat','fraction']);
+  if (node.op==='mulPower') {
+    finite(node.pct,-100);
+    if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('威力概率无效');
+  }
+  if (node.op==='critBonus') finite(node.pct,0);
   if (node.op==='dealDamage') {
-    amount(['fixed','percentMax','ofDamage']);
+    amount(['fixed','percentMax','ofDamage','fractionOfMax','fractionOfCurrent','fractionOfDamage']);
+    if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('伤害概率无效');
     if(node.channel!=null&&!['fixed','percent','trueDamage','direct'].includes(node.channel)) throw Error('伤害类型无效');
     if(node.of!=null&&!['self','foe'].includes(node.of)) throw Error('伤害基数对象无效');
   }
@@ -176,6 +216,11 @@ export function validatePrimitive(node) {
     const id=statusId(node.status); if(!STATUS_DEFS[id]) throw Error('异常状态无效');
     if(node.chance!=null) {finite(node.chance); if(node.chance>100) throw Error('异常概率无效');}
     if(node.turns!=null) integer(node.turns,1);
+  }
+  if (node.op==='permanentStat') {
+    const keys=['hp','atk','def','spAtk','spDef','spd'];
+    if(!node.bonus||typeof node.bonus!=='object'||!Object.keys(node.bonus).length) throw Error('常驻能力参数无效');
+    for(const [k,v] of Object.entries(node.bonus)){if(!keys.includes(k))throw Error('常驻能力项无效');integer(v,1);}
   }
   if (node.op==='mustCrit') {finite(node.chancePercent);if(node.chancePercent>100)throw Error('致命概率无效');}
   if (node.op==='immuneStatus') {
