@@ -135,6 +135,8 @@ export const PRIMITIVES = {
   },
   clearEffect(node, ctx) {
     if (ctx.approx) return false;
+    // Optional per-use chance (batch 29 step 2), read the same way as inflict.
+    if (node.chance != null && node.chance < 100 && ctx.random() * 100 >= node.chance) return false;
     const fighter = who(ctx, node.target);
     let changed = false;
     if (node.what === 'statUp') changed = clearStageSign(fighter, 'up');
@@ -228,6 +230,7 @@ export function validatePrimitive(node) {
     if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
   }
   if (node.op==='shield') {integer(node.points);if(node.kind!=null&&!['shield','barrier'].includes(node.kind))throw Error('护盾类型无效');}
+  if (node.op==='clearEffect'&&node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('清除概率无效');
   if (node.op==='clearEffect'&&!['statUp','statDown','status','turnEffect','shield','barrier'].includes(node.what)) throw Error('清除类别无效');
 }
 
