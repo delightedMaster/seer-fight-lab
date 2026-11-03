@@ -357,13 +357,16 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     armDurations: extra.armDurations === true,
     commitCharges: extra.commitCharges === true,
     targetHpAfter: extra.targetHpAfter ?? null,
+    // Batch 29 r2: the foe's HP before the strike and the expected strike damage (threshold riders on afterAttack).
+    targetHpBefore: extra.targetHpBefore ?? null,
+    attackDealt: extra.attackDealt ?? 0,
     lastTriggered: null,
     mustHit: false,
     dodgePct: 0,
     hitDelta: 0,
   };
   emit(hook, ctx, fighter.traits);
-  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage, power: ctx.power, foePowerMul: ctx.foePowerMul, mustHit: ctx.mustHit === true, dodgePct: ctx.dodgePct, hitDelta: ctx.hitDelta};
+  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage, power: ctx.power, foePowerMul: ctx.foePowerMul, mustHit: ctx.mustHit === true, dodgePct: ctx.dodgePct, hitDelta: ctx.hitDelta, defIgnorePct: ctx.defIgnorePct ?? 0};
 }
 
 /**
