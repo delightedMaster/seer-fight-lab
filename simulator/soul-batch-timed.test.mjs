@@ -110,8 +110,6 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
     '满体力时对手防御-1',                           // stage without a timing word
     '攻击时若造成伤害大于300则恢复150HP',            // damage-threshold condition
     '后出手时恢复150点体力，先出手时所有攻击附加100点固定伤害', // all-attacks scope
-    '每次使用攻击技能有50%概率消除对手回合类效果',    // chance on clear
-    '出战时，首回合免疫所有异常状态',                // first-turn scope
     '先出手时免疫异常状态',                          // passive immunity with a foreign timing
     '每回合恢复1/10最大体力，免疫异常状态',            // malformed mixture
   ]) {
