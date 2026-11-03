@@ -4,6 +4,7 @@ import {compileSoulText} from './souls/compile.mjs';
 import {buildSoulCatalog} from './souls/catalog.mjs';
 import {createBattle, stepBattle, cloneBattleState} from './engine.mjs';
 import {traitBlocks} from './traits/index.mjs';
+import {UNTYPED_DAMAGE_ASSUMPTION} from './souls/grammar-timed.mjs';
 import {makeBattleRecord, replayBattleRecord} from './records.mjs';
 
 // One effectIcon row per test text. The soul holder is monster 900; the foe is monster 1.
@@ -107,7 +108,6 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
     '每回合特攻+1、速度+1，每回合附加150点固定伤害(boss无效)', // comma-joined per-turn clauses
     '每回合特攻+1；下回合附加150点固定伤害',         // next-turn gate
     '每回合恢复150HP；伙伴效果：每回合双防+2',        // partner effect
-    '若对手处于烧伤状态，则附加100点伤害',            // no timing and not a fixed-damage wording
     '对手处于烧伤状态时附加100点固定伤害',            // fixed damage with no timing
     '每次攻击20%概率附加20点固定伤害',               // chance on fixed damage
     '满体力时对手防御-1',                           // stage without a timing word
@@ -293,4 +293,24 @@ test('model timed souls still require explicit model selection', () => {
   const wrong = structuredClone(x.initial);
   wrong.fighters[0].soul.mode = 'complete';
   assert.throws(() => createBattle(wrong, x.data), /显式选择 model/);
+});
+
+test('untyped 附加N点伤害 is fixed damage after a landed attack skill, marked model', () => {
+  for (const tips of ['若对手处于冻伤状态，则附加100点伤害', '对手处于能力下降 附加100点伤害', '附加100点伤害']) {
+    const r = rulesOf(tips);
+    assert.equal(r.supported, true, tips);
+    assert.deepEqual(r.families, ['attack-fixed-damage'], tips);
+    assert.ok(r.assumptions.includes(UNTYPED_DAMAGE_ASSUMPTION), tips);
+    assert.equal(supportOf(tips), 'model', tips);
+  }
+  const hit = fixture('附加100点伤害');
+  const plain = fixture('受到攻击将消除对手能力提升状态'); // no damage effect, same RNG path
+  const withSoul = stepBattle(hit.state, [1, 3], hit.data).fighters[1].hp;
+  const without = stepBattle(plain.state, [1, 3], plain.data).fighters[1].hp;
+  assert.equal(without - withSoul, 100);
+  const status = fixture('附加100点伤害');
+  assert.equal(stepBattle(status.state, [3, 3], status.data).fighters[1].hp, 1000);
+  const off = fixture('对手处于能力下降 附加100点伤害');
+  const offNext = stepBattle(off.state, [3, 3], off.data);
+  assert.equal(offNext.fighters[1].hp, 1000);
 });

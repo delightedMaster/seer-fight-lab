@@ -4,6 +4,7 @@
 
 export const TURN_END_ASSUMPTION = '源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。';
 export const DIRECT_ATTACK_ASSUMPTION = '“直接攻击”按攻击技能（物理/特殊攻击）理解，与“攻击”同为攻击技能成功结算后的时点；状态技能不触发。';
+export const UNTYPED_DAMAGE_ASSUMPTION = '源说明写“附加N点伤害”而未写“固定”，按固定伤害（粉伤管线）处理；未写时点，按攻击技能成功结算后附加，状态技能不触发。';
 export const HIT_ASSUMPTION = '“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。';
 
 const STATUS_NAMES = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
@@ -16,13 +17,15 @@ const CONDITION_STATUS = new RegExp(`^(对手|自身)?(不)?(?:处于)?(${alt(ST
 const ATTACK_STATUS = new RegExp(`^(?:每次攻击|每次直接攻击|每次使用攻击技能|使用攻击技能时|自身攻击类技能)(?:都有|有|都会)?(?:(\\d+)%)?(?:的)?(?:概率)?(?:令|使)对手${INFLICT}(?:(\\d+)回合)?$`);
 const CLEAR_WHAT = {'回合类效果':'turnEffect','能力提升状态':'statUp','能力下降状态':'statDown','异常状态':'status','护盾':'shield','护罩':'barrier'};
 // Each form lists the prefix and the body; the body is parsed after the condition is removed.
-const CONDITION_FORMS = [/^若(.+?)(?:时)?[，,]?则(.+)$/, /^若(.+?)[，,](.+)$/, /^(.+?)时[，,]?(?:则)?(.+)$/];
+const CONDITION_FORMS = [/^若(.+?)(?:时)?[，,]?则(.+)$/, /^若(.+?)[，,](.+)$/, /^(.+?)时[，,]?(?:则)?(.+)$/,
+  // Source text sometimes drops 时 before the body: “对手处于能力下降附加100点伤害”.
+  /^((?:对手|自身)不?处于(?:能力提升|能力下降|异常)(?:状态)?)(附加.+)$/];
 
 const whoOf = word => (word === '对手' ? {who: 'foe'} : {});
 
 function parseCondition(text) {
   let m;
-  if ((m = text.match(/^(对手|自身)?(不)?处于(能力提升|能力下降)状态$/)))
+  if ((m = text.match(/^(对手|自身)?(不)?处于(能力提升|能力下降)(?:状态)?$/)))
     return {op: 'hasStatus', ...whoOf(m[1]), kind: m[3] === '能力提升' ? 'statUp' : 'statDown', present: !m[2]};
   if ((m = text.match(/^(对手|自身)?(不)?处于异常状态$/)))
     return {op: 'hasStatus', ...whoOf(m[1]), present: !m[2]};
@@ -62,6 +65,8 @@ function triggerAtom(text) {
     return {family: 'timed-status', assumptions: [HIT_ASSUMPTION], rules: [{hook: 'afterHit', op: 'inflict', target: 'foe', status: m[2], chance: Number(m[1])}]};
   if ((m = text.match(/^受到攻击将?(消除|解除)(对手|自身)(能力提升状态|能力下降状态|异常状态|护盾|护罩|回合类效果)$/)))
     return {family: 'timed-clear', assumptions: [HIT_ASSUMPTION], rules: [{hook: 'afterHit', op: 'clearEffect', target: m[2] === '对手' ? 'foe' : 'self', what: CLEAR_WHAT[m[3]]}]};
+  if ((m = text.match(/^附加(\d+)点伤害$/)))
+    return {family: 'attack-fixed-damage', assumptions: [UNTYPED_DAMAGE_ASSUMPTION], rules: [{hook: 'afterAttack', op: 'dealDamage', fixed: Number(m[1]), channel: 'fixed', target: 'foe'}]};
   if ((m = text.match(/^(?:所有)?攻击技能造成的伤害的(\d+)%恢复自身体力$/)))
     return {family: 'attack-damage-heal', rules: [{hook: 'afterAttackDamage', op: 'heal', ofDamage: Number(m[1])}]};
   return null;

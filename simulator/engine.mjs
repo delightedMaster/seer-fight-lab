@@ -485,8 +485,6 @@ export function createBattle(config,data) {
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
       limitations.push({side,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
-    if(f.soul?.requirements?.includes('form.evolved'))
-      limitations.push({side,name:f.name,kind:'soul-input',warnings:['魂印的进化形态条件不由引擎判定，已按进化形态的面板加成计入；未进化的精灵请关闭本魂印。']});
     if(f.equipment){
       const parts=[];
       if(f.equipment.suit) parts.push(`套装 ${f.equipment.suit.name}`);

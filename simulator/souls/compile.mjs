@@ -194,6 +194,6 @@ export function compatibleDescriptions(primary, secondary) {
 
 export function ruleRequirements(nodes) {
   const found=new Set();
-  const walk=list=>{for(const n of list){if(n.if?.some(p=>p.op==='gender'))found.add('foe.gender');if(n.form==='evolved')found.add('form.evolved');for(const key of ['then','else','actions'])if(n[key])walk(n[key]);}};
+  const walk=list=>{for(const n of list){if(n.if?.some(p=>p.op==='gender'))found.add('foe.gender');for(const key of ['then','else','actions'])if(n[key])walk(n[key]);}};
   walk(nodes);return [...found];
 }
