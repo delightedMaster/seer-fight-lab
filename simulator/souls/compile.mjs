@@ -9,6 +9,7 @@ import {engineAtom} from './grammar-engine.mjs';
 import {newFamilyAtom} from './grammar-new.mjs'; // batch 29 step 3 families
 import {miscAtom, joinedClause} from './grammar-misc.mjs'; // batch 29 step 5 misc forms and comma-joined clauses
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
+import {statefulAtom} from './grammar-stateful.mjs'; // batch 29 round 2: counters and next-turn windows
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -68,6 +69,7 @@ function atom(text, inheritedHook) {
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
   }
   const engine=engineAtom(text,hook);if(engine)return engine; // batch 5 engine mechanisms (grammar-engine.mjs)
+  const stateful=statefulAtom(text,hook);if(stateful)return stateful; // batch 29 round 2 (grammar-stateful.mjs)
   const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
@@ -174,7 +176,8 @@ export function compileSoulText(source) {
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.
   const gated=/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/;
   const gateReason={supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
-  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean);
+  // A leading list marker (①, ②…) numbers a clause and carries no meaning; strip it per clause.
+  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean).map(p=>p.replace(/^[\u2460-\u2469]/,''));
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}

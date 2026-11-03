@@ -24,7 +24,7 @@ import {
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
-import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits} from './traits/index.mjs';
+import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
 import {isHealBlocked} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
@@ -522,6 +522,12 @@ export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
+// Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2).
+export function actingSpeed(fighter, foe, state) {
+  const bonus = traitSpeedBonus(fighter, foe, state);
+  if (!bonus) return stagedStat(fighter, 'spd');
+  return fighter.stats.spd * stageMultiplier(Math.max(-6, Math.min(6, fighter.stages.spd + bonus)));
+}
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
 export function attackStat(fighter, key, foe) {
   const copied = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0);
@@ -759,8 +765,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   });
   const bothItems = selected.every(m => m?.item);
   if (!bothItems) {
-    const spd0 = stagedStat(fs[0], 'spd');
-    const spd1 = stagedStat(fs[1], 'spd');
+    const spd0 = actingSpeed(fs[0], fs[1], state);
+    const spd1 = actingSpeed(fs[1], fs[0], state);
     const tied = priority[0] === priority[1] && spd0 === spd1;
     const tieRoll = tied ? battleRandom(state) : 1;
     order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll);
@@ -1077,8 +1083,8 @@ export function previewTurnOrder(state, actions, data) {
   if (selected.every((m) => m?.item)) {
     return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
   }
-  const spd0 = stagedStat(fs[0], 'spd');
-  const spd1 = stagedStat(fs[1], 'spd');
+  const spd0 = actingSpeed(fs[0], fs[1], probe);
+  const spd1 = actingSpeed(fs[1], fs[0], probe);
   if (priority[0] === priority[1] && spd0 === spd1) {
     return {
       first: null,
