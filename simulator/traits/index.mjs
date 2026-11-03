@@ -4,13 +4,15 @@ import {testPredicate, PREDICATES, validatePredicate} from './predicates.mjs';
 import {PRIMITIVES, knownPrimitive, validatePrimitive} from './primitives.mjs';
 import {parseEffects} from '../effects/validation.mjs';
 import {ENGINE_HOOKS, ENGINE_PASSIVE_OPS, tickTimedShields} from './engine-ops.mjs';
+import {STATEFUL_HOOKS} from './stateful-ops.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo', ...ENGINE_HOOKS];
+export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
 
-const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nTurns: 'turns', nTimes: 'times'};
+// nextTurns (batch 29 round 2): the next N full rounds, armed by the trigger. Re-arming while active extends the window.
+const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nextTurns: 'nexts', nTurns: 'turns', nTimes: 'times'};
 
 function nodePath(prefix, index) {
   return prefix ? `${prefix}/${index}` : String(index);
@@ -62,7 +64,7 @@ function validateNode(node, label, root) {
   const duration = durationOf(node);
   if (duration) {
     if (!DURATION_KIND[duration.kind]) throw Error(`${label}的持续类型无效`);
-    if ((duration.kind === 'nTurns' || duration.kind === 'nTimes') && (!Number.isInteger(duration.n) || duration.n <= 0)) throw Error(`${label}的持续次数无效`);
+    if ((duration.kind === 'nTurns' || duration.kind === 'nTimes' || duration.kind === 'nextTurns') && (!Number.isInteger(duration.n) || duration.n <= 0)) throw Error(`${label}的持续次数无效`);
     validateList(node.actions, `${label}.actions`);
     return;
   }
@@ -89,13 +91,20 @@ function ensureState(fighter) {
 function startDuration(node, ctx, path) {
   const duration = durationOf(node);
   const kind = DURATION_KIND[duration.kind];
+  const state = ensureState(ctx.self);
+  // nexts (N rounds from the next round): `l` counts the round ends still to pass. While the window is active, a
+  // re-arm in round t covers rounds t..t+N, so the count becomes at least N+1 (union, never stacked).
+  if (kind === 'nexts' && state[path]?.a === 1) {
+    state[path].l = Math.max(state[path].l, duration.n + 1);
+    return state[path];
+  }
   const record = {k: kind, a: 1, p: 0, l: duration.n ?? 1, b: ctx.state?.round ?? 0, e: ctx.hook === 'turnEnd' ? 1 : 0};
-  if (kind === 'next') {
+  if (kind === 'next' || kind === 'nexts') {
     record.a = 0;
     record.p = 1;
-    record.l = 1;
+    record.l = kind === 'next' ? 1 : duration.n;
   }
-  ensureState(ctx.self)[path] = record;
+  state[path] = record;
   return record;
 }
 
@@ -145,15 +154,21 @@ function walkForHook(nodes, ctx, prefix) {
 function descendActive(nodes, ctx, prefix) {
   if (!nodes?.length) return false;
   const saved = ctx.lastTriggered;
+  const savedDescending = ctx.descending;
+  ctx.descending = true;
   let previous = null;
   let any = false;
-  for (let i = 0; i < nodes.length; i++) {
-    const path = nodePath(prefix, i);
-    if (!hasActiveUnder(ctx.self, path)) continue;
-    ctx.lastTriggered = previous;
-    const triggered = visit(nodes[i], ctx, path);
-    previous = triggered;
-    any = any || triggered;
+  try {
+    for (let i = 0; i < nodes.length; i++) {
+      const path = nodePath(prefix, i);
+      if (!hasActiveUnder(ctx.self, path)) continue;
+      ctx.lastTriggered = previous;
+      const triggered = visit(nodes[i], ctx, path);
+      previous = triggered;
+      any = any || triggered;
+    }
+  } finally {
+    ctx.descending = savedDescending;
   }
   ctx.lastTriggered = saved;
   return any;
@@ -163,18 +178,21 @@ function visit(node, ctx, path) {
   const hookOk = !node.hook || node.hook === ctx.hook;
   const duration = durationOf(node);
   if (duration) {
+    // A hookless duration sits under a timed wrapper (e.g. 先出手时). Visited while descending from another hook it
+    // must not arm or extend: only its own emission (the wrapper's hook) may do that.
+    const armOk = node.hook ? hookOk : !ctx.descending;
     if (ctx.approx && !ctx.armDurations) {
       const record = ctx.self.traitState?.[path];
-      const pendingNext = record?.p === 1 && record?.k === 'next';
+      const pendingNext = record?.p === 1 && (record?.k === 'next' || record?.k === 'nexts');
       if (record?.a !== 1 && !pendingNext) return false;
       return runList(node.actions, ctx, `${path}/a`);
     }
     let record = ctx.self.traitState?.[path];
     const renewable = duration.kind === 'thisTurn' || duration.kind === 'nextTurn';
     const inactive = !record || (record.a !== 1 && record.p !== 1);
-    if (hookOk && (!record || duration.refresh || (inactive && (renewable || duration.rearm)))) record = startDuration(node, ctx, path);
+    if (armOk && (!record || duration.refresh || (inactive && (renewable || duration.rearm)))) record = startDuration(node, ctx, path);
     if (record?.a !== 1) return false;
-    const ran = hookOk ? runList(node.actions, ctx, `${path}/a`) : walkForHook(node.actions, ctx, `${path}/a`);
+    const ran = armOk ? runList(node.actions, ctx, `${path}/a`) : walkForHook(node.actions, ctx, `${path}/a`);
     if (duration.kind === 'nTimes' && ran && (!ctx.approx || ctx.commitCharges)) {
       record.l -= 1;
       if (record.l <= 0) record.a = 0;
@@ -223,7 +241,7 @@ export function beginTraitTurn(fighters) {
     const state = fighter.traitState;
     if (!state) continue;
     for (const record of Object.values(state)) {
-      if (record.p && record.k === 'next') {
+      if (record.p && (record.k === 'next' || record.k === 'nexts')) {
         record.p = 0;
         record.a = 1;
       }
@@ -238,7 +256,7 @@ export function endTraitTurn(fighters, round) {
     for (const record of Object.values(state)) {
       if (!record.a || record.p) continue;
       if (record.e && record.b === round) continue;
-      if (record.k === 'this' || record.k === 'turns' || record.k === 'next') {
+      if (record.k === 'this' || record.k === 'turns' || record.k === 'next' || record.k === 'nexts') {
         record.l -= 1;
         if (record.l <= 0) record.a = 0;
       }
@@ -356,6 +374,7 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     approx: true,
     armDurations: extra.armDurations === true,
     commitCharges: extra.commitCharges === true,
+    commitCounters: extra.commitCounters === true, // batch 29 round 2: counter steps written on a prediction clone
     targetHpAfter: extra.targetHpAfter ?? null,
     lastTriggered: null,
     mustHit: false,
@@ -390,3 +409,20 @@ export function traitHitModifiers(attacker, defender, ctxFor) {
   return out;
 }
 
+/**
+ * Batch 29 round 2: the speed-stage change soul-held for the coming round (speed hook, 先出手时下回合速度+N).
+ * Pending windows armed last round are treated as active, so the result is the same before and after beginTraitTurn.
+ * Pure: works on a probe copy, never on the live fighter.
+ */
+export function traitSpeedBonus(fighter, foe, battle) {
+  if (!fighter?.traits?.length) return 0;
+  const probe = {...fighter, traitState: cloneTraitState(fighter.traitState) ?? {}};
+  beginTraitTurn([probe]);
+  const ctx = {
+    self: probe, foe, state: battle, boss: battle?.boss ?? 0, round: battle?.round ?? 0,
+    lastTriggered: null, movedFirst: false, approx: false, speedStage: 0,
+    outgoingMul: 1, incomingMul: 1, priorityAdd: 0, healTotal: 0, dealt: 0, strikeDamage: 0, move: null, power: 0,
+  };
+  emit('speed', ctx, probe.traits);
+  return ctx.speedStage;
+}
