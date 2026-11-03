@@ -3,11 +3,12 @@ import {SKILL_EFFECTS, invokeSkillEffect} from '../effects/registry.mjs';
 import {testPredicate, PREDICATES, validatePredicate} from './predicates.mjs';
 import {PRIMITIVES, knownPrimitive, validatePrimitive} from './primitives.mjs';
 import {parseEffects} from '../effects/validation.mjs';
+import {ENGINE_HOOKS, ENGINE_PASSIVE_OPS, tickTimedShields} from './engine-ops.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo'];
+export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo', ...ENGINE_HOOKS];
 
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nTurns: 'turns', nTimes: 'times'};
 
@@ -34,7 +35,7 @@ function isConditional(node) {
 
 function isPassive(node) {
   if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
-  return node.op === 'immuneStatus' || node.op === 'mustCrit';
+  return node.op === 'immuneStatus' || node.op === 'mustCrit' || ENGINE_PASSIVE_OPS.has(node.op);
 }
 
 export function validateTraits(traits, prefix = '特性') {
@@ -210,7 +211,10 @@ export function emit(hook, ctx, traits) {
   if (!traits?.length) return ctx;
   ctx.hook = hook;
   ctx.lastTriggered = null;
-  runList(traits, ctx, '');
+  // Trait-origin healing is not "skill" healing (heal block distinguishes them).
+  const wasTrait = ctx.inTrait;
+  ctx.inTrait = true;
+  try { runList(traits, ctx, ''); } finally { ctx.inTrait = wasTrait; }
   return ctx;
 }
 
@@ -240,6 +244,7 @@ export function endTraitTurn(fighters, round) {
       }
     }
   }
+  tickTimedShields(fighters, round);
 }
 
 export function cloneTraitState(state) {
@@ -323,6 +328,12 @@ export function traitMustCrit(fighter, foe, battle) {
   return best;
 }
 
+/** True when an active (unconditional or satisfied) passive node with this op exists, e.g. 'ignoreFoeUp'. */
+export function traitHasPassive(fighter, foe, battle, op) {
+  if (!fighter?.traits?.length) return false;
+  return scan(fighter, foe, battle, node => (node.op === op ? true : null)) === true;
+}
+
 export function traitApprox(fighter, foe, hook, battle, extra = {}) {
   const ctx = {
     self: fighter,
@@ -340,12 +351,13 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     priorityAdd: 0,
     healTotal: 0,
     bonusDamage: 0,
+    foePowerMul: 1,
     approx: true,
     armDurations: extra.armDurations === true,
     commitCharges: extra.commitCharges === true,
     lastTriggered: null,
   };
   emit(hook, ctx, fighter.traits);
-  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage};
+  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage, foePowerMul: ctx.foePowerMul};
 }
 
