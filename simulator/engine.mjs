@@ -702,7 +702,7 @@ function effectContext(state, log, damage, self, target, extra) {
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
     canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,f===self?target:self,state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
     applyPink:(f,n)=>applyPinkDamage(f,n,log), applyTrue:(f,n)=>applyTrueDamage(f,n),
-    blocksStatus:(victim,id)=>traitBlocks(victim, victim===self?target:self, state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim)),
+    blocksStatus:(victim,id,opts)=>traitBlocks(victim, victim===self?target:self, state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts),
     blocksStatDown:victim=>traitBlocks(victim, victim===self?target:self, state, 'statDown', undefined, null, turnInfoFor(state,victim)),
   };
   // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
