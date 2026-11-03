@@ -4,6 +4,7 @@
 // so 体力 raises both max HP and current HP (the fighter starts at its full panel HP).
 
 export const PERMANENT_STAT_OP = 'permanentStat';
+export const PERMANENT_STAT_PCT_OP = 'permanentStatPct'; // batch 29 r2: percent of the panel value
 // “进化”标在强化后的魂印版本上（图鉴中与基础版并列，归属于已进化的精灵编号），不是战斗内条件。
 // “创世六神兵合体特效”在活动中一次性激活后写入魂印，战斗中不再检查背包。
 
@@ -70,6 +71,11 @@ export function parsePermanentStat(text) {
 export function applyPermanentStats(stats, traits) {
   const out = {...stats};
   for (const node of traits ?? []) {
+    // Batch 29 r2: a percent panel bonus rounds down on the panel value it multiplies.
+    if (node?.op === PERMANENT_STAT_PCT_OP) {
+      for (const [key, pct] of Object.entries(node.bonus)) out[key] = Math.floor(((out[key] ?? 0) * (100 + pct)) / 100);
+      continue;
+    }
     if (node?.op !== PERMANENT_STAT_OP) continue;
     for (const [key, value] of Object.entries(node.bonus)) out[key] = (out[key] ?? 0) + value;
   }
