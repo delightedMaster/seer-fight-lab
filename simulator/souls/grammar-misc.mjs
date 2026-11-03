@@ -308,6 +308,9 @@ export function joinedClause(part, compile) {
     // Two panel bonuses would add up across the comma; the panel grammar rejects repeated keys, so do the same here.
     const panel = side => side.rules.filter(node => node.op === 'permanentStat').length;
     if (panel(left) && panel(right)) continue;
+    // A leading condition (e.g. 满体力时A，B) may scope both halves; joining would drop it from B, so reject the split.
+    const conditioned = side => side.rules.some(node => node.if?.some(p => p.op !== 'affectedBoss'));
+    if (conditioned(left) && !conditioned(right)) continue;
     return {
       rules: [...left.rules, ...right.rules],
       families: [...left.families, ...right.families],
