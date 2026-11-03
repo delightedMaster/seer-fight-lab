@@ -7,6 +7,7 @@ import {damageAtom, damagePrefix, triggerClause, stripSoulNamePrefix} from './gr
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
 import {newFamilyAtom} from './grammar-new.mjs'; // batch 29 step 3 families
+import {miscAtom, joinedClause} from './grammar-misc.mjs'; // batch 29 step 5 misc forms and comma-joined clauses
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
@@ -21,7 +22,7 @@ const timings = new Map([
   ['战斗阶段结束时','turnEnd'],['每个战斗阶段结束时','turnEnd'],['战阶结束时','turnEnd'],
 ]);
 const headers = new Map([
-  ['常驻效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
+  ['常驻效果：',null],['触发效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
   ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],
 ]);
 
@@ -96,6 +97,8 @@ function atom(text, inheritedHook) {
       assumptions:m[1]==='造成伤害'?[DAMAGE_HEAL_ASSUMPTION]:[]};
   const damage=damageAtom(text,hook);
   if(damage)return damage;
+  const misc=miscAtom(text,hook); // batch 29 step 5 whole-clause forms (grammar-misc.mjs)
+  if(misc)return misc;
   if(!hook)return parsePermanentStat(text);
   let actions=stageActions(text,hook);
   if(actions)return {family:'timed-stage',rules:actions};
@@ -181,7 +184,12 @@ export function compileSoulText(source) {
       continue;
     }
     const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}))??triggerClause(part,inheritedHook);
-    if(!parsed)return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
+    if(!parsed){
+      // Batch 29 step 5: "A，B" is accepted only when each half compiles on its own (grammar-misc.mjs joinedClause).
+      const joined=joinedClause(part,compileSoulText);
+      if(joined){rules.push(...joined.rules);joined.families.forEach(f=>families.add(f));for(const note of joined.assumptions)assumptions.add(note);continue;}
+      return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
+    }
     if(gated.test(part)&&!parsed.engine)return gateReason;
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }

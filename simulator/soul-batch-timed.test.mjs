@@ -105,13 +105,9 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
   for (const text of [
     '每回合恢复150HP；每回合受到伤害减少10%',       // 减伤 belongs to another family
     '每回合恢复1/10最大体力；每2回合附加100点固定伤害', // period timing
-    '每回合特攻+1、速度+1，每回合附加150点固定伤害(boss无效)', // comma-joined per-turn clauses
     '每回合特攻+1；下回合附加150点固定伤害',         // next-turn gate
     '满体力时对手防御-1',                           // stage without a timing word
-    '攻击时若造成伤害大于300则恢复150HP',            // damage-threshold condition
-    '后出手时恢复150点体力，先出手时所有攻击附加100点固定伤害', // all-attacks scope
     '先出手时免疫异常状态',                          // passive immunity with a foreign timing
-    '每回合恢复1/10最大体力，免疫异常状态',            // malformed mixture
   ]) {
     const r = compileSoulText(text);
     assert.equal(r.supported, false, text);

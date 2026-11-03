@@ -90,7 +90,7 @@ export function damageAtom(text, hook) {
 // their meaning. Each match returns {family, rules, assumptions}; conditions wrap the nodes in `if`.
 
 // Monster names that prefix their own soul text (e.g. 混沌大天使自身处于…). Stripped only at the start of the text.
-const SOUL_NAME_PREFIXES = ['混沌大天使', '神谕龙骑', '奥斯卡'];
+const SOUL_NAME_PREFIXES = ['混沌大天使', '神谕龙骑', '奥斯卡', '龙胆天神']; // 龙胆天神: batch 29 step 5
 export function stripSoulNamePrefix(text) {
   for (const name of SOUL_NAME_PREFIXES) if (text.startsWith(name) && text.length > name.length) return text.slice(name.length);
   return text;
