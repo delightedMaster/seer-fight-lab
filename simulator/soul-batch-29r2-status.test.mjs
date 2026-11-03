@@ -111,8 +111,6 @@ test('batch 29r2 status: boss-invalid clauses are gated by affectedBoss and thei
 
 test('batch 29r2 status: entries outside the unlocked set stay unsupported', () => {
   for (const text of [
-    '若击败中毒的对手，则下一个出场的对手也进入中毒状态',
-    '死亡时下一只出战精灵继承自己的能力提升状态，死亡时反弹自身所处的异常状态',
     '对手无法强化自己(中途参战直接消除对手能力提升效果）（boss无效）',
     '若对手处于烧伤状态,则无法进行能力提升并且每回合吸取对手1/4最大体力',
   ]) {

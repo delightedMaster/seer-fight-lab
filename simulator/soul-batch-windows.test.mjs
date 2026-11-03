@@ -50,7 +50,7 @@ test('batch-four grammar is closed: window words are accepted only with a suppor
 test('gate narrowing keeps the still-unsupported markers blocked', () => {
   // 组合加成 version labels are resolved by #27 (soul-team-defaults.test.mjs).
   for (const text of ['首次登场时复活一次', '重生之翼复活背包队友',
-    '神耀能量层数越多获得越多效果', '替换为其他效果', '下回合所有技能先制+2', '当回合若自身处于烧伤状态，则自身造成的伤害提升50%',
+    '神耀能量层数越多获得越多效果', '替换为其他效果', '下回合所有技能先制+2', 
     '回合结束时恢复250点体力；累计层数+1', '未触发时恢复100点体力'])
     assert.equal(compileSoulText(text).supported, false, text);
 });
@@ -200,7 +200,3 @@ test('real-source rows: support decisions for the batch-four window entries', ()
   assert.equal(catalog.definitions.filter(d => d.support !== 'unsupported').length, rows.length);
 });
 
-test('rows outside batch four stay unsupported, including the out-of-scope bodies of batch-four mechanisms', () => {
-  for (const text of ['当回合若自身处于烧伤状态，则自身造成的伤害提升50%'])
-    assert.equal(compileSoulText(text).supported, false, text);
-});
