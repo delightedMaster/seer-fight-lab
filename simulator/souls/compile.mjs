@@ -1,6 +1,7 @@
 // Closed, whole-description grammar. Every clause must match; no NLP candidate
 // or unmatched remainder is executable. All numbers remain literal parameters.
 import {validateTraits} from '../traits/index.mjs';
+import {damageAtom, damagePrefix} from './grammar-damage.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -32,7 +33,7 @@ function conditional(node, predicates) {
 }
 
 function stageActions(text, hook) {
-  if(!hook)return null;
+  if(!hook||!text)return null;
   const targetMatch=text.match(/^(?:(?:令|使)?(自身|对手))?(.+)$/);
   const target=targetMatch[1]==='对手'?'foe':'self';
   const body=targetMatch[2];
@@ -80,6 +81,8 @@ function atom(text, inheritedHook) {
   if((m=text.match(/^(攻击造成的伤害|造成伤害)的(\d+)%恢复自身体力$/)))
     return {family:'attack-damage-heal',rules:[{hook:'afterAttackDamage',op:'heal',ofDamage:Number(m[2])}],
       assumptions:m[1]==='造成伤害'?[DAMAGE_HEAL_ASSUMPTION]:[]};
+  const damage=damageAtom(text,hook);
+  if(damage)return damage;
   if(!hook)return null;
   let actions=stageActions(text,hook);
   if(actions)return {family:'timed-stage',rules:actions};
@@ -123,6 +126,8 @@ function clause(text, inheritedHook) {
   if((m=text.match(/^(?:自身)?满体力时(.+)$/))){predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];}
   else if((m=text.match(/^(?:自身)?体力(?:低于|小于)(?:最大体力的)?1\/(\d+)时(.+)$/))){predicates.push({op:'hpBelow',fraction:Number(m[1]),compare:'lt'});text=m[2];}
   else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
+  const damagePre=damagePrefix(text);
+  if(damagePre){predicates.push(...damagePre.predicates);text=damagePre.rest;}
   const parsed=atom(text,hook);
   if(!parsed)return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
@@ -136,7 +141,7 @@ export function compileSoulText(source) {
   // These markers change scope/activation. Never discard them as formatting.
   if(/组合加成|限定|首次|下回合|当回合|回合内|下\d+次|层|复活|重生|替换|未触发/.test(text))
     return {supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
-  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时))/g,';').split(/[;；。|\n]+/).filter(Boolean);
+  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于))/g,';').split(/[;；。|\n]+/).filter(Boolean);
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}

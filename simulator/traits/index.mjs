@@ -343,9 +343,10 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     approx: true,
     armDurations: extra.armDurations === true,
     commitCharges: extra.commitCharges === true,
+    targetHpAfter: extra.targetHpAfter ?? null,
     lastTriggered: null,
   };
   emit(hook, ctx, fighter.traits);
-  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage};
+  return {outgoingMul: ctx.outgoingMul, incomingMul: ctx.incomingMul, priorityAdd: ctx.priorityAdd, heal: ctx.healTotal, bonusDamage: ctx.bonusDamage, power: ctx.power};
 }
 
