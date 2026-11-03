@@ -1,6 +1,7 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
 import { buildPresetStats } from './stat-presets.mjs';
 import {resolveEquipment} from './equipment/index.mjs';
+import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
@@ -23,7 +24,8 @@ import {
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
-import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, cloneTraitState, validateTraits} from './traits/index.mjs';
+import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, cloneTraitState, validateTraits} from './traits/index.mjs';
+import {isHealBlocked} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
@@ -447,7 +449,12 @@ function fighter(config,data,mode) {
     if(nodes.length) traits=nodes;
   }
   if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
-  if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));}
+  if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));if(traits.some(n=>n.op==='highAttack'))fighterState.highAtk=true;}
+  if(traits?.some(n=>n.op==='permanentStat')){
+    // Soul panel bonus: 体力 goes into max HP and the starting HP together, since both come from the panel.
+    const panel=applyPermanentStats(stats,traits);
+    Object.assign(fighterState,{stats:panel,hp:panel.hp,maxHp:panel.hp});
+  }
   if(equipped) fighterState.equipment=immutable(equipped.meta);
   if(config.gender!=null){
     if(!['male','female'].includes(config.gender)) throw Error('性别无效');
@@ -503,6 +510,7 @@ function runEntry(state) {
     seen.add(f);
     if(!f.traits?.length) return;
     emit('onKo', effectContext(state, log, hurt, f, state.fighters.find(other=>other!==f), {}), f.traits);
+    if(f.hp>0) seen.delete(f); // reborn
   };
   const damage=(f,n)=>{const actual=hurt(f,n); if(actual>0&&f.hp<=0) note(f); return actual;};
   for(let i=0;i<2;i++) if(state.fighters[i].hp>0 && state.fighters[i].traits?.length) emit('onEntry', effectContext(state, log, damage, state.fighters[i], state.fighters[1-i], {}), state.fighters[i].traits);
@@ -516,7 +524,9 @@ export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
 export function attackStat(fighter, key, foe) {
-  const base = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
+  const copied = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0);
+  // Batch 5 (highAttack soul): atk and spAtk both use the higher panel value; stages stay per stat.
+  const base = copied ? foe.stats[key] : fighter.highAtk && (key === 'atk' || key === 'spAtk') ? Math.max(fighter.stats.atk, fighter.stats.spAtk) : fighter.stats[key];
   return base * stageMultiplier(fighter.stages[key]);
 }
 /** Defender stat in the damage formula. `ignoreUp` (效果 195 / 494 / 486) counts its positive stages as 0. */
@@ -655,7 +665,7 @@ function copyEffectSpec(spec) {
 function hurt(f,n){const actual=Math.min(f.hp,Math.max(0,Math.floor(n)));f.hp-=actual;return actual;}
 function restore(f,n){const actual=Math.min(f.maxHp-f.hp,Math.max(0,Math.floor(n)));f.hp+=actual;return actual;}
 function effectContext(state, log, damage, self, target, extra) {
-  return {
+  const ctx = {
     state, self, foe:target, target,
     boss:state.boss??0, round:state.round,
     side:extra.side??state.fighters.indexOf(self),
@@ -677,6 +687,12 @@ function effectContext(state, log, damage, self, target, extra) {
     blocksStatus:(victim,id)=>traitBlocks(victim, victim===self?target:self, state, 'status', id),
     blocksStatDown:victim=>traitBlocks(victim, victim===self?target:self, state, 'statDown'),
   };
+  // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
+  ctx.heal=(f,n)=>{
+    if(!ctx.inTrait&&isHealBlocked(f,state)){ if(n>0)log(`${f.name} 本回合无法通过技能恢复体力`); return 0; }
+    return restore(f,n);
+  };
+  return ctx;
 }
 // `clone` defaults to the fast copy. Pass structuredClone to reproduce the previous stepBattle byte-for-byte.
 export function stepBattle(previous,actions,data,clone=cloneBattleState) {
@@ -693,13 +709,26 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   const selected=resolveSubmittedActions(fs,actions,data);
   state.round++; const events=[];const log=(text,detail={})=>events.push({round:state.round,text,...detail});
   const fainted=new Set();
+  // Batch 5: rebirth resolves inside onKo, right after the lethal damage; the fighter may fall again later.
+  let rebirths=0;
   function noteKo(f){
     if(f.hp>0||fainted.has(f)||!f.traits?.length) return;
     fainted.add(f);
     emit('onKo', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+    if(f.hp>0){fainted.delete(f);rebirths++;}
   }
-  function damage(f,n){const actual=hurt(f,n); if(actual>0&&f.hp<=0) noteKo(f); return actual;}
+  function damage(f,n){const actual=hurt(f,n); if(actual>0&&f.traits?.length) f.hpLostRound=state.round; if(actual>0&&f.hp<=0) noteKo(f); return actual;}
   function heal(f,n){return restore(f,n);}
+  // Batch 5: a lethal red hit may leave a soul-granted HP remainder. Runs after shields and skill endure (68/506...).
+  function soulSurvive(target, attacker, amount, turn, move, i) {
+    if (!target.traits?.length || target.hp <= 0 || !(amount >= target.hp)) return amount;
+    const ctx=effectContext(state, log, damage, target, attacker, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
+    emit('surviveLethal', ctx, target.traits);
+    if (!ctx.surviveKeep) return amount;
+    const keep=Math.min(ctx.surviveKeep, target.hp);
+    log(`${target.name} 受到致命伤害，魂印令其保留 ${keep} 点体力`);
+    return Math.max(0, target.hp-keep);
+  }
   beginTraitTurn(fs);
   for(const f of fs) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
   beginRoundAuras(fs, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
@@ -767,6 +796,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const plan=self.experimental?experimentalPlan(move,data):{effects:parseEffects(move),warnings:[]};
     const effects=plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
+    // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
+    if (target.traits?.length) {
+      const lock=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
+      emit('beforeFoeSkill', lock, target.traits);
+      if (lock.skillNegated) {log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});continue;}
+    }
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
       procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i}));
     if (hasSkillAura(self))
@@ -802,8 +837,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     applySkillHook('outgoing', effects, strike);
     const auraMul = auraOutgoingMul(self, move, target);
     if (auraMul !== 1) strike.outgoingMul *= auraMul;
-    if (auraIgnoresFoeUp(self)) strike.ignoreFoeUp = true;
+    if (auraIgnoresFoeUp(self) || traitHasPassive(self, target, state, 'ignoreFoeUp')) strike.ignoreFoeUp = true;
     if(self.traits?.length) emit('modifyOutgoing', strike, self.traits);
+    if(target.traits?.length) {
+      const foeSide=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, power:strike.power, movedFirst:order[0]===1-i});
+      foeSide.strike=strike;
+      emit('modifyFoeOutgoing', foeSide, target.traits);
+    }
     const power=strike.power;
     const outgoingMul=strike.outgoingMul;
     let dealt=0;
@@ -824,10 +864,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
       let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
       incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
+      let traitFlat=0;
       if(target.traits?.length){
         const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
         emit('modifyIncoming', incomingCtx, target.traits);
         if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
+        traitFlat=incomingCtx.incomingFlat??0;
       }
       critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
       if (!critHit) {
@@ -850,10 +892,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incomingCtx.incoming = incoming;
       applySkillHook('incoming', effects, incomingCtx);
       incoming = Math.floor(incoming * incomingCtx.incomingMul);
+      if (traitFlat > 0 && incoming > 0) incoming = Math.max(0, incoming - traitFlat);
       const floorN = attackDamageFloor(effects);
       if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
       incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
-      const piped = enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log});
+      const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
       strikeDamage += piped;
       dealt = damage(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
@@ -865,15 +908,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const same=stabMultiplier(self.type,move.Type,data);
       const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
       const floorN = attackDamageFloor(effects);
-      for (let hit = 0; hit < hitCount && target.hp > 0; hit++) {
+      const rebirthMark = rebirths;
+      // A rebirth ends the rest of the current multi-hit attack (REBIRTH_ENDS_MULTIHIT).
+      for (let hit = 0; hit < hitCount && target.hp > 0 && rebirthMark === rebirths; hit++) {
         const roll=(217+Math.floor(battleRandom(state)*39))/255;
         const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
         let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
         incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
+        let traitFlat=0;
         if(target.traits?.length){
           const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
           emit('modifyIncoming', incomingCtx, target.traits);
           if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
+          traitFlat=incomingCtx.incomingFlat??0;
         }
         let hitCrit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
         if (!hitCrit) {
@@ -896,9 +943,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         incomingCtx.incoming = incoming;
         applySkillHook('incoming', effects, incomingCtx);
         incoming = Math.floor(incoming * incomingCtx.incomingMul);
+        if (traitFlat > 0 && incoming > 0) incoming = Math.max(0, incoming - traitFlat);
         if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
         incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
-        const piped = enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log});
+        const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
         strikeDamage += piped;
         const part = damage(target, piped);
         if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
