@@ -1,6 +1,6 @@
 {
   "schema": "soul-coverage-2",
-  "rulesVersion": "soul-rules-3",
+  "rulesVersion": "soul-rules-4",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -8,28 +8,1038 @@
     5000
   ],
   "inRange": 2258,
-  "supportedVariants": 16,
-  "supportedPets": 14,
-  "modelVariants": 4,
-  "modelPets": 4,
-  "unsupportedVariants": 2238,
+  "supportedVariants": 130,
+  "supportedPets": 91,
+  "modelVariants": 91,
+  "modelPets": 90,
+  "unsupportedVariants": 2037,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
     "gender-attack-reduction": 2,
     "status-immunity": 2,
-    "stage-immunity": 3,
-    "attack-status": 3,
+    "stage-immunity": 7,
+    "hit-trigger": 1,
+    "timed-stage": 2,
+    "permanent-stat-bonus": 96,
+    "crit-chance-bonus": 1,
+    "attack-status": 7,
+    "max-hp-bonus": 5,
+    "attack-damage-heal": 1,
     "critical-chance": 1,
-    "timed-drain": 2,
-    "timed-stage": 1
+    "power-boost": 1,
+    "timed-drain": 2
   },
   "reasons": {
-    "未完整解析": 917,
-    "含未支持的限定、持续、组合或专属机制": 1318,
+    "未完整解析": 813,
+    "含未支持的限定、持续、组合或专属机制": 1221,
     "短长说明的精灵关联冲突，待核对": 3
   },
   "model": [
+    {
+      "monsterId": 2430,
+      "id": "effectIcon:6",
+      "description": "每回合恢复1/10最大体力",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 6
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2431,
+      "id": "effectIcon:7",
+      "description": "每回合恢复1/10最大体力",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 7
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2438,
+      "id": "effectIcon:8",
+      "description": "减少15%受到伤害",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 8
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2439,
+      "id": "effectIcon:9",
+      "description": "受到攻击20%的概率使对手中毒",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 9
+        }
+      ],
+      "assumptions": [
+        "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。"
+      ]
+    },
+    {
+      "monsterId": 2440,
+      "id": "effectIcon:10",
+      "description": "受到攻击20%的概率使对手中毒",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 10
+        }
+      ],
+      "assumptions": [
+        "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。"
+      ]
+    },
+    {
+      "monsterId": 2452,
+      "id": "effectIcon:11",
+      "description": "开场两回合内所有直接攻击都会使对手防御-1",
+      "families": [
+        "attack-rider"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 11
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”的附加效果在每次攻击技能命中后结算一次，多段攻击按整招计一次而不按段计；护盾或护罩完全吸收、目标免疫的命中也计为命中。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2453,
+      "id": "effectIcon:12",
+      "description": "开场两回合内所有直接攻击都会使对手防御-1",
+      "families": [
+        "attack-rider"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 12
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”的附加效果在每次攻击技能命中后结算一次，多段攻击按整招计一次而不按段计；护盾或护罩完全吸收、目标免疫的命中也计为命中。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2458,
+      "id": "effectIcon:14",
+      "description": "开场2回合内所有直接攻击都将额外附带30%概率使对手冻伤",
+      "families": [
+        "attack-rider"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 14
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”的附加效果在每次攻击技能命中后结算一次，多段攻击按整招计一次而不按段计；护盾或护罩完全吸收、目标免疫的命中也计为命中。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2459,
+      "id": "effectIcon:15",
+      "description": "开场2回合内所有直接攻击都将额外附带30%概率使对手冻伤",
+      "families": [
+        "attack-rider"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 15
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”的附加效果在每次攻击技能命中后结算一次，多段攻击按整招计一次而不按段计；护盾或护罩完全吸收、目标免疫的命中也计为命中。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2485,
+      "id": "effectIcon:21",
+      "description": "首次出场时带有能抵挡150点伤害的护盾，该护盾持续3回合。",
+      "families": [
+        "timed-shield"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 21
+        }
+      ],
+      "assumptions": [
+        "限时护盾约定：点数并入通用护盾池，登场时获得则第 1 回合起算，持续 N 回合，到期时清除池中至多该次授予点数；被击破或被消除的部分不补回。“首次出场”在单挑中等同于登场。"
+      ]
+    },
+    {
+      "monsterId": 2509,
+      "id": "effectIcon:31",
+      "description": "登场3回合内所有攻击造成伤害30%将恢复体力",
+      "families": [
+        "attack-damage-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 31
+        }
+      ],
+      "assumptions": [
+        "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
+      ]
+    },
+    {
+      "monsterId": 2518,
+      "id": "effectIcon:33",
+      "description": "若回合内没有受到伤害，则恢复100点体力",
+      "families": [
+        "no-damage-this-turn"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 33
+        }
+      ],
+      "assumptions": [
+        "“本回合没有受到伤害”按该回合内自身体力实际减少判断（攻击、固定伤害、反伤、异常跳伤；被护盾完全吸收不算），在回合结束时点评估，早于回合末的异常结算；体力药恢复不抵消。"
+      ]
+    },
+    {
+      "monsterId": 2422,
+      "id": "effectIcon:51",
+      "description": "首次登场3回合内所有直接攻击附加50点固定伤害",
+      "families": [
+        "attack-rider"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 51
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”的附加效果在每次攻击技能命中后结算一次，多段攻击按整招计一次而不按段计；护盾或护罩完全吸收、目标免疫的命中也计为命中。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2549,
+      "id": "effectIcon:53",
+      "description": "每次直接攻击都有15%的概率使对手流血",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 53
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”按攻击技能（物理/特殊攻击）理解，与“攻击”同为攻击技能成功结算后的时点；状态技能不触发。"
+      ]
+    },
+    {
+      "monsterId": 2559,
+      "id": "effectIcon:57",
+      "description": "造成的伤害增加10%",
+      "families": [
+        "outgoing-damage-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 57
+        }
+      ],
+      "assumptions": [
+        "造成伤害提升未注明范围：只作用于攻击直接造成的伤害，并入攻击伤害乘区；固伤、粉伤与异常跳伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2548,
+      "id": "effectIcon:60",
+      "description": "对手处于异常状态时威力翻倍",
+      "families": [
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 60
+        }
+      ],
+      "assumptions": [
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2562,
+      "id": "effectIcon:61",
+      "description": "每次直接攻击都有25%概率使对手流血",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 61
+        }
+      ],
+      "assumptions": [
+        "“直接攻击”按攻击技能（物理/特殊攻击）理解，与“攻击”同为攻击技能成功结算后的时点；状态技能不触发。"
+      ]
+    },
+    {
+      "monsterId": 2568,
+      "id": "effectIcon:62",
+      "description": "若对手处于冻伤状态，则附加100点伤害",
+      "families": [
+        "attack-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 62
+        }
+      ],
+      "assumptions": [
+        "源说明写“附加N点伤害”而未写“固定”，按固定伤害（粉伤管线）处理；未写时点，按攻击技能成功结算后附加，状态技能不触发。"
+      ]
+    },
+    {
+      "monsterId": 2566,
+      "id": "effectIcon:63",
+      "description": "6%的概率使自己技能威力翻倍",
+      "families": [
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 63
+        }
+      ],
+      "assumptions": [
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
+      ]
+    },
+    {
+      "monsterId": 2580,
+      "id": "effectIcon:64",
+      "description": "每次收到攻击都会反馈给对手1/6的伤害",
+      "families": [
+        "reflect-damage-fraction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 64
+        }
+      ],
+      "assumptions": [
+        "反弹基数为攻击直接造成的实际体力损失（多段合计一次结算），不含护盾吸收与粉伤；反弹按直接扣血结算；受击方被击倒时不反弹；源文未写「受到」时按受到攻击理解。"
+      ]
+    },
+    {
+      "monsterId": 2581,
+      "id": "effectIcon:68",
+      "description": "在战斗中 攻击和特攻等于其中较高的一项；|登场3回合内无视对手的防御和特防能力提升状态",
+      "families": [
+        "spirit-damage-formula"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 68
+        }
+      ],
+      "assumptions": [
+        "攻击与特攻均取两者面板较高值，能力等级仍分别按物攻、特攻计算；复制对手攻击力的效果优先。",
+        "“登场N回合内”：登场时起算，第 1 至第 N 回合有效；无视对手防御、特防的能力提升，能力下降照常生效。"
+      ]
+    },
+    {
+      "monsterId": 2599,
+      "id": "effectIcon:74",
+      "description": "处于能力提升状态时，每回合恢复100HP",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 74
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2598,
+      "id": "effectIcon:75",
+      "description": "对手处于异常状态时，威力翻倍",
+      "families": [
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 75
+        }
+      ],
+      "assumptions": [
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2607,
+      "id": "effectIcon:77",
+      "description": "受到致死攻击时50%概率重生，重生同时清除双方能力提升、下降状态",
+      "families": [
+        "rebirth-on-ko"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 77
+        }
+      ],
+      "assumptions": [
+        "重生约定：致死伤害结算后立即触发（任何来源，含反伤与异常伤害；先于胜负判定），整场最多一次，概率重生只在致死时掷一次；体力恢复至上限；清除双方全部能力提升与下降，不含回合类效果、异常状态与护盾；技能濒死保护（保留体力）先于重生结算；多段攻击打出重生后，其余段数不再命中；BOSS 模式不改变，除非原文注明。"
+      ]
+    },
+    {
+      "monsterId": 2605,
+      "id": "effectIcon:78",
+      "description": "对手处于能力下降 附加100点伤害",
+      "families": [
+        "attack-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 78
+        }
+      ],
+      "assumptions": [
+        "源说明写“附加N点伤害”而未写“固定”，按固定伤害（粉伤管线）处理；未写时点，按攻击技能成功结算后附加，状态技能不触发。"
+      ]
+    },
+    {
+      "monsterId": 2612,
+      "id": "effectIcon:79",
+      "description": "每回合15%令对手害怕",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 79
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2620,
+      "id": "effectIcon:84",
+      "description": "若每回合对手先出手，则50%使对手技能失效 （boss无效）",
+      "families": [
+        "skill-disable"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 84
+        }
+      ],
+      "assumptions": [
+        "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。"
+      ]
+    },
+    {
+      "monsterId": 2632,
+      "id": "effectIcon:87",
+      "description": "若对手处于烧伤状态，则每回合恢复1/10最大体力",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 87
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2638,
+      "id": "effectIcon:89",
+      "description": "受到的伤害减少10%",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 89
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2646,
+      "id": "effectIcon:95",
+      "description": "先手时20%概率使对手烧伤",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 95
+        }
+      ],
+      "assumptions": [
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 2607,
+      "id": "effectIcon:100",
+      "description": "100%重生一次，重生时清除敌我双方的能力上升和下降状态",
+      "families": [
+        "rebirth-on-ko"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 100
+        }
+      ],
+      "assumptions": [
+        "重生约定：致死伤害结算后立即触发（任何来源，含反伤与异常伤害；先于胜负判定），整场最多一次，概率重生只在致死时掷一次；体力恢复至上限；清除双方全部能力提升与下降，不含回合类效果、异常状态与护盾；技能濒死保护（保留体力）先于重生结算；多段攻击打出重生后，其余段数不再命中；BOSS 模式不改变，除非原文注明。"
+      ]
+    },
+    {
+      "monsterId": 2673,
+      "id": "effectIcon:104",
+      "description": "若本回合没有受到伤害，则下回合受到的伤害减少100点",
+      "families": [
+        "no-damage-this-turn"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 104
+        }
+      ],
+      "assumptions": [
+        "“本回合没有受到伤害”按该回合内自身体力实际减少判断（攻击、固定伤害、反伤、异常跳伤；被护盾完全吸收不算），在回合结束时点评估，早于回合末的异常结算；体力药恢复不抵消。",
+        "“下回合”指下一个完整回合；每个满足条件的回合结束时重新武装，不叠加。",
+        "固定减伤约定：对每次攻击的红伤在致命一击加成之后、护盾吸收之前扣除，不低于 0；多段攻击每段独立扣除。"
+      ]
+    },
+    {
+      "monsterId": 2693,
+      "id": "effectIcon:105",
+      "description": "若本回合没有受到伤害，则下回合受到的伤害减少100点",
+      "families": [
+        "no-damage-this-turn"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 105
+        }
+      ],
+      "assumptions": [
+        "“本回合没有受到伤害”按该回合内自身体力实际减少判断（攻击、固定伤害、反伤、异常跳伤；被护盾完全吸收不算），在回合结束时点评估，早于回合末的异常结算；体力药恢复不抵消。",
+        "“下回合”指下一个完整回合；每个满足条件的回合结束时重新武装，不叠加。",
+        "固定减伤约定：对每次攻击的红伤在致命一击加成之后、护盾吸收之前扣除，不低于 0；多段攻击每段独立扣除。"
+      ]
+    },
+    {
+      "monsterId": 2666,
+      "id": "effectIcon:107",
+      "description": "若对手处于烧伤状态，则对手释放的所有属性技能失效",
+      "families": [
+        "skill-disable"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 107
+        }
+      ],
+      "assumptions": [
+        "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。"
+      ]
+    },
+    {
+      "monsterId": 2676,
+      "id": "effectIcon:109",
+      "description": "速度处于提升状态时，回合结束减少对手1/6最大HP",
+      "families": [
+        "foe-hp-reduce"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 109
+        }
+      ],
+      "assumptions": [
+        "减少对手体力的伤害渠道源说明未区分：按粉伤管线结算（护罩可吸收，护盾不吸收）；比例基数为对手最大体力，或判定时的对手当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2710,
+      "id": "effectIcon:123",
+      "description": "受到的伤害减少25%",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 123
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2718,
+      "id": "effectIcon:126",
+      "description": "每次受到攻击都会反馈给对手1/3的伤害",
+      "families": [
+        "reflect-damage-fraction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 126
+        }
+      ],
+      "assumptions": [
+        "反弹基数为攻击直接造成的实际体力损失（多段合计一次结算），不含护盾吸收与粉伤；反弹按直接扣血结算；受击方被击倒时不反弹；源文未写「受到」时按受到攻击理解。"
+      ]
+    },
+    {
+      "monsterId": 2734,
+      "id": "effectIcon:131",
+      "description": "对手处于异常状态时造成的伤害提升50%",
+      "families": [
+        "outgoing-damage-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 131
+        }
+      ],
+      "assumptions": [
+        "造成伤害提升未注明范围：只作用于攻击直接造成的伤害，并入攻击伤害乘区；固伤、粉伤与异常跳伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2735,
+      "id": "effectIcon:135",
+      "description": "受到攻击将消除对手能力提升状态",
+      "families": [
+        "timed-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 135
+        }
+      ],
+      "assumptions": [
+        "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。"
+      ]
+    },
+    {
+      "monsterId": 2752,
+      "id": "effectIcon:141",
+      "description": "若对手能力不处于提升状态时，则每个战斗阶段结束时减少对手1/5最大HP（boss无效）",
+      "families": [
+        "foe-hp-reduce"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 141
+        }
+      ],
+      "assumptions": [
+        "减少对手体力的伤害渠道源说明未区分：按粉伤管线结算（护罩可吸收，护盾不吸收）；比例基数为对手最大体力，或判定时的对手当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2769,
+      "id": "effectIcon:149",
+      "description": "受到致死攻击时若对手体力不足1/4残留1点体力（boss无效）",
+      "families": [
+        "survive-lethal-hit"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 149
+        }
+      ],
+      "assumptions": [
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2776,
+      "id": "effectIcon:150",
+      "description": "对手处于烧伤状态时每回合恢复200HP；对手处于麻痹状态时威力翻倍",
+      "families": [
+        "timed-heal",
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 150
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2784,
+      "id": "effectIcon:152",
+      "description": "每次使用攻击技能都有50%概率减少对手1/3当前体力(boss无效)",
+      "families": [
+        "foe-hp-reduce"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 152
+        }
+      ],
+      "assumptions": [
+        "减少对手体力的伤害渠道源说明未区分：按粉伤管线结算（护罩可吸收，护盾不吸收）；比例基数为对手最大体力，或判定时的对手当前体力。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
+      ]
+    },
+    {
+      "monsterId": 2798,
+      "id": "effectIcon:162",
+      "description": "若对手中毒则攻击技能威力翻倍",
+      "families": [
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 162
+        }
+      ],
+      "assumptions": [
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2800,
+      "id": "effectIcon:164",
+      "description": "首次上场前两回合免疫并反弹异常状态（每场战斗只能触发一次）；每次受到伤害时双防+1",
+      "families": [
+        "status-reflect-window",
+        "hit-trigger"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 164
+        }
+      ],
+      "assumptions": [
+        "“每次受到伤害”按攻击实际造成的 HP 损失计；护盾、护罩完全吸收或 0 伤害的命中不触发。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2815,
+      "id": "effectIcon:169",
+      "description": "每回合特攻+1、速度+1",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 169
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2823,
+      "id": "effectIcon:171",
+      "description": "每回合双防+1",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 171
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2833,
+      "id": "effectIcon:182",
+      "description": "每次使用攻击技能都有30%概率令对手害怕；受到致命伤害时有1次机会残留1点体力（boss无效）",
+      "families": [
+        "attack-status",
+        "survive-lethal-hit"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 182
+        }
+      ],
+      "assumptions": [
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2840,
+      "id": "effectIcon:185",
+      "description": "反弹1/3受到的伤害给对手（boss无效）",
+      "families": [
+        "reflect-damage-fraction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 185
+        }
+      ],
+      "assumptions": [
+        "反弹基数为攻击直接造成的实际体力损失（多段合计一次结算），不含护盾吸收与粉伤；反弹按直接扣血结算；受击方被击倒时不反弹；源文未写「受到」时按受到攻击理解。"
+      ]
+    },
+    {
+      "monsterId": 2852,
+      "id": "effectIcon:192",
+      "description": "每回合速度+1；每回合附加150点固定伤害(boss无效)",
+      "families": [
+        "timed-stage",
+        "timed-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 192
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2848,
+      "id": "effectIcon:193",
+      "description": "受到的伤害减少20%",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 193
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2857,
+      "id": "effectIcon:196",
+      "description": "受到的伤害减少20%，对手处于害怕状态时所有技能威力提升50%",
+      "families": [
+        "incoming-damage-reduction",
+        "power-boost"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 196
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2868,
+      "id": "effectIcon:200",
+      "description": "首次出战时可以抵挡两次攻击伤害（boss无效）",
+      "families": [
+        "hit-guard-count"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 200
+        }
+      ],
+      "assumptions": [
+        "“抵挡 N 次攻击伤害”只对实际造成伤害的攻击计次；完全被护盾吸收、免疫或 0 伤害的攻击不消耗次数（与技能效果 46 一致）。具体游戏是否如此待实战核对。"
+      ]
+    },
+    {
+      "monsterId": 2867,
+      "id": "effectIcon:201",
+      "description": "受到的伤害减少50%",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 201
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2869,
+      "id": "effectIcon:204",
+      "description": "若对手处于烧伤状态时则每回合恢复200HP;若对手不处于烧伤状态则每回合附加200点固定伤害",
+      "families": [
+        "timed-heal",
+        "timed-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 204
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
     {
       "monsterId": 2866,
       "id": "effectIcon:205",
@@ -46,6 +1056,501 @@
         }
       ],
       "assumptions": [
+        "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
+      ]
+    },
+    {
+      "monsterId": 2873,
+      "id": "effectIcon:207",
+      "description": "100%重生一次,重生时清除敌我双方的能力上升和下降状态,重生后2回合内所有技能威力提升50%",
+      "families": [
+        "rebirth-on-ko"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 207
+        }
+      ],
+      "assumptions": [
+        "重生约定：致死伤害结算后立即触发（任何来源，含反伤与异常伤害；先于胜负判定），整场最多一次，概率重生只在致死时掷一次；体力恢复至上限；清除双方全部能力提升与下降，不含回合类效果、异常状态与护盾；技能濒死保护（保留体力）先于重生结算；多段攻击打出重生后，其余段数不再命中；BOSS 模式不改变，除非原文注明。",
+        "“重生后N回合内”：重生所在回合的剩余部分不计入，之后的 N 个完整回合有效。",
+        "威力修正约定：回合开始时判断，本回合内生效；对手威力下降作用于对手出招的技能威力，与自身修正均为乘算，先于属性克制与暴击。"
+      ]
+    },
+    {
+      "monsterId": 1211,
+      "id": "effectIcon:225",
+      "description": "每回合5%概率令对手麻痹",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 225
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 1212,
+      "id": "effectIcon:225",
+      "description": "每回合5%概率令对手麻痹",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 225
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 1238,
+      "id": "effectIcon:227",
+      "description": "每回合10%概率令对手烧伤",
+      "families": [
+        "timed-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 227
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 1279,
+      "id": "effectIcon:229",
+      "description": "5%概率令对手属性技能失效",
+      "families": [
+        "skill-disable"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 229
+        }
+      ],
+      "assumptions": [
+        "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。"
+      ]
+    },
+    {
+      "monsterId": 1203,
+      "id": "effectIcon:232",
+      "description": "反弹1/8伤害",
+      "families": [
+        "reflect-damage-fraction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 232
+        }
+      ],
+      "assumptions": [
+        "反弹基数为攻击直接造成的实际体力损失（多段合计一次结算），不含护盾吸收与粉伤；反弹按直接扣血结算；受击方被击倒时不反弹；源文未写「受到」时按受到攻击理解。"
+      ]
+    },
+    {
+      "monsterId": 1204,
+      "id": "effectIcon:232",
+      "description": "反弹1/8伤害",
+      "families": [
+        "reflect-damage-fraction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 232
+        }
+      ],
+      "assumptions": [
+        "反弹基数为攻击直接造成的实际体力损失（多段合计一次结算），不含护盾吸收与粉伤；反弹按直接扣血结算；受击方被击倒时不反弹；源文未写「受到」时按受到攻击理解。"
+      ]
+    },
+    {
+      "monsterId": 1535,
+      "id": "effectIcon:235",
+      "description": "受到攻击将消除对手能力提升状态",
+      "families": [
+        "timed-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 235
+        }
+      ],
+      "assumptions": [
+        "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。"
+      ]
+    },
+    {
+      "monsterId": 1536,
+      "id": "effectIcon:235",
+      "description": "受到攻击将消除对手能力提升状态",
+      "families": [
+        "timed-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 235
+        }
+      ],
+      "assumptions": [
+        "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。"
+      ]
+    },
+    {
+      "monsterId": 1731,
+      "id": "effectIcon:236",
+      "description": "出战时，若首回合受到致命伤害则保留1点体力",
+      "families": [
+        "survive-lethal-hit"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 236
+        }
+      ],
+      "assumptions": [
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。"
+      ]
+    },
+    {
+      "monsterId": 1732,
+      "id": "effectIcon:236",
+      "description": "出战时，若首回合受到致命伤害则保留1点体力",
+      "families": [
+        "survive-lethal-hit"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 236
+        }
+      ],
+      "assumptions": [
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2204,
+      "id": "effectIcon:260",
+      "description": "对手体力低于1/3时自身技能威力翻倍",
+      "families": [
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 260
+        }
+      ],
+      "assumptions": [
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2205,
+      "id": "effectIcon:260",
+      "description": "对手体力低于1/3时自身技能威力翻倍",
+      "families": [
+        "power-multiplier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 260
+        }
+      ],
+      "assumptions": [
+        "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2189,
+      "id": "effectIcon:270",
+      "description": "处于能力提升状态时每回合恢复1/10体力值",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 270
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2221,
+      "id": "effectIcon:271",
+      "description": "在战斗中 攻击和特攻等于其中较高的一项",
+      "families": [
+        "spirit-damage-formula"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 271
+        }
+      ],
+      "assumptions": [
+        "攻击与特攻均取两者面板较高值，能力等级仍分别按物攻、特攻计算；复制对手攻击力的效果优先。"
+      ]
+    },
+    {
+      "monsterId": 2899,
+      "id": "effectIcon:314",
+      "description": "若对手处于烧伤状态则对手无法使用属性技能（boss无效）；每回合攻击+1、速度+1",
+      "families": [
+        "skill-disable",
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 314
+        }
+      ],
+      "assumptions": [
+        "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。",
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2905,
+      "id": "effectIcon:320",
+      "description": "每回合恢复150HP",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 320
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2914,
+      "id": "effectIcon:325",
+      "description": "每回合攻击+1、速度+1",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 325
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2916,
+      "id": "effectIcon:326",
+      "description": "造成伤害的30%恢复自身体力;50%概率使对手的属性技能失效（boss无效）",
+      "families": [
+        "attack-damage-heal",
+        "skill-disable"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 326
+        }
+      ],
+      "assumptions": [
+        "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。",
+        "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。"
+      ]
+    },
+    {
+      "monsterId": 2930,
+      "id": "effectIcon:333",
+      "description": "自身处于能力提升状态,则自身伤害提升20%",
+      "families": [
+        "outgoing-damage-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 333
+        }
+      ],
+      "assumptions": [
+        "造成伤害提升未注明范围：只作用于攻击直接造成的伤害，并入攻击伤害乘区；固伤、粉伤与异常跳伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2946,
+      "id": "effectIcon:343",
+      "description": "回合开始时,若对方血量高于自身,则本回合内自身技能威力提升30%,对方技能威力下降20%(BOSS无效)",
+      "families": [
+        "power-modifier"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 343
+        }
+      ],
+      "assumptions": [
+        "威力修正约定：回合开始时判断，本回合内生效；对手威力下降作用于对手出招的技能威力，与自身修正均为乘算，先于属性克制与暴击。"
+      ]
+    },
+    {
+      "monsterId": 2952,
+      "id": "effectIcon:346",
+      "description": "登场后,第一次攻击必定致命一击;若攻击技能未造成致命一击或未造成伤害则下回合必定致命一击;",
+      "families": [
+        "forced-crit-chain"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 346
+        }
+      ],
+      "assumptions": [
+        "必定致命一击链约定：登场时武装，直到下一次攻击技能结算后消耗；若该次攻击未致命或未造成伤害则再次武装，下一次攻击必定致命（可连续）；未命中不消耗也不武装。"
+      ]
+    },
+    {
+      "monsterId": 2968,
+      "id": "effectIcon:357",
+      "description": "自身受到伤害减少30%",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 357
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2969,
+      "id": "effectIcon:358",
+      "description": "每回合附加150固定伤害",
+      "families": [
+        "timed-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 358
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2991,
+      "id": "effectIcon:370",
+      "description": "先出手时附加200点固定伤害;后出手恢复200HP体力",
+      "families": [
+        "timed-fixed-damage",
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 370
+        }
+      ],
+      "assumptions": [
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 2999,
+      "id": "effectIcon:375",
+      "description": "自身每处于一种能力提升状态则附加50点固定伤害,若未触发则每回合{吸取}对手200点{体力}",
+      "families": [
+        "stat-up-count-scaling"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 375
+        }
+      ],
+      "assumptions": [
+        "按能力提升种类计数约定：每有一项能力等级大于 0 的属性（含命中）附加一份固定伤害（粉伤管线，攻击技能结算后）；“未触发”按每回合结束时自身没有任何能力提升判断；“每回合”按回合结束时点。"
+      ]
+    },
+    {
+      "monsterId": 3017,
+      "id": "effectIcon:387",
+      "description": "每回合双防+2;造成伤害的60%恢复自身体力",
+      "families": [
+        "timed-stage",
+        "attack-damage-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 387
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
         "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
       ]
     },
@@ -87,6 +1592,79 @@
       ]
     },
     {
+      "monsterId": 3064,
+      "id": "effectIcon:419",
+      "description": "每回合双防+2",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 419
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 3075,
+      "id": "effectIcon:421",
+      "description": "每回合特攻、速度+1；每回合{吸取}对手150点{体力}（boss无效）",
+      "families": [
+        "timed-stage",
+        "timed-drain"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 421
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 3071,
+      "id": "effectIcon:422",
+      "description": "造成的伤害提升30%",
+      "families": [
+        "outgoing-damage-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 422
+        }
+      ],
+      "assumptions": [
+        "造成伤害提升未注明范围：只作用于攻击直接造成的伤害，并入攻击伤害乘区；固伤、粉伤与异常跳伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 3077,
+      "id": "effectIcon:423",
+      "description": "受到的伤害减少30%",
+      "families": [
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 423
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
       "monsterId": 3088,
       "id": "effectIcon:429",
       "description": "先出手时攻击+2，速度+2；后出手时消除对手回合类效果（boss无效）",
@@ -103,6 +1681,24 @@
       ],
       "assumptions": [
         "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 3113,
+      "id": "effectIcon:465",
+      "description": "每回合使对手速度-1，命中-1",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 465
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
       ]
     }
   ],
@@ -218,6 +1814,156 @@
       ]
     },
     {
+      "monsterId": 2499,
+      "id": "effectIcon:30",
+      "description": "登场3回合内受到攻击则对手能力增强效果消失",
+      "families": [
+        "hit-trigger"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 30
+        }
+      ]
+    },
+    {
+      "monsterId": 2521,
+      "id": "effectIcon:36",
+      "description": "登场2回合内不会陷入能力下降状态",
+      "families": [
+        "stage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 36
+        }
+      ]
+    },
+    {
+      "monsterId": 2522,
+      "id": "effectIcon:40",
+      "description": "效果：登场时使对手命中-1",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 40
+        }
+      ]
+    },
+    {
+      "monsterId": 2519,
+      "id": "effectIcon:42",
+      "description": "体力+15、攻击+10、防御+10、特防+10、速度+10、特攻+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 42
+        }
+      ]
+    },
+    {
+      "monsterId": 2497,
+      "id": "effectIcon:43",
+      "description": "体力+15、攻击+10、防御+10、特防+10、速度+10、特攻+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 43
+        }
+      ]
+    },
+    {
+      "monsterId": 2488,
+      "id": "effectIcon:44",
+      "description": "体力+15、攻击+10、防御+10、特防+10、速度+10、特攻+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 44
+        }
+      ]
+    },
+    {
+      "monsterId": 2489,
+      "id": "effectIcon:45",
+      "description": "体力+15、攻击+10、防御+10、特防+10、速度+10、特攻+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 45
+        }
+      ]
+    },
+    {
+      "monsterId": 2510,
+      "id": "effectIcon:46",
+      "description": "体力+15、攻击+10、防御+10、特防+10、速度+10、特攻+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 46
+        }
+      ]
+    },
+    {
+      "monsterId": 2525,
+      "id": "effectIcon:47",
+      "description": "体力+15、攻击+10、防御+10、特防+10、速度+10、特攻+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 47
+        }
+      ]
+    },
+    {
+      "monsterId": 2476,
+      "id": "effectIcon:50",
+      "description": "登场2回合内不会陷入能力下降状态",
+      "families": [
+        "stage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 50
+        }
+      ]
+    },
+    {
       "monsterId": 2546,
       "id": "effectIcon:54",
       "description": "满体力时免疫能力下降状态",
@@ -229,6 +1975,21 @@
         {
           "table": "effectIcon",
           "id": 54
+        }
+      ]
+    },
+    {
+      "monsterId": 2556,
+      "id": "effectIcon:55",
+      "description": "处于能力提升状态时，致命一击的概率提升8%",
+      "families": [
+        "crit-chance-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 55
         }
       ]
     },
@@ -263,6 +2024,21 @@
       ]
     },
     {
+      "monsterId": 2585,
+      "id": "effectIcon:70",
+      "description": "对手体力少于1/2时，每次攻击对手6%的概率麻痹",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 70
+        }
+      ]
+    },
+    {
       "monsterId": 2591,
       "id": "effectIcon:73",
       "description": "每次攻击6%使对手烧伤",
@@ -274,6 +2050,51 @@
         {
           "table": "effectIcon",
           "id": 73
+        }
+      ]
+    },
+    {
+      "monsterId": 2747,
+      "id": "effectIcon:137",
+      "description": "自身攻击类技能有10%的概率使对手疲惫2回合",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 137
+        }
+      ]
+    },
+    {
+      "monsterId": 2754,
+      "id": "effectIcon:140",
+      "description": "增加250点体力上限",
+      "families": [
+        "max-hp-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 140
+        }
+      ]
+    },
+    {
+      "monsterId": 2757,
+      "id": "effectIcon:144",
+      "description": "所有攻击技能造成的伤害的30%恢复自身体力",
+      "families": [
+        "attack-damage-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 144
         }
       ]
     },
@@ -293,6 +2114,1476 @@
       ]
     },
     {
+      "monsterId": 2821,
+      "id": "effectIcon:173",
+      "description": "每次使用攻击技能有10%概率使对手害怕（boss无效）",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 173
+        }
+      ]
+    },
+    {
+      "monsterId": 2432,
+      "id": "effectIcon:176",
+      "description": "体力+40 防御+16 特防+16",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 176
+        }
+      ]
+    },
+    {
+      "monsterId": 2417,
+      "id": "effectIcon:177",
+      "description": "体力+40 攻击+25 速度+11",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 177
+        }
+      ]
+    },
+    {
+      "monsterId": 2460,
+      "id": "effectIcon:178",
+      "description": "体力+25 攻击+20 速度+20",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 178
+        }
+      ]
+    },
+    {
+      "monsterId": 2478,
+      "id": "effectIcon:179",
+      "description": "体力+20 特攻+25 速度+12",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 179
+        }
+      ]
+    },
+    {
+      "monsterId": 2442,
+      "id": "effectIcon:180",
+      "description": "攻击+22 防御+13 特防+13",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 180
+        }
+      ]
+    },
+    {
+      "monsterId": 1114,
+      "id": "effectIcon:214",
+      "description": "血狼一族（体力上限+50）",
+      "families": [
+        "max-hp-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 214
+        }
+      ]
+    },
+    {
+      "monsterId": 1115,
+      "id": "effectIcon:214",
+      "description": "血狼一族（体力上限+50）",
+      "families": [
+        "max-hp-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 214
+        }
+      ]
+    },
+    {
+      "monsterId": 1115,
+      "id": "effectIcon:215",
+      "description": "血狼一族（体力上限+50）",
+      "families": [
+        "max-hp-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 215
+        }
+      ]
+    },
+    {
+      "monsterId": 1116,
+      "id": "effectIcon:215",
+      "description": "血狼一族（体力上限+50）",
+      "families": [
+        "max-hp-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 215
+        }
+      ]
+    },
+    {
+      "monsterId": 2206,
+      "id": "effectIcon:239",
+      "description": "自身满体力值时免疫能力下降类技能",
+      "families": [
+        "stage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 239
+        }
+      ]
+    },
+    {
+      "monsterId": 2207,
+      "id": "effectIcon:239",
+      "description": "自身满体力值时免疫能力下降类技能",
+      "families": [
+        "stage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 239
+        }
+      ]
+    },
+    {
+      "monsterId": 1948,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 1949,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2052,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2053,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2012,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2013,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2034,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2035,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2099,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2100,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2125,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2126,
+      "id": "effectIcon:261",
+      "description": "创世六神兵合体特效，六项能力值全部+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 261
+        }
+      ]
+    },
+    {
+      "monsterId": 2236,
+      "id": "effectIcon:262",
+      "description": "天府星守护者阿苏亚专属特性 攻击+10，防御+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 262
+        }
+      ]
+    },
+    {
+      "monsterId": 2237,
+      "id": "effectIcon:262",
+      "description": "天府星守护者阿苏亚专属特性 攻击+10，防御+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 262
+        }
+      ]
+    },
+    {
+      "monsterId": 2236,
+      "id": "effectIcon:263",
+      "description": "天府星守护者阿苏亚专属特性 攻击+10，防御+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 263
+        }
+      ]
+    },
+    {
+      "monsterId": 2237,
+      "id": "effectIcon:263",
+      "description": "天府星守护者阿苏亚专属特性 攻击+10，防御+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 263
+        }
+      ]
+    },
+    {
+      "monsterId": 2236,
+      "id": "effectIcon:264",
+      "description": "天府星守护者阿苏亚专属特性 进化 攻击+10 速度+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 264
+        }
+      ]
+    },
+    {
+      "monsterId": 2237,
+      "id": "effectIcon:264",
+      "description": "天府星守护者阿苏亚专属特性 进化 攻击+10 速度+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 264
+        }
+      ]
+    },
+    {
+      "monsterId": 2234,
+      "id": "effectIcon:265",
+      "description": "天枢星守护者拉奥斯专属特性 攻击+10，特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 265
+        }
+      ]
+    },
+    {
+      "monsterId": 2235,
+      "id": "effectIcon:265",
+      "description": "天枢星守护者拉奥斯专属特性 攻击+10，特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 265
+        }
+      ]
+    },
+    {
+      "monsterId": 2234,
+      "id": "effectIcon:266",
+      "description": "天枢星守护者拉奥斯专属特性 攻击+10，特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 266
+        }
+      ]
+    },
+    {
+      "monsterId": 2235,
+      "id": "effectIcon:266",
+      "description": "天枢星守护者拉奥斯专属特性 攻击+10，特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 266
+        }
+      ]
+    },
+    {
+      "monsterId": 2234,
+      "id": "effectIcon:267",
+      "description": "天枢星守护者拉奥斯专属特性 进化 体力+10 攻击+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 267
+        }
+      ]
+    },
+    {
+      "monsterId": 2235,
+      "id": "effectIcon:267",
+      "description": "天枢星守护者拉奥斯专属特性 进化 体力+10 攻击+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 267
+        }
+      ]
+    },
+    {
+      "monsterId": 2359,
+      "id": "effectIcon:268",
+      "description": "贝尼米专属特性 特攻+10 体力 +10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 268
+        }
+      ]
+    },
+    {
+      "monsterId": 2364,
+      "id": "effectIcon:268",
+      "description": "贝尼米专属特性 特攻+10 体力 +10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 268
+        }
+      ]
+    },
+    {
+      "monsterId": 2359,
+      "id": "effectIcon:269",
+      "description": "特攻+12 体力 +15 速度+6",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 269
+        }
+      ]
+    },
+    {
+      "monsterId": 2364,
+      "id": "effectIcon:269",
+      "description": "特攻+12 体力 +15 速度+6",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 269
+        }
+      ]
+    },
+    {
+      "monsterId": 2220,
+      "id": "effectIcon:272",
+      "description": "使用攻击技能时有30%概率使对手冻伤",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 272
+        }
+      ]
+    },
+    {
+      "monsterId": 2265,
+      "id": "effectIcon:274",
+      "description": "博比特专属特性 攻击+15，特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 274
+        }
+      ]
+    },
+    {
+      "monsterId": 2266,
+      "id": "effectIcon:274",
+      "description": "博比特专属特性 攻击+15，特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 274
+        }
+      ]
+    },
+    {
+      "monsterId": 2265,
+      "id": "effectIcon:275",
+      "description": "博比特专属特性 攻击+15，特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 275
+        }
+      ]
+    },
+    {
+      "monsterId": 2266,
+      "id": "effectIcon:275",
+      "description": "博比特专属特性 攻击+15，特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 275
+        }
+      ]
+    },
+    {
+      "monsterId": 2265,
+      "id": "effectIcon:276",
+      "description": "博比特专属特性进化体力+10攻击+15防御+5速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 276
+        }
+      ]
+    },
+    {
+      "monsterId": 2266,
+      "id": "effectIcon:276",
+      "description": "博比特专属特性进化体力+10攻击+15防御+5速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 276
+        }
+      ]
+    },
+    {
+      "monsterId": 2267,
+      "id": "effectIcon:277",
+      "description": "南斗雷诺西专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 277
+        }
+      ]
+    },
+    {
+      "monsterId": 2268,
+      "id": "effectIcon:277",
+      "description": "南斗雷诺西专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 277
+        }
+      ]
+    },
+    {
+      "monsterId": 2267,
+      "id": "effectIcon:278",
+      "description": "南斗雷诺西专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 278
+        }
+      ]
+    },
+    {
+      "monsterId": 2268,
+      "id": "effectIcon:278",
+      "description": "南斗雷诺西专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 278
+        }
+      ]
+    },
+    {
+      "monsterId": 1178,
+      "id": "effectIcon:279",
+      "description": "南斗雷诺西专属特性 进化 攻击+10 防御+10 特防+10 速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 279
+        }
+      ]
+    },
+    {
+      "monsterId": 1179,
+      "id": "effectIcon:279",
+      "description": "南斗雷诺西专属特性 进化 攻击+10 防御+10 特防+10 速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 279
+        }
+      ]
+    },
+    {
+      "monsterId": 2278,
+      "id": "effectIcon:280",
+      "description": "北斗纳斯里专属特性 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 280
+        }
+      ]
+    },
+    {
+      "monsterId": 2279,
+      "id": "effectIcon:280",
+      "description": "北斗纳斯里专属特性 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 280
+        }
+      ]
+    },
+    {
+      "monsterId": 2278,
+      "id": "effectIcon:281",
+      "description": "北斗纳斯里专属特性 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 281
+        }
+      ]
+    },
+    {
+      "monsterId": 2279,
+      "id": "effectIcon:281",
+      "description": "北斗纳斯里专属特性 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 281
+        }
+      ]
+    },
+    {
+      "monsterId": 2278,
+      "id": "effectIcon:282",
+      "description": "北斗纳斯里专属特性 进化 体力+10 攻击+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 282
+        }
+      ]
+    },
+    {
+      "monsterId": 2279,
+      "id": "effectIcon:282",
+      "description": "北斗纳斯里专属特性 进化 体力+10 攻击+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 282
+        }
+      ]
+    },
+    {
+      "monsterId": 2280,
+      "id": "effectIcon:283",
+      "description": "南斗加西亚专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 283
+        }
+      ]
+    },
+    {
+      "monsterId": 2281,
+      "id": "effectIcon:283",
+      "description": "南斗加西亚专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 283
+        }
+      ]
+    },
+    {
+      "monsterId": 2280,
+      "id": "effectIcon:284",
+      "description": "南斗加西亚专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 284
+        }
+      ]
+    },
+    {
+      "monsterId": 2281,
+      "id": "effectIcon:284",
+      "description": "南斗加西亚专属特性 攻击+10，速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 284
+        }
+      ]
+    },
+    {
+      "monsterId": 2280,
+      "id": "effectIcon:285",
+      "description": "南斗加西亚专属特性 进化 体力+10 攻击+10 防御+10 速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 285
+        }
+      ]
+    },
+    {
+      "monsterId": 2281,
+      "id": "effectIcon:285",
+      "description": "南斗加西亚专属特性 进化 体力+10 攻击+10 防御+10 速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 285
+        }
+      ]
+    },
+    {
+      "monsterId": 2298,
+      "id": "effectIcon:286",
+      "description": "法里德专属特性  防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 286
+        }
+      ]
+    },
+    {
+      "monsterId": 2299,
+      "id": "effectIcon:286",
+      "description": "法里德专属特性  防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 286
+        }
+      ]
+    },
+    {
+      "monsterId": 2300,
+      "id": "effectIcon:287",
+      "description": "法里德专属特性 进化 防御+10 特防+10 体力+25",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 287
+        }
+      ]
+    },
+    {
+      "monsterId": 2301,
+      "id": "effectIcon:287",
+      "description": "法里德专属特性 进化 防御+10 特防+10 体力+25",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 287
+        }
+      ]
+    },
+    {
+      "monsterId": 2300,
+      "id": "effectIcon:288",
+      "description": "提普斯专属特性 攻击+10 速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 288
+        }
+      ]
+    },
+    {
+      "monsterId": 2301,
+      "id": "effectIcon:288",
+      "description": "提普斯专属特性 攻击+10 速度+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 288
+        }
+      ]
+    },
+    {
+      "monsterId": 2300,
+      "id": "effectIcon:289",
+      "description": "提普斯专属特性 进化 体力+10 攻击+10 速度+15",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 289
+        }
+      ]
+    },
+    {
+      "monsterId": 2301,
+      "id": "effectIcon:289",
+      "description": "提普斯专属特性 进化 体力+10 攻击+10 速度+15",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 289
+        }
+      ]
+    },
+    {
+      "monsterId": 2308,
+      "id": "effectIcon:290",
+      "description": "斯科皮嗯专属特性 体力+30",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 290
+        }
+      ]
+    },
+    {
+      "monsterId": 2309,
+      "id": "effectIcon:290",
+      "description": "斯科皮嗯专属特性 体力+30",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 290
+        }
+      ]
+    },
+    {
+      "monsterId": 2328,
+      "id": "effectIcon:291",
+      "description": "卡米欧专属特性 特攻+10 体力+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 291
+        }
+      ]
+    },
+    {
+      "monsterId": 2329,
+      "id": "effectIcon:291",
+      "description": "卡米欧专属特性 特攻+10 体力+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 291
+        }
+      ]
+    },
+    {
+      "monsterId": 2328,
+      "id": "effectIcon:292",
+      "description": "卡米欧专属特性 特攻+10 体力+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 292
+        }
+      ]
+    },
+    {
+      "monsterId": 2329,
+      "id": "effectIcon:292",
+      "description": "卡米欧专属特性 特攻+10 体力+10 防御+10 特防+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 292
+        }
+      ]
+    },
+    {
+      "monsterId": 2339,
+      "id": "effectIcon:293",
+      "description": "菲尔特专属特性 特攻+10,体力+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 293
+        }
+      ]
+    },
+    {
+      "monsterId": 2340,
+      "id": "effectIcon:293",
+      "description": "菲尔特专属特性 特攻+10,体力+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 293
+        }
+      ]
+    },
+    {
+      "monsterId": 2339,
+      "id": "effectIcon:294",
+      "description": "菲尔特专属特性 特攻+10，速度+10，特防+15，体力+15",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 294
+        }
+      ]
+    },
+    {
+      "monsterId": 2340,
+      "id": "effectIcon:294",
+      "description": "菲尔特专属特性 特攻+10，速度+10，特防+15，体力+15",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 294
+        }
+      ]
+    },
+    {
+      "monsterId": 2320,
+      "id": "effectIcon:295",
+      "description": "洛奇亚专属特性 特攻+5 防御+5 体力+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 295
+        }
+      ]
+    },
+    {
+      "monsterId": 2321,
+      "id": "effectIcon:295",
+      "description": "洛奇亚专属特性 特攻+5 防御+5 体力+10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 295
+        }
+      ]
+    },
+    {
+      "monsterId": 2320,
+      "id": "effectIcon:296",
+      "description": "洛奇亚专属特性 特攻+10，防御+10，体力+10 ，速度+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 296
+        }
+      ]
+    },
+    {
+      "monsterId": 2321,
+      "id": "effectIcon:296",
+      "description": "洛奇亚专属特性 特攻+10，防御+10，体力+10 ，速度+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 296
+        }
+      ]
+    },
+    {
+      "monsterId": 2355,
+      "id": "effectIcon:297",
+      "description": "光之虎王专属特性 体力+10 特防+10 防御+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 297
+        }
+      ]
+    },
+    {
+      "monsterId": 2357,
+      "id": "effectIcon:298",
+      "description": "影之虎王专属特性 体力+10 防御+10 特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 298
+        }
+      ]
+    },
+    {
+      "monsterId": 2332,
+      "id": "effectIcon:300",
+      "description": "体力+11 防御+5 特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 300
+        }
+      ]
+    },
+    {
+      "monsterId": 2333,
+      "id": "effectIcon:300",
+      "description": "体力+11 防御+5 特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 300
+        }
+      ]
+    },
+    {
+      "monsterId": 2375,
+      "id": "effectIcon:301",
+      "description": "体力+11 防御+5 特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 301
+        }
+      ]
+    },
+    {
+      "monsterId": 2376,
+      "id": "effectIcon:301",
+      "description": "体力+11 防御+5 特防+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 301
+        }
+      ]
+    },
+    {
+      "monsterId": 2371,
+      "id": "effectIcon:302",
+      "description": "特攻+10 ，体力 +10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 302
+        }
+      ]
+    },
+    {
+      "monsterId": 2372,
+      "id": "effectIcon:302",
+      "description": "特攻+10 ，体力 +10",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 302
+        }
+      ]
+    },
+    {
+      "monsterId": 2371,
+      "id": "effectIcon:303",
+      "description": "体力+10 防御+8 特防+8 速度+4",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 303
+        }
+      ]
+    },
+    {
+      "monsterId": 2372,
+      "id": "effectIcon:303",
+      "description": "体力+10 防御+8 特防+8 速度+4",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 303
+        }
+      ]
+    },
+    {
+      "monsterId": 2384,
+      "id": "effectIcon:305",
+      "description": "体力+15 攻击+12 防御+5 特防+5 速度+5",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 305
+        }
+      ]
+    },
+    {
       "monsterId": 2907,
       "id": "effectIcon:328",
       "description": "30%概率打出致命一击",
@@ -304,6 +3595,21 @@
         {
           "table": "effectIcon",
           "id": 328
+        }
+      ]
+    },
+    {
+      "monsterId": 2921,
+      "id": "effectIcon:332",
+      "description": "血量低于1/2时,技能威力提升40%",
+      "families": [
+        "power-boost"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 332
         }
       ]
     },
@@ -358,7 +3664,7 @@
     }
   ],
   "sourceHashes": {
-    "effectIcon": "8e6b3a5da056c315b88293509ddf59cfd73660628f312c137384477e4ee5efed",
-    "petEffectIcon": "6a82baf4b8cb4bf1ecba6e27cbbdb10e7912ef74c70c586e8beff5e08551a5e3"
+    "effectIcon": "2f8201509f20b412b649aae3322bf63c5713398910eaeb38c9a643b6d1ebc0f3",
+    "petEffectIcon": "fcf1d020b668c4afad2ad9d894b21c2ee858630ccf4df2e638f73dee104ac25b"
   }
 }
