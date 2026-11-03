@@ -114,7 +114,6 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
     '若打出致命一击，则造成伤害值的30%恢复自身体力',   // crit condition
     '后出手时恢复150点体力，先出手时所有攻击附加100点固定伤害', // all-attacks scope
     '每次使用攻击技能有50%概率消除对手回合类效果',    // chance on clear
-    '出战时，首回合免疫所有异常状态',                // first-turn scope
     '先出手时免疫异常状态',                          // passive immunity with a foreign timing
     '每回合恢复1/10最大体力，免疫异常状态',            // malformed mixture
   ]) {

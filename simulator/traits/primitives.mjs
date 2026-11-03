@@ -53,7 +53,8 @@ export const PRIMITIVES = {
     const victim = who(ctx, node.target ?? 'foe');
     if(victim.hp<=0)return false;
     const id = statusId(node.status);
-    if (ctx.blocksStatus?.(victim, id) || hasStatusImmunity(victim)) {
+    // bypassTraitImmunity (soul note "无视boss特效中的免疫异常状态") skips only trait/soul immunity, not skill effects.
+    if ((!node.bypassTraitImmunity && ctx.blocksStatus?.(victim, id)) || hasStatusImmunity(victim)) {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
