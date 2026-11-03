@@ -1,7 +1,7 @@
 /**
  * Multi-turn simultaneous-move search for planning (not used in stepBattle).
  */
-import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, stagedStat, attackRollRaw, actingOrder, battleRandom, tickRoundEffects } from './engine.mjs';
+import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, stagedStat, actingSpeed, attackRollRaw, actingOrder, battleRandom, tickRoundEffects } from './engine.mjs';
 import {
   legalActions,
   solveMatrix,
@@ -298,8 +298,8 @@ export function expectedStepState(state, actions, data) {
     random: () => battleRandom(next),
   }));
   const bothItems = actions.every((action) => action?.item);
-  const spd0 = stagedStat(next.fighters[0], 'spd');
-  const spd1 = stagedStat(next.fighters[1], 'spd');
+  const spd0 = actingSpeed(next.fighters[0], next.fighters[1], next);
+  const spd1 = actingSpeed(next.fighters[1], next.fighters[0], next);
   const tied = !bothItems && priority[0] === priority[1] && spd0 === spd1;
   const order = actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? battleRandom(next) : 1);
   const opening = roundStartExpectation(next.fighters, actions, data);
@@ -309,6 +309,8 @@ export function expectedStepState(state, actions, data) {
   const struck = [false, false];
   // Expected HP loss this round, mirrored into hpLostRound so damagedThisRound souls (33/104/105) see it at turn end.
   const lost = [false, false];
+  // Batch 29 r2: expected HP each side loses this round, mirrored into roundDmg for roundDamageTaken (turn end).
+  const taken = [0, 0];
   for (const i of order) {
     if (hp[0] <= 0 || hp[1] <= 0) break;
     const action = actions[i];
@@ -347,8 +349,10 @@ export function expectedStepState(state, actions, data) {
     const scale = opening.act[i];
     hp[1 - i] = Math.max(0, hp[1 - i] - blow.dealt * scale);
     if (blow.dealt * scale > 0) lost[1 - i] = true;
+    taken[1 - i] += blow.dealt * scale;
     if (blow.recoil) hp[i] = Math.max(0, hp[i] - blow.recoil * scale);
     if (blow.recoil * scale > 0) lost[i] = true;
+    taken[i] += blow.recoil * scale;
     if (blow.attacked) struck[1 - i] = true;
     heal[i] += blow.heal * scale;
   }
@@ -356,12 +360,13 @@ export function expectedStepState(state, actions, data) {
   for (let i = 0; i < 2; i++) {
     const fighter = next.fighters[i];
     if (lost[i] && fighter.traits?.length) fighter.hpLostRound = next.round;
+    if (fighter.traits?.length) fighter.roundDmg = {r: next.round, n: taken[i]};
     if (struck[i] && fighter.traits?.length) {
       if (!fighter.traitState) fighter.traitState = {};
       fighter.traitState['mark:struck'] = {k: 'mark', a: 1, p: 0, l: 0, b: next.round, e: 0};
     }
     if (hp[i] > 0 && fighter.traits?.length) {
-      const end = traitApprox(fighter, next.fighters[1 - i], 'turnEnd', next, {armDurations: true});
+      const end = traitApprox(fighter, next.fighters[1 - i], 'turnEnd', next, {armDurations: true, commitCounters: true});
       if (end.heal) hp[i] += end.heal;
       // Turn-end damage a trait deals to the foe (batch 3). Both sides' damage lands before the final clamp.
       endDamage[1 - i] += end.bonusDamage || 0;

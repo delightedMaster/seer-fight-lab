@@ -6,9 +6,14 @@ import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix, triggerClause, stripSoulNamePrefix} from './grammar-damage.mjs';
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
+import {statusAtom} from './grammar-status.mjs'; // batch 29r2 group D: status and ability-event forms
+import {immunityAtom} from './grammar-immunity.mjs'; // batch 29 round 2 group B: immunity forms
 import {newFamilyAtom} from './grammar-new.mjs'; // batch 29 step 3 families
 import {miscAtom, joinedClause} from './grammar-misc.mjs'; // batch 29 step 5 misc forms and comma-joined clauses
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
+import {damageR2Atom, scopeBossParts} from './grammar-damage-r2.mjs'; // batch 29 r2 damage forms and boss scope
+import {statefulAtom} from './grammar-stateful.mjs'; // batch 29 round 2: counters and next-turn windows
+import {finalAtom, FULL_HP_TURN_ASSUMPTION} from './grammar-final.mjs'; // batch 29 round 2 closing forms (soul-rules-8)
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -24,6 +29,9 @@ const timings = new Map([
 // Display-only effects (UI information, no battle settlement). A soul made only of these compiles to no rules and is
 // complete with family 'no-battle-effect'. Closed list: add a wording only after confirming it never affects a battle.
 const DISPLAY_ONLY = [/^永久看穿敌方精灵血量$/];
+// Batch 29 r2 (decision 2026-11-03): clauses that only act on the NEXT fighter sent out. A single battle ends at the
+// first KO, so these never settle; they are complete with family 'no-single-battle-effect' (wording in app.mjs).
+const SINGLE_BATTLE_ONLY_TEAM = [/^若击败中毒的对手[，,]则下一个出场的对手也进入中毒状态$/, /^死亡时下一只出战精灵继承自己的能力提升状态$/];
 const headers = new Map([
   ['常驻效果：',null],['触发效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
   ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],
@@ -68,6 +76,11 @@ function atom(text, inheritedHook) {
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
   }
   const engine=engineAtom(text,hook);if(engine)return engine; // batch 5 engine mechanisms (grammar-engine.mjs)
+  const status=statusAtom(text,hook);if(status)return status; // batch 29r2 group D (grammar-status.mjs)
+  const r2Damage=damageR2Atom(text,hook);if(r2Damage)return r2Damage; // batch 29 r2 damage forms (grammar-damage-r2.mjs)
+  const immunity=immunityAtom(text,hook);if(immunity)return immunity; // batch 29 r2 group B immunity (grammar-immunity.mjs)
+  const stateful=statefulAtom(text,hook);if(stateful)return stateful; // batch 29 round 2 (grammar-stateful.mjs)
+  const final=finalAtom(text,hook);if(final)return final; // batch 29 round 2 closing forms (grammar-final.mjs)
   const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
@@ -144,6 +157,9 @@ function clause(text, inheritedHook) {
     ordered=true;hook='afterSkill';predicates.push({op:'movedFirst',value:m[1]==='先'});text=m[2];
     // Only explicit effects with this timing are allowed, not permanent modifiers.
   }
+  // 69: 满体力时对手防御-N is a turn-start effect (decision: 每回合开始时 check), recorded as a model assumption.
+  const wrapAssumptions=[];
+  if(!hook&&(m=text.match(/^满体力时(对手(?:攻击|防御|特攻|特防|速度|命中|双防|全属性)[+-]\d+)$/))){hook='turnStart';predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];wrapAssumptions.push(FULL_HP_TURN_ASSUMPTION);}
   if((m=text.match(/^(?:自身)?满体力时(.+)$/))){predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];}
   else if((m=text.match(/^(?:自身)?体力(?:低于|小于)(?:最大体力的)?1\/(\d+)时(.+)$/))){predicates.push({op:'hpBelow',fraction:Number(m[1]),compare:'lt'});text=m[2];}
   else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
@@ -157,7 +173,7 @@ function clause(text, inheritedHook) {
   if(predicates.length&&parsed.rules.some(n=>n.op===PERMANENT_STAT_OP))return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
   if(hook&&!parsed.engine&&parsed.rules.some(n=>n.hook!==hook))return null;
-  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[])],rules:parsed.rules.map(node=>conditional(node,predicates))};
+  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[]),...wrapAssumptions],rules:parsed.rules.map(node=>conditional(node,predicates))};
 }
 
 // The panel bonus is applied once at battle start from top-level nodes only; a timed or
@@ -174,11 +190,13 @@ export function compileSoulText(source) {
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.
   const gated=/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/;
   const gateReason={supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
-  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean);
+  // A leading list marker (①, ②…) numbers a clause and carries no meaning; strip it per clause.
+  const parts=text.replace(/[，,](?=死亡时反弹)/g,';').replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean).map(p=>p.replace(/^[\u2460-\u2469]/,''));
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
-  for(const part of parts){
+  for(const part of scopeBossParts(parts,p=>headers.has(p))){ // batch 29 r2: standalone boss qualifiers join their clauses
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
     if(DISPLAY_ONLY.some(re=>re.test(part))){families.add('no-battle-effect');continue;}
+    if(SINGLE_BATTLE_ONLY_TEAM.some(re=>re.test(part))){families.add('no-single-battle-effect');continue;}
     const team=teamClause(part); // #27 bag/teammate defaults (grammar-team.mjs)
     if(team?.skip)continue;
     if(team){
@@ -198,7 +216,7 @@ export function compileSoulText(source) {
     if(gated.test(part)&&!parsed.engine)return gateReason;
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
-  if(!rules.length&&!families.has('no-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
+  if(!rules.length&&!families.has('no-battle-effect')&&!families.has('no-single-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
   try{validateTraits(rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
   return {supported:true,rules,families:[...families],assumptions:[...assumptions]};
 }

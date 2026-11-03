@@ -106,7 +106,6 @@ test('out-of-scope clauses, untimed wording and unsafe mixtures stay unsupported
     '每回合恢复150HP；每回合受到伤害减少10%',       // 减伤 belongs to another family
     '每回合恢复1/10最大体力；每2回合附加100点固定伤害', // period timing
     '每回合特攻+1；下回合附加150点固定伤害',         // next-turn gate
-    '满体力时对手防御-1',                           // stage without a timing word
     '先出手时免疫异常状态',                          // passive immunity with a foreign timing
   ]) {
     const r = compileSoulText(text);
