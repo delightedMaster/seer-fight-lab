@@ -1,6 +1,7 @@
 // Predicates read battle state. They do not roll RNG or write fighters.
 import {STAT_KEYS} from '../effects/ops.mjs';
 import {installEnginePredicates, validateEnginePredicate} from './engine-ops.mjs';
+import {installDamageR2Predicates, validateDamageR2Predicate} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 
 function compare(op, left, right) {
   if (op === 'lt') return left < right;
@@ -97,6 +98,7 @@ export const PREDICATES = {
 };
 
 installEnginePredicates(PREDICATES); // batch 5
+installDamageR2Predicates(PREDICATES); // batch 29 r2 (damage)
 
 export function testPredicate(node, ctx) {
   const fn = PREDICATES[node.op];
@@ -106,6 +108,7 @@ export function testPredicate(node, ctx) {
 
 export function validatePredicate(node) {
   validateEnginePredicate(node);
+  validateDamageR2Predicate(node);
   if (!node || !Object.hasOwn(PREDICATES,node.op)) throw Error('魂印谓词无效');
   if (node.who!=null&&!['self','foe'].includes(node.who)) throw Error('魂印条件对象无效');
   if (['hpBelow','hpCompare'].includes(node.op)) {

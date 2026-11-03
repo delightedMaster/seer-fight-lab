@@ -3,15 +3,18 @@
 // Registered into PRIMITIVES / PREDICATES by install* so primitives.mjs / predicates.mjs stay small.
 import {clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {STATUS_DEFS} from '../statuses.mjs';
+import {bothDefenseValue} from './damage-r2-ops.mjs'; // batch 29 r2 (foe defence sum for fixed damage)
 
 // Passive (hook-less) root nodes the trait validator must accept.
-export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp']);
+export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp', 'permanentStatPct']);
 
 // Hooks added by this batch (appended to HOOKS in traits/index.mjs).
 // Batch 29 (step 3): hitCheck runs on the attacker before the hit roll, defendHit on the defender (see traitHitModifiers).
 // Batch 29r2 (status): foeMiss runs on the defender when an attack misses it; stageCheck runs on each holder at the
 // stage checkpoints (before each action and before the battle-phase end), see engine.mjs stageCheckpoint.
-export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck'];
+// Batch 29 r2 (damage): modifyDamage runs on the holder for every HP loss that is not an attack hit (fixed, percent,
+// status ticks, recoil); skillCast runs on the user right after its PP is paid.
+export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck', 'modifyDamage', 'skillCast'];
 
 // Attack categories (1 physical, 2 special). Category 4 is a status move.
 const isAttackMove = move => Boolean(move) && [1, 2].includes(Number(move.Category));
@@ -269,7 +272,10 @@ export function installEnginePrimitives(PRIMITIVES) {
     },
     // Fixed damage to the foe whose size follows the user: max HP, lost HP, or speed stage count.
     dealFixedScaled(node, ctx) {
-      const amount = scaledAmount(ctx.self, node);
+      // Batch 29 r2: 'foeBothDefenses' takes a percent of the foe's defence + special defence (the foe is the target).
+      const amount = node.source === 'foeBothDefenses'
+        ? Math.floor((bothDefenseValue(ctx.foe) * node.pct) / 100)
+        : scaledAmount(ctx.self, node);
       if (amount <= 0) return false;
       return PRIMITIVES.dealDamage({op: 'dealDamage', fixed: amount, channel: 'fixed', target: 'foe'}, ctx);
     },
@@ -473,7 +479,7 @@ export function validateEnginePrimitive(node) {
       if (node.cap != null && (!Number.isFinite(node.cap) || node.cap <= 0 || node.cap > 100)) throw Error('比例上限无效');
       break;
     case 'dealFixedScaled':
-      if (!['selfMax', 'selfMissing', 'selfSpdStage'].includes(node.source)) throw Error('固定伤害基数无效');
+      if (!['selfMax', 'selfMissing', 'selfSpdStage', 'foeBothDefenses'].includes(node.source)) throw Error('固定伤害基数无效');
       if (node.source === 'selfSpdStage') integer(node.per, 1); else finite(node.pct, 0);
       break;
     case 'inflictRandom':
