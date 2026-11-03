@@ -11,7 +11,10 @@ import {analyzeStrategy,legalActions,partitionCells,compactData,assembleStrategy
 
 const report=JSON.parse(fs.readFileSync(new URL('../docs/soul-coverage.json',import.meta.url),'utf8'));
 const rows=report.model;
-const catalog=buildSoulCatalog(rows.map(d=>({Id:Number(d.id.split(':')[1]),petId:[d.monsterId],tips:d.description})),[]);
+// One effectIcon row can belong to several pets; group them so each icon id appears once.
+const byIcon=new Map();
+for(const d of rows){const Id=Number(d.id.split(':')[1]);if(!byIcon.has(Id))byIcon.set(Id,{Id,petId:[],tips:d.description});byIcon.get(Id).petId.push(d.monsterId);}
+const catalog=buildSoulCatalog([...byIcon.values()],[]);
 function fixture(id=413,{slow=false,seed=11,boss=0}={}){
   const stats={hp:1000,atk:100,def:100,spAtk:100,spDef:100,spd:100};
   const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Category:ID<=2?ID:4,Power:ID<=2?40:0,Type:1,MaxPP:20,Accuracy:100,MustHit:1,Priority:0,CritRate:0,SideEffect:ID===4?[29]:[],SideEffectArg:ID===4?[100]:[]}));
@@ -201,7 +204,7 @@ test('every model variant preserves clone independence and replays exported assu
     assert.deepEqual(replayBattleRecord(saved,{...x.data,soulCatalog:null}),state);
     assert.ok(saved.battle.limitations.some(l=>l.warnings.some(w=>w.includes('模型')||w.includes('约定'))));
   }
-  const coverage=soulCoverage(catalog);assert.equal(coverage.modelVariants,4);assert.equal(coverage.supportedVariants,0);
+  const coverage=soulCoverage(catalog);assert.equal(coverage.modelVariants,report.modelVariants);assert.equal(coverage.supportedVariants,0);
 });
 
 test('model souls retain exact strategy, fallback, metadata and real Worker partition reproducibility',async()=>{

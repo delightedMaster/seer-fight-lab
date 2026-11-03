@@ -18,7 +18,7 @@ for(const row of snapshot.supported){
 }
 const catalog=buildSoulCatalog([...byIcon.values()],[]);
 
-function fixture(entry, {gender, hp=1000, seed=11}={}) {
+function fixture(entry, {gender, hp, seed=11}={}) {
   const stats={hp:1000,atk:100,def:100,spAtk:100,spDef:100,spd:100};
   const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Type:1,Category:ID===1?1:4,Power:ID===1?40:0,MaxPP:20,Accuracy:100,MustHit:1,Priority:0,CritRate:0,
     SideEffect:ID===2?[11,5]:[],SideEffectArg:ID===2?[100,0,100,-1]:[]}));
@@ -26,7 +26,8 @@ function fixture(entry, {gender, hp=1000, seed=11}={}) {
     monsters:[entry.monsterId,1].map(ID=>({ID,DefName:String(ID),Type:1,stats,regularMoveIds:[1,2,3,4],fifthMoveIds:[]})),soulCatalog:catalog};
   const initial={seed,fighters:[{monsterId:entry.monsterId,stats,moveIds:[1,2,3,4],soul:{mode:'complete',id:entry.id}},
     {monsterId:1,stats:{...stats,spd:50},moveIds:[1,2,3,4],soul:{mode:'off'},...(gender?{gender}:{})}]};
-  const state=createBattle(initial,data);state.fighters[0].hp=hp;
+  // Only override HP when asked: a panel-bonus soul starts at its raised max HP, and replay rebuilds from `initial`.
+  const state=createBattle(initial,data);if(hp!=null)state.fighters[0].hp=hp;
   return {state,initial,data};
 }
 const entry=id=>snapshot.supported.find(d=>d.id==='effectIcon:'+id);
