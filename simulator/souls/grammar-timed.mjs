@@ -1,11 +1,15 @@
-// Extra timed-family wording for souls (batch two). compile.mjs calls this only after the
+// Extra timed-family wording for souls (batch two, extended in batch 29 step 1). compile.mjs calls this only after the
 // closed clause grammar rejects a clause, so every existing form keeps its old meaning.
 // A condition prefix becomes an ordinary predicate; an unlisted wording returns null.
+import {WINDOW_CONVENTION} from './grammar-windows.mjs';
 
 export const TURN_END_ASSUMPTION = '源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。';
 export const DIRECT_ATTACK_ASSUMPTION = '“直接攻击”按攻击技能（物理/特殊攻击）理解，与“攻击”同为攻击技能成功结算后的时点；状态技能不触发。';
 export const UNTYPED_DAMAGE_ASSUMPTION = '源说明写“附加N点伤害”而未写“固定”，按固定伤害（粉伤管线）处理；未写时点，按攻击技能成功结算后附加，状态技能不触发。';
 export const HIT_ASSUMPTION = '“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。';
+export const HEAL_DOUBLE_ASSUMPTION = '“体力少于1/N时恢复效果翻倍”按回合结束时点判断体力，先于本回合的常规恢复结算；翻倍指额外再结算一次同比例恢复。';
+export const BYPASS_ASSUMPTION = '“无视boss特效中的免疫异常状态”只绕过对手魂印、特性带来的状态免疫，不绕过技能效果带来的免疫；每次攻击的概率照常独立判定。';
+const BYPASS_NOTE = '（注意：无视boss特效中的免疫异常状态）';
 
 const STATUS_NAMES = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 // Inflictable set matches the closed grammar; other statuses are only readable as conditions.
@@ -35,6 +39,8 @@ function parseCondition(text) {
     return {op: 'hpBelow', ...whoOf(m[1]), fraction: Number(m[2]), compare: 'lt'};
   if ((m = text.match(/^(对手|自身)?满体力值?$/)))
     return {op: 'hpBelow', ...whoOf(m[1]), percent: 100, compare: 'eq'};
+  // 若每回合先出手攻击，则…: the turn's order is known only after the move, same as 先出手时.
+  if (text === '每回合先出手攻击') return {op: 'movedFirst', value: true};
   return null;
 }
 
@@ -92,22 +98,67 @@ function timedAtom(text, hook, base) {
   return triggerAtom(text) ?? bodyAtom(text, hook);
 }
 
+// Whole-clause forms that need their own rule shape. Returns {family, rules, assumptions} or null.
+function wholeForm(text, hook, base) {
+  let m;
+  // 出战时，首回合免疫所有异常状态: the entry round is round 1 (WINDOW_CONVENTION); the immunity ends after it.
+  if (/^(?:首次)?(?:出战|登场|出场|上场)时[，,]?首回合免疫所有异常状态$/.test(text))
+    return {family: 'status-immunity', assumptions: [WINDOW_CONVENTION],
+      rules: [{hook: 'onEntry', duration: 'nTurns', n: 1, actions: [{op: 'immuneStatus'}]}]};
+  // 每回合恢复1/5体力，体力少于1/3时恢复效果翻倍: the doubling check reads HP before the ordinary heal.
+  if (hook && (m = text.match(/^恢复1\/(\d+)体力[，,](?:体力)?(?:低于|少于|小于)1\/(\d+)时恢复效果翻倍$/)))
+    return {family: 'timed-heal', assumptions: [HEAL_DOUBLE_ASSUMPTION], rules: [
+      {hook, if: [{op: 'hpBelow', fraction: Number(m[2]), compare: 'lt'}], then: [{op: 'heal', fraction: Number(m[1])}]},
+      {hook, op: 'heal', fraction: Number(m[1])}]};
+  // 造成伤害的X%恢复自身体力并附带Y%概率令对手S: both rules settle on the same attack.
+  if ((m = text.match(new RegExp(`^(.+?)并附带(\\d+)%概率(?:令|使)对手${INFLICT}$`)))) {
+    const heal = base.clause(m[1], null);
+    if (heal?.family !== 'attack-damage-heal') return null;
+    return {family: heal.family, assumptions: heal.assumptions ?? [],
+      rules: [...heal.rules, {hook: 'afterAttack', op: 'inflict', target: 'foe', status: m[3], chance: Number(m[2])}]};
+  }
+  return null;
+}
+
 // Returns null unless the clause is wholly recognised. Output has the same shape as compile.mjs clause().
 export function timedClause(source, inheritedHook, base) {
+  // ",且" joins two clauses that keep their own timing and BOSS qualifier.
+  const joined = source.match(/^(.+?)[，,]且(.+)$/);
+  if (joined) {
+    const first = timedClause(joined[1], inheritedHook, base);
+    const second = first && timedClause(joined[2], inheritedHook, base);
+    if (!second) return null;
+    return {family: first.family, rules: [...first.rules, ...second.rules], assumptions: [...first.assumptions, ...second.assumptions]};
+  }
   let text = source;
   const predicates = [], assumptions = [];
   if (text.startsWith('效果：')) text = text.slice(3);
+  let bypass = false;
+  if (text.endsWith(BYPASS_NOTE)) {
+    text = text.slice(0, -BYPASS_NOTE.length);
+    bypass = true;
+  }
   const boss = text.match(/（boss(无效|有效)）$/);
   if (boss) {
     text = text.slice(0, -boss[0].length);
     if (boss[1] === '无效') predicates.push({op: 'affectedBoss', value: 0});
   }
+  // Explicit timing words override the inherited hook, as compile.mjs clause() does.
+  let hook = inheritedHook;
+  if (text.startsWith('战斗阶段结束时')) {
+    hook = 'turnEnd';
+    text = text.slice('战斗阶段结束时'.length).replace(/^[，,]/, '');
+  } else if (text.startsWith('每次受到攻击则')) {
+    hook = 'afterHit';
+    text = text.slice('每次受到攻击则'.length);
+    assumptions.push(HIT_ASSUMPTION);
+  }
   const split = splitCondition(text);
   if (split) {
     predicates.push(split.predicate);
+    if (split.predicate.op === 'movedFirst') assumptions.push(base.orderAssumption);
     text = split.body;
   }
-  let hook = inheritedHook;
   if (/^每回合(?!开始|结束)/.test(text)) {
     if (hook) return null;
     hook = 'turnEnd';
@@ -123,12 +174,19 @@ export function timedClause(source, inheritedHook, base) {
     text = ordered[2];
   }
   if (!text) return null;
-  const body = base.clause(text, hook) ?? timedAtom(text, hook, base);
+  const body = wholeForm(text, hook, base) ?? base.clause(text, hook) ?? timedAtom(text, hook, base);
   if (!body) return null;
   if (hook && body.rules.some(node => node.hook !== hook)) return null;
+  let rules = body.rules;
+  if (bypass) {
+    // The note only applies to attack-applied statuses; any other body keeps the clause unsupported.
+    if (!rules.every(node => node.op === 'inflict')) return null;
+    rules = rules.map(node => ({...node, bypassTraitImmunity: true}));
+    assumptions.push(BYPASS_ASSUMPTION);
+  }
   return {
     family: body.family,
-    rules: body.rules.map(node => base.conditional(node, predicates)),
+    rules: rules.map(node => base.conditional(node, predicates)),
     assumptions: [...(body.assumptions ?? []), ...assumptions],
   };
 }
