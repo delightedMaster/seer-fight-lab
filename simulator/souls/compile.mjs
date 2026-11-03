@@ -3,7 +3,7 @@
 import {validateTraits} from '../traits/index.mjs';
 import {parsePermanentStat, PERMANENT_STAT_OP} from './grammar-stat-bonus.mjs';
 import {timedClause} from './grammar-timed.mjs';
-import {damageAtom, damagePrefix} from './grammar-damage.mjs';
+import {damageAtom, damagePrefix, triggerClause, stripSoulNamePrefix} from './grammar-damage.mjs';
 import {windowClause} from './grammar-windows.mjs';
 import {engineAtom} from './grammar-engine.mjs';
 import {stripVersionLabels, teamClause} from './grammar-team.mjs';
@@ -160,7 +160,7 @@ function guardPanel(parsed) {
 }
 
 export function compileSoulText(source) {
-  const text=stripVersionLabels(normalizeSoulText(source));
+  const text=stripSoulNamePrefix(stripVersionLabels(normalizeSoulText(source))); // batch 29 step 2: leading monster names
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
   // These markers change scope/activation. Never discard them as formatting. A clause containing one is only
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.
@@ -178,7 +178,7 @@ export function compileSoulText(source) {
       rules.push(...inner.rules);families.add(inner.family);for(const note of [...(inner.assumptions??[]),...team.assumptions])assumptions.add(note);
       continue;
     }
-    const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
+    const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}))??triggerClause(part,inheritedHook);
     if(!parsed)return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     if(gated.test(part)&&!parsed.engine)return gateReason;
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
