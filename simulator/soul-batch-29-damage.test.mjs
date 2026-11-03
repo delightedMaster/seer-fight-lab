@@ -120,8 +120,6 @@ test('new forms compile to the intended rules and assumptions', () => {
 test('forms outside the step-2 scope stay unsupported', () => {
   for (const text of [
     '若受到的攻击伤害大于350，则造成伤害的50%恢复自身体力', // strike-size condition pairs only with afterHit
-    '若造成伤害小于对手体力的1/2,则追加250点固定伤害',    // damage-ratio condition
-    '50%免疫对手致命一击造成的伤害',                    // random immunity
     '若对手先出手则立即减少1/3HP（boss无效）',          // first-strike immediate effect
     '受到的伤害大于400则伤害减少350点',
   ]) {

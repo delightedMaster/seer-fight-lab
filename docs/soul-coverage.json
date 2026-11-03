@@ -1,6 +1,6 @@
 {
   "schema": "soul-coverage-2",
-  "rulesVersion": "soul-rules-7",
+  "rulesVersion": "soul-rules-8",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -8,11 +8,11 @@
     5000
   ],
   "inRange": 2258,
-  "supportedVariants": 142,
-  "supportedPets": 99,
-  "modelVariants": 242,
-  "modelPets": 219,
-  "unsupportedVariants": 1874,
+  "supportedVariants": 148,
+  "supportedPets": 105,
+  "modelVariants": 311,
+  "modelPets": 284,
+  "unsupportedVariants": 1799,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
@@ -24,21 +24,23 @@
     "permanent-stat-bonus": 96,
     "crit-chance-bonus": 1,
     "attack-status": 10,
+    "no-single-battle-effect": 1,
     "attack-fixed-damage": 1,
     "max-hp-bonus": 5,
     "attack-damage-heal": 2,
-    "power-boost": 2,
+    "power-boost": 5,
     "attack-heal": 3,
     "status-move-fixed-damage": 1,
     "no-battle-effect": 2,
+    "timed-clear": 2,
     "sure-hit-special": 1,
     "critical-chance": 1,
     "timed-drain": 2
   },
   "reasons": {
-    "未完整解析": 661,
-    "含未支持的限定、持续、组合或专属机制": 1209,
+    "未完整解析": 590,
     "长说明含未支持的规则": 1,
+    "含未支持的限定、持续、组合或专属机制": 1205,
     "短长说明的精灵关联冲突，待核对": 3
   },
   "model": [
@@ -317,6 +319,24 @@
       ]
     },
     {
+      "monsterId": 2468,
+      "id": "effectIcon:19",
+      "description": "50%免疫对手致命一击造成的伤害",
+      "families": [
+        "crit-damage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 19
+        }
+      ],
+      "assumptions": [
+        "致命一击免疫约定：对手的攻击在致命一击判定成立且造成伤害时，按概率掷一次，成功则该段伤害为 0（整段免疫，不只去掉致命一击的 2 倍加成）；未暴击或伤害为 0 时不掷骰；多段攻击每段独立判定；致命一击的防御强化清除因未造成伤害而不结算。"
+      ]
+    },
+    {
       "monsterId": 2476,
       "id": "effectIcon:20",
       "description": "出战时，首回合免疫所有异常状态",
@@ -353,6 +373,43 @@
       ]
     },
     {
+      "monsterId": 2496,
+      "id": "effectIcon:25",
+      "description": "50%概率免疫异常状态",
+      "families": [
+        "status-immunity-chance"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 25
+        }
+      ],
+      "assumptions": [
+        "概率免疫异常约定：每次异常状态施加（技能、特性、魂印）前独立掷一次，成功则该次施加失败；先于施加概率与护盾等其他判定；转化类异常（感染、冰封等）不掷骰。"
+      ]
+    },
+    {
+      "monsterId": 2496,
+      "id": "effectIcon:27",
+      "description": "满体力时100%免疫异常状态，满体力时50%概率免疫能力下降状态",
+      "families": [
+        "status-immunity",
+        "stage-immunity-chance"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 27
+        }
+      ],
+      "assumptions": [
+        "概率免疫能力下降约定：每次能力下降结算前独立掷一次，成功则该次下降不生效；能力提升不受影响。"
+      ]
+    },
+    {
       "monsterId": 2500,
       "id": "effectIcon:29",
       "description": "登场首回合所有攻击先制+1,并且增加10%致命一击概率",
@@ -386,6 +443,24 @@
       ],
       "assumptions": [
         "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
+      ]
+    },
+    {
+      "monsterId": 1633,
+      "id": "effectIcon:32",
+      "description": "所有自身受到的异常状态只持续一回合",
+      "families": [
+        "status-duration-cap"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 32
+        }
+      ],
+      "assumptions": [
+        "持续一回合约定：自身受到的异常状态（技能、特性、魂印施加，含被反弹到对手的部分）持续回合固定为 1，不论源文写明几回合，也不掷 2~3 回合；转化类异常与易燃等转化不受影响；原文未写时点，按登场时生效。"
       ]
     },
     {
@@ -459,6 +534,78 @@
       ],
       "assumptions": [
         "先制技能指招式先制值大于 0 的技能；减免作用于该技能对本方造成的攻击伤害。"
+      ]
+    },
+    {
+      "monsterId": 2524,
+      "id": "effectIcon:38",
+      "description": "致命一击造成的伤害提升10%",
+      "families": [
+        "crit-damage-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 38
+        }
+      ],
+      "assumptions": [
+        "“致命一击造成的伤害提升N%”按暴击倍率 200% 加上 N 个百分点计，即 ×(2+N/100)，在暴击判定后直接乘入伤害，不与其他乘区相乘；原文未写是加法还是乘法口径，按加法理解。"
+      ]
+    },
+    {
+      "monsterId": 2524,
+      "id": "effectIcon:39",
+      "description": "致命一击造成的伤害提升20%",
+      "families": [
+        "crit-damage-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 39
+        }
+      ],
+      "assumptions": [
+        "“致命一击造成的伤害提升N%”按暴击倍率 200% 加上 N 个百分点计，即 ×(2+N/100)，在暴击判定后直接乘入伤害，不与其他乘区相乘；原文未写是加法还是乘法口径，按加法理解。"
+      ]
+    },
+    {
+      "monsterId": 2527,
+      "id": "effectIcon:48",
+      "description": "所有自身受到的异常状态只持续一回合",
+      "families": [
+        "status-duration-cap"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 48
+        }
+      ],
+      "assumptions": [
+        "持续一回合约定：自身受到的异常状态（技能、特性、魂印施加，含被反弹到对手的部分）持续回合固定为 1，不论源文写明几回合，也不掷 2~3 回合；转化类异常与易燃等转化不受影响；原文未写时点，按登场时生效。"
+      ]
+    },
+    {
+      "monsterId": 2536,
+      "id": "effectIcon:49",
+      "description": "得到一块护盾，免疫一次异常状态",
+      "families": [
+        "status-immunity-charge"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 49
+        }
+      ],
+      "assumptions": [
+        "“得到一块护盾，免疫一次异常状态”：原文未给出护盾点数，按一次异常状态免疫的次数计，不吸收伤害；原文未写获得时点，按登场时获得。"
       ]
     },
     {
@@ -718,6 +865,24 @@
       ]
     },
     {
+      "monsterId": 2586,
+      "id": "effectIcon:69",
+      "description": "满体力时对手防御-1",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 69
+        }
+      ],
+      "assumptions": [
+        "“每回合开始时，如果自身满体力”按回合开始时点判定（体力等于最大体力）；满足则对手防御等级 -N，每回合都可触发，效果在对手身上按能力等级规则生效。"
+      ]
+    },
+    {
       "monsterId": 2594,
       "id": "effectIcon:71",
       "description": "若对手处于害怕状态则烧伤",
@@ -787,6 +952,25 @@
       ],
       "assumptions": [
         "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2606,
+      "id": "effectIcon:76",
+      "description": "对方使用先制时我方不会出现异常状态；若对手烧伤，则免疫异常状态",
+      "families": [
+        "priority-status-immunity",
+        "status-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 76
+        }
+      ],
+      "assumptions": [
+        "“先制技能”“先手技能”“带有先手效果的技能”均指招式先制值大于 0 的技能，与「先制技能」约定相同；判定的是对手本回合的招式，无论其先后手。"
       ]
     },
     {
@@ -1064,6 +1248,26 @@
       ]
     },
     {
+      "monsterId": 2648,
+      "id": "effectIcon:94",
+      "description": "出场时自身造成的伤害提升5%、受到的伤害降低5%；|在一场战斗中，每击败一只精灵则自身造成的伤害提升10%、受到的伤害降低10%",
+      "families": [
+        "stateful-entry-buff",
+        "stateful-counter"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 94
+        }
+      ],
+      "assumptions": [
+        "“出场时”在单挑中等同于战斗开始：对伤害的增减在登场时点挂上，之后整场生效。",
+        "“每击败一只精灵”以持有者攻击技能结算后对手体力归零计次。单挑中击败对手即战斗结束，计数不影响任何后续结算，此条在单挑中无可观察效果，仅保留计数以便多精灵场景核对。"
+      ]
+    },
+    {
       "monsterId": 2646,
       "id": "effectIcon:95",
       "description": "先手时20%概率使对手烧伤",
@@ -1079,6 +1283,24 @@
       ],
       "assumptions": [
         "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 2660,
+      "id": "effectIcon:97",
+      "description": "对手处于异常状态时则自身速度+1",
+      "families": [
+        "foe-abnormal-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 97
+        }
+      ],
+      "assumptions": [
+        "“每回合结束时，如果对手处于异常状态”按回合结束时点判定；满足则自身速度等级 +1，每回合都可累计。"
       ]
     },
     {
@@ -1151,6 +1373,25 @@
       ],
       "assumptions": [
         "“若被对手击败”按任何来源的致死触发（与重生一致），击败者即对手；对手体力降为不高于 1 点，清除双方能力提升在同一时点结算。"
+      ]
+    },
+    {
+      "monsterId": 2674,
+      "id": "effectIcon:103",
+      "description": "死亡时下一只出战精灵继承自己的能力提升状态，死亡时反弹自身所处的异常状态",
+      "families": [
+        "no-single-battle-effect",
+        "death-reflect-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 103
+        }
+      ],
+      "assumptions": [
+        "“死亡时反弹自身所处的异常状态”：持有者被击败时，把它当时身上的异常状态依次施加给对手（走普通施加判定，受免疫与概率影响）。同条的“死亡时下一只出战精灵继承能力提升状态”在单挑中不结算（单挑在击败对手时结束），整条标为 model。"
       ]
     },
     {
@@ -1230,6 +1471,25 @@
       ]
     },
     {
+      "monsterId": 2680,
+      "id": "effectIcon:108",
+      "description": "若对手能力下降被解除，则战斗阶段结束时直接给对手造成150点固定伤害",
+      "families": [
+        "foe-down-removed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 108
+        }
+      ],
+      "assumptions": [
+        "“本回合能力等级发生变化”与“能力下降被解除”按回合开始时与战斗阶段结束时的能力等级净值比较：同回合内先变化后复原不计。",
+        "“直接给对手造成N点固定伤害”按固定伤害管线结算（与附加固定伤害相同），不附加其他条件。"
+      ]
+    },
+    {
       "monsterId": 2676,
       "id": "effectIcon:109",
       "description": "速度处于提升状态时，回合结束减少对手1/6最大HP",
@@ -1245,6 +1505,25 @@
       ],
       "assumptions": [
         "减少对手体力的伤害渠道源说明未区分：按粉伤管线结算（护罩可吸收，护盾不吸收）；比例基数为对手最大体力，或判定时的对手当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2681,
+      "id": "effectIcon:110",
+      "description": "反弹对手给予的能力下降",
+      "families": [
+        "stage-down-reflect"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 110
+        }
+      ],
+      "assumptions": [
+        "能力变化的检查时点：对手每次行动前以及战斗阶段结束前，检查自上次检查以来的能力等级净变化；检查之间的变化按最后一次检查归属行动方。",
+        "“反弹对手给予的能力下降”指对手行动造成的自身能力等级下降（按项、净值）在下一次检查时按原数值反弹给对手；对手免疫能力下降时不生效。"
       ]
     },
     {
@@ -1282,6 +1561,24 @@
       "assumptions": [
         "源说明未写时点的条件效果，按回合开始时点判断，效果在本回合内有效（与「回合开始时」相同）。",
         "“本回合受到的伤害减少N点”为平伤，每次攻击在护盾吸收前扣除，效果持续到本回合结束；条件按回合开始时判断。"
+      ]
+    },
+    {
+      "monsterId": 2696,
+      "id": "effectIcon:113",
+      "description": "若对手本回合能力等级发生变化，则战斗阶段结束时恢复1/6最大HP",
+      "families": [
+        "foe-stage-change-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 113
+        }
+      ],
+      "assumptions": [
+        "“本回合能力等级发生变化”与“能力下降被解除”按回合开始时与战斗阶段结束时的能力等级净值比较：同回合内先变化后复原不计。"
       ]
     },
     {
@@ -1337,6 +1634,81 @@
       ],
       "assumptions": [
         "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
+      ]
+    },
+    {
+      "monsterId": 2701,
+      "id": "effectIcon:118",
+      "description": "自身受到的伤害不足250，则战斗阶段结束时对手有30%概率流血",
+      "families": [
+        "turn-end-threshold-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 118
+        }
+      ],
+      "assumptions": [
+        "“本回合受到的伤害”按本回合内自身实际失去的体力累计（攻击、固定伤害、百分比伤害、异常跳伤与反伤合计，护盾吸收之后、体力截断之前的实际损失），回合结束时判断。",
+        "“有N%概率”在回合结束时判定一次（每回合独立判定一次，与每次使用技能的判定相互独立）。"
+      ]
+    },
+    {
+      "monsterId": 2713,
+      "id": "effectIcon:119",
+      "description": "①战斗阶段结束时，若自身体力低于对手体力，则下回合所有技能先制+2；|②出战时，若首回合受到致命伤害则保留1点体力",
+      "families": [
+        "stateful-next-turn",
+        "survive-lethal-hit"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 119
+        }
+      ],
+      "assumptions": [
+        "“下回合”指下一个完整回合；每个满足条件的回合结束时重新武装，不叠加。",
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2712,
+      "id": "effectIcon:120",
+      "description": "回合类效果无法被消除",
+      "families": [
+        "round-effect-protect"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 120
+        }
+      ],
+      "assumptions": [
+        "回合类效果保护约定：自身的回合类效果不可被消除（消回合、消除对手回合类效果均无效），与技能效果 821 一致；永久生效，不计次数。"
+      ]
+    },
+    {
+      "monsterId": 2707,
+      "id": "effectIcon:121",
+      "description": "若对手攻击miss则对手冻伤",
+      "families": [
+        "foe-miss-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 121
+        }
+      ],
+      "assumptions": [
+        "“对手攻击miss”指对手攻击技能未命中本方（含闪避）；失明造成的落空与属性技能不计。"
       ]
     },
     {
@@ -1465,6 +1837,62 @@
       ],
       "assumptions": [
         "造成伤害提升未注明范围：只作用于攻击直接造成的伤害，并入攻击伤害乘区；固伤、粉伤与异常跳伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2733,
+      "id": "effectIcon:132",
+      "description": "自身处于能力提升时 使用技能不消耗PP",
+      "families": [
+        "skill-pp-refund"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 132
+        }
+      ],
+      "assumptions": [
+        "“自身处于能力提升时使用技能不消耗PP”：使用技能时若持有者处于任一能力提升状态，本次出招消耗的 PP 全部返还（skillCast 后返还）。"
+      ]
+    },
+    {
+      "monsterId": 2736,
+      "id": "effectIcon:133",
+      "description": "免疫并反弹对手造成的致命一击，死亡时对手有50%概率瘫痪",
+      "families": [
+        "crit-reflect-immunity",
+        "ko-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 133
+        }
+      ],
+      "assumptions": [
+        "致命一击反弹约定：免疫的致命一击伤害（倍率之后、护盾与减伤之前）原样反弹给攻击方，按直接扣血结算（不经护盾、护罩）；攻击方被击倒时按击倒结算。",
+        "击倒时的异常约定：本方被击倒的那一刻，对手按概率被施加异常，判定与其他施加一致（独立掷骰、受对手免疫影响）。"
+      ]
+    },
+    {
+      "monsterId": 2739,
+      "id": "effectIcon:134",
+      "description": "当回合若自身处于烧伤状态，则自身造成的伤害提升50%;|当回合若对手处于烧伤状态，则当回合结束后自身恢复1/3最大HP",
+      "families": [
+        "burn-window"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 134
+        }
+      ],
+      "assumptions": [
+        "“当回合若自身/对手处于烧伤状态”以判定时点的烧伤状态为准：自身烧伤时造成的伤害 +50%；对手烧伤时，回合结束后自身恢复 1/3 最大体力。"
       ]
     },
     {
@@ -1870,6 +2298,27 @@
       ]
     },
     {
+      "monsterId": 2809,
+      "id": "effectIcon:163",
+      "description": "对手每次提升能力时触发效果：完全抵挡对手的一次攻击伤害（可重复触发）；每回合自身速度＋1，对手速度－1",
+      "families": [
+        "foe-raise-immunity",
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 163
+        }
+      ],
+      "assumptions": [
+        "能力变化的检查时点：对手每次行动前以及战斗阶段结束前，检查自上次检查以来的能力等级净变化；检查之间的变化按最后一次检查归属行动方。",
+        "“每次提升能力”按每项能力在两次检查之间的净提升计一次；每次计一次抵挡一次攻击伤害，可累加。",
+        "源说明写“每回合”未注明时点，按回合开始时结算一次，能力等级持续累计。"
+      ]
+    },
+    {
       "monsterId": 2800,
       "id": "effectIcon:164",
       "description": "首次上场前两回合免疫并反弹异常状态（每场战斗只能触发一次）；每次受到伤害时双防+1",
@@ -1904,6 +2353,28 @@
       ],
       "assumptions": [
         "“登场N回合内”：登场时起算，第 1 至第 N 回合有效；无视对手防御、特防的能力提升，能力下降照常生效。"
+      ]
+    },
+    {
+      "monsterId": 2816,
+      "id": "effectIcon:167",
+      "description": "若对手造成的伤害超过300则恢复200HP；50%的概率使用技能不消耗PP",
+      "families": [
+        "hit-heal-conditional",
+        "pp-refund"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 167
+        }
+      ],
+      "assumptions": [
+        "“受到的攻击伤害”按攻击命中后、护盾与护罩吸收之后、体力截断之前的伤害值判断。",
+        "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。",
+        "“使用技能不消耗PP”按概率在技能出手并支付 PP 后返还本次消耗的 PP；每次使用独立判定，未命中或被失效的技能同样返还。策略预测不计 PP 返还。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
       ]
     },
     {
@@ -2015,6 +2486,26 @@
       ],
       "assumptions": [
         "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 2832,
+      "id": "effectIcon:181",
+      "description": "使用技能时若对手处于冻伤状态，则100%使对手冰封;|每次使用攻击技能在战斗阶段结束时降低对手1/3当前体力（boss无效）",
+      "families": [
+        "status-ice",
+        "foe-hp-cut-per-attack"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 181
+        }
+      ],
+      "assumptions": [
+        "冰封按引擎既有的异常定义结算：未声明回合数时随机 2～3 回合，冰封期间无法出招，结束时转化为冻伤。",
+        "“降低对手1/N当前体力”按真实伤害结算（无视护盾与护罩）；每次攻击命中记一次，在战斗阶段结束时依次按当时对手的当前体力结算。"
       ]
     },
     {
@@ -2301,6 +2792,26 @@
       ]
     },
     {
+      "monsterId": 2861,
+      "id": "effectIcon:199",
+      "description": "先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力",
+      "families": [
+        "timed-status-immunity",
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 199
+        }
+      ],
+      "assumptions": [
+        "“先出手时N回合内”：先出手一方完成出招的当回合起算，计为第 1 回合，共 N 个回合（含当回合）内有效，之后失效；对手的同类异常在窗口内施加时失败。",
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
       "monsterId": 2868,
       "id": "effectIcon:200",
       "description": "首次出战时可以抵挡两次攻击伤害（boss无效）",
@@ -2471,6 +2982,47 @@
       ]
     },
     {
+      "monsterId": 2880,
+      "id": "effectIcon:209",
+      "description": "先出手时对手本回合无法通过自身技能恢复自身体力（boss无效）;先出手时下回合自身速度+1",
+      "families": [
+        "heal-block",
+        "stateful-speed"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 209
+        }
+      ],
+      "assumptions": [
+        "禁疗约定：对手本回合内通过自身技能（含吸血、吸取类效果）的体力恢复失败；体力药、魂印与特性恢复、异常结算不受影响；在触发方出招结算后生效，只影响此后的对手技能，不回溯。",
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。",
+        "“先出手”以本回合持有者的攻击技能完成结算（afterSkill）为准：未命中、被控制、技能被对手魂印令其失效或未出手的回合不计。“下回合速度+1”按速度等级 +1 计算（与能力等级变化同一倍率规则），仅影响下一回合的行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 2881,
+      "id": "effectIcon:210",
+      "description": "自身的双防能力值提升30%;受到的伤害减少20%",
+      "families": [
+        "permanent-stat-percent",
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 210
+        }
+      ],
+      "assumptions": [
+        "“双防能力值提升N%”按开场面板值乘以 (1+N%) 向下取整计入，与常驻面板加成同样在战斗开始时结算，不改变体力。",
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
       "monsterId": 2877,
       "id": "effectIcon:211",
       "description": "所有技能有50%概率令对手流血（boss无效）",
@@ -2487,6 +3039,25 @@
       "assumptions": [
         "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。",
         "“所有技能”指攻击技能与属性技能成功结算后都会触发（afterSkill 时点），属性技能也计入；未命中的攻击不触发。"
+      ]
+    },
+    {
+      "monsterId": 2886,
+      "id": "effectIcon:212",
+      "description": "附加50点固定伤害,每回合增加50点,最多300点",
+      "families": [
+        "stateful-counter"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 212
+        }
+      ],
+      "assumptions": [
+        "源说明未写“攻击时”等时点的固定伤害，按攻击技能成功结算后附加（afterAttack），状态技能不触发；与「攻击附加」同一结算点。",
+        "“每回合”的计数在回合结束时点累加：第 1 回合为基础值（或 0 起算），之后每个回合结束累加一次，下一回合起生效。"
       ]
     },
     {
@@ -2547,6 +3118,42 @@
       ]
     },
     {
+      "monsterId": 1226,
+      "id": "effectIcon:226",
+      "description": "天光烈袭威力提升至160",
+      "families": [
+        "power-floor"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 226
+        }
+      ],
+      "assumptions": [
+        "“威力提升至N”按技能威力不低于 N 取值（基础威力已高于 N 时不变），在技能的威力乘区之后设定。"
+      ]
+    },
+    {
+      "monsterId": 1227,
+      "id": "effectIcon:226",
+      "description": "天光烈袭威力提升至160",
+      "families": [
+        "power-floor"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 226
+        }
+      ],
+      "assumptions": [
+        "“威力提升至N”按技能威力不低于 N 取值（基础威力已高于 N 时不变），在技能的威力乘区之后设定。"
+      ]
+    },
+    {
       "monsterId": 1238,
       "id": "effectIcon:227",
       "description": "每回合10%概率令对手烧伤",
@@ -2580,6 +3187,24 @@
       ],
       "assumptions": [
         "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。"
+      ]
+    },
+    {
+      "monsterId": 1317,
+      "id": "effectIcon:230",
+      "description": "令对手每回合额外增加10%冻伤概率",
+      "families": [
+        "stateful-chance"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 230
+        }
+      ],
+      "assumptions": [
+        "源说明未写基础概率，“额外增加”按基础 0% 理解：每回合结束累加 10%（上限 100%），由持有者攻击技能命中对手后判定冻伤；状态技能与未命中不判定。"
       ]
     },
     {
@@ -2803,6 +3428,114 @@
       ]
     },
     {
+      "monsterId": 1909,
+      "id": "effectIcon:238",
+      "description": "登场后每三回合，必定获得一次致命一击效果",
+      "families": [
+        "stateful-crit-period"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 238
+        }
+      ],
+      "assumptions": [
+        "“登场后每N回合”按战斗回合计：第 N、2N…回合（登场所在回合为第 1 回合）内，持有者的攻击必定致命一击；单挑中登场即战斗开始。"
+      ]
+    },
+    {
+      "monsterId": 1910,
+      "id": "effectIcon:238",
+      "description": "登场后每三回合，必定获得一次致命一击效果",
+      "families": [
+        "stateful-crit-period"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 238
+        }
+      ],
+      "assumptions": [
+        "“登场后每N回合”按战斗回合计：第 N、2N…回合（登场所在回合为第 1 回合）内，持有者的攻击必定致命一击；单挑中登场即战斗开始。"
+      ]
+    },
+    {
+      "monsterId": 2218,
+      "id": "effectIcon:240",
+      "description": "对手使用先手技能时，自身免疫异常状态",
+      "families": [
+        "priority-status-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 240
+        }
+      ],
+      "assumptions": [
+        "“先制技能”“先手技能”“带有先手效果的技能”均指招式先制值大于 0 的技能，与「先制技能」约定相同；判定的是对手本回合的招式，无论其先后手。"
+      ]
+    },
+    {
+      "monsterId": 2219,
+      "id": "effectIcon:240",
+      "description": "对手使用先手技能时，自身免疫异常状态",
+      "families": [
+        "priority-status-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 240
+        }
+      ],
+      "assumptions": [
+        "“先制技能”“先手技能”“带有先手效果的技能”均指招式先制值大于 0 的技能，与「先制技能」约定相同；判定的是对手本回合的招式，无论其先后手。"
+      ]
+    },
+    {
+      "monsterId": 2260,
+      "id": "effectIcon:243",
+      "description": "出战时第一回合自身所有技能先制",
+      "families": [
+        "first-turn-priority"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 243
+        }
+      ],
+      "assumptions": [
+        "“出战时第一回合”指战斗第 1 回合：该回合持有者的所有技能（含状态技能）先制 +1，之后不生效。"
+      ]
+    },
+    {
+      "monsterId": 2261,
+      "id": "effectIcon:243",
+      "description": "出战时第一回合自身所有技能先制",
+      "families": [
+        "first-turn-priority"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 243
+        }
+      ],
+      "assumptions": [
+        "“出战时第一回合”指战斗第 1 回合：该回合持有者的所有技能（含状态技能）先制 +1，之后不生效。"
+      ]
+    },
+    {
       "monsterId": 2117,
       "id": "effectIcon:244",
       "description": "10%令对手害怕",
@@ -2838,6 +3571,42 @@
       "assumptions": [
         "未写触发技能，按攻击技能（物理、特殊）结算后判断。",
         "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
+      ]
+    },
+    {
+      "monsterId": 2326,
+      "id": "effectIcon:245",
+      "description": "受到所有伤害减少5%",
+      "families": [
+        "all-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 245
+        }
+      ],
+      "assumptions": [
+        "“受到所有伤害减少N%”对攻击伤害按攻击伤害乘区计入；对固定伤害、百分比伤害、异常跳伤与反伤等非攻击的体力损失，按减伤后仍为正的数值乘以 (1-N%) 后直接扣血（护罩吸收之后）。"
+      ]
+    },
+    {
+      "monsterId": 2327,
+      "id": "effectIcon:245",
+      "description": "受到所有伤害减少5%",
+      "families": [
+        "all-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 245
+        }
+      ],
+      "assumptions": [
+        "“受到所有伤害减少N%”对攻击伤害按攻击伤害乘区计入；对固定伤害、百分比伤害、异常跳伤与反伤等非攻击的体力损失，按减伤后仍为正的数值乘以 (1-N%) 后直接扣血（护罩吸收之后）。"
       ]
     },
     {
@@ -3159,6 +3928,42 @@
       ]
     },
     {
+      "monsterId": 2378,
+      "id": "effectIcon:257",
+      "description": "圣皇 有35%概率免疫对手致命一击造成的伤害",
+      "families": [
+        "crit-damage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 257
+        }
+      ],
+      "assumptions": [
+        "致命一击免疫约定：对手的攻击在致命一击判定成立且造成伤害时，按概率掷一次，成功则该段伤害为 0（整段免疫，不只去掉致命一击的 2 倍加成）；未暴击或伤害为 0 时不掷骰；多段攻击每段独立判定；致命一击的防御强化清除因未造成伤害而不结算。"
+      ]
+    },
+    {
+      "monsterId": 2379,
+      "id": "effectIcon:257",
+      "description": "圣皇 有35%概率免疫对手致命一击造成的伤害",
+      "families": [
+        "crit-damage-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 257
+        }
+      ],
+      "assumptions": [
+        "致命一击免疫约定：对手的攻击在致命一击判定成立且造成伤害时，按概率掷一次，成功则该段伤害为 0（整段免疫，不只去掉致命一击的 2 倍加成）；未暴击或伤害为 0 时不掷骰；多段攻击每段独立判定；致命一击的防御强化清除因未造成伤害而不结算。"
+      ]
+    },
+    {
       "monsterId": 2145,
       "id": "effectIcon:258",
       "description": "使用技能时，10%概率使自身速度提升1个等级",
@@ -3302,6 +4107,42 @@
       ],
       "assumptions": [
         "攻击与特攻均取两者面板较高值，能力等级仍分别按物攻、特攻计算；复制对手攻击力的效果优先。"
+      ]
+    },
+    {
+      "monsterId": 2367,
+      "id": "effectIcon:273",
+      "description": "阿萨斯激活特效攻击力增加8%",
+      "families": [
+        "permanent-attack-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 273
+        }
+      ],
+      "assumptions": [
+        "“激活特效攻击力增加8%”按常驻效果理解：攻击类伤害 +8%（与“攻击伤害提升”同一规则），整场生效。"
+      ]
+    },
+    {
+      "monsterId": 2368,
+      "id": "effectIcon:273",
+      "description": "阿萨斯激活特效攻击力增加8%",
+      "families": [
+        "permanent-attack-increase"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 273
+        }
+      ],
+      "assumptions": [
+        "“激活特效攻击力增加8%”按常驻效果理解：攻击类伤害 +8%（与“攻击伤害提升”同一规则），整场生效。"
       ]
     },
     {
@@ -3593,6 +4434,26 @@
       ]
     },
     {
+      "monsterId": 2909,
+      "id": "effectIcon:318",
+      "description": "若我方使用攻击技能，20%的概率令对面进入冰封（boss无效）;|若我方使用属性技能，立即恢复自身1/5最大HP",
+      "families": [
+        "attack-ice",
+        "status-move-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 318
+        }
+      ],
+      "assumptions": [
+        "冰封按引擎既有的异常定义结算：未声明回合数时随机 2～3 回合，冰封期间无法出招，结束时转化为冻伤。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
+      ]
+    },
+    {
       "monsterId": 2908,
       "id": "effectIcon:319",
       "description": "每回合随机2项属性+1",
@@ -3627,6 +4488,24 @@
       ],
       "assumptions": [
         "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 300,
+      "id": "effectIcon:321",
+      "description": "免疫所有异常状态（boss免疫)",
+      "families": [
+        "status-immunity-boss"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 321
+        }
+      ],
+      "assumptions": [
+        "“免疫所有异常状态（boss免疫）”按高级免疫理解（decision 2026-11-03）：与 boss 的免疫同级，无视免疫的效果（bypassTraitImmunity，如“无视boss特效中的免疫异常状态”）也无法穿透；其余“回合开始时免疫异常”等低级免疫仍可被无视。"
       ]
     },
     {
@@ -3840,6 +4719,43 @@
       ]
     },
     {
+      "monsterId": 2940,
+      "id": "effectIcon:336",
+      "description": "攻击时有20%概率使对手瘫痪,每降低50点体力概率提升5%,最高50%;",
+      "families": [
+        "stateful-chance"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 336
+        }
+      ],
+      "assumptions": [
+        "“每降低N点体力”按持有者当前最大体力与当前体力之差计：每满 N 点提升一档概率；攻击技能成功结算后判定（afterAttack），未命中不判定。"
+      ]
+    },
+    {
+      "monsterId": 2939,
+      "id": "effectIcon:338",
+      "description": "若造成伤害小于对手体力的1/2,则追加250点固定伤害;|若伤害大于对手体力1/2,则造成伤害的50%恢复自身体力",
+      "families": [
+        "attack-threshold-fixed-damage",
+        "attack-threshold-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 338
+        }
+      ],
+      "assumptions": [
+        "“对手体力的1/N”的基数取攻击前对手的当前体力（不含本次伤害）；“造成伤害”指攻击实际造成的体力损失（护盾吸收后），未命中的攻击不判断。"
+      ]
+    },
+    {
       "monsterId": 2929,
       "id": "effectIcon:339",
       "description": "每2回合吸收对手1/3最大HP(boss无效)",
@@ -3860,6 +4776,63 @@
       ]
     },
     {
+      "monsterId": 2933,
+      "id": "effectIcon:340",
+      "description": "每次战斗阶段结束时，恢复自身已损失血量的50%（死亡则不恢复）;|首次登场时2回合内若受到致命伤害，则保留1点体力，同时消除对手能力提升和回合类效果(触发一次)",
+      "families": [
+        "timed-heal-missing",
+        "survive-lethal-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 340
+        }
+      ],
+      "assumptions": [
+        "窗口从登场时点所在回合起算，记为第 1 回合：“N回合内”“前N回合”表示第 1 至第 N 回合（含）生效，第 N+1 回合起失效。登场时点在战斗开始时结算一次，“首次”与“每场战斗只能触发一次”因此不需要额外条件。",
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。",
+        "“（触发一次）”指保留体力并清除对手能力提升与回合类效果的结算在整场战斗中只发生一次（首次致死时）；窗口内其他致死不再保留。"
+      ]
+    },
+    {
+      "monsterId": 2943,
+      "id": "effectIcon:341",
+      "description": "每次使用伤害技能都能使自身技能威力提升5%,最高30%",
+      "families": [
+        "stateful-counter"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 341
+        }
+      ],
+      "assumptions": [
+        "“每次使用伤害技能”按攻击技能完成结算（afterSkill）计次，未命中不计；本次出招的威力不含本次计次的增益，下一次出招起生效。"
+      ]
+    },
+    {
+      "monsterId": 2945,
+      "id": "effectIcon:342",
+      "description": "无视对手20%的防御属性;(BOSS无效)",
+      "families": [
+        "ignore-foe-defense"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 342
+        }
+      ],
+      "assumptions": [
+        "“无视对手N%的防御属性”按对手防御能力值乘以 (1-N%) 计入伤害公式的防御项（能力等级之后、伤害公式之前）。"
+      ]
+    },
+    {
       "monsterId": 2946,
       "id": "effectIcon:343",
       "description": "回合开始时,若对方血量高于自身,则本回合内自身技能威力提升30%,对方技能威力下降20%(BOSS无效)",
@@ -3875,6 +4848,26 @@
       ],
       "assumptions": [
         "威力修正约定：回合开始时判断，本回合内生效；对手威力下降作用于对手出招的技能威力，与自身修正均为乘算，先于属性克制与暴击。"
+      ]
+    },
+    {
+      "monsterId": 2944,
+      "id": "effectIcon:344",
+      "description": "每次受到攻击的40%转化为自身HP;若对手处于能力提升状态则自身免疫异常状>态;(BOSS无效)",
+      "families": [
+        "hit-damage-heal",
+        "status-immunity-conditional"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 344
+        }
+      ],
+      "assumptions": [
+        "“每次受到伤害”按攻击实际造成的 HP 损失计；护盾、护罩完全吸收或 0 伤害的命中不触发。具体游戏是否如此待实战核对。",
+        "源说明“异常状>态”中的“>”为显示符号错误，按“异常状态”理解（免疫全部异常状态，与「免疫异常状态」相同）。"
       ]
     },
     {
@@ -3930,6 +4923,121 @@
       ],
       "assumptions": [
         "“受到攻击”按攻击技能命中自身且自身仍存活后的时点结算（afterHit）；未命中、状态技能及自身已倒下时不触发。"
+      ]
+    },
+    {
+      "monsterId": 2950,
+      "id": "effectIcon:348",
+      "description": "受到攻击时,将受到伤害的30%反馈给对手(boss无效)，并且下两回合附加150点固定伤害",
+      "families": [
+        "stateful-next-two"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 348
+        }
+      ],
+      "assumptions": [
+        "反馈按本次攻击造成的实际 HP 损失计（护盾完全吸收或 0 伤害不反馈），在受击伤害结算后判定；“（boss无效）”只限定反馈部分，固定伤害照常。",
+        "“下两回合”从受到攻击之后的下一个完整回合起算，连续两个完整回合生效；再次受到攻击时刷新：窗口未结束则从当前回合起顺延至再两回合后（取并集，不叠加）；受到攻击时未结束的部分不回溯。"
+      ]
+    },
+    {
+      "monsterId": 2958,
+      "id": "effectIcon:350",
+      "description": "攻击特攻等于较高的一项;|使用物理攻击追加120点固定伤害,|使用特殊攻击恢复250点固定HP;(固定伤害对BOSS无效,回血对BOSS有效)",
+      "families": [
+        "spirit-damage-formula",
+        "attack-fixed-damage",
+        "attack-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 350
+        }
+      ],
+      "assumptions": [
+        "攻击与特攻均取两者面板较高值，能力等级仍分别按物攻、特攻计算；复制对手攻击力的效果优先。"
+      ]
+    },
+    {
+      "monsterId": 2957,
+      "id": "effectIcon:351",
+      "description": "受到伤害大于400,则本次伤害减少350点且消除对手回合类效果",
+      "families": [
+        "incoming-flat-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 351
+        }
+      ],
+      "assumptions": [
+        "“受到伤害大于N”按攻击基础伤害判断（致命一击加成与护盾吸收之前）；减伤为平伤，在致命一击加成之后、护盾之前扣除，与「本回合受到伤害减少N点」同一管线。"
+      ]
+    },
+    {
+      "monsterId": 2965,
+      "id": "effectIcon:352",
+      "description": "天生免疫能力下降状态；若本回合未受到伤害，则下回合所有技能先制＋1，并且造成的伤害提升50%",
+      "families": [
+        "stage-immunity",
+        "stateful-next-turn"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 352
+        }
+      ],
+      "assumptions": [
+        "“本回合没有受到伤害”按该回合内自身体力实际减少判断（攻击、固定伤害、反伤、异常跳伤；被护盾完全吸收不算），在回合结束时点评估，早于回合末的异常结算；体力药恢复不抵消。",
+        "“下回合”指下一个完整回合；每个满足条件的回合结束时重新武装，不叠加。"
+      ]
+    },
+    {
+      "monsterId": 2959,
+      "id": "effectIcon:353",
+      "description": "若对方先出手则本回合免疫异常状态；若对手使用带有先手效果的技能，则受到伤害减少60%（BOSS无效）",
+      "families": [
+        "order-status-immunity",
+        "priority-incoming-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 353
+        }
+      ],
+      "assumptions": [
+        "“对方先出手”按本回合排定的行动顺序判断（对方先于本方行动），仅在对方出招的时点生效，即本回合内对方施加的异常状态失败。",
+        "“先制技能”“先手技能”“带有先手效果的技能”均指招式先制值大于 0 的技能，与「先制技能」约定相同；判定的是对手本回合的招式，无论其先后手。"
+      ]
+    },
+    {
+      "monsterId": 2964,
+      "id": "effectIcon:354",
+      "description": "每经过3回合，女警凯瑟琳会积蓄一次强力攻击，这次攻击威力将提升150%且造成伤害60%恢复自身血量",
+      "families": [
+        "stateful-charge"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 354
+        }
+      ],
+      "assumptions": [
+        "“每经过N回合”按回合结束时点计：第 N、2N…回合结束各积蓄一次，可累计、不设上限；下一次结算成功的攻击技能消耗一次积蓄，威力提升 150%，并在伤害结算后按造成伤害恢复自身体力（先于消耗）；未命中不消耗。"
       ]
     },
     {
@@ -4047,6 +5155,66 @@
       ]
     },
     {
+      "monsterId": 2975,
+      "id": "effectIcon:362",
+      "description": "每回合恢复150点体力;体力每损失1%,技能伤害提提升1%;|体力低于1/2后,体力每损失1%,技能伤害提升2%",
+      "families": [
+        "timed-heal",
+        "lost-hp-power"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 362
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "“体力每损失1%，技能伤害提升N%”（decision 2026-11-03）：已损失体力中前 50% 的部分每 1% 加 1%，超过 50% 的部分每 1% 加 2%；损失百分比按向下取整计，作为造成伤害的乘区，与其他伤害加成相乘。“每回合恢复150点体力”为回合结束回血。"
+      ]
+    },
+    {
+      "monsterId": 2974,
+      "id": "effectIcon:363",
+      "description": "第一战斗阶段结束时吸收对手1/9最大体力,每回合增加1/9的吸收量, 最多吸收1/3最大体力(boss无效)",
+      "families": [
+        "stateful-counter"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 363
+        }
+      ],
+      "assumptions": [
+        "“第一战斗阶段结束时”起每个回合结束时吸收：第 N 回合结束吸收对手最大体力的 min(N,上限)/单位，单位为 1/9，上限 1/3；吸收量向下取整，按整句 boss 限定（boss无效）。"
+      ]
+    },
+    {
+      "monsterId": 2982,
+      "id": "effectIcon:364",
+      "description": "所有技能都能吸收对手能力提升，吸收成功50%概率使对手害怕(boss无效);|登场后，每3回合触发致命一击",
+      "families": [
+        "absorb-stat-up",
+        "absorb-status",
+        "forced-crit-periodic"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 364
+        }
+      ],
+      "assumptions": [
+        "“吸收对手能力提升”按转移理解：对手每项能力等级为正的部分清零，并按相同等级数加到自身（与效果 85 相同）；技能结算后判断，对手无能力提升时不触发。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。",
+        "“每N回合”指第 N、2N、3N……回合，在该回合的回合结束时点结算。"
+      ]
+    },
+    {
       "monsterId": 2983,
       "id": "effectIcon:365",
       "description": "每个战斗阶段结束时附加200点固定伤害，随机使自身3项属性+1",
@@ -4062,6 +5230,27 @@
       ],
       "assumptions": [
         "随机能力约定：从攻击、防御、特攻、特防、命中、速度六项中均匀随机抽取不重复的项目，各按同一幅度变化，等级上下限照常生效。"
+      ]
+    },
+    {
+      "monsterId": 2979,
+      "id": "effectIcon:366",
+      "description": "攻击技能命中时随机吸取对手2项能力值-1;属性技能命中时下2回合受到的伤害减少50%",
+      "families": [
+        "random-stat-mirror",
+        "status-move-window-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 366
+        }
+      ],
+      "assumptions": [
+        "“随机吸取对手N项能力值-1”从六项能力中用战斗随机数不重复抽取：对手对应能力等级 -1，自身同项 +1（对手免疫能力下降的项不生效）。",
+        "“下2回合”按重生后N回合的计时约定：命中所在回合的剩余部分也生效，之后再持续 2 个完整回合（计时使用 N+1），每次命中刷新。",
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
       ]
     },
     {
@@ -4106,6 +5295,24 @@
       ]
     },
     {
+      "monsterId": 2990,
+      "id": "effectIcon:369",
+      "description": "受到攻击则下2回合造成的伤害提高100%",
+      "families": [
+        "stateful-next-two"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 369
+        }
+      ],
+      "assumptions": [
+        "“下两回合”从受到攻击之后的下一个完整回合起算，连续两个完整回合生效；再次受到攻击时刷新：窗口未结束则从当前回合起顺延至再两回合后（取并集，不叠加）；受到攻击时未结束的部分不回溯。"
+      ]
+    },
+    {
       "monsterId": 2991,
       "id": "effectIcon:370",
       "description": "先出手时附加200点固定伤害;后出手恢复200HP体力",
@@ -4122,6 +5329,44 @@
       ],
       "assumptions": [
         "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。"
+      ]
+    },
+    {
+      "monsterId": 2986,
+      "id": "effectIcon:371",
+      "description": "攻击附加对手双防值之和30%的固定伤害",
+      "families": [
+        "foe-defense-fixed-damage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 371
+        }
+      ],
+      "assumptions": [
+        "“对手双防值之和”取结算时对手防御与特防的当前能力值（含能力等级）之和；固定伤害向下取整，按固定伤害管线结算。"
+      ]
+    },
+    {
+      "monsterId": 2995,
+      "id": "effectIcon:374",
+      "description": "攻击20%使对手冰封,对手每处于一种能力提升状态,冰封概率提升10%（boss无效）",
+      "families": [
+        "attack-ice-scaled"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 374
+        }
+      ],
+      "assumptions": [
+        "冰封按引擎既有的异常定义结算：未声明回合数时随机 2～3 回合，冰封期间无法出招，结束时转化为冻伤。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。",
+        "“对手每处于一种能力提升状态”按对手每项能力等级为正计一种；冰封概率上限 100%。"
       ]
     },
     {
@@ -4330,6 +5575,27 @@
       ]
     },
     {
+      "monsterId": 2861,
+      "id": "effectIcon:436",
+      "description": "伙伴效果 :先出手时2回合内免疫异常状态；后出手时立即恢复1/2体力",
+      "families": [
+        "timed-status-immunity",
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 436
+        }
+      ],
+      "assumptions": [
+        "“先出手时N回合内”：先出手一方完成出招的当回合起算，计为第 1 回合，共 N 个回合（含当回合）内有效，之后失效；对手的同类异常在窗口内施加时失败。",
+        "先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。",
+        "“伙伴效果/伙伴特性”按开启后常驻处理，不检查背包或队友是否在场（依据社区资料，见 #27）。"
+      ]
+    },
+    {
       "monsterId": 2866,
       "id": "effectIcon:437",
       "description": "伙伴效果:60%概率打出致命一击;造成伤害的50%恢复自身体力",
@@ -4516,6 +5782,44 @@
       ],
       "assumptions": [
         "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2939,
+      "id": "effectIcon:554",
+      "description": "伙伴特性 若造成伤害小于对手体力的1/2,则追加350点固定伤害;若伤害大于对手体力1/2,则造成伤害的60%恢复自身体力",
+      "families": [
+        "attack-threshold-fixed-damage",
+        "attack-threshold-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 554
+        }
+      ],
+      "assumptions": [
+        "“对手体力的1/N”的基数取攻击前对手的当前体力（不含本次伤害）；“造成伤害”指攻击实际造成的体力损失（护盾吸收后），未命中的攻击不判断。",
+        "“伙伴效果/伙伴特性”按开启后常驻处理，不检查背包或队友是否在场（依据社区资料，见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 3250,
+      "id": "effectIcon:578",
+      "description": "攻击时有20%概率使对手瘫痪,每降低50点体力概率提升5%,最高50%;",
+      "families": [
+        "stateful-chance"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 578
+        }
+      ],
+      "assumptions": [
+        "“每降低N点体力”按持有者当前最大体力与当前体力之差计：每满 N 点提升一档概率；攻击技能成功结算后判定（afterAttack），未命中不判定。"
       ]
     },
     {
@@ -4952,6 +6256,21 @@
       ]
     },
     {
+      "monsterId": 2618,
+      "id": "effectIcon:82",
+      "description": "若击败中毒的对手，则下一个出场的对手也进入中毒状态",
+      "families": [
+        "no-single-battle-effect"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 82
+        }
+      ]
+    },
+    {
       "monsterId": 2647,
       "id": "effectIcon:93",
       "description": "若对手处于异常状态攻击附加100点固定伤害",
@@ -5254,6 +6573,51 @@
       ]
     },
     {
+      "monsterId": 809,
+      "id": "effectIcon:231",
+      "description": "草系技能威力提升5%",
+      "families": [
+        "power-boost"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 231
+        }
+      ]
+    },
+    {
+      "monsterId": 810,
+      "id": "effectIcon:231",
+      "description": "草系技能威力提升5%",
+      "families": [
+        "power-boost"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 231
+        }
+      ]
+    },
+    {
+      "monsterId": 811,
+      "id": "effectIcon:231",
+      "description": "草系技能威力提升5%",
+      "families": [
+        "power-boost"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 231
+        }
+      ]
+    },
+    {
       "monsterId": 2206,
       "id": "effectIcon:239",
       "description": "自身满体力值时免疫能力下降类技能",
@@ -5280,6 +6644,36 @@
         {
           "table": "effectIcon",
           "id": 239
+        }
+      ]
+    },
+    {
+      "monsterId": 2288,
+      "id": "effectIcon:241",
+      "description": "战斗阶段结束时解除自身的命中等级下降效果",
+      "families": [
+        "timed-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 241
+        }
+      ]
+    },
+    {
+      "monsterId": 2289,
+      "id": "effectIcon:241",
+      "description": "战斗阶段结束时解除自身的命中等级下降效果",
+      "families": [
+        "timed-clear"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 241
         }
       ]
     },
