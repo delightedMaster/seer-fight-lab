@@ -1,6 +1,6 @@
 {
   "schema": "soul-coverage-2",
-  "rulesVersion": "soul-rules-4",
+  "rulesVersion": "soul-rules-5",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -8,11 +8,11 @@
     5000
   ],
   "inRange": 2258,
-  "supportedVariants": 130,
-  "supportedPets": 91,
-  "modelVariants": 91,
-  "modelPets": 90,
-  "unsupportedVariants": 2037,
+  "supportedVariants": 134,
+  "supportedPets": 93,
+  "modelVariants": 109,
+  "modelPets": 101,
+  "unsupportedVariants": 2015,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
@@ -20,10 +20,10 @@
     "status-immunity": 2,
     "stage-immunity": 7,
     "hit-trigger": 1,
-    "timed-stage": 2,
+    "timed-stage": 3,
     "permanent-stat-bonus": 96,
     "crit-chance-bonus": 1,
-    "attack-status": 7,
+    "attack-status": 10,
     "max-hp-bonus": 5,
     "attack-damage-heal": 1,
     "critical-chance": 1,
@@ -31,8 +31,8 @@
     "timed-drain": 2
   },
   "reasons": {
-    "未完整解析": 813,
-    "含未支持的限定、持续、组合或专属机制": 1221,
+    "未完整解析": 803,
+    "含未支持的限定、持续、组合或专属机制": 1209,
     "短长说明的精灵关联冲突，待核对": 3
   },
   "model": [
@@ -1260,6 +1260,288 @@
       ]
     },
     {
+      "monsterId": 1928,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 1929,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 1940,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 1941,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 1969,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 1970,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 2512,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 2520,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 2530,
+      "id": "effectIcon:246",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力(最多每回合恢复45点)",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 246
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 2132,
+      "id": "effectIcon:247",
+      "description": "攻击时有1%的概率秒杀对手  组合加成未激活",
+      "families": [
+        "attack-execute"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 247
+        }
+      ],
+      "assumptions": [
+        "秒杀按技能效果 691 结算：攻击技能结算后按概率造成等同对手当前体力的真实伤害。"
+      ]
+    },
+    {
+      "monsterId": 2132,
+      "id": "effectIcon:248",
+      "description": "攻击时有2%的概率秒杀对手  组合加成已激活",
+      "families": [
+        "attack-execute"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 248
+        }
+      ],
+      "assumptions": [
+        "秒杀按技能效果 691 结算：攻击技能结算后按概率造成等同对手当前体力的真实伤害。"
+      ]
+    },
+    {
+      "monsterId": 2132,
+      "id": "effectIcon:249",
+      "description": "攻击时有3%的概率秒杀对手  组合加成已激活",
+      "families": [
+        "attack-execute"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 249
+        }
+      ],
+      "assumptions": [
+        "秒杀按技能效果 691 结算：攻击技能结算后按概率造成等同对手当前体力的真实伤害。"
+      ]
+    },
+    {
+      "monsterId": 2190,
+      "id": "effectIcon:253",
+      "description": "攻击伤害提升1%，受到伤害减少1%。PS：激活时双项提升2%  组合加成未激活",
+      "families": [
+        "attack-increase",
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 253
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2190,
+      "id": "effectIcon:254",
+      "description": "攻击伤害提升2%，受到伤害减少2%  组合加成已激活",
+      "families": [
+        "attack-increase",
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 254
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2190,
+      "id": "effectIcon:255",
+      "description": "攻击伤害提升3%，受到伤害减少3%  组合加成已激活",
+      "families": [
+        "attack-increase",
+        "incoming-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 255
+        }
+      ],
+      "assumptions": [
+        "受到伤害减少未注明范围：只作用于攻击直接造成的伤害（与「受到攻击伤害减少」一致），固伤、粉伤、异常跳伤与反伤不受影响。"
+      ]
+    },
+    {
       "monsterId": 2204,
       "id": "effectIcon:260",
       "description": "对手体力低于1/3时自身技能威力翻倍",
@@ -1329,6 +1611,44 @@
       ],
       "assumptions": [
         "攻击与特攻均取两者面板较高值，能力等级仍分别按物攻、特攻计算；复制对手攻击力的效果优先。"
+      ]
+    },
+    {
+      "monsterId": 2512,
+      "id": "effectIcon:306",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力（最多每回合恢复45点）",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 306
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 2520,
+      "id": "effectIcon:306",
+      "description": "背包内每存在一种三兄弟精灵时自身每回合恢复15点体力（最多每回合恢复45点）",
+      "families": [
+        "timed-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 306
+        }
+      ],
+      "assumptions": [
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "单挑没有背包，按背包内三兄弟精灵齐全（3 种）结算，取每回合恢复的上限值（见 #27）。"
       ]
     },
     {
@@ -1684,6 +2004,26 @@
       ]
     },
     {
+      "monsterId": 2866,
+      "id": "effectIcon:437",
+      "description": "伙伴效果:60%概率打出致命一击;造成伤害的50%恢复自身体力",
+      "families": [
+        "critical-chance",
+        "attack-damage-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 437
+        }
+      ],
+      "assumptions": [
+        "“伙伴效果/伙伴特性”按开启后常驻处理，不检查背包或队友是否在场（依据社区资料，见 #27）。",
+        "源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。"
+      ]
+    },
+    {
       "monsterId": 3113,
       "id": "effectIcon:465",
       "description": "每回合使对手速度-1，命中-1",
@@ -1855,6 +2195,21 @@
         {
           "table": "effectIcon",
           "id": 40
+        }
+      ]
+    },
+    {
+      "monsterId": 2523,
+      "id": "effectIcon:41",
+      "description": "效果：登场时使对手命中-1；|自身位于背包中时，使得己方背包中昭烈帝刘备、武圣关羽、万人敌张飞专属buff——桃的体力恢复效果从15点提升至20点，最多可叠加至60点（boss有效）",
+      "families": [
+        "timed-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 41
         }
       ]
     },
@@ -2290,6 +2645,51 @@
         {
           "table": "effectIcon",
           "id": 239
+        }
+      ]
+    },
+    {
+      "monsterId": 2163,
+      "id": "effectIcon:250",
+      "description": "攻击时有5%的概率另对手烧伤 PS：激活时概率为10%  组合加成未激活",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 250
+        }
+      ]
+    },
+    {
+      "monsterId": 2163,
+      "id": "effectIcon:251",
+      "description": "攻击时有10%的概率烧伤对手  组合加成已激活",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 251
+        }
+      ]
+    },
+    {
+      "monsterId": 2163,
+      "id": "effectIcon:252",
+      "description": "攻击时有15%的概率烧伤对手  组合加成已激活",
+      "families": [
+        "attack-status"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 252
         }
       ]
     },
