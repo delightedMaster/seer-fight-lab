@@ -677,3 +677,18 @@ test('soul battles use the exact standard continuation for strategy; a Worker sh
     assert.deepEqual(assembleStrategy(state, actions, mergeCells(actions, parts), options), direct);
   } finally { await Promise.all(workers.map(w => w.terminate())); }
 });
+
+test('search transition: damagedThisRound sees the expected HP loss of the simulated round (潘多拉 #33)', async () => {
+  const {expectedStepState} = await import('./strategy-search.mjs');
+  const text = '若回合内没有受到伤害，则恢复100点体力';
+  // Hit by an attack in the simulated round: no heal, matching the engine.
+  const hit = lab({souls: [text, null], hp: [500, null]});
+  const real = stepBattle(hit.state, [3, 1], hit.data);
+  const predicted = expectedStepState(hit.state, [3, 1], hit.data);
+  assert.ok(real.fighters[0].hp < 500, 'the holder takes damage');
+  assert.ok(predicted.fighters[0].hp < 500, 'search must not add the no-damage heal on a damaged round');
+  // Untouched round (foe uses a status move): the heal applies in both.
+  const calm = lab({souls: [text, null], hp: [500, null], moves: {4: {SideEffect: [], SideEffectArg: []}}});
+  assert.equal(stepBattle(calm.state, [3, 4], calm.data).fighters[0].hp, 600);
+  assert.equal(expectedStepState(calm.state, [3, 4], calm.data).fighters[0].hp, 600);
+});
