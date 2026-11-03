@@ -5,6 +5,7 @@ import {parsePermanentStat, PERMANENT_STAT_OP} from './grammar-stat-bonus.mjs';
 import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix} from './grammar-damage.mjs';
 import {windowClause} from './grammar-windows.mjs';
+import {engineAtom} from './grammar-engine.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -59,6 +60,7 @@ function atom(text, inheritedHook) {
   for(const [word,value] of [...timings].sort((a,b)=>b[0].length-a[0].length))if(text.startsWith(word)){
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
   }
+  const engine=engineAtom(text,hook);if(engine)return engine; // batch 5 engine mechanisms (grammar-engine.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
     return {family:'attack-reduction',rules:[{hook:'modifyIncoming',op:'mulIncoming',pct:-Number(m[1])}]};
@@ -131,14 +133,16 @@ function clause(text, inheritedHook) {
   if((m=text.match(/^(?:自身)?满体力时(.+)$/))){predicates.push({op:'hpBelow',percent:100,compare:'eq'});text=m[1];}
   else if((m=text.match(/^(?:自身)?体力(?:低于|小于)(?:最大体力的)?1\/(\d+)时(.+)$/))){predicates.push({op:'hpBelow',fraction:Number(m[1]),compare:'lt'});text=m[2];}
   else if((m=text.match(/^若对手不处于能力提升状态则(.+)$/))){predicates.push({op:'hasStatus',who:'foe',kind:'statUp',present:false});text=m[1];}
+  // A whole-clause grammar (e.g. the engine grammar's own 若…则… form) wins over stripping a damage prefix.
   const damagePre=damagePrefix(text);
-  if(damagePre){predicates.push(...damagePre.predicates);text=damagePre.rest;}
-  const parsed=atom(text,hook);
+  const whole=damagePre?atom(text,hook):null;
+  if(damagePre&&!whole){predicates.push(...damagePre.predicates);text=damagePre.rest;}
+  const parsed=whole??atom(text,hook);
   if(!parsed)return null;
   // A permanent panel bonus has no timing or activation; a condition on it cannot be honored.
   if(predicates.length&&parsed.rules.some(n=>n.op===PERMANENT_STAT_OP))return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
-  if(hook&&parsed.rules.some(n=>n.hook!==hook))return null;
+  if(hook&&!parsed.engine&&parsed.rules.some(n=>n.hook!==hook))return null;
   return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[])],rules:parsed.rules.map(node=>conditional(node,predicates))};
 }
 
@@ -152,15 +156,17 @@ function guardPanel(parsed) {
 export function compileSoulText(source) {
   const text=normalizeSoulText(source);
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
-  // These markers change scope/activation. Never discard them as formatting.
-  if(/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/.test(text))
-    return {supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
+  // These markers change scope/activation. Never discard them as formatting. A clause containing one is only
+  // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.
+  const gated=/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/;
+  const gateReason={supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
   const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于))/g,';').split(/[;；。|\n]+/).filter(Boolean);
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
     const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
-    if(!parsed)return {supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
+    if(!parsed)return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
+    if(gated.test(part)&&!parsed.engine)return gateReason;
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
   if(!rules.length)return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
