@@ -34,7 +34,7 @@ function isConditional(node) {
 
 function isPassive(node) {
   if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
-  return node.op === 'immuneStatus' || node.op === 'mustCrit';
+  return node.op === 'immuneStatus' || node.op === 'mustCrit' || node.op === 'permanentStat';
 }
 
 export function validateTraits(traits, prefix = '特性') {
