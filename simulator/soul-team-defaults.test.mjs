@@ -69,3 +69,26 @@ test('伙伴效果 / 伙伴特性：去掉前缀按常驻处理（model）', () 
   assert.equal(gaia.supported, true, gaia.reason);
   assert.ok(gaia.assumptions.includes(PARTNER_ASSUMPTION));
 });
+
+test('金角/银角 先手攻击：多精灵对战与背包队友条件按已满足处理，第 1 回合所有技能先制+1（model）', () => {
+  const tips = '在多精灵对战中，金角大魔王和银角大魔王同时存活于出战背包时，自身首次登场后第1回合所有技能先制+1';
+  const r = compileSoulText(tips);
+  assert.equal(r.supported, true, r.reason);
+  assert.deepEqual(r.rules, [{hook: 'priority', if: [{op: 'battleRound', n: 1}], then: [{op: 'addPriority', n: 1}]}]);
+  assert.ok(r.assumptions.some(a => a.includes('多精灵对战')));
+  // Side 0 holds the soul but is slower: it moves first only in round 1.
+  const catalog = buildSoulCatalog([{Id: 9001, petId: [1], tips}], []);
+  const def = catalog.definitions[0];
+  const moves = [1, 2, 3, 4].map(ID => ({ID, Name: '技能' + ID, Category: ID <= 2 ? ID : 4, Power: ID <= 2 ? 40 : 0, Type: 1, MaxPP: 40,
+    Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [], SideEffectArg: []}));
+  const data = {moves, effects: [], types: [{id: 1, en: ['normal']}], relations: [{type: 'normal', Opponent: [{type: 'normal', multiple: 1}]}],
+    monsters: [1, 2].map(ID => ({ID, DefName: '精灵' + ID, Type: 1, stats: BASE, regularMoveIds: [1, 2, 3, 4], fifthMoveIds: []})), soulCatalog: catalog};
+  const fighters = [0, 1].map(i => ({monsterId: i + 1, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: i ? 150 : 100},
+    ...(i === 0 ? {soul: {mode: def.support, id: def.id}} : {})}));
+  let state = createBattle({seed: 1, maxRounds: 12, fighters}, data);
+  const firstActor = s => s.events.find(e => e.round === s.round && /使用/.test(e.text))?.text;
+  state = stepBattle(state, [1, 1], data);
+  assert.match(firstActor(state), /精灵1/);
+  state = stepBattle(state, [1, 1], data);
+  assert.match(firstActor(state), /精灵2/);
+});
