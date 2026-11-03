@@ -1,6 +1,6 @@
 import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
-import {traitApprox} from './traits/index.mjs';
+import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
@@ -228,7 +228,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   }
   const approxExtra={move,power,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
   let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0;
-  const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id));
+  const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id))||Boolean(state&&traitHasPassive(self,target,state,'ignoreFoeUp'));
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
     outgoingMul*=out.outgoingMul;
@@ -237,7 +237,11 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     // 15% quiet-round bonus is an afterAttack trait. Status moves do not emit afterAttack.
     if([1,2].includes(move.Category)) attackBonus+=(after.bonusDamage||0)*(sure?1:hitProb);
   }
-  if(state&&target.traits?.length) incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
+  if(state&&target.traits?.length){
+    incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
+    // Batch 5: the defender's soul can lower this attacker's skill power (damage is linear in power).
+    outgoingMul*=traitApprox(target,self,'modifyFoeOutgoing',state).foePowerMul;
+  }
   // Batch 10 (approx): 1086 adds its percent while the user's HP is below the foe's.
   for(const e of effects) if(e.id===1086&&self.hp<target.hp) outgoingMul*=1+e.args[0]/100;
   let dealt=0,strike=0;
