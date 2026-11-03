@@ -35,7 +35,7 @@ function isConditional(node) {
 
 function isPassive(node) {
   if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
-  return node.op === 'immuneStatus' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op);
+  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op);
 }
 
 export function validateTraits(traits, prefix = '特性') {
@@ -267,7 +267,13 @@ export function cloneTraitState(state) {
   return copy;
 }
 
-function scan(fighter, foe, battle, visitNode) {
+/**
+ * Walks the fighter's passive traits. `visitNode(node, {times})` gets each passive node; `times` is the path of the
+ * enclosing 次数类 (nTimes) window, if any. `turn` supplies the foe's move and the holder's own order for predicates.
+ * `descend` (immunity queries only) also reaches own-hook windows that are running inside a conditional, whatever the
+ * conditional's predicate says now: a window started at the first move keeps its immunity afterwards.
+ */
+function scan(fighter, foe, battle, visitNode, turn = null, {descend = false} = {}) {
   if (!fighter?.traits?.length) return null;
   const ctx = {
     self: fighter,
@@ -276,10 +282,27 @@ function scan(fighter, foe, battle, visitNode) {
     boss: battle?.boss ?? 0,
     round: battle?.round ?? 0,
     lastTriggered: null,
-    movedFirst: false,
+    movedFirst: turn?.movedFirst ?? false,
+    move: turn?.move ?? null,
   };
   let found = null;
-  const walk = (nodes, prefix) => {
+  const walkRunning = (nodes, prefix, times) => {
+    if (!nodes) return;
+    for (let i = 0; i < nodes.length; i++) {
+      const path = nodePath(prefix, i);
+      const node = nodes[i];
+      const duration = durationOf(node);
+      if (duration) {
+        if (node.hook && fighter.traitState?.[path]?.a === 1) walk(node.actions, `${path}/a`, duration.kind === 'nTimes' ? path : times);
+        continue;
+      }
+      if (isConditional(node)) {
+        walkRunning(node.then, `${path}/t`, times);
+        walkRunning(node.else, `${path}/e`, times);
+      }
+    }
+  };
+  const walk = (nodes, prefix, times) => {
     if (!nodes) return;
     for (let i = 0; i < nodes.length; i++) {
       const path = nodePath(prefix, i);
@@ -287,34 +310,81 @@ function scan(fighter, foe, battle, visitNode) {
       const duration = durationOf(node);
       if (duration) {
         if (fighter.traitState?.[path]?.a !== 1) continue;
-        walk(node.actions, `${path}/a`);
+        walk(node.actions, `${path}/a`, duration.kind === 'nTimes' ? path : times);
         continue;
       }
       // Hooked actions are not permanent passives. An active duration may contain
       // unhooked passive nodes, but a future timed condition is not active yet.
-      if (node.hook) continue;
-      if (isConditional(node)) {
-        const ok = node.if.every(pred => testPredicate(pred, ctx));
-        walk(ok ? node.then : node.else, `${path}/${ok ? 't' : 'e'}`);
+      if (node.hook) {
+        if (descend && isConditional(node)) {
+          walkRunning(node.then, `${path}/t`, times);
+          walkRunning(node.else, `${path}/e`, times);
+        }
         continue;
       }
-      const value = visitNode(node);
+      if (isConditional(node)) {
+        const ok = node.if.every(pred => testPredicate(pred, ctx));
+        walk(ok ? node.then : node.else, `${path}/${ok ? 't' : 'e'}`, times);
+        if (descend) walkRunning(ok ? node.else : node.then, `${path}/${ok ? 'e' : 't'}`, times);
+        continue;
+      }
+      const value = visitNode(node, {times});
       if (value != null) found = value;
     }
   };
-  walk(fighter.traits, '');
+  walk(fighter.traits, '', null);
   return found;
 }
 
-export function traitBlocks(fighter, foe, battle, kind, id) {
+function immunityApplies(node, kind, id) {
+  if (node.op !== 'immuneStatus') return false;
+  if (node.kind === 'statDown' || node.status === 'statDown') return kind === 'statDown';
+  if (kind !== 'status') return false;
+  return node.status == null || node.status === id;
+}
+
+// One charge of a 次数类 window is spent when it blocks; the window ends when no charge is left.
+function spendCharge(fighter, path) {
+  const record = fighter.traitState?.[path];
+  if (!record) return;
+  record.l -= 1;
+  if (record.l <= 0) record.a = 0;
+}
+
+/**
+ * Immunity to a status (kind 'status', with id) or to stat drops (kind 'statDown'), from the holder's own traits.
+ * A probabilistic node (chancePercent) is rolled with `random` only when the caller passes it; a deterministic-only
+ * caller never draws. A blocking 次数类 window spends one charge. `turn`: {move: the foe's move, movedFirst: holder's order}.
+ */
+export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null) {
   if (!fighter?.traits?.length) return false;
-  return scan(fighter, foe, battle, node => {
-    if (node.op !== 'immuneStatus') return null;
-    if (node.kind === 'statDown' || node.status === 'statDown') return kind === 'statDown' ? true : null;
-    if (kind !== 'status') return null;
-    if (node.status == null) return true;
-    return node.status === id ? true : null;
-  }) === true;
+  let done = false;
+  return scan(fighter, foe, battle, (node, info) => {
+    if (done || !immunityApplies(node, kind, id)) return null;
+    if (node.chancePercent != null && node.chancePercent < 100) {
+      if (!random || random() * 100 >= node.chancePercent) return null;
+    }
+    if (info.times) spendCharge(fighter, info.times);
+    done = true;
+    return true;
+  }, turn, {descend: true}) === true;
+}
+
+/**
+ * Crit immunity from the defender's traits (immuneFoeCrit). Called only for a crit that would deal damage; each
+ * call rolls its own chance (one roll per node, stopping at the first success). Returns the node or null.
+ */
+export function traitCritImmunity(fighter, foe, battle, random, turn = null) {
+  if (!fighter?.traits?.length) return null;
+  let hit = null;
+  scan(fighter, foe, battle, node => {
+    if (hit || node.op !== 'immuneFoeCrit') return null;
+    const chance = node.chancePercent ?? 100;
+    if (chance < 100 && random() * 100 >= chance) return null;
+    hit = node;
+    return true;
+  }, turn, {descend: true});
+  return hit;
 }
 
 export function traitMustCrit(fighter, foe, battle) {

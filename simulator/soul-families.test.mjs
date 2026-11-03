@@ -45,7 +45,7 @@ test('whole-source compilation retains conditions and rejects unknown rewards, a
   // 受到的伤害减少 / 造成的伤害增加 without a range are batch-3 model rules (soul-batch-damage.test.mjs); "所有" stays unsupported.
   for(const text of [
     '天生免疫能力下降状态；未知的奖励','回合开始时受到的所有攻击伤害减少10%',
-    '回合开始时免疫异常状态','50%概率免疫异常状态','首次登场时恢复300点体力',
+    '回合开始时免疫异常状态','首次登场时恢复300点体力',
     '回合结束时恢复250点体力；累计层数+1','下回合所有技能先制+2']){
     const r=compileSoulText(text);assert.equal(r.supported,false,text);assert.deepEqual(r.rules,[],text);
   }
