@@ -31,3 +31,24 @@ test('untyped 附加N点伤害 is fixed damage after an attack, with or without 
     assert.equal(r.assumptions.length, 1, text);
   }
 });
+
+test('batch-5 engine clauses combine with batch-2 attack-status and own a timed first-entry shield', () => {
+  const lethal = compileSoulText('每次使用攻击技能都有30%概率令对手害怕；受到致命伤害时有1次机会残留1点体力（boss无效）');
+  assert.equal(lethal.supported, true);
+  assert.deepEqual(lethal.families, ['attack-status', 'survive-lethal-hit']);
+  const shield = compileSoulText('首次出场时带有能抵挡150点伤害的护盾，该护盾持续3回合。');
+  assert.equal(shield.supported, true);
+});
+
+test('the engine grammar keeps its own 若…则… condition instead of the damage prefix', () => {
+  assert.equal(compileSoulText('若对手处于烧伤状态，则对手释放的所有属性技能失效').supported, true);
+});
+
+test('engine skill lockout combines with a 每回合 stage clause; an entry window wraps ignore-foe-up', () => {
+  const lock = compileSoulText('若对手处于烧伤状态则对手无法使用属性技能（boss无效）；每回合攻击+1、速度+1');
+  assert.equal(lock.supported, true);
+  assert.deepEqual(lock.families, ['skill-disable', 'timed-stage']);
+  const ignore = compileSoulText('登场3回合内无视对手的防御和特防能力提升状态');
+  assert.equal(ignore.supported, true);
+  assert.equal(ignore.rules[0].duration, 'nTurns');
+});
