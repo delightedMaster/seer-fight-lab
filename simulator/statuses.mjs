@@ -82,6 +82,11 @@ export function hasStatusImmunity(fighter) {
   return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
 
+/** Set by the trait 'statusTurnCap' (traits/primitives.mjs) at entry: statuses attached to this fighter last one round. */
+export function isStatusCapped(fighter) {
+  return fighter.traitState?.['cap:status']?.a === 1;
+}
+
 function reflectsIncomingStatus(fighter) {
   return (fighter.effects || []).some((e) => e.reflectStatus && !e.delay && (e.turns == null || e.turns > 0));
 }
@@ -121,7 +126,8 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     applyStatus(source, statusId, turns, log, fighter, true, random);
     return false;
   }
-  const duration = turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random));
+  // Batch 29 r2 (group B): a holder with the 'cap:status' trait mark gets one-round statuses and draws no default roll.
+  const duration = !convert && isStatusCapped(fighter) ? 1 : (turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random)));
   fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
   const entry = {id: statusId, turns: duration};
   fighter.statuses.push(entry);
@@ -141,7 +147,7 @@ export function addWeaknessLayer(fighter, log, source, reflected) {
   }
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
   const existing = fighter.statuses.find((s) => s.id === 11);
-  const turns = (existing?.turns || 0) + 1;
+  const turns = isStatusCapped(fighter) ? 1 : (existing?.turns || 0) + 1;
   fighter.statuses = fighter.statuses.filter((s) => s.id !== 11);
   fighter.statuses.push({id: 11, turns});
   log(`${fighter.name} 陷入衰弱（剩余 ${turns} 回合）`);

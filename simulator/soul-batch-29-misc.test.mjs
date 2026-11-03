@@ -101,7 +101,6 @@ const PARSE = [
   ['上场后2回合内使对手属性技能无效（只触发一次）', 'skill-disable', 'model'],
   ['上场第一回合免疫并反弹所有异常状态（每场战斗只能触发一次）', 'status-reflect-window', 'model'],
   ['造成的伤害增加5%,速度+25', 'outgoing-damage-increase', 'model'],
-  ['先出手时2回合内免疫异常状态', 'status-immunity', 'unsupported'],
   ['战斗阶段结束时若对手不处于能力下降状态则每回合减少1/4最大HP（boss无效）', 'foe-hp-reduce', 'model'],
 ];
 
