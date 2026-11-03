@@ -348,6 +348,7 @@ export function expectedStepState(state, actions, data) {
     if (blow.attacked) struck[1 - i] = true;
     heal[i] += blow.heal * scale;
   }
+  const endDamage = [0, 0];
   for (let i = 0; i < 2; i++) {
     const fighter = next.fighters[i];
     if (struck[i] && fighter.traits?.length) {
@@ -357,8 +358,13 @@ export function expectedStepState(state, actions, data) {
     if (hp[i] > 0 && fighter.traits?.length) {
       const end = traitApprox(fighter, next.fighters[1 - i], 'turnEnd', next, {armDurations: true});
       if (end.heal) hp[i] += end.heal;
+      // Turn-end damage a trait deals to the foe (batch 3). Both sides' damage lands before the final clamp.
+      endDamage[1 - i] += end.bonusDamage || 0;
     }
-    hp[i] = Math.max(0, Math.min(fighter.maxHp, hp[i] + heal[i]));
+  }
+  for (let i = 0; i < 2; i++) {
+    const fighter = next.fighters[i];
+    hp[i] = Math.max(0, Math.min(fighter.maxHp, hp[i] - endDamage[i] + heal[i]));
     fighter.hp = hp[i];
   }
   endTraitTurn(next.fighters, next.round);
