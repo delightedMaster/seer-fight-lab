@@ -2,6 +2,7 @@
 // or unmatched remainder is executable. All numbers remain literal parameters.
 import {validateTraits} from '../traits/index.mjs';
 import {parsePermanentStat, PERMANENT_STAT_OP} from './grammar-stat-bonus.mjs';
+import {timedClause} from './grammar-timed.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -143,7 +144,7 @@ export function compileSoulText(source) {
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of parts){
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
-    const parsed=clause(part,inheritedHook);
+    const parsed=clause(part,inheritedHook)??timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION});
     if(!parsed)return {supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
