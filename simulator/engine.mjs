@@ -25,7 +25,7 @@ import {
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits} from './traits/index.mjs';
-import {isHealBlocked} from './traits/engine-ops.mjs';
+import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
@@ -767,9 +767,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   }
   procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
     effectContext(state, log, damage, self, target, extra), data, experimentalPlan);
+  // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
+  // reads stage changes (stageCheck nodes) sees the stage changes made since the previous checkpoint. `lastActor` is the
+  // side whose action produced them (-1 for round-start effects and round-end ticks).
+  const stageHolders=fs.map(f=>traitsHaveHook(f.traits,'stageCheck'));
+  let lastActor=-1;
+  const stageCheckpoint=actor=>{
+    for(let h=0;h<fs.length;h++){
+      if(!stageHolders[h]) continue;
+      const ctx=effectContext(state, log, damage, fs[h], fs[1-h], {});
+      ctx.actorIsFoe=actor===1-h;
+      emit('stageCheck', ctx, fs[h].traits);
+    }
+  };
   for(let turn=0;turn<2;turn++) {
     const i=order[turn],self=fs[i],target=fs[1-i],move=selected[i];
     if(self.hp<=0||target.hp<=0) break;
+    if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=i;}
     // 「对手行动开始时」：当前行动者是对方的对手，先结算对方身上的毒/烧等。
     tickStatusesOnOpponentActionStart(target, self, {damage, heal, random:()=>battleRandom(state), log});
     if(self.hp<=0||target.hp<=0) break;
@@ -832,6 +846,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       log('未命中');
       // Miss hook (1282): runs only when a move with that effect misses.
       if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      // Batch 29r2 (status): the defender's soul sees an attack that missed it (foeMiss nodes, e.g. 121).
+      if (target.traits?.length && [1, 2].includes(Number(move.Category)))
+        emit('foeMiss', effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}), target.traits);
       continue;
     }
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
@@ -1002,6 +1019,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
   }
   if (fs.every(f => f.hp > 0)) {
+    if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
     for(const f of fs) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     endTraitTurn(fs, state.round);
     if (fs.every(f => f.hp > 0)) {
