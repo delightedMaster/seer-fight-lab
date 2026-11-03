@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {compileSoulText} from './souls/compile.mjs';
 import {buildSoulCatalog} from './souls/catalog.mjs';
 import {createBattle, stepBattle, cloneBattleState} from './engine.mjs';
-import {validateTraits, traitHitModifiers} from './traits/index.mjs';
+import {validateTraits, traitHitModifiers, traitApprox} from './traits/index.mjs';
 import {expectedDamage} from './strategy.mjs';
 
 const BASE = {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100};
@@ -467,4 +467,34 @@ test('traitHitModifiers 只读取对应持有方的钩子，不抽取随机数',
   assert.equal(result.dodgePct, 40);
   assert.equal(result.mustHit, false);
   assert.equal(result.hitDelta, 0);
+});
+
+test('turnAtLeast: a nextRound approximation sees the round about to be played, as the engine does', () => {
+  const traits = [{hook: 'modifyOutgoing', if: [{op: 'turnAtLeast', n: 2}], then: [{op: 'mulOutgoing', pct: 50}]}];
+  validateTraits(traits);
+  const holder = {traits, stages: {}, hp: 100, maxHp: 100};
+  const foe = {traits: [], stages: {}, hp: 100, maxHp: 100};
+  // battle.round is the last finished round (1); the approximation is for round 2.
+  assert.equal(traitApprox(holder, foe, 'modifyOutgoing', {round: 1}, {nextRound: true}).outgoingMul, 1.5);
+  assert.equal(traitApprox(holder, foe, 'modifyOutgoing', {round: 1}).outgoingMul, 1);
+  assert.equal(traitApprox(holder, foe, 'modifyOutgoing', {round: 0}, {nextRound: true}).outgoingMul, 1);
+});
+
+test('turnAtLeast: the predicted round-2 damage matches the engine settlement in round 2', () => {
+  const traits = [{hook: 'modifyOutgoing', if: [{op: 'turnAtLeast', n: 2}], then: [{op: 'mulOutgoing', pct: 50}]}];
+  validateTraits(traits);
+  const run = withTrait => {
+    const b = battle({traits: [withTrait ? traits : null, null], spd: [150, 100]});
+    const r1 = stepBattle(b.state, [1, 1], b.data);
+    const predicted = expectedDamage(r1.fighters[0], r1.fighters[1], b.data.moves[0], b.data, r1, {});
+    const r2 = stepBattle(r1, [1, 1], b.data);
+    const real = r1.fighters[1].hp - r2.fighters[1].hp;
+    return {predicted: predicted.dealt, real};
+  };
+  const plain = run(false), boosted = run(true);
+  // The boost must be visible in the real round-2 settlement and in the prediction for that round.
+  assert.ok(boosted.real > plain.real, `real ${boosted.real} vs ${plain.real}`);
+  assert.ok(boosted.predicted > plain.predicted, `predicted ${boosted.predicted} vs ${plain.predicted}`);
+  assert.ok(Math.abs(boosted.predicted / plain.predicted - boosted.real / plain.real) < 0.1,
+    `ratios: predicted ${boosted.predicted / plain.predicted}, real ${boosted.real / plain.real}`);
 });
