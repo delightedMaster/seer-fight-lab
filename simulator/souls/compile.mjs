@@ -4,6 +4,7 @@ import {validateTraits} from '../traits/index.mjs';
 import {parsePermanentStat, PERMANENT_STAT_OP} from './grammar-stat-bonus.mjs';
 import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix} from './grammar-damage.mjs';
+import {windowClause} from './grammar-windows.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -115,6 +116,8 @@ function clause(text, inheritedHook) {
   const predicates=[];
   const boss=text.match(/（boss(无效|有效)）$/);
   if(boss){text=text.slice(0,-boss[0].length);if(boss[1]==='无效')predicates.push({op:'affectedBoss',value:0});}
+  const windowed=windowClause(text,{damageHealAssumption:DAMAGE_HEAL_ASSUMPTION});
+  if(windowed)return {...windowed,rules:windowed.rules.map(node=>conditional(node,predicates))};
   let hook=inheritedHook;
   for(const [word,value] of [...timings].sort((a,b)=>b[0].length-a[0].length))if(text.startsWith(word)){
     hook=value;text=text.slice(word.length).replace(/^[，,:：]/,'');break;
@@ -150,7 +153,7 @@ export function compileSoulText(source) {
   const text=normalizeSoulText(source);
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
   // These markers change scope/activation. Never discard them as formatting.
-  if(/组合加成|限定|首次|下回合|当回合|回合内|下\d+次|层|复活|重生|替换|未触发/.test(text))
+  if(/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/.test(text))
     return {supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
   const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于))/g,';').split(/[;；。|\n]+/).filter(Boolean);
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
