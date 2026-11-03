@@ -24,7 +24,7 @@ import {
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
-import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, cloneTraitState, validateTraits} from './traits/index.mjs';
+import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits} from './traits/index.mjs';
 import {isHealBlocked} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
@@ -813,6 +813,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
     const avoidDodge = missAvoidance(target, move);
+    // Batch 29: soul hit modifiers (attacker hitCheck, defender defendHit). Empty for battles without such souls.
+    const soulHit = traitHitModifiers(self, target, (holder, other) => effectContext(state, log, damage, holder, other, {turnIndex:turn, move, movedFirst:order[0]===state.fighters.indexOf(holder)}));
+    const dodgeTotal = soulHit.dodgePct ? Math.min(100, avoidDodge + soulHit.dodgePct) : avoidDodge;
+    const hitNeeded = soulHit.hitDelta ? Math.max(0, hitChance + soulHit.hitDelta) : hitChance;
     let mustHitByMove = false;
     let mustMissByMove = false;
     if (effectsHaveHook(effects, 'accuracy')) {
@@ -821,10 +825,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       mustHitByMove = accuracyCtx.mustHit === true;
       mustMissByMove = accuracyCtx.mustMiss === true;
     }
-    const sure = Boolean(move.MustHit) || mustHitByMove || sureHitAura(self, move);
+    const sure = Boolean(move.MustHit) || mustHitByMove || soulHit.mustHit || sureHitAura(self, move);
     const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
-    const dodged = () => avoidDodge >= 100 || (avoidDodge > 0 && battleRandom(state) * 100 < avoidDodge);
-    if (mustMissByMove || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitChance))) {
+    const dodged = () => dodgeTotal >= 100 || (dodgeTotal > 0 && battleRandom(state) * 100 < dodgeTotal);
+    if (mustMissByMove || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitNeeded))) {
       log('未命中');
       // Miss hook (1282): runs only when a move with that effect misses.
       if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
