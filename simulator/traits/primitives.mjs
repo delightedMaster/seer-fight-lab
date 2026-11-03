@@ -53,7 +53,8 @@ export const PRIMITIVES = {
     const victim = who(ctx, node.target ?? 'foe');
     if(victim.hp<=0)return false;
     const id = statusId(node.status);
-    if (ctx.blocksStatus?.(victim, id) || hasStatusImmunity(victim)) {
+    // bypassTraitImmunity (soul note "无视boss特效中的免疫异常状态") skips only trait/soul immunity, not skill effects.
+    if ((!node.bypassTraitImmunity && ctx.blocksStatus?.(victim, id)) || hasStatusImmunity(victim)) {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
@@ -69,6 +70,8 @@ export const PRIMITIVES = {
   },
   stage(node, ctx) {
     if (ctx.approx) return false;
+    // Optional per-use chance (batch 29 step 5), read the same way as inflict.
+    if (node.chance != null && node.chance < 100 && ctx.random() * 100 >= node.chance) return false;
     const fighter = who(ctx, node.target);
     const keys = resolveStageKey(node.stat);
     if (node.delta < 0 && (!ctx.canStage(fighter, node.delta) || ctx.blocksStatDown?.(fighter))) {
@@ -135,6 +138,8 @@ export const PRIMITIVES = {
   },
   clearEffect(node, ctx) {
     if (ctx.approx) return false;
+    // Optional per-use chance (batch 29 step 2), read the same way as inflict.
+    if (node.chance != null && node.chance < 100 && ctx.random() * 100 >= node.chance) return false;
     const fighter = who(ctx, node.target);
     let changed = false;
     if (node.what === 'statUp') changed = clearStageSign(fighter, 'up');
@@ -211,7 +216,10 @@ export function validatePrimitive(node) {
     if(node.of!=null&&!['self','foe'].includes(node.of)) throw Error('伤害基数对象无效');
   }
   if (node.op==='markRound'&&(typeof node.key!=='string'||!/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('标记名无效');
-  if (node.op==='stage') {resolveStageKey(node.stat);integer(node.delta,-10000);}
+  if (node.op==='stage') {
+    resolveStageKey(node.stat);integer(node.delta,-10000);
+    if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('能力概率无效');
+  }
   if (node.op==='inflict') {
     const id=statusId(node.status); if(!STATUS_DEFS[id]) throw Error('异常状态无效');
     if(node.chance!=null) {finite(node.chance); if(node.chance>100) throw Error('异常概率无效');}
@@ -228,6 +236,7 @@ export function validatePrimitive(node) {
     if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
   }
   if (node.op==='shield') {integer(node.points);if(node.kind!=null&&!['shield','barrier'].includes(node.kind))throw Error('护盾类型无效');}
+  if (node.op==='clearEffect'&&node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('清除概率无效');
   if (node.op==='clearEffect'&&!['statUp','statDown','status','turnEffect','shield','barrier'].includes(node.what)) throw Error('清除类别无效');
 }
 
