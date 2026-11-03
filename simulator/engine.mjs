@@ -450,7 +450,7 @@ function fighter(config,data,mode) {
   }
   if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
   if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));if(traits.some(n=>n.op==='highAttack'))fighterState.highAtk=true;}
-  if(traits?.some(n=>n.op==='permanentStat')){
+  if(traits?.some(n=>n.op==='permanentStat'||n.op==='permanentStatPct')){ // batch 29 r2: percent panel bonus too
     // Soul panel bonus: 体力 goes into max HP and the starting HP together, since both come from the panel.
     const panel=applyPermanentStats(stats,traits);
     Object.assign(fighterState,{stats:panel,hp:panel.hp,maxHp:panel.hp});
@@ -717,7 +717,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     emit('onKo', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     if(f.hp>0){fainted.delete(f);rebirths++;}
   }
-  function damage(f,n){const actual=hurt(f,n); if(actual>0&&f.traits?.length) f.hpLostRound=state.round; if(actual>0&&f.hp<=0) noteKo(f); return actual;}
+  // Batch 29 r2: raw HP loss. Attack hits call it directly (their reduction already ran in modifyIncoming); roundDmg
+  // is the HP the holder lost this round, read by roundDamageTaken at turn end.
+  function loseHp(f,n){const actual=hurt(f,n); if(actual>0&&f.traits?.length){f.hpLostRound=state.round; const prev=f.roundDmg?.r===state.round?f.roundDmg.n:0; f.roundDmg={r:state.round,n:prev+actual};} if(actual>0&&f.hp<=0) noteKo(f); return actual;}
+  // Every other HP loss (fixed, percent, status ticks, recoil) passes the holder's modifyDamage hook first.
+  function damage(f,n){
+    let amount=n;
+    if(f.traits?.length&&n>0){
+      const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{});
+      emit('modifyDamage',mod,f.traits);
+      if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
+    }
+    return loseHp(f,amount);
+  }
   function heal(f,n){return restore(f,n);}
   // Batch 5: a lethal red hit may leave a soul-granted HP remainder. Runs after shields and skill endure (68/506...).
   function soulSurvive(target, attacker, amount, turn, move, i) {
@@ -803,10 +815,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if(slot.pp<=0){log(`${self.name} 的所选技能 PP 已耗尽，无法出招`);continue;}
+    const ppBefore = slot.pp;
     const cost = ppCost(target);
     if (cost === 1) slot.pp--;
     else slot.pp = Math.max(0, slot.pp - cost);
     log(`${self.name} 使用「${move.Name}」`,{side:i,moveId:move.ID});
+    // Batch 29 r2: skillCast runs once PP is paid (refund hook); ppPaid is what this use took from the slot.
+    if (self.traits?.length) {
+      const use = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i});
+      use.ppPaid = ppBefore - slot.pp;
+      emit('skillCast', use, self.traits);
+    }
     const plan=self.experimental?experimentalPlan(move,data):{effects:parseEffects(move),warnings:[]};
     const effects=plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
@@ -880,7 +899,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(striking && hitCount===1) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
       const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
       let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
@@ -907,7 +926,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       if (critHit && incoming > 0 && critDamageImmune(target)) {
         log(`${target.name} 免疫致命一击的伤害加成`);
       } else if (critHit && incoming > 0) {
-        incoming = Math.floor(incoming * 2);
+        incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
         log(`${self.name} 打出致命一击`);
       }
       const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
@@ -920,7 +939,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
       const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
       strikeDamage += piped;
-      dealt = damage(target, piped);
+      dealt = loseHp(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
@@ -928,7 +947,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     } else if (striking) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const floorN = attackDamageFloor(effects);
       const rebirthMark = rebirths;
       // A rebirth ends the rest of the current multi-hit attack (REBIRTH_ENDS_MULTIHIT).
@@ -959,7 +978,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         if (hitCrit && incoming > 0 && critDamageImmune(target)) {
           log(`${target.name} 免疫致命一击的伤害加成`);
         } else if (hitCrit && incoming > 0) {
-          incoming = Math.floor(incoming * 2);
+          incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
           log(`${self.name} 打出致命一击`);
         }
         const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
@@ -971,7 +990,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
         const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
         strikeDamage += piped;
-        const part = damage(target, piped);
+        const part = loseHp(target, piped);
         if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
         dealt += part;
         if (hitCrit) critHit = true;
@@ -986,7 +1005,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     // No shield absorption/overkill/pink/true/DoT amounts enter this event.
     // A multi-hit move emits once, with the sum of HP removed by every hit that landed.
     if(dealt>0 && self.hp>0 && self.traits?.length)
-      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:turn,move,side:i,dealt,crit:critHit,hit:true,movedFirst:order[0]===i}),self.traits);
+      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:turn,move,side:i,dealt,crit:critHit,hit:true,movedFirst:order[0]===i,targetHpBefore:hpBeforeHit}),self.traits);
     if (attackResolved && [1, 2].includes(move.Category) && hasOnHitAura(target))
       procOnHit(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}));
     if (attackResolved) {
