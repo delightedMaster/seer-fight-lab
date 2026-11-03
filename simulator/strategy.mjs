@@ -242,7 +242,8 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     traitHeal+=out.heal;
   }
   if(state&&target.traits?.length){
-    incomingMul=traitApprox(target,self,'modifyIncoming',state).incomingMul;
+    // The attacking move is passed so move-conditional reductions (e.g. 先制技能伤害减少, 353) are planned like settled.
+    incomingMul=traitApprox(target,self,'modifyIncoming',state,{move}).incomingMul;
     // Batch 5: the defender's soul can lower this attacker's skill power (damage is linear in power).
     outgoingMul*=traitApprox(target,self,'modifyFoeOutgoing',state).foePowerMul;
   }
