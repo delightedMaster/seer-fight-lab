@@ -29,6 +29,9 @@ const timings = new Map([
 // Display-only effects (UI information, no battle settlement). A soul made only of these compiles to no rules and is
 // complete with family 'no-battle-effect'. Closed list: add a wording only after confirming it never affects a battle.
 const DISPLAY_ONLY = [/^永久看穿敌方精灵血量$/];
+// Batch 29 r2 (decision 2026-11-03): clauses that only act on the NEXT fighter sent out. A single battle ends at the
+// first KO, so these never settle; they are complete with family 'no-single-battle-effect' (wording in app.mjs).
+const SINGLE_BATTLE_ONLY_TEAM = [/^若击败中毒的对手[，,]则下一个出场的对手也进入中毒状态$/, /^死亡时下一只出战精灵继承自己的能力提升状态$/];
 const headers = new Map([
   ['常驻效果：',null],['触发效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
   ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],
@@ -188,11 +191,12 @@ export function compileSoulText(source) {
   const gated=/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/;
   const gateReason={supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
   // A leading list marker (①, ②…) numbers a clause and carries no meaning; strip it per clause.
-  const parts=text.replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean).map(p=>p.replace(/^[\u2460-\u2469]/,''));
+  const parts=text.replace(/[，,](?=死亡时反弹)/g,';').replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean).map(p=>p.replace(/^[\u2460-\u2469]/,''));
   const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
   for(const part of scopeBossParts(parts,p=>headers.has(p))){ // batch 29 r2: standalone boss qualifiers join their clauses
     if(headers.has(part)){inheritedHook=headers.get(part);continue;}
     if(DISPLAY_ONLY.some(re=>re.test(part))){families.add('no-battle-effect');continue;}
+    if(SINGLE_BATTLE_ONLY_TEAM.some(re=>re.test(part))){families.add('no-single-battle-effect');continue;}
     const team=teamClause(part); // #27 bag/teammate defaults (grammar-team.mjs)
     if(team?.skip)continue;
     if(team){
@@ -212,7 +216,7 @@ export function compileSoulText(source) {
     if(gated.test(part)&&!parsed.engine)return gateReason;
     rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
   }
-  if(!rules.length&&!families.has('no-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
+  if(!rules.length&&!families.has('no-battle-effect')&&!families.has('no-single-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
   try{validateTraits(rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
   return {supported:true,rules,families:[...families],assumptions:[...assumptions]};
 }

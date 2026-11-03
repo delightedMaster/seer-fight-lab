@@ -25,6 +25,23 @@ export const PRIMITIVES = {
     if (factor !== 1 && !ctx.approx) ctx.log?.(`特性：造成的伤害 ×${factor}`);
     return factor !== 1;
   },
+  // Batch 29 r2 (362): outgoing damage +per% for each 1% of max HP the holder has lost, counted only between from% and to%.
+  // Approximations return nothing (strategy prediction does not model this yet).
+  mulOutgoingPerMissing(node, ctx) {
+    if (ctx.approx) return false;
+    const self = ctx.self;
+    const lost = Math.floor(((self.maxHp - self.hp) * 100) / self.maxHp);
+    const steps = Math.max(0, Math.min(lost, node.to) - node.from);
+    const bonus = steps * node.per;
+    if (bonus <= 0) return false;
+    // The segments add up (not multiply): the holder's total lost-HP bonus so far lives on this emission's ctx, and each
+    // rule multiplies only the difference, so two clauses of one soul give 1 + (A + B) / 100 in total.
+    const prior = ctx.lostHpBonus ?? 0;
+    const next = prior + bonus;
+    ctx.outgoingMul *= (1 + next / 100) / (1 + prior / 100);
+    ctx.lostHpBonus = next;
+    return true;
+  },
   mulIncoming(node, ctx) {
     const factor = 1 + node.pct / 100;
     ctx.incomingMul *= factor;
@@ -46,6 +63,19 @@ export const PRIMITIVES = {
     const gained = ctx.heal(fighter, amount);
     if (gained) ctx.log(`${fighter.name} 因特性恢复 ${gained} 点体力`);
     return gained > 0;
+  },
+  // Batch 29 r2 (103): on the holder's KO, each of its own abnormal statuses is applied to the foe through inflict
+  // (so immunity and the usual apply checks still run). Approximations do not apply statuses.
+  reflectOwnStatus(node, ctx) {
+    const foe = who(ctx, 'foe');
+    if (ctx.approx || foe.hp <= 0) return false;
+    let any = false;
+    for (const status of [...(ctx.self.statuses || [])]) {
+      const def = STATUS_DEFS[status.id];
+      if (!def) continue;
+      if (PRIMITIVES.inflict({op: 'inflict', target: 'foe', status: def.name}, ctx)) any = true;
+    }
+    return any;
   },
   inflict(node, ctx) {
     if (ctx.approx) return false;
@@ -267,6 +297,10 @@ export function validatePrimitive(node) {
     for(const [k,v] of Object.entries(node.bonus)){if(!keys.includes(k))throw Error('常驻能力项无效');integer(v,1);}
   }
   if (node.op==='mustCrit') {finite(node.chancePercent);if(node.chancePercent>100)throw Error('致命概率无效');}
+  if (node.op==='mulOutgoingPerMissing') {
+    integer(node.per, 1);
+    if (!Number.isInteger(node.from) || !Number.isInteger(node.to) || node.from < 0 || node.to > 100 || node.from >= node.to) throw Error('按损失体力区间无效');
+  }
   if (node.op==='immuneStatus') {
     if(node.kind!=null&&node.kind!=='statDown') throw Error('免疫类别无效');
     if(node.status!=null&&node.status!=='statDown'&&!STATUS_DEFS[node.status]) throw Error('免疫异常编号无效');
