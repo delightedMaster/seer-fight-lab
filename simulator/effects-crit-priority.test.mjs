@@ -50,10 +50,13 @@ test('forced first (694): a holder attack acts before a faster priority move', (
   assert.deepEqual(orderOf(run({moves: {4: {Priority: 1}}}, [[1, 2], [4, 2]]), 2), [0, 1]);
 });
 
-test('forced first: when both sides hold it, normal priority and speed decide', () => {
+// 2026-11-05: both sides 必先 → the challenged side acts first (华尔兹, user decision); priority and speed are not compared.
+test('forced first: when both sides hold it, the challenged side acts first', () => {
   const moves = {1: atk(694, [2]), 2: atk(694, [2], {Priority: 1})};
-  // Fighter 0 is faster, but fighter 1 has the higher priority move.
-  assert.deepEqual(orderOf(run({moves}, [[1, 2], [1, 2]]), 2), [1, 0]);
+  // Seed 7 → challenger side 1, challenged side 0; side 1 has the higher priority move and side 0 is faster.
+  assert.deepEqual(orderOf(run({moves}, [[1, 2], [1, 2]]), 2), [0, 1]);
+  // Seed 8 → challenger side 0: the challenged side 1 acts first even though side 0 is faster.
+  assert.deepEqual(orderOf(run({moves: {1: atk(694, [2]), 2: atk(694, [2])}, seed: 8}, [[1, 2], [1, 2]]), 2), [1, 0]);
 });
 
 test('foe-side priority aura (619): the foe loses priority for N rounds', () => {
