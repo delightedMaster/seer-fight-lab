@@ -1,5 +1,5 @@
 {
-  "rules": "base-lab-0.13",
+  "rules": "base-lab-0.14",
   "ranges": {
     "1-2999": {
       "scope": "1 <= monster.ID <= 2999",
