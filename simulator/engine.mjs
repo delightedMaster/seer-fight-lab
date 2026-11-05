@@ -29,7 +29,7 @@ import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.13';
+export const RULE_VERSION = 'base-lab-0.14';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
 // Experimental mode covers every playable monster (1–MAX_MONSTER_ID); the bound is exclusive.
@@ -495,7 +495,10 @@ export function createBattle(config,data) {
   const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
   const maxRounds=config.maxRounds??10;
   if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>99) throw Error('回合上限需为 1–99 的整数');
-  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
+  // 挑战方（#35）：被挑战方即房主。未指定时由种子奇偶决定，不消耗战斗随机数。
+  const challenger=config.challenger ?? ((config.seed>>>0)&1);
+  if(![0,1].includes(challenger)) throw Error('挑战方需为 0 或 1');
+  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[],challenger};
   fighters.forEach((f,side)=>{
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
@@ -534,6 +537,10 @@ function runEntry(state) {
 export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t=state.rng; t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;}
 /** Next draw the engine would take, without advancing `state.rng`. */
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
+/** 挑战方下标；旧状态没有该字段时按 0。 */
+export function challengerOf(state) {return state.challenger===1?1:0;}
+/** 回合开始时的同时点：被挑战方先（BWIKI《对战机制》）。 */
+export function roundStartSides(state) {const c=challengerOf(state); return [1-c,c];}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 // Accuracy stages: positive as stageMultiplier; negative -1..-6 are fixed 85/70/55/45/35/25% (waterfast, jiangshibiao).
 const ACCURACY_NEGATIVE_STAGE=[0.85,0.70,0.55,0.45,0.35,0.25];
@@ -586,8 +593,8 @@ export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoi
  * Side order from priority and speed. `tieRoll` is used only when priority and speed are equal
  * and the actions are not both items; the caller decides whether that draw is consumed.
  */
-export function actingOrder(p0, p1, spd0, spd1, bothItems, tieRoll) {
-  if (bothItems) return [0, 1];
+export function actingOrder(p0, p1, spd0, spd1, bothItems, tieRoll, challenger = 0) {
+  if (bothItems) return challenger === 1 ? [1, 0] : [0, 1];
   if (p0 < p1 || (p0 === p1 && (spd0 < spd1 || (spd0 === spd1 && tieRoll < 0.5)))) return [1, 0];
   return [0, 1];
 }
@@ -785,10 +792,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     return Math.max(0, target.hp-keep);
   }
   beginTraitTurn(fs);
-  for(const f of fs) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
-  beginRoundAuras(fs, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
+  const startSides=roundStartSides(state);
+  const startOrder=startSides.map(s=>fs[s]);
+  for(const f of startOrder) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+  beginRoundAuras(startOrder, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
+  // 回合开始时类技能效果（如 39 降 PP）：在先后手判定之前、被挑战方先；被控的一方当回合无法出招，不生效（#34）。
+  procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
+    effectContext(state, log, damage, self, target, extra), data, experimentalPlan, startSides, isControlled);
   // Items occupy the whole action and resolve before skills; two items resolve in side order.
-  let order=[0,1];
+  // 双方都不出手（都用药）：挑战方先（华尔兹、PVE 百科）。
+  let order=[challengerOf(state),1-challengerOf(state)];
   const priority=selected.map((m,i)=>{
     if (m?.item) return Infinity;
     if (m && hasPriorityBlock(fs[i])) return -999;
@@ -821,8 +834,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll);
   }
   turnPlans.get(state).order = order;
-  procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
-    effectContext(state, log, damage, self, target, extra), data, experimentalPlan);
   // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
   // reads stage changes (stageCheck nodes) sees the stage changes made since the previous checkpoint. `lastActor` is the
   // side whose action produced them (-1 for round-start effects and round-end ticks).
@@ -1097,13 +1108,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   }
   if (fs.every(f => f.hp > 0)) {
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
-    for(const f of fs) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+    // 回合结束时的同时点：先手方先结算（#34，用户确认）。
+    const endOrder=order.map(s=>fs[s]);
+    for(const f of endOrder) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     endTraitTurn(fs, state.round);
     if (fs.every(f => f.hp > 0)) {
-      tickStatusesOnRoundEnd(fs, {damage, log});
-      tickRoundEffects(fs, log);
-      tickGuardTimers(fs, log);
-      tickStatusDurations(fs, {damage, heal, random: () => battleRandom(state), log,
+      tickStatusesOnRoundEnd(endOrder, {damage, log});
+      tickRoundEffects(endOrder, log);
+      tickGuardTimers(endOrder, log);
+      tickStatusDurations(endOrder, {damage, heal, random: () => battleRandom(state), log,
         canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
         blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f))});
     }
@@ -1170,7 +1183,8 @@ export function previewTurnOrder(state, actions, data) {
     return value;
   });
   if (selected.every((m) => m?.item)) {
-    return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
+    const c = challengerOf(probe);
+    return { first: c, second: 1 - c, speedTie: false, label: `双方用药：挑战方 ${c ? 'B' : 'A'} 先结算` };
   }
   const spd0 = actingSpeed(fs[0], fs[1], probe);
   const spd1 = actingSpeed(fs[1], fs[0], probe);
