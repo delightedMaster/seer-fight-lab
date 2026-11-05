@@ -222,19 +222,22 @@ test('zero-power and status moves can deal fixed damage', () => {
   assert.equal(texts(zero.next).some(text => text.includes('克制')), false);
 });
 
-test('multi-hit rolls each strike and applies side effects once', () => {
+// 2026-11-05: multi-hit is one damage formula ×N (official note L99), so it logs one damage line marked "N 段".
+test('multi-hit resolves one damage formula ×N and applies side effects once', () => {
   const exact = play({
     category: 1, power: 40,
     moves: [{ID: 1, Category: 1, Power: 40, AtkNum: 3, SideEffect: [29], SideEffectArg: [15]}],
   });
-  assert.equal(texts(exact.next).filter(text => text.includes('第 ') && text.includes('段')).length, 3);
+  const hits = exact.next.events.filter(e => e.hits === 3);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].damage % 3, 0, 'total is the single-hit damage ×3');
   assert.equal(texts(exact.next).filter(text => text.includes('固定伤害')).length, 1);
   assert.equal(exact.next.fighters[0].moves[0].pp, 19);
   const counted = play({
     category: 1, power: 40,
     moves: [{ID: 1, Category: 1, Power: 40, SideEffect: [31], SideEffectArg: [2, 2]}],
   });
-  assert.equal(texts(counted.next).filter(text => text.includes('/2 段')).length, 2);
+  assert.equal(counted.next.events.filter(e => e.hits === 2).length, 1);
   const move = {ID: 1, Name: '连击', Category: 1, Type: 1, MaxPP: 20, Power: 40, Priority: 0, MustHit: true, Accuracy: 100, AtkNum: 2, SideEffect: [], SideEffectArg: []};
   const data = {types: [{id: 1, en: ['normal']}], moves: [move], effects: []};
   assert.equal(support(move, data).ok, true);

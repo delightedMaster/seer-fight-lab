@@ -541,6 +541,10 @@ export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
 export function challengerOf(state) {return state.challenger===1?1:0;}
 /** 回合开始时的同时点：被挑战方先（BWIKI《对战机制》）。 */
 export function roundStartSides(state) {const c=challengerOf(state); return [1-c,c];}
+/** 变威力：攻击技能的命中效果把威力改成了与配置不同的值（PVE 百科「变威力」；官方说明 L128）。 */
+export function isVariablePower(move, configuredPower, effectivePower) {
+  return [1, 2].includes(Number(move?.Category)) && effectivePower !== configuredPower;
+}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
 // Accuracy stages: positive as stageMultiplier; negative -1..-6 are fixed 85/70/55/45/35/25% (waterfast, jiangshibiao).
 const ACCURACY_NEGATIVE_STAGE=[0.85,0.70,0.55,0.45,0.35,0.25];
@@ -926,14 +930,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
-    const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
+    const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:move.Power, movedFirst:order[0]===i});
     Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
     applySkillHook('power', effects, strike);
+    // 变威力（PVE 百科「变威力」；simulation-battle-system 引官方说明 L128）：本技能的命中效果改了威力，
+    // 即按当前状态重新结算伤害。变威力不受烧伤等面板威力减半影响，结算靠前的增伤
+    // （回合类「N 回合伤害提升」光环、魂印 / 特性的增伤与威力提升）无效；暴击时先破防再结算。
+    const variablePower = isVariablePower(move, move.Power, strike.power);
+    if (!variablePower) strike.power = modifyOutgoingPowerForStatus(self, move, strike.power);
     applySkillHook('outgoing', effects, strike);
-    const auraMul = auraOutgoingMul(self, move, target);
+    const auraMul = variablePower ? 1 : auraOutgoingMul(self, move, target);
     if (auraMul !== 1) strike.outgoingMul *= auraMul;
     if (auraIgnoresFoeUp(self) || traitHasPassive(self, target, state, 'ignoreFoeUp')) strike.ignoreFoeUp = true;
-    if(self.traits?.length) emit('modifyOutgoing', strike, self.traits);
+    if(self.traits?.length) {
+      const kept = {power: strike.power, outgoingMul: strike.outgoingMul};
+      emit('modifyOutgoing', strike, self.traits);
+      if (variablePower) Object.assign(strike, kept);
+    }
     if(target.traits?.length) {
       const foeSide=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, power:strike.power, movedFirst:order[0]===1-i});
       foeSide.strike=strike;
@@ -950,21 +963,27 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune;
     const hpBeforeHit = target.hp;
     const striking = [1,2].includes(move.Category) && power>0;
+    // 连击（「1 回合做 x~y 次攻击」）：官方说明 L99《关于暴击对连击的影响》——一次伤害公式 ×N，
+    // 浮动与暴击各只判定一次，增减伤、保底、护盾等按整段结算一次（simulation-battle-system）。
     const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state)) : 1;
-    if(striking && hitCount===1) {
+    if(striking) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target);
+      const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
-      const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
-      let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
-      incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
-      let traitFlat=0;
+      const baseIncoming=def=>{
+        const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
+        return Math.floor(modifyIncomingAttackForStatus(target, factor===0 ? 0 : Math.max(1, Math.floor(raw)), move.Category));
+      };
+      let incoming = baseIncoming(defNow());
+      let traitFlat=0, traitMul=1;
       if(target.traits?.length){
         const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
         incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
         emit('modifyIncoming', incomingCtx, target.traits);
-        if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
+        traitMul=incomingCtx.incomingMul;
+        if(traitMul!==1) incoming=Math.max(0, Math.floor(incoming*traitMul));
         traitFlat=incomingCtx.incomingFlat??0;
       }
       critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
@@ -980,8 +999,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       }
       // Batch 29 r2 (group B): a defender's crit immunity zeroes this hit, after the roll for the crit (see traitCritImmunity).
       const foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
+      // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，不再次触发受击方的伤害修正）。
+      const earlyBreak = variablePower && critHit && !foeCritImmune && incoming > 0;
+      if (earlyBreak) {
+        applyCritDefenseBreak(target, move.Category, log);
+        incoming = baseIncoming(defNow());
+        if (traitMul !== 1) incoming = Math.max(0, Math.floor(incoming * traitMul));
+      }
       if (foeCritImmune) {
-        const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) : 0;
+        const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) * hitCount : 0;
         incoming = 0;
         log(`${target.name} 免疫了致命一击造成的伤害`);
         if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
@@ -991,6 +1017,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
         log(`${self.name} 打出致命一击`);
       }
+      if (hitCount > 1) incoming *= hitCount;
       const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
       incomingCtx.incoming = incoming;
       applySkillHook('incoming', effects, incomingCtx);
@@ -1004,69 +1031,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       dealt = loseHp(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
-      log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
-      if (critHit && !foeCritImmune) applyCritDefenseBreak(target, move.Category, log);
-    } else if (striking) {
-      const factor=strikeEffectiveness(strike,move.Type,target.type,data);
-      const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
-      const floorN = attackDamageFloor(effects);
-      const rebirthMark = rebirths;
-      // A rebirth ends the rest of the current multi-hit attack (REBIRTH_ENDS_MULTIHIT).
-      for (let hit = 0; hit < hitCount && target.hp > 0 && rebirthMark === rebirths; hit++) {
-        const roll=(217+Math.floor(battleRandom(state)*39))/255;
-        const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
-        let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
-        incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
-        let traitFlat=0;
-        if(target.traits?.length){
-          const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
-          incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
-          emit('modifyIncoming', incomingCtx, target.traits);
-          if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
-          traitFlat=incomingCtx.incomingFlat??0;
-        }
-        let hitCrit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
-        if (!hitCrit) {
-          let chance = critChance(move, effects);
-          if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
-          chance = critWithBonuses(chance, self, strike);
-          chance = Math.max(chance, fighterCritBonus(self));
-          const forced=self.traits?.length?traitMustCrit(self,target,state):null;
-          const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
-          chance=Math.max(chance,traitCrit);
-          if (chance > 0) hitCrit = battleRandom(state) < chance;
-        }
-        // Each hit rolls its own crit immunity (batch 29 r2 group B); an immune hit deals 0 and may reflect.
-        const foeCritImmune = hitCrit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
-        if (foeCritImmune) {
-          const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) : 0;
-          incoming = 0;
-          log(`${target.name} 免疫了致命一击造成的伤害`);
-          if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
-        } else if (hitCrit && incoming > 0 && critDamageImmune(target)) {
-          log(`${target.name} 免疫致命一击的伤害加成`);
-        } else if (hitCrit && incoming > 0) {
-          incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
-          log(`${self.name} 打出致命一击`);
-        }
-        const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
-        incomingCtx.incoming = incoming;
-        applySkillHook('incoming', effects, incomingCtx);
-        incoming = Math.floor(incoming * incomingCtx.incomingMul);
-        if (traitFlat > 0 && incoming > 0) incoming = Math.max(0, incoming - traitFlat);
-        if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-        incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
-        const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
-        strikeDamage += piped;
-        const part = loseHp(target, piped);
-        if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
-        dealt += part;
-        if (hitCrit) critHit = true;
-        log(`${target.name} 受到 ${part} 点伤害（克制 ×${factor}${hitCrit?' · 致命一击':''} · 第 ${hit + 1}/${hitCount} 段）`,{damage:part,factor,roll,crit:hitCrit});
-        if (hitCrit && !foeCritImmune) applyCritDefenseBreak(target, move.Category, log);
-      }
-      attackResolved = true;
+      log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}${hitCount>1?` · ${hitCount} 段`:''}）`,{damage:dealt,factor,roll,crit:critHit,hits:hitCount});
+      if (critHit && !foeCritImmune && !earlyBreak) applyCritDefenseBreak(target, move.Category, log);
     } else if ([1, 2].includes(move.Category)) {
       attackResolved = true;
     }
