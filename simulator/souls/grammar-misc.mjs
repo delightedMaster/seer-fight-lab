@@ -24,7 +24,7 @@ export const ROUND_EVERY_ASSUMPTION = '“每N回合”指第 N、2N、3N……�
 export const DEALT_ASSUMPTION = '“造成伤害”指攻击实际造成的 HP 损失（护盾吸收后）；未命中的攻击不判断。';
 export const PRE_CRIT_ASSUMPTION = '受伤阈值按攻击基础伤害判断（致命一击加成与护盾吸收之前）；“自身体力的几分之一”按判断时的自身当前体力计。';
 export const STRENGTH_ASSUMPTION = '“强化状态”按能力提升状态（任一项能力等级为正）理解。';
-export const ORDER_SELF_ASSUMPTION = '“自己出手时”按本回合自身先出手理解（与「先出手时」相同）。';
+export const ORDER_SELF_ASSUMPTION = '“自己出手时”指自身每次出手（成功使用技能），与先后手无关（时点表：出手 = 成功使用技能；#34 统一时点词）。';
 export const IMMUNE_ATTACK_ASSUMPTION = '“免疫一切攻击技能”按攻击落空（闪避率 100%）结算，与闪避效果同机制；属性技能不受影响。';
 export const LOW_HP_PRIORITY_ASSUMPTION = '“所有攻击技能先制”指攻击类技能获得先制加值；条件按出招时的自身当前体力判断。';
 export const FOE_STATUS_TIMING_ASSUMPTION = '“若对手使用属性技能”按对手出招前（beforeFoeSkill）判断并结算；“若对手使用攻击技能”按攻击命中自身后结算（afterHit）。';
@@ -165,10 +165,10 @@ const FORMS = [
       {op: 'stage', target: 'self', stat: 'spd', delta: Number(m[2])}]}]}],
   [/^自己出手时[，,]若体力高于对手[，,]则所有攻击技能威力翻倍$/, (m, hook) => bare(hook) && {family: 'power-multiplier',
     assumptions: [ORDER_SELF_ASSUMPTION, POWER_STACK_ASSUMPTION], rules: [{hook: 'modifyOutgoing',
-      if: [{op: 'movedFirst', value: true}, {op: 'hpCompare', compare: 'gt'}], then: [{op: 'mulPower', pct: 100}]}]}],
+      if: [{op: 'hpCompare', compare: 'gt'}], then: [{op: 'mulPower', pct: 100}]}]}],
   [/^自己出手时[，,]若体力低于对手[，,]则所有技能吸收对手1\/(\d+)最大HP$/, (m, hook) => bare(hook) && {family: 'timed-drain',
     assumptions: [ORDER_SELF_ASSUMPTION, ALL_SKILL_ASSUMPTION, DRAIN_ASSUMPTION], rules: [{hook: 'afterSkill',
-      if: [{op: 'movedFirst', value: true}, {op: 'hpCompare', compare: 'lt'}], then: [{op: 'drain', fraction: Number(m[1])}]}]}],
+      if: [{op: 'hpCompare', compare: 'lt'}], then: [{op: 'drain', fraction: Number(m[1])}]}]}],
   [/^血量低于1\/(\d+)时免疫一切攻击技能$/, (m, hook) => bare(hook) && {family: 'evade-attack',
     assumptions: [IMMUNE_ATTACK_ASSUMPTION], rules: [{hook: 'defendHit',
       if: [{op: 'hpBelow', who: 'self', fraction: Number(m[1]), compare: 'lt'}], then: [{op: 'dodgeChance', pct: 100}]}]}],
