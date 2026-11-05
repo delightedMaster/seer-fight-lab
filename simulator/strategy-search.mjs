@@ -1,7 +1,7 @@
 /**
  * Multi-turn simultaneous-move search for planning (not used in stepBattle).
  */
-import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, stagedStat, actingSpeed, attackRollRaw, actingOrder, battleRandom, tickRoundEffects } from './engine.mjs';
+import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackRollRaw, actingOrder, battleRandom, tickRoundEffects } from './engine.mjs';
 import {
   legalActions,
   solveMatrix,
@@ -240,7 +240,7 @@ function applyExpectedStages(self, move, data) {
   try {
     const hit = move.MustHit
       ? 1
-      : Math.min(1, Math.max(0, (move.Accuracy * stageMultiplier(self.stages.accuracy || 0)) / 100));
+      : Math.min(1, Math.max(0, (move.Accuracy * accuracyStageMultiplier(self.stages.accuracy || 0)) / 100));
     for (const {key, delta, chance} of selfStageChanges(parseEffects(move))) {
       const applied = delta * hit * chance;
       const cur = self.stages[key] || 0;

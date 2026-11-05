@@ -205,7 +205,7 @@ test('battles without a suit or goggles stay bit-identical, including a reserved
   assert.deepEqual(c, a);
   assert.equal(a.fighters[0].traits, undefined);
   assert.equal(a.fighters[0].equipment, undefined);
-  assert.deepEqual(a.fighters.map((f) => f.hp), [172, 165]);
+  assert.deepEqual(a.fighters.map((f) => f.hp), [172, 166]); // step rounding: the 2nd hit is 61, was 62 (see docs/battle-mechanism-findings.md 2026-11-05)
   assert.equal(a.rng, 1767624627);
   assert.deepEqual(cloneBattleState(a), structuredClone(a));
 });
@@ -311,6 +311,8 @@ test('300 fixed damage is skipped when the hit knocks the holder out', () => {
   assert.equal(next.result, 'A');
 });
 
+// Step-wise rounding for this panel (atk 120, def 40, power 40, level 100): floor the base, then floor(base × R/255).
+const stepRollBase = (roll) => Math.floor(Math.floor((100 * 0.4 + 2) * 40 * 120 / 40 / 50 + 2) * Math.round(roll * 255) / 255);
 test('a hit of at least 300 arms ×1.4 once, across a status round, and does not stack', () => {
   const panel = [
     {hp: 4000, atk: 100, def: 40, spAtk: 80, spDef: 80, spd: 200},
@@ -333,7 +335,7 @@ test('a hit of at least 300 arms ×1.4 once, across a status round, and does not
   assert.equal(suitedHits[1].damage, plainHits[1].damage);
   const boosted = suitedHits[2];
   const control = plainHits[2];
-  const raw = ((100 * 0.4 + 2) * 40 * 120 / 40 / 50 + 2) * boosted.roll;
+  const raw = stepRollBase(boosted.roll);
   const withBoost = Math.floor(raw * (1 + HUANGYU_BOOST_PCT / 100));
   const expected = boosted.crit ? Math.floor(withBoost * 2) : withBoost;
   assert.equal(boosted.damage, expected);
@@ -342,7 +344,7 @@ test('a hit of at least 300 arms ×1.4 once, across a status round, and does not
   assert.equal(texts(suited).filter((line) => line.includes('×1.4')).length, 1);
   const again = stepBattle(stepBattle(suited, [2, 3], battle({seed: 9, panel, equipment: [null, suitOnly]}).data), [3, 1], battle({seed: 9, panel, equipment: [null, suitOnly]}).data);
   const rearmed = damageEvents(again).at(-1);
-  const reRaw = ((100 * 0.4 + 2) * 40 * 120 / 40 / 50 + 2) * rearmed.roll;
+  const reRaw = stepRollBase(rearmed.roll);
   const reBoost = Math.floor(reRaw * (1 + HUANGYU_BOOST_PCT / 100));
   assert.equal(rearmed.damage, rearmed.crit ? Math.floor(reBoost * 2) : reBoost);
   assert.equal(texts(again).filter((line) => line.includes('×1.4')).length, 2);

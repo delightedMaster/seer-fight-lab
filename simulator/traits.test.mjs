@@ -79,10 +79,10 @@ test('no-trait battles stay bit-identical, including the strategy solver', async
   assert.equal(state.rng, 3031295967);
   assert.deepEqual(texts(state), ['精灵1 使用「技能1」', '精灵2 受到 58 点伤害（克制 ×1）', '精灵2 受到 15 点固定伤害', '精灵2 使用「技能2」', '精灵1 受到 59 点伤害（克制 ×1）']);
   state = stepBattle(state, [2, 1], data);
-  assert.deepEqual(state.fighters.map(fighter => fighter.hp), [172, 165]);
+  assert.deepEqual(state.fighters.map(fighter => fighter.hp), [172, 166]); // step rounding: 2nd hit 61 (was 62)
   assert.equal(state.rng, 1767624627);
   state = stepBattle(state, [3, 3], data);
-  assert.deepEqual(state.fighters.map(fighter => fighter.hp), [172, 165]);
+  assert.deepEqual(state.fighters.map(fighter => fighter.hp), [172, 166]); // step rounding: 2nd hit 61 (was 62)
   assert.equal(state.rng, 1767624627);
   assert.deepEqual(cloneBattleState(state), structuredClone(state));
   const start = createBattle({seed: 11, fighters: [
