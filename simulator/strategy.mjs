@@ -151,7 +151,7 @@ function spendsPp(fighter,action){
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
 const noBlow = () => ({dealt:0, heal:0, recoil:0, strikeDamage:0, attacked:false, connected:false});
-export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null} = {}) {
+export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null, foeAction = null} = {}) {
   if (action?.item) return Infinity;
   const fighter = state.fighters[side];
   if (Number.isInteger(action) && hasPriorityBlock(fighter)) return -999;
@@ -168,7 +168,8 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   if (moveHasPriorityHook(move)) {
     const foe = state.fighters[1 - side];
     // approx: a percent priority chance (482) counts as taken when its chance is at least 50.
-    const ctx = {self: fighter, target: foe, foe, move, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
+    const foeMove = Number.isInteger(foeAction) ? moveById(data, foeAction) : null;
+    const ctx = {self: fighter, target: foe, foe, move, foeMove, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
     Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(foe.type, fighter.type, data) > 1});
     const fromMove = movePriorityAdd(move, ctx);
     if (fromMove) value += fromMove;
@@ -321,7 +322,7 @@ export function projectedScore(state,data,actionA,actionB){
   }
   const heal=[0,0];
   const actions=[actionA,actionB];
-  const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data));
+  const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data, {foeAction: actions[1-i]}));
   const bothItems=actions.every(action=>action?.item);
   const spd0=actingSpeed(state.fighters[0],state.fighters[1],state), spd1=actingSpeed(state.fighters[1],state.fighters[0],state);
   const tied=!bothItems && priority[0]===priority[1] && spd0===spd1 && !bothForcedFirst(priority[0],priority[1]);

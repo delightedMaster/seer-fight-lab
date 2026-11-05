@@ -732,6 +732,8 @@ function restore(f,n){const actual=Math.min(f.maxHp-f.hp,Math.max(0,Math.floor(n
 function effectContext(state, log, damage, self, target, extra) {
   const ctx = {
     state, self, foe:target, target,
+    // The action the foe chose this round (null: item / wait / no plan yet). Read by 1630.
+    get foeMove() { return turnInfoFor(state, self)?.move ?? null; },
     boss:state.boss??0, round:state.round,
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:extra.turnIndex??0,

@@ -544,6 +544,7 @@ const TURN_LABEL = {
   // Second aura of an effect that grants two 下 N 回合 states (the first one uses the plain effect id).
   '827:dmg': '攻击伤害翻倍',
   '1552:sure': '攻击必定命中',
+  '801:heal': '造成的伤害恢复自身体力',
 };
 
 export function turnEffectLabel(id) {
