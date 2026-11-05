@@ -32,7 +32,8 @@ export function engineAtom(text, hook) {
     const rules = [{hook: 'onKo', duration: 'nTimes', n: 1, actions: [{op: 'rebirth', chancePercent: Number(m[1]), clearStages: true}]}];
     const notes = [REBIRTH_ASSUMPTION];
     if (m[2]) {
-      rules.push({hook: 'onKo', if: [{op: 'previousTriggered'}], then: [{hook: 'onKo', duration: 'nTurns', n: Number(m[2]) + 1,
+      // #34: the rebirth round's remainder does not count (REBIRTH_POWER_ASSUMPTION): the next N full rounds.
+      rules.push({hook: 'onKo', if: [{op: 'previousTriggered'}], then: [{hook: 'onKo', duration: 'nextTurns', n: Number(m[2]),
         actions: [{hook: 'modifyOutgoing', op: 'powerPct', pct: Number(m[3])}]}]});
       notes.push(REBIRTH_POWER_ASSUMPTION, POWER_WINDOW_ASSUMPTION);
     }
