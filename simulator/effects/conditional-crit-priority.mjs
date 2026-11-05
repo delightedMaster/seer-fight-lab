@@ -25,7 +25,7 @@ export const CRIT_PRIORITY_SHAPES = {
   540: 't', 731: 't', 1748: 't', 1722: 'tn', 555: 't', 662: 't', 2052: 't', 506: 'n', 1068: 'tn', 623: 't',
   1640: '', 1639: '', 1590: '', 1325: '', 1420: '', 1349: '',
   170: 'f', 664: '', 694: 't', 666: '', 83: '', 1552: '', 777: 't', 823: 't', 827: 'tt', 1310: 't', 1817: '',
-  1251: '', 1634: '', 1412: '', 619: 'tn', 1026: 'tn', 868: 'n', 867: 'n', 979: 'tn', 880: 'n', 1123: 'tn',
+  1251: '', 1634: '', 1412: '', 1630: 'cS', 801: 'tt', 619: 'tn', 1026: 'tn', 868: 'n', 867: 'n', 979: 'tn', 880: 'n', 1123: 'tn',
   743: 'tn', 1223: 'ntn',
   828: '', 1174: '', 2020: '', 1484: '', 1117: '', 1292: 'n', 616: 'fn', 454: 'fn', 954: '', 836: 'n',
   747: 'n', 1070: '', 1243: '', 1081: '', 779: '', 668: '', 1956: '', 1487: '', 2079: '', 539: '', 1491: '',
@@ -98,7 +98,7 @@ export function critWithBonuses(chance, fighter, strike) {
   return Math.max(chance, Math.min(chance + bonus, strike.critCap ?? Infinity));
 }
 
-export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
+export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflict}) {
   const defs = new Map();
   const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
   const critNext = (c, turns) => { c.grantMustCrit(c.self, {turns, next: true}); return true; };
@@ -256,6 +256,13 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
     h.delayedAura(c, '827:dmg', a[1], {op: 'outgoingMul', a: 2, attacksOnly: true}, c.self);
     return true;
   });
+  // 801: the heal is the full damage dealt (「造成的伤害恢复自身体力」 gives no fraction; assumption: 100%).
+  def(801, '必定先出手', ['afterAttack'], (c, a) => {
+    if (!clearedUp(c)) return false;
+    grantFirst(c, 801, a[0], {allSkills: true});
+    h.delayedAura(c, '801:heal', a[1], {op: 'healDealt', pct: 100}, c.self);
+    return true;
+  });
   def(1310, '必定先出手', ['power', 'afterAttack'], (c, a) => {
     // The steal happens before damage (#34); the grant after the attack, like 1180.
     if (c.hook === 'power') { c.self.stole1310 = count(takeFoeUp({...c, h})) > 0; return c.self.stole1310; }
@@ -274,6 +281,18 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
   firstIf(1251, '自身体力低于200时必定先手', c => c.self.hp < 200, FIRST_TIER.below200);
   firstIf(1634, '自身体力低于250时必定先手', c => c.self.hp < 250, FIRST_TIER.below250);
   firstIf(1412, '自身体力低于300时必定先手', c => c.self.hp < 300, FIRST_TIER.below300);
+  // 1630: if the foe's move this round is an attack, this move is 攻击条件必先 and, on a hit, X% inflicts a status.
+  // Both parts read the foe's chosen action (engine ctx.foeMove; strategy passes the foe action).
+  const foeAttacks = c => [1, 2].includes(Number(c.foeMove?.Category));
+  const on1630 = inflict('foe', a => a[1], {chance: a => a[0]});
+  def(1630, '对手使用攻击技能时必定先出手', ['priority', 'afterAttack'], (c, a) => {
+    if (!foeAttacks(c)) return false;
+    if (c.hook !== 'afterAttack') {
+      c.forcedTier = Math.max(c.forcedTier ?? 0, FIRST_TIER.attackCondition);
+      return true;
+    }
+    return c.hit === true ? on1630(c, a) : false;
+  });
 
   def(694, '下N回合攻击必定先出手', ['afterAttack'], (c, a) => {
     // Granted by a status skill → 属性下回合无条件必先; by an attack → 攻击下回合无条件必先.

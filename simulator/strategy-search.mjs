@@ -295,6 +295,7 @@ export function expectedStepState(state, actions, data) {
   const heal = [0, 0];
   const priority = actions.map((action, i) => actionPriorityValue(next, action, i, data, {
     commitNext: true,
+    foeAction: actions[1 - i],
     random: () => battleRandom(next),
   }));
   const bothItems = actions.every((action) => action?.item);

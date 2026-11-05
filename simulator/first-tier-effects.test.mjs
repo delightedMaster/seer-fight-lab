@@ -97,3 +97,31 @@ test('1552 keeps all three grants: 必先, 必中 and 必定致命 for the next 
   const r2 = stepBattle(r1, [2, 4], data);
   assert.equal(firstSide(r2), 0);
 });
+
+test('1630: 攻击条件必先 only when the foe picks an attack; on a hit X% inflicts the status', () => {
+  const m1 = mv(1, {SideEffect: [1630], SideEffectArg: [100, 6]});   // client status 6 = 害怕
+  const vsAttack = duel(m1);
+  const r = stepBattle(vsAttack.s, [1, 4], vsAttack.data);
+  assert.equal(firstSide(r), 0, 'slower side goes first against an attack');
+  assert.ok(r.fighters[1].statuses.length > 0, 'status on hit');
+  const vsStatus = duel(m1);
+  const q = stepBattle(vsStatus.s, [1, 3], vsStatus.data);
+  assert.equal(firstSide(q), 1, 'no 必先 against a status move');
+  assert.equal(q.fighters[1].statuses.length, 0);
+  // Tier 攻击条件必先 beats a held 攻击下回合无条件必先 on the other side.
+  const tiers = duel(m1, {setup: s => s.fighters[1].effects.push({id: 694, kind: 'turn', turns: 2, spec: {op: 'forceFirst', attacksOnly: true, tier: FIRST_TIER.attackNextRound}})});
+  assert.equal(firstSide(stepBattle(tiers.s, [1, 4], tiers.data)), 0);
+});
+
+test('801: clear success → 必先 next N rounds and heal by the full damage dealt for M rounds', () => {
+  const {s, data} = duel(mv(1, {SideEffect: [801], SideEffectArg: [1, 1]}), {setup: st => { st.fighters[1].stages.atk = 2; st.fighters[0].hp = 500; }});
+  const r1 = stepBattle(s, [1, 3], data);
+  assert.equal(tierOn(r1.fighters[0]), FIRST_TIER.attackNextRound);
+  const before = r1.fighters[0].hp;
+  const r2 = stepBattle(r1, [2, 3], data);
+  assert.equal(firstSide(r2), 0);
+  const dealt = r1.fighters[1].hp - r2.fighters[1].hp;
+  assert.equal(r2.fighters[0].hp, Math.min(r2.fighters[0].maxHp, before + dealt));
+  const none = duel(mv(1, {SideEffect: [801], SideEffectArg: [1, 1]}));
+  assert.equal(tierOn(stepBattle(none.s, [1, 3], none.data).fighters[0]), 0);
+});
