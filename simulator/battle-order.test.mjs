@@ -1,8 +1,9 @@
 // Challenger identity and same-node order (#34, #35). Synthetic data; no seer-data-lab checkout needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBattle, stepBattle, cloneBattleState, createRoundEffect, actingOrder, challengerOf, roundStartSides, previewTurnOrder, bothForcedFirst} from './engine.mjs';
+import {createBattle, stepBattle, cloneBattleState, createRoundEffect, actingOrder, challengerOf, roundStartSides, previewTurnOrder, bothForcedFirst, forcedTierOf} from './engine.mjs';
 import {procRoundStartSkillEffects} from './effects/registry.mjs';
+import {FIRST_TIER} from './effects/conditional-crit-priority.mjs';
 
 const BASE = {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100};
 const mv = (ID, o = {}) => ({ID, Name: 'm' + ID, Category: 1, Power: 40, Type: 1, MaxPP: 20, Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [], SideEffectArg: [], ...o});
@@ -136,4 +137,34 @@ test('both sides forced-first: the challenged side acts first, speed and priorit
   assert.equal(bothForcedFirst(1000, 0), false);
   assert.equal(bothForcedFirst(Infinity, Infinity), false);
   assert.deepEqual(actingOrder(1001, 1000, 1, 99, false, 0, 0), [1, 0]);
+});
+
+// 必先 tiers (PVE 百科 list): a higher tier acts first whatever the roles, speed and ordinary priority.
+test('different 必先 tiers: the higher tier acts first; same tier falls back to the challenged side', () => {
+  const aura = tier => ({id: 694, kind: 'turn', turns: 3, spec: {op: 'forceFirst', attacksOnly: true, tier}});
+  const run = (tiers, c, fasterSide) => {
+    const moves = [mv(1, {Priority: fasterSide === 0 ? 3 : 0}), mv(2, {Category: 4, Power: 0}), mv(3, {Category: 4, Power: 0}), mv(4, {Priority: fasterSide === 1 ? 3 : 0})];
+    const d = {...data, moves};
+    const s = createBattle({seed: 10, challenger: c, fighters: [901, 902].map((id, i) => ({monsterId: id,
+      stats: {...BASE, spd: i === fasterSide ? 200 : 50}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+    tiers.forEach((t, i) => { if (t) s.fighters[i].effects.push(aura(t)); });
+    return stepBattle(s, [1, 4], d).events.find(e => e.moveId != null).side;
+  };
+  for (const c of [0, 1]) for (const fasterSide of [0, 1]) {
+    assert.equal(run([FIRST_TIER.statusNextRound, FIRST_TIER.attackNextRound], c, fasterSide), 0);
+    assert.equal(run([FIRST_TIER.below250, FIRST_TIER.soul], c, fasterSide), 1);
+    assert.equal(run([FIRST_TIER.attackNextRound, FIRST_TIER.attackNextRound], c, fasterSide), 1 - c);
+  }
+  assert.equal(forcedTierOf(FIRST_TIER.soul * 1000 - 6), FIRST_TIER.soul);
+  assert.equal(forcedTierOf(300), 0, '小翅膀 is 先制 +300, not 必先');
+});
+
+test('694 granted by a status skill is 属性下回合无条件必先; by an attack, 攻击下回合无条件必先', () => {
+  for (const [category, tier] of [[4, FIRST_TIER.statusNextRound], [1, FIRST_TIER.attackNextRound]]) {
+    const moves = [mv(1, {Category: category, Power: category === 4 ? 0 : 40, SideEffect: [694], SideEffectArg: [2]}), mv(2, {Category: 4, Power: 0}), mv(3, {Category: 4, Power: 0}), mv(4)];
+    const d = {...data, moves};
+    const s = createBattle({seed: 10, fighters: [901, 902].map(id => ({monsterId: id, stats: {...BASE}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+    const next = stepBattle(s, [1, 2], d);
+    assert.equal(next.fighters[0].effects.find(e => e.id === 694)?.spec.tier, tier);
+  }
 });
