@@ -9,8 +9,8 @@
       "played": 13011,
       "staticOnly": 0,
       "invalidPp": [],
-      "strictSupported": 11812,
-      "limitedSkills": 1199,
+      "strictSupported": 11822,
+      "limitedSkills": 1189,
       "families": {
         "other": {
           "label": "其他",
@@ -44,8 +44,8 @@
         },
         "crit": {
           "label": "致命一击",
-          "effects": 14,
-          "skills": 55
+          "effects": 12,
+          "skills": 48
         },
         "out-of-scope": {
           "label": "换宠/组队/场外（单挑不做）",
@@ -59,8 +59,8 @@
         },
         "priority": {
           "label": "先制/先手",
-          "effects": 19,
-          "skills": 38
+          "effects": 16,
+          "skills": 34
         },
         "reflect": {
           "label": "反弹/反馈伤害",
@@ -605,12 +605,6 @@
           "skills": 5
         },
         {
-          "effectId": 666,
-          "text": "使自身下回合攻击必定先手、必定暴击",
-          "family": "crit",
-          "skills": 5
-        },
-        {
           "effectId": 674,
           "text": "若当回合未击败对手，则恢复100点体力",
           "family": "ko",
@@ -1025,12 +1019,6 @@
           "skills": 2
         },
         {
-          "effectId": 83,
-          "text": "自身雄性，下两回合必定先手；自身雌性，下两回合必定致命一击",
-          "family": "crit",
-          "skills": 2
-        },
-        {
           "effectId": 110,
           "text": "3回合内，每次躲避攻击都有50%概率使自身2提升1个等级",
           "family": "accuracy",
@@ -1293,6 +1281,18 @@
           "text": "将自身相应的能力提升赋予给对手相应的能力下降",
           "family": "stage-ops",
           "skills": 2
+        },
+        {
+          "effectId": 728,
+          "text": "自身处于能力强化状态时，回合结束时直接减少对手1/5最大体力",
+          "family": "stage-ops",
+          "skills": 2
+        },
+        {
+          "effectId": 732,
+          "text": "本回合若没有打出致命一击则1",
+          "family": "crit",
+          "skills": 2
         }
       ],
       "failures": []
@@ -1312,8 +1312,8 @@
         37460,
         38387
       ],
-      "strictSupported": 11155,
-      "limitedSkills": 7395,
+      "strictSupported": 11171,
+      "limitedSkills": 7379,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
@@ -1357,8 +1357,8 @@
         },
         "priority": {
           "label": "先制/先手",
-          "effects": 122,
-          "skills": 452
+          "effects": 114,
+          "skills": 426
         },
         "order": {
           "label": "先/后出手条件",
@@ -1367,8 +1367,8 @@
         },
         "crit": {
           "label": "致命一击",
-          "effects": 54,
-          "skills": 347
+          "effects": 52,
+          "skills": 342
         },
         "mitigation": {
           "label": "减伤/伤害上限/免疫伤害",
