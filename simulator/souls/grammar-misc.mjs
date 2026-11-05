@@ -313,7 +313,8 @@ export function joinedClause(part, compile) {
     const panel = side => side.rules.filter(node => node.op === 'permanentStat').length;
     if (panel(left) && panel(right)) continue;
     // A leading condition (e.g. 满体力时A，B) may scope both halves; joining would drop it from B, so reject the split.
-    const conditioned = side => side.rules.some(node => node.if?.some(p => p.op !== 'affectedBoss'));
+    // attackMove only narrows the move type of a 「使用攻击技能」 clause (beforeSkill), it scopes nothing else.
+    const conditioned = side => side.rules.some(node => node.if?.some(p => p.op !== 'affectedBoss' && p.op !== 'attackMove'));
     if (conditioned(left) && !conditioned(right)) continue;
     return {
       rules: [...left.rules, ...right.rules],

@@ -85,12 +85,14 @@ test('new forms compile to the intended rules and assumptions', () => {
   assert.deepEqual(crit.assumptions, [PROBABILITY_ASSUMPTION]);
 
   const bossLimited = compileSoulText('对手处于能力下降状态时，所有攻击技能有30%概率使对手麻痹（boss免疫)');
-  assert.deepEqual(bossLimited.rules[0].if, [{op: 'affectedBoss', value: 0}, {op: 'hasStatus', who: 'foe', kind: 'statDown', present: true}]);
+  // 2026-11-05 (#34「使用」包括 miss): 所有攻击技能 resolves on beforeSkill, gated to attack moves.
+  assert.equal(bossLimited.rules[0].hook, 'beforeSkill');
+  assert.deepEqual(bossLimited.rules[0].if, [{op: 'attackMove'}, {op: 'affectedBoss', value: 0}, {op: 'hasStatus', who: 'foe', kind: 'statDown', present: true}]);
   assert.equal(bossLimited.rules[0].then[0].chance, 30);
 
   const skill = compileSoulText('所有技能有25%概率令对手麻痹（boss无效）;造成伤害的25%恢复自身体力');
   assert.deepEqual(skill.families, ['skill-status-inflict', 'attack-damage-heal']);
-  assert.equal(skill.rules[0].hook, 'afterSkill');
+  assert.equal(skill.rules[0].hook, 'beforeSkill');
   assert.ok(skill.assumptions.includes(ALL_SKILL_ASSUMPTION));
 
   const fraction = compileSoulText('每次使用攻击技能都有50%概率降低对手1/5最大HP（boss无效）');
