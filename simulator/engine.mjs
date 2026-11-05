@@ -1081,11 +1081,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       maybeWakeFromSleep(target, move, log);
       maybeConvertFlammable(target, move, data, log, {random:()=>battleRandom(state)});
     }
-    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
-    Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
-    applySkillHook('afterAttack', effects, actx);
-    if (self.effects?.length) procDealtAuras(self, actx);
-    // Triggered auras (batch 7): 受击 after the attack's own effects, only for a surviving holder; foe-move triggers after the foe's move resolved.
+    // 攻击方机制（华尔兹，#34）：同一时点上被攻击方先判定、攻击方后判定。
+    // 先结算受击方：受击触发（batch 7）、对手技能后触发、魂印 afterHit / afterDamage；再结算攻击方的技能附加效果与魂印。
     if (attackResolved && [1, 2].includes(move.Category) && target.hp > 0 && target.effects?.length)
       procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, dealt, crit:critHit, hit:true, movedFirst:order[0]===1-i}), 'hit');
     if (self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(Number(move.Category))) {
@@ -1096,14 +1093,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const peer = fs[1 - i];
       procStatOnOpponentStatus(peer, move, effectContext(state, log, damage, peer, self, {turnIndex: turn, move, side: 1 - i}));
     }
-    if(self.hp>0 && self.traits?.length) {
-      emit('afterSkill', actx, self.traits);
-      if(attackResolved) emit('afterAttack', actx, self.traits);
-    }
     if(attackResolved && target.hp>0 && target.traits?.length) {
       const received=effectContext(state,log,damage,target,self,{move,side:1-i,dealt,strikeDamage,hit:true,crit:critHit,movedFirst:order[0]===1-i});
       emit('afterHit',received,target.traits);
       if(dealt>0) emit('afterDamage',received,target.traits);
+    }
+    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
+    Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
+    applySkillHook('afterAttack', effects, actx);
+    if (self.effects?.length) procDealtAuras(self, actx);
+    if(self.hp>0 && self.traits?.length) {
+      emit('afterSkill', actx, self.traits);
+      if(attackResolved) emit('afterAttack', actx, self.traits);
     }
   }
   if (fs.every(f => f.hp > 0)) {
