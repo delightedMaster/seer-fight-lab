@@ -31,18 +31,45 @@ export const CRIT_PRIORITY_SHAPES = {
   610: 'n', 1080: '', 482: 'cn',
 };
 
-// Priority added to a side that holds 694 and selects an attack. Large enough to beat any ordinary priority;
-// when both sides hold it, the challenged side acts first (engine bothForcedFirst; 华尔兹).
+// 必先等级（PVE 百科「出手顺序」的必先优先级，从高到低）。数值越大越先。一个必先会给先制加 FORCED_FIRST_BONUS × 等级，
+// 所以不同等级的必先按等级决定先后；同一等级由被挑战方先（engine sameForcedTier；华尔兹）。
+// 「现代 boss 小翅膀必先」实际是先制 +300，不在这里。
 export const FORCED_FIRST_BONUS = 1000;
+export const FIRST_TIER = Object.freeze({
+  ancientBoss: 11,        // 远古少量 boss 必先
+  soul: 10,               // 魂印必先
+  attackCondition: 9,     // 攻击条件必先
+  bossOnHit: 8,           // 少量 boss 受击必先
+  attackSelfKO: 7,        // 攻击自爆必先
+  statusSelfKO: 6,        // 属性自爆必先
+  didoSelfKO: 5,          // 蒂朵自爆必先
+  statusNextRound: 4,     // 属性下回合无条件必先
+  attackNextRound: 3,     // 攻击下回合无条件必先
+  below200: 2,            // 低于 200 必先
+  below250: 1,            // 低于 250 必先
+});
+/** 必先等级 → 名称，用于日志和预览。 */
+export const FIRST_TIER_NAMES = Object.freeze({11: '远古 boss 必先', 10: '魂印必先', 9: '攻击条件必先', 8: 'boss 受击必先',
+  7: '攻击自爆必先', 6: '属性自爆必先', 5: '蒂朵自爆必先', 4: '属性下回合无条件必先', 3: '攻击下回合无条件必先', 2: '低于 200 必先', 1: '低于 250 必先'});
 
 const liveTurn = e => e.kind === 'turn' && !e.delay && (e.turns == null || e.turns > 0);
 const hasAura = (fighter, op) => (fighter?.effects || []).some(e => liveTurn(e) && e.spec?.op === op);
 const attackMove = move => [1, 2].includes(move?.Category);
 const count = o => Object.keys(o).length;
 
-/** 694: this side's attack moves act first (the bonus is added to the normal priority, see engine / strategy). */
+/**
+ * 694: this side's attack moves act first. Returns the highest 必先 tier the fighter holds for this move (0 = none);
+ * the engine adds FORCED_FIRST_BONUS × tier to the move's priority. Auras saved before tiers existed count as
+ * 攻击下回合无条件必先.
+ */
 export function forcedFirst(fighter, move) {
-  return attackMove(move) && hasAura(fighter, 'forceFirst');
+  if (!attackMove(move)) return 0;
+  let tier = 0;
+  for (const e of fighter?.effects || []) {
+    if (!liveTurn(e) || e.spec?.op !== 'forceFirst') continue;
+    tier = Math.max(tier, e.spec.tier ?? FIRST_TIER.attackNextRound);
+  }
+  return tier;
 }
 
 /** 662: the holder's crits do not double the damage it takes. */
@@ -199,7 +226,9 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
 
   // ---- priority: foe-side auras (delayed, all skills unless noted)
   def(694, '下N回合攻击必定先出手', ['afterAttack'], (c, a) => {
-    h.delayedAura(c, 694, a[0], {op: 'forceFirst', attacksOnly: true}, c.self);
+    // Granted by a status skill → 属性下回合无条件必先; by an attack → 攻击下回合无条件必先.
+    const tier = Number(c.move?.Category) === 4 ? FIRST_TIER.statusNextRound : FIRST_TIER.attackNextRound;
+    h.delayedAura(c, 694, a[0], {op: 'forceFirst', attacksOnly: true, tier}, c.self);
     return true;
   });
   delayed(619, '令对手先制下降', A(0), a => -a[1], {fighter: 'foe'});
