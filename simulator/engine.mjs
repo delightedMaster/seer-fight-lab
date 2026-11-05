@@ -907,11 +907,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const effects=plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
+    let negated=false;
     if (target.traits?.length) {
       const lock=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
       emit('beforeFoeSkill', lock, target.traits);
-      if (lock.skillNegated) {log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});continue;}
+      negated=lock.skillNegated===true;
     }
+    // #34 自身「命中前」节点：「使用技能时」类魂印效果在扣 PP 之后、命中判定之前结算；未命中或被对手魂印无效也触发。
+    // 受击方的 beforeFoeSkill 先判定（攻击方机制）。
+    if (self.traits?.length && self.hp > 0)
+      emit('beforeSkill', effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}), self.traits);
+    if (negated) {log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});continue;}
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
       procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i}));
     if (hasSkillAura(self))

@@ -14,7 +14,7 @@ export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp', 'permane
 // stage checkpoints (before each action and before the battle-phase end), see engine.mjs stageCheckpoint.
 // Batch 29 r2 (damage): modifyDamage runs on the holder for every HP loss that is not an attack hit (fixed, percent,
 // status ticks, recoil); skillCast runs on the user right after its PP is paid.
-export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck', 'modifyDamage', 'skillCast'];
+export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck', 'modifyDamage', 'skillCast', 'beforeSkill'];
 
 // Attack categories (1 physical, 2 special). Category 4 is a status move.
 const isAttackMove = move => Boolean(move) && [1, 2].includes(Number(move.Category));
