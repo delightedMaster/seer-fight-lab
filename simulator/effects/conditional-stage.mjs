@@ -176,7 +176,8 @@ export function buildConditionalStage(h, k) {
   // Random stats.
   // Arg 1 is the stage delta for the foe. Real data writes it as a negative number ("-2"), so the magnitude is
   // taken with abs: the foe loses that many levels on each picked stat, and 425 gives self the same amount back.
-  AFTER(425, (c, a) => randomStatShift(c, a[0], Math.abs(a[1]), true));
+  // 吸取：先吸取强化，再结算伤害（#34，用户确认）——挂在命中后、伤害前的 power 节点。
+  defs.set(425, {hooks: ['power'], apply(c, a) { return randomStatShift(wrap(c), a[0], Math.abs(a[1]), true); }});
   AFTER(198, (c, a) => randomStatShift(c, a[0], Math.abs(a[1]), false));
   AFTER(446, c => {
     const chosen = h.pickSome(STAT_KEYS, 3, c.random);

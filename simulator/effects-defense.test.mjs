@@ -188,5 +188,6 @@ test('battles without the new effects keep the same RNG draws and log (digest of
       lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
     }
   }
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '27f6b8d951e948e9684d811b8c973f0489aa5dfb5676c8dba421d4eeaa68c54d');
+  // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'b36136da863deff200f9bf3cc46b3b19331345786565b58f86208f72522fbd98');
 });

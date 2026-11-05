@@ -54,7 +54,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
       lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
     }
   }
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'f1d1e8c63e28b61ef414f90953bc5f85003504293a42a346fc607b73a3e75447');
+  // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '2458350d995a3033e302421205ef1eac61ceaaf5b3a1dd1a05a61943bbbb32f4');
 });
 
 test('秒杀: 36 kills on a landed hit at 100%, never at 0%', () => {

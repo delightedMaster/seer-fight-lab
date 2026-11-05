@@ -71,8 +71,9 @@ function applyStage(ctx, args, id) {
   const value = addStage(fighter, key, delta);
   ctx.log(`${fighter.name} ${gameStatName(args[0])}等级变为 ${value}`); return value!==previous;
 }
-reg(4, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 4); }});
-reg(5, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 5); }});
+// 4 / 5 / 585「技能使用成功时 N% 改变能力等级」：「使用」包括 miss（#34，用户确认），未命中时也结算。
+reg(4, {hooks: ['afterAttack', 'miss'], apply(ctx, args) { return applyStage(ctx, args, 4); }});
+reg(5, {hooks: ['afterAttack', 'miss'], apply(ctx, args) { return applyStage(ctx, args, 5); }});
 
 reg(6, {hooks: ['afterAttack'], apply(ctx, args) {
   const n = applyChanneledDamage(ctx, ctx.self, damageAmount(ctx.self, ctx.target, {fractionOfDamage: args[0]}, ctx.dealt), 'direct');
@@ -255,7 +256,7 @@ for (const idText of Object.keys(STATUS_INFLICT)) {
 
 function applyRound(ctx, args, id) {
   ctx.self.effects = ctx.self.effects.filter(effect => effect.id !== id);
-  const created = ctx.createRound(id, args);
+  const created = ctx.createRound(id, args, {movedFirst: ctx.movedFirst === true});
   ctx.self.effects.push(created);
   ctx.log(`${ctx.self.name} 获得${ctx.describeRound(created)}`); return true;
 }
@@ -817,7 +818,7 @@ reg(532, {hooks: ['afterAttack'], apply(ctx, args) {
   return skillGate(ctx, 532, args[0], {op: 'healFracPink', a: args[1]});
 }});
 
-reg(585, {hooks: ['afterAttack'], apply(ctx, args) {
+reg(585, {hooks: ['afterAttack', 'miss'], apply(ctx, args) {
   return applyStageVector(ctx, ctx.self, args.slice(0, 6));
 }});
 

@@ -133,12 +133,12 @@ function describeRoundEffect(effect) {
  * Legacy round-class effects. All are bound to the caster (`bind: 'self'`) and stored on it.
  * 46 (抵挡 N 次) and 49 (护盾点数) are 次数类: `countBased`, never cleared by 消回合.
  */
-export function createRoundEffect(id, args) {
+export function createRoundEffect(id, args, {movedFirst = false} = {}) {
   if (!ROUND_CLASS_IDS.has(id)) throw Error(`效果 ${id} 不是已建模的回合类效果`);
   if (id === 46) return {id, kind: 'round', turns: null, hits: args[0], shield: null, bind: 'self', countBased: true};
   if (id === 49) return {id, kind: 'round', turns: null, hits: null, shield: args[0], bind: 'self', countBased: true};
-  // 821: client note says duration is increased by 1 when applied.
-  const turns = id === 821 ? args[0] + 1 : args[0];
+  // 821: 后出手时回合数 +1（BWIKI：后出手附加、当回合无法生效的回合类效果延长 1 回合）；先出手时不延长（#34）。
+  const turns = id === 821 && !movedFirst ? args[0] + 1 : args[0];
   return {id, kind: 'round', turns, hits: null, shield: null, bind: 'self'};
 }
 
