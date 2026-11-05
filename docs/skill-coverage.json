@@ -9,8 +9,8 @@
       "played": 13011,
       "staticOnly": 0,
       "invalidPp": [],
-      "strictSupported": 11822,
-      "limitedSkills": 1189,
+      "strictSupported": 11823,
+      "limitedSkills": 1188,
       "families": {
         "other": {
           "label": "其他",
@@ -59,8 +59,8 @@
         },
         "priority": {
           "label": "先制/先手",
-          "effects": 16,
-          "skills": 34
+          "effects": 15,
+          "skills": 33
         },
         "reflect": {
           "label": "反弹/反馈伤害",
@@ -1312,8 +1312,8 @@
         37460,
         38387
       ],
-      "strictSupported": 11171,
-      "limitedSkills": 7379,
+      "strictSupported": 11173,
+      "limitedSkills": 7377,
       "families": {
         "stage-ops": {
           "label": "能力强化：消除/反转/吸取/无视",
@@ -1357,8 +1357,8 @@
         },
         "priority": {
           "label": "先制/先手",
-          "effects": 114,
-          "skills": 426
+          "effects": 112,
+          "skills": 423
         },
         "order": {
           "label": "先/后出手条件",
