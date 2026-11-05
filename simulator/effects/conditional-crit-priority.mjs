@@ -32,7 +32,7 @@ export const CRIT_PRIORITY_SHAPES = {
 };
 
 // Priority added to a side that holds 694 and selects an attack. Large enough to beat any ordinary priority;
-// when both sides hold it, both get the same bonus and the normal priority / speed order decides.
+// when both sides hold it, the challenged side acts first (engine bothForcedFirst; 华尔兹).
 export const FORCED_FIRST_BONUS = 1000;
 
 const liveTurn = e => e.kind === 'turn' && !e.delay && (e.turns == null || e.turns > 0);

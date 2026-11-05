@@ -594,11 +594,20 @@ export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoi
   return raw;
 }
 /**
+ * 双方都使用必先（694）：引擎只建模一个必先等级，视为必先优先级相同，由被挑战方先出手（华尔兹
+ * 《出手、出手权、出手流程、攻击方机制》，用户 2026-11-05 选定；PVE 百科写挑战方先，不采用）。不比先制、速度，不掷随机。
+ */
+export function bothForcedFirst(p0, p1) {
+  const forced = p => Number.isFinite(p) && p >= FORCED_FIRST_BONUS / 2;
+  return forced(p0) && forced(p1);
+}
+/**
  * Side order from priority and speed. `tieRoll` is used only when priority and speed are equal
  * and the actions are not both items; the caller decides whether that draw is consumed.
  */
 export function actingOrder(p0, p1, spd0, spd1, bothItems, tieRoll, challenger = 0) {
   if (bothItems) return challenger === 1 ? [1, 0] : [0, 1];
+  if (bothForcedFirst(p0, p1)) return challenger === 1 ? [0, 1] : [1, 0];
   if (p0 < p1 || (p0 === p1 && (spd0 < spd1 || (spd0 === spd1 && tieRoll < 0.5)))) return [1, 0];
   return [0, 1];
 }
@@ -833,9 +842,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   if (!bothItems) {
     const spd0 = actingSpeed(fs[0], fs[1], state);
     const spd1 = actingSpeed(fs[1], fs[0], state);
-    const tied = priority[0] === priority[1] && spd0 === spd1;
+    const tied = priority[0] === priority[1] && spd0 === spd1 && !bothForcedFirst(priority[0], priority[1]);
     const tieRoll = tied ? battleRandom(state) : 1;
-    order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll);
+    order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll, challengerOf(state));
   }
   turnPlans.get(state).order = order;
   // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
@@ -1155,6 +1164,11 @@ export function previewTurnOrder(state, actions, data) {
   }
   const spd0 = actingSpeed(fs[0], fs[1], probe);
   const spd1 = actingSpeed(fs[1], fs[0], probe);
+  if (bothForcedFirst(priority[0], priority[1])) {
+    const c = challengerOf(probe);
+    return { first: 1 - c, second: c, speedTie: false, priorities: [priority[0], priority[1]],
+      label: `双方必先：被挑战方 ${c ? 'A' : 'B'} 先手` };
+  }
   if (priority[0] === priority[1] && spd0 === spd1) {
     return {
       first: null,

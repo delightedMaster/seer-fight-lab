@@ -1,7 +1,7 @@
 // Challenger identity and same-node order (#34, #35). Synthetic data; no seer-data-lab checkout needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBattle, stepBattle, cloneBattleState, createRoundEffect, actingOrder, challengerOf, roundStartSides, previewTurnOrder} from './engine.mjs';
+import {createBattle, stepBattle, cloneBattleState, createRoundEffect, actingOrder, challengerOf, roundStartSides, previewTurnOrder, bothForcedFirst} from './engine.mjs';
 import {procRoundStartSkillEffects} from './effects/registry.mjs';
 
 const BASE = {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100};
@@ -116,4 +116,24 @@ test('821 adds a round only when applied by the second mover', () => {
   assert.equal(createRoundEffect(821, [2], {movedFirst: false}).turns, 3);
   assert.equal(createRoundEffect(821, [2], {movedFirst: true}).turns, 2);
   assert.equal(createRoundEffect(44, [2], {movedFirst: false}).turns, 2);
+});
+
+// Both sides 必先 (694) at the same level: the challenged side acts first, regardless of 先制 and speed (华尔兹).
+test('both sides forced-first: the challenged side acts first, speed and priority ignored, no tie roll', () => {
+  const forced = {id: 694, kind: 'turn', turns: 3, spec: {op: 'forceFirst'}};
+  for (const c of [0, 1]) for (const fasterSide of [0, 1]) {
+    const moves = [mv(1, {Priority: fasterSide === 0 ? 2 : 0}), mv(2, {Category: 4, Power: 0}), mv(3, {Category: 4, Power: 0}), mv(4, {Priority: fasterSide === 1 ? 2 : 0})];
+    const d = {...data, moves};
+    const s = createBattle({seed: 10, challenger: c, fighters: [901, 902].map((id, i) => ({monsterId: id,
+      stats: {...BASE, spd: i === fasterSide ? 200 : 50}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+    for (const f of s.fighters) f.effects.push({...forced});
+    const next = stepBattle(s, [1, 4], d);
+    const first = next.events.find(e => e.moveId != null);
+    assert.equal(first.side, 1 - c, `challenger ${c}, faster ${fasterSide}`);
+    assert.equal(previewTurnOrder(s, [1, 4], d).first, 1 - c);
+  }
+  assert.equal(bothForcedFirst(1000, 1002), true);
+  assert.equal(bothForcedFirst(1000, 0), false);
+  assert.equal(bothForcedFirst(Infinity, Infinity), false);
+  assert.deepEqual(actingOrder(1001, 1000, 1, 99, false, 0, 0), [1, 0]);
 });
