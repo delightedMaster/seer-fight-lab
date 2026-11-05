@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
@@ -322,7 +322,7 @@ export function projectedScore(state,data,actionA,actionB){
   const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data));
   const bothItems=actions.every(action=>action?.item);
   const spd0=actingSpeed(state.fighters[0],state.fighters[1],state), spd1=actingSpeed(state.fighters[1],state.fighters[0],state);
-  const tied=!bothItems && priority[0]===priority[1] && spd0===spd1;
+  const tied=!bothItems && priority[0]===priority[1] && spd0===spd1 && !bothForcedFirst(priority[0],priority[1]);
   const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1, challengerOf(state));
   const opening=roundStartExpectation(state.fighters, actions, data);
   for(const i of order){
