@@ -917,9 +917,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     // 受击方的 beforeFoeSkill 先判定（攻击方机制）。
     if (self.traits?.length && self.hp > 0)
       emit('beforeSkill', effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}), self.traits);
-    if (negated) {log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});continue;}
+    // 「使用」也包括被对手魂印无效（狮盔 / 龙威，时点表「命中前」）：本技能的 onUse 效果照常结算，
+    // 「技能使用成功时」类（4 / 5 / 585，'voided' hook）也结算；只在 miss 时触发的效果（如 1282）不结算。
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
       procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i}));
+    if (negated) {
+      log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
+      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      continue;
+    }
     if (hasSkillAura(self))
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
     if (self.hp<=0 || target.hp<=0) continue;

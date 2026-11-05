@@ -8,9 +8,10 @@ import {buildSoulCatalog} from './souls/catalog.mjs';
 import {createBattle, stepBattle} from './engine.mjs';
 
 const BASE = {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100};
-function battle({soul, foeSoul = null, miss = false, spd = [150, 100]}) {
+function battle({soul, foeSoul = null, miss = false, spd = [150, 100], side = null}) {
   const moves = [1, 2, 3, 4].map(ID => ({ID, Name: '技能' + ID, Category: ID <= 2 ? ID : 4, Power: ID <= 2 ? 80 : 0, Type: 1, MaxPP: 40,
-    Accuracy: ID === 1 && miss ? 0 : 100, MustHit: 0, Priority: 0, CritRate: 0, SideEffect: [], SideEffectArg: []}));
+    Accuracy: ID === 1 && miss ? 0 : 100, MustHit: 0, Priority: 0, CritRate: 0,
+    SideEffect: ID === 1 && side ? side.ids : [], SideEffectArg: ID === 1 && side ? side.args : []}));
   const rows = [{Id: 9001, petId: [1], tips: soul}, ...(foeSoul ? [{Id: 9002, petId: [2], tips: foeSoul}] : [])];
   const data = {moves, effects: [], types: [{id: 1, en: ['normal']}], relations: [{type: 'normal', Opponent: [{type: 'normal', multiple: 1}]}],
     monsters: [1, 2].map(ID => ({ID, DefName: '精灵' + ID, Type: 1, stats: BASE, regularMoveIds: [1, 2, 3, 4], fifthMoveIds: []})),
@@ -64,4 +65,13 @@ test('每回合若自身后出手 PP drain resolves on use (beforeSkill) and onl
   assert.ok(next.fighters[1].moves.every(m => m.pp <= 38), 'PP drained though the attack missed');
   const fast = battle({soul, spd: [150, 100]});
   assert.ok(stepBattle(fast.state, [1, 3], fast.data).fighters[1].moves.some(m => m.pp === 40));
+});
+
+test('skill side: a skill voided by the foe soul still resolves 4 (使用成功时); miss-only 1282 does not fire', () => {
+  const foeSoul = '首次登场，对手当回合技能失效';
+  const voided = battle({soul: '使用技能时，10%概率使自身速度提升1个等级', foeSoul, side: {ids: [4, 1282], args: [0, 100, 1, 100]}});
+  const next = stepBattle(voided.state, [1, 3], voided.data);
+  assert.ok(next.events.some(e => e.text.includes('因对手魂印失效')));
+  assert.equal(next.fighters[0].stages.atk, 1, '4 resolves on a voided skill');
+  assert.ok(next.fighters[0].hp > 0, '1282 (未命中则自身死亡) is miss-only');
 });
