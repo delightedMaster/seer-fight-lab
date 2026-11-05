@@ -194,6 +194,23 @@ test('rebirth ignores BOSS mode unless the clause says so', () => {
   assert.equal(stepBattle(off.state, [1, 3], off.data).result, null);
 });
 
+test('rebirth power window: the rebirth round\'s remainder is plain; the next 2 full rounds get 50 percent more power', () => {
+  // #34: reborn before acting in that round → that action is unboosted (REBIRTH_POWER_ASSUMPTION).
+  const early = lab({souls: [null, '100%重生一次,重生时清除敌我双方的能力上升和下降状态,重生后2回合内所有技能威力提升50%'], hp: [null, 1], seed: 3});
+  const control = cloneBattleState(early.state);
+  control.fighters[1].traits = undefined; control.fighters[1].traitState = undefined;
+  const reborn = stepBattle(early.state, [1, 1], early.data); // A (faster) kills B; B is reborn and still attacks this round
+  assert.equal(reborn.result, null);
+  control.fighters[1].hp = 1000;
+  const plain = stepBattle(control, [1, 1], early.data);
+  const lossA = st => 1000 - st.fighters[0].hp;
+  assert.ok(lossA(reborn) > 0);
+  assert.equal(lossA(reborn), lossA(plain), 'rebirth-round attack is not boosted');
+  // The next round is boosted.
+  const next = stepBattle(reborn, [3, 1], early.data), nextPlain = stepBattle(plain, [3, 1], early.data);
+  assert.ok(reborn.fighters[0].hp - next.fighters[0].hp > (plain.fighters[0].hp - nextPlain.fighters[0].hp) * 1.3);
+});
+
 test('rebirth power window: three rounds counting from the fall, 50 percent more power then back to normal', () => {
   const x = lab({souls: [null, '100%重生一次,重生时清除敌我双方的能力上升和下降状态,重生后2回合内所有技能威力提升50%'], hp: [null, 1], seed: 3});
   let state = stepBattle(x.state, [3, 3], x.data); // A waits with a status move; B is not hurt: no rebirth yet
