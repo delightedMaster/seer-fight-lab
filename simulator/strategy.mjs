@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
@@ -79,7 +79,7 @@ function expectedHitCount(effects, move) {
 function expectedHitProbability(move, self, sure = false) {
   if (!move || move.MustHit || sure) return 1;
   if (![1, 2, 4].includes(move.Category)) return 1;
-  return Math.min(1, Math.max(0, move.Accuracy * stageMultiplier(self.stages.accuracy || 0) / 100));
+  return Math.min(1, Math.max(0, move.Accuracy * accuracyStageMultiplier(self.stages.accuracy || 0) / 100));
 }
 // One shield pool per hit. Multiplying (perHit - shield) by hitCount would bill the leftover shield again.
 // Charges (left) are spent on a copy so that only a committed step changes the real effects.
