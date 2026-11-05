@@ -1,7 +1,7 @@
 // Challenger identity and same-node order (#34, #35). Synthetic data; no seer-data-lab checkout needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBattle, stepBattle, cloneBattleState, actingOrder, challengerOf, roundStartSides, previewTurnOrder} from './engine.mjs';
+import {createBattle, stepBattle, cloneBattleState, createRoundEffect, actingOrder, challengerOf, roundStartSides, previewTurnOrder} from './engine.mjs';
 import {procRoundStartSkillEffects} from './effects/registry.mjs';
 
 const BASE = {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100};
@@ -72,4 +72,48 @@ test('attacker mechanism: the defender\'s on-hit reflect (462) resolves before t
   const cleared = texts.findIndex(t => t.includes('回合类效果被消除'));
   assert.ok(reflect >= 0 && cleared > reflect, texts.join('\n'));
   assert.equal(s.fighters[0].hp, 900);
+});
+
+// #34 skill timing fixes.
+const duel = (moves, setup = s => s) => {
+  const d = {...data, moves};
+  return {d, s: setup(createBattle({seed: 10, fighters: [901, 902].map(id => ({monsterId: id, stats: {...BASE}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d))};
+};
+
+test('effects 4 / 5 (技能使用成功时 改变能力等级) also resolve on a miss', () => {
+  const {d, s} = duel([mv(1, {MustHit: 0, Accuracy: 0, SideEffect: [4, 5], SideEffectArg: [0, 100, 1, 1, 100, -1]}), mv(2, {Category: 4, Power: 0}), mv(3, {Category: 4, Power: 0}), mv(4)]);
+  const after = stepBattle(s, [1, 2], d);
+  assert.ok(after.events.some(e => e.text === '未命中'));
+  assert.equal(after.fighters[0].stages.atk, 1);
+  assert.equal(after.fighters[1].stages.def, -1);
+});
+
+test('stat steal (425, 1180) resolves before the damage of the same attack', () => {
+  for (const [id, args] of [[425, [1, -2]], [1180, [1]]]) {
+    const {d, s} = duel([mv(1, {SideEffect: [id], SideEffectArg: args}), mv(2, {Category: 4, Power: 0}), mv(3, {Category: 4, Power: 0}), mv(4)], st => {
+      for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd', 'accuracy']) st.fighters[1].stages[k] = 2;
+      return st;
+    });
+    const texts = stepBattle(s, [1, 2], d).events.map(e => e.text);
+    const steal = texts.findIndex(t => /吸取|[+-]2$/.test(t));
+    const hit = texts.findIndex(t => t.includes('点伤害'));
+    assert.ok(steal >= 0 && hit > steal, `${id}\n${texts.join('\n')}`);
+  }
+});
+
+test('1180: the 必定致命 grant is not spent on the attack that stole', () => {
+  const {d, s} = duel([mv(1, {SideEffect: [1180], SideEffectArg: [1]}), mv(2, {Category: 4, Power: 0}), mv(3, {Category: 4, Power: 0}), mv(4)], st => {
+    st.fighters[1].stages.atk = 2; return st;
+  });
+  const after = stepBattle(s, [1, 2], d);
+  assert.ok(after.events.some(e => e.text.includes('能力提升被吸取')));
+  assert.ok(after.fighters[0].mustCritTurns > 0, 'grant survives the stealing attack');
+  assert.equal(after.fighters[0].stole1180, undefined);
+});
+
+test('821 adds a round only when applied by the second mover', () => {
+  assert.equal(createRoundEffect(821, [2]).turns, 3);
+  assert.equal(createRoundEffect(821, [2], {movedFirst: false}).turns, 3);
+  assert.equal(createRoundEffect(821, [2], {movedFirst: true}).turns, 2);
+  assert.equal(createRoundEffect(44, [2], {movedFirst: false}).turns, 2);
 });

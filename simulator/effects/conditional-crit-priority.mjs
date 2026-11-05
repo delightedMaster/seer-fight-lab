@@ -132,9 +132,16 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
     c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
     return n > 0;
   });
-  def(1180, '吸取能力提升后必定致命', ['afterAttack'], (c, a) => {
-    if (!count(takeFoeUp({...c, h}))) return false;
-    return critNext(c, a[0]);
+  // 1180: the steal resolves before damage (#34: 先吸取强化，再结算伤害); the 必定致命 grant stays after the attack
+  // so this hit does not consume it. The success flag lives only within this action.
+  def(1180, '吸取能力提升后必定致命', ['power', 'afterAttack'], (c, a) => {
+    if (c.hook === 'power') {
+      c.self.stole1180 = count(takeFoeUp({...c, h})) > 0;
+      return c.self.stole1180;
+    }
+    const stole = c.self.stole1180 === true;
+    delete c.self.stole1180;
+    return stole ? critNext(c, a[0]) : false;
   });
   def(652, '消除能力提升后必定暴击', ['afterAttack'], (c, a) => (clearedUp(c) ? critNext(c, a[0]) : false));
   def(623, '解除能力下降后直接攻击必定暴击', ['afterAttack'], (c, a) => (count(clearSelfDown({...c, h})) ? critNext(c, a[0]) : false));
