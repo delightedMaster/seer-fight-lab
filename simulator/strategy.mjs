@@ -164,7 +164,7 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   }
   const bonus = auraPriority(fighter, move, state.fighters[1 - side]);
   if (bonus) value += bonus;
-  value += FORCED_FIRST_BONUS * forcedFirst(fighter, move);
+  let tier = forcedFirst(fighter, move);
   if (moveHasPriorityHook(move)) {
     const foe = state.fighters[1 - side];
     // approx: a percent priority chance (482) counts as taken when its chance is at least 50.
@@ -172,7 +172,9 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
     Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(foe.type, fighter.type, data) > 1});
     const fromMove = movePriorityAdd(move, ctx);
     if (fromMove) value += fromMove;
+    tier = Math.max(tier, ctx.forcedTier ?? 0);
   }
+  value += FORCED_FIRST_BONUS * tier;
   // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
   if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state, {move, nextRound: true}).priorityAdd;
   return value;

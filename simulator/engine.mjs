@@ -827,13 +827,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(m && !m.item){
       const bonus=auraPriority(fs[i], m, fs[1-i]);
       if(bonus) value+=bonus;
-      value+=FORCED_FIRST_BONUS*forcedFirst(fs[i], m);
+      // 必先：取持有的必先光环与本技能当回合必先（1251 等）中的最高等级，只加一次。
+      let tier=forcedFirst(fs[i], m);
       if(moveHasPriorityHook(m)){
         const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
         Object.defineProperty(ctx,'foeCounters',{get:()=>effectiveness(fs[1-i].type,fs[i].type,data)>1});
         const fromMove=movePriorityAdd(m, ctx);
         if(fromMove) value+=fromMove;
+        tier=Math.max(tier, ctx.forcedTier??0);
       }
+      value+=FORCED_FIRST_BONUS*tier;
     }
     if(m && fs[i].traits?.length){
       const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
@@ -1147,13 +1150,15 @@ export function previewTurnOrder(state, actions, data) {
     if (m && !m.item) {
       const bonus = auraPriority(fs[i], m, fs[1 - i]);
       if (bonus) value += bonus;
-      value += FORCED_FIRST_BONUS * forcedFirst(fs[i], m);
+      let tier = forcedFirst(fs[i], m);
       if (moveHasPriorityHook(m)) {
         const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
         Object.defineProperty(ctx, 'foeCounters', { get: () => effectiveness(fs[1 - i].type, fs[i].type, data) > 1 });
         const fromMove = movePriorityAdd(m, ctx);
         if (fromMove) value += fromMove;
+        tier = Math.max(tier, ctx.forcedTier ?? 0);
       }
+      value += FORCED_FIRST_BONUS * tier;
     }
     if (m && fs[i].traits?.length) {
       const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
