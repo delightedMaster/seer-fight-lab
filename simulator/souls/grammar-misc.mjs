@@ -127,9 +127,13 @@ const FORMS = [
       if: [{op: 'foeHpAboveFlat', n: Number(m[1])}, {op: 'attackMove'}], then: [{op: 'critBonus', pct: Number(m[2])}]}]}],
   [/^若对手体力低于25%[，,]则所有技能必定瞬杀对手$/, (m, hook) => {
     const t = explicit(hook, 'turnStart');
-    return t && {family: 'attack-execute-hp', assumptions: [EXECUTE_ASSUMPTION, ALL_SKILL_ASSUMPTION, SKILL_TIMING_ASSUMPTION], rules: [{
-      hook: 'afterSkill', if: [{op: 'hpBelow', who: 'foe', percent: 25, compare: 'lt'}],
-      then: [{op: 'dealDamage', fractionOfCurrent: 1, channel: 'trueDamage', target: 'foe'}]}]};
+    // #34: the HP check is taken at round start (flag), not after each skill; a foe pushed below 25% mid-round is
+    // not executed until the next round start sees it.
+    return t && {family: 'attack-execute-hp', assumptions: [EXECUTE_ASSUMPTION, ALL_SKILL_ASSUMPTION, SKILL_TIMING_ASSUMPTION], rules: [
+      {hook: 'turnStart', op: 'flagClear', key: 'executeBelow25'},
+      {hook: 'turnStart', if: [{op: 'hpBelow', who: 'foe', percent: 25, compare: 'lt'}], then: [{op: 'flagSet', key: 'executeBelow25'}]},
+      {hook: 'afterSkill', if: [{op: 'flag', key: 'executeBelow25'}],
+        then: [{op: 'dealDamage', fractionOfCurrent: 1, channel: 'trueDamage', target: 'foe'}]}]};
   }],
   // --- panel/order conditions and HP comparisons -------------------------------------------------------------------
   [/^若血量低于对手则受到的伤害减少(\d+)点$/, (m, hook) => {
