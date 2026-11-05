@@ -75,3 +75,16 @@ test('skill side: a skill voided by the foe soul still resolves 4 (使用成功�
   assert.equal(next.fighters[0].stages.atk, 1, '4 resolves on a voided skill');
   assert.ok(next.fighters[0].hp > 0, '1282 (未命中则自身死亡) is miss-only');
 });
+
+// #34 时点词统一: 「自己出手时」 is every action by the holder (出手 = 成功使用技能), not 「先出手时」.
+test('自己出手时 applies when the holder moves second too', () => {
+  const soul = '自己出手时,若体力高于对手,则所有攻击技能威力翻倍';
+  assert.doesNotMatch(JSON.stringify(compileSoulText(soul).rules), /movedFirst/);
+  const slow = battle({soul, spd: [50, 100]});
+  slow.state.fighters[1].hp = 900;
+  // Control: same soul, condition false (holder HP below the foe's).
+  const plain = battle({soul, spd: [50, 100]});
+  plain.state.fighters[1].hp = 900; plain.state.fighters[0].hp = 800;
+  const dealt = b => 900 - stepBattle(b.state, [1, 3], b.data).fighters[1].hp;
+  assert.ok(dealt(slow) > dealt(plain) * 1.6, `${dealt(slow)} vs ${dealt(plain)}`);
+});
