@@ -232,6 +232,7 @@ test('crit bonus that grows per consecutive use (696) reaches 100% when the cap 
 
 test('battles without the new effects keep the same RNG draws and log (digest of 150 battles)', () => {
   // Digest computed on the parent commit (origin/effects/batch4-defense) with the same loop. Changing it means battles changed.
+  // Updated 2026-11-05 for step-wise attack rounding (docs/battle-mechanism-findings.md): hit damage moved by 1; a few battles then cross a threshold and diverge.
   const EFFECT_SETS = [[], [46], [49], [52], [44], [50], [41], [88], [447], [1568], [29], [6], [21], [1], [9], [31], [570], [972], [1204], [1315], [33], [3], [53, 54], [4], [5], [32], [58], [1220], [2]];
   const ARGS = {46: [2], 49: [30], 52: [2], 44: [3], 50: [2], 41: [2, 3], 88: [50, 2], 447: [20], 1568: [], 29: [20], 6: [2], 21: [1, 2, 3], 1: [], 9: [1, 5], 31: [2, 4], 570: [1], 972: [1], 1204: [1], 1315: [40], 33: [], 3: [], 53: [2, 2], 54: [2, 2], 4: [0, 100, 1], 5: [1, 100, 1], 32: [2], 58: [2], 1220: [2], 2: []};
   const lines = [];
@@ -253,5 +254,5 @@ test('battles without the new effects keep the same RNG draws and log (digest of
       lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
     }
   }
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '7875c04378a51faa9e5deb1cf6afc1e6fe39bcf980434c8c7e4b1f7d196d77f7');
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '72d5c3baaca9f9dbf69f6209071d95404424b9a4003858abe57458d504a8c2fd');
 });

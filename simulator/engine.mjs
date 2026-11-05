@@ -329,7 +329,8 @@ export function tickGuardTimers(fighters, log) {
 
 /**
  * 致命一击率：攻击技能基础 1/16；CritRate>0 时按 CritRate/16（字段即致命值）。
- * 效果 1315 取 max(基础, 百分比)；58/1204 的必定暴击另走 mustCrit。抗性未建模。
+ * 效果 1315 取 max(基础, 百分比)；58/1204 的必定暴击另走 mustCrit。
+ * 暴击抗性不在这里：暴击伤害结算时由 applyCritDamage 按防守方 critResist（0–100）削减整段伤害。
  */
 export function critChance(move, effects = []) {
   if (![1, 2].includes(move.Category)) return 0;
@@ -427,6 +428,8 @@ function fighter(config,data,mode) {
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
   const level=config.level ?? 100;
   if(!Number.isInteger(level)||level<1||level>100) throw Error('等级需为 1–100');
+  const critResist=config.critResist ?? 0;
+  if(!Number.isInteger(critResist)||critResist<0||critResist>100) throw Error('暴击抗性需为 0–100');
   if(!Array.isArray(config.moveIds)||![4,5].includes(config.moveIds.length)||new Set(config.moveIds).size!==config.moveIds.length) throw Error('每方需携带四个不同普通技能，可另加一个第五技能');
   const pools=skillPools(monster);
   if(config.moveIds.filter(id=>pools.regular.includes(id)).length!==4 || config.moveIds.filter(id=>pools.fifth.includes(id)).length!==config.moveIds.length-4) throw Error('需选四个普通技能；第五槽只能携带该精灵的第五技能');
@@ -444,7 +447,7 @@ function fighter(config,data,mode) {
     hp:stats.hp,maxHp:stats.hp,stages:Object.fromEntries(STAT_KEYS.map(k=>[k,0])),moves,effects:[],statuses:[],
     shield:0,barrier:0,
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
-    mustCritHits:0,mustCritTurns:0,
+    mustCritHits:0,mustCritTurns:0,critResist,
   };
   let traits=null;
   const soul=resolveSoul(config,data);
@@ -532,6 +535,17 @@ export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t
 /** Next draw the engine would take, without advancing `state.rng`. */
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
+// Accuracy stages: positive as stageMultiplier; negative -1..-6 are fixed 85/70/55/45/35/25% (waterfast, jiangshibiao).
+const ACCURACY_NEGATIVE_STAGE=[0.85,0.70,0.55,0.45,0.35,0.25];
+export function accuracyStageMultiplier(n) {
+  const s=Math.max(-6,Math.min(6,n));
+  return s>=0?(2+s)/2:ACCURACY_NEGATIVE_STAGE[-s-1];
+}
+// Critical damage: the crit multiplier is floored first, then the defender's 暴击抗性 (critResist, 0–100) cuts the result.
+export function applyCritDamage(incoming, critDamagePct = 0, critResist = 0) {
+  const doubled=Math.floor(incoming*(200+(critDamagePct??0))/100);
+  return Math.floor(doubled*(100-(critResist??0))/100);
+}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
 // Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2).
 export function actingSpeed(fighter, foe, state) {
@@ -552,9 +566,19 @@ export function defenseStat(fighter, key, ignoreUp, foe) {
   const stage = ignoreUp ? Math.min(0, fighter.stages[key]) : fighter.stages[key];
   return base * stageMultiplier(stage);
 }
-// Same left-to-right expression as the battle loop. `outgoingMul` of 1 is skipped so a 1 stays a no-op.
+/**
+ * Step-wise attack rounding (waterfast/seer-battle docs; 2026 Bilibili low-power test; see
+ * docs/community-projects-survey.md "发现的差异" item 1):
+ *   B = (0.4×Lv+2)×power×atk/def/50 + 2            (not rounded)
+ *   T = floor(B × stab × typeFactor)
+ *   V = floor(T × R / 255)                          R integer 217..255
+ * `roll` is R/255. `outgoingMul` (if not 1) multiplies V afterwards and stays unrounded; callers floor it.
+ */
 export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoingMul) {
-  let raw=((level*0.4+2)*power*atk/def/50+2)*factor*stab*roll;
+  const base=(level*0.4+2)*power*atk/def/50+2;
+  const typed=Math.floor(base*factor*stab);
+  const r=Math.round(roll*255);
+  let raw=Number.isInteger(r)&&Math.abs(r/255-roll)<1e-9 ? Math.floor(typed*r/255) : Math.floor(typed*roll);
   if(outgoingMul!==1) raw*=outgoingMul;
   return raw;
 }
@@ -654,7 +678,7 @@ export function cloneBattleState(state) {
       shield:f.shield,barrier:f.barrier,
       attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
       attackDamageImmuneHits:f.attackDamageImmuneHits,attackDamageImmuneTurns:f.attackDamageImmuneTurns,
-      mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,
+      mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,critResist:f.critResist??0,
     };
     if(f.traits) fighters[i].traits=f.traits;
     if(f.soul) fighters[i].soul=f.soul;
@@ -862,7 +886,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
     if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) continue;
-    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
+    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * accuracyStageMultiplier(self.stages.accuracy)));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
     const avoidDodge = missAvoidance(target, move);
@@ -953,7 +977,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       } else if (critHit && incoming > 0 && critDamageImmune(target)) {
         log(`${target.name} 免疫致命一击的伤害加成`);
       } else if (critHit && incoming > 0) {
-        incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
+        incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
         log(`${self.name} 打出致命一击`);
       }
       const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
@@ -1012,7 +1036,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         } else if (hitCrit && incoming > 0 && critDamageImmune(target)) {
           log(`${target.name} 免疫致命一击的伤害加成`);
         } else if (hitCrit && incoming > 0) {
-          incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
+          incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
           log(`${self.name} 打出致命一击`);
         }
         const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});

@@ -166,6 +166,7 @@ test('expected-damage approximation follows the same reductions and misses', () 
 
 test('battles without the new effects keep the same RNG draws and log (digest of 150 battles)', () => {
   // Digest computed on the parent commit (before this batch). Changing it means battles changed.
+  // Updated 2026-11-05 for step-wise attack rounding (docs/battle-mechanism-findings.md): hit damage moved by 1; a few battles then cross a threshold and diverge.
   const EFFECT_SETS = [[], [46], [49], [52], [44], [50], [41], [88], [447], [1568], [29], [6], [21], [1], [9], [31], [570], [972], [1204], [1315], [33], [3], [53, 54], [4], [5]];
   const ARGS = {46: [2], 49: [30], 52: [2], 44: [3], 50: [2], 41: [2, 3], 88: [50, 2], 447: [20], 1568: [], 29: [20], 6: [2], 21: [1, 2, 3], 1: [], 9: [1, 5], 31: [2, 4], 570: [1], 972: [1], 1204: [1], 1315: [40], 33: [], 3: [], 53: [2, 2], 54: [2, 2], 4: [0, 100, 1], 5: [1, 100, 1]};
   const lines = [];
@@ -187,5 +188,5 @@ test('battles without the new effects keep the same RNG draws and log (digest of
       lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
     }
   }
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '640a6efde372d07ffd9dc1524b02434095687a843fa0b530ed0cb10c024a6d82');
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '27f6b8d951e948e9684d811b8c973f0489aa5dfb5676c8dba421d4eeaa68c54d');
 });
