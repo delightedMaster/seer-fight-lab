@@ -593,13 +593,17 @@ export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoi
   if(outgoingMul!==1) raw*=outgoingMul;
   return raw;
 }
+/** 从先制值读出必先等级（0 = 无必先）。普通先制远小于 FORCED_FIRST_BONUS / 2。 */
+export function forcedTierOf(p) {
+  return Number.isFinite(p) && p >= FORCED_FIRST_BONUS / 2 ? Math.round(p / FORCED_FIRST_BONUS) : 0;
+}
 /**
- * 双方都使用必先（694）：引擎只建模一个必先等级，视为必先优先级相同，由被挑战方先出手（华尔兹
- * 《出手、出手权、出手流程、攻击方机制》，用户 2026-11-05 选定；PVE 百科写挑战方先，不采用）。不比先制、速度，不掷随机。
+ * 双方使用同一等级的必先：由被挑战方先出手（华尔兹《出手、出手权、出手流程、攻击方机制》，用户 2026-11-05 选定；
+ * PVE 百科写挑战方先，不采用）。不比先制、速度，不掷随机。等级不同时，高等级先（PVE 百科必先优先级），由先制值自然决定。
  */
 export function bothForcedFirst(p0, p1) {
-  const forced = p => Number.isFinite(p) && p >= FORCED_FIRST_BONUS / 2;
-  return forced(p0) && forced(p1);
+  const t = forcedTierOf(p0);
+  return t > 0 && t === forcedTierOf(p1);
 }
 /**
  * Side order from priority and speed. `tieRoll` is used only when priority and speed are equal
@@ -823,7 +827,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(m && !m.item){
       const bonus=auraPriority(fs[i], m, fs[1-i]);
       if(bonus) value+=bonus;
-      if(forcedFirst(fs[i], m)) value+=FORCED_FIRST_BONUS;
+      value+=FORCED_FIRST_BONUS*forcedFirst(fs[i], m);
       if(moveHasPriorityHook(m)){
         const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
         Object.defineProperty(ctx,'foeCounters',{get:()=>effectiveness(fs[1-i].type,fs[i].type,data)>1});
@@ -1143,7 +1147,7 @@ export function previewTurnOrder(state, actions, data) {
     if (m && !m.item) {
       const bonus = auraPriority(fs[i], m, fs[1 - i]);
       if (bonus) value += bonus;
-      if (forcedFirst(fs[i], m)) value += FORCED_FIRST_BONUS;
+      value += FORCED_FIRST_BONUS * forcedFirst(fs[i], m);
       if (moveHasPriorityHook(m)) {
         const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
         Object.defineProperty(ctx, 'foeCounters', { get: () => effectiveness(fs[1 - i].type, fs[i].type, data) > 1 });

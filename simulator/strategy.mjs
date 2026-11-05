@@ -164,7 +164,7 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   }
   const bonus = auraPriority(fighter, move, state.fighters[1 - side]);
   if (bonus) value += bonus;
-  if (forcedFirst(fighter, move)) value += FORCED_FIRST_BONUS;
+  value += FORCED_FIRST_BONUS * forcedFirst(fighter, move);
   if (moveHasPriorityHook(move)) {
     const foe = state.fighters[1 - side];
     // approx: a percent priority chance (482) counts as taken when its chance is at least 50.

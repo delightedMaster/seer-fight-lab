@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createBattle, stepBattle, critChance} from './engine.mjs';
-import {critWithBonuses, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
+import {critWithBonuses, FORCED_FIRST_BONUS, FIRST_TIER} from './effects/conditional-crit-priority.mjs';
 import {hasStatusImmunity} from './statuses.mjs';
 import {actionPriorityValue} from './strategy.mjs';
 
@@ -207,11 +207,12 @@ test('immunity to attack damage with heal when moving first (170)', () => {
   assert.ok(second.fighters[0].hp < 200, 'moving second: the foe hit lands, no heal');
 });
 
-test('strategy: forced first adds the bonus to the action priority', () => {
+// 2026-11-05: the bonus is FORCED_FIRST_BONUS × 必先 tier; an aura without a tier counts as 攻击下回合无条件必先.
+test('strategy: forced first adds the tier bonus to the action priority', () => {
   const {state, data} = battle();
   const plain = battle().state;
   state.fighters[1].effects.push({id: 694, kind: 'turn', turns: 2, spec: {op: 'forceFirst', attacksOnly: true}});
-  assert.equal(actionPriorityValue(state, 2, 1, data) - actionPriorityValue(plain, 2, 1, data), FORCED_FIRST_BONUS);
+  assert.equal(actionPriorityValue(state, 2, 1, data) - actionPriorityValue(plain, 2, 1, data), FORCED_FIRST_BONUS * FIRST_TIER.attackNextRound);
   assert.equal(actionPriorityValue(state, 4, 1, data), actionPriorityValue(plain, 4, 1, data), 'a status move gets no bonus');
 });
 
