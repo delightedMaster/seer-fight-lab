@@ -60,3 +60,16 @@ test('round-start skill effects follow the given side order and skip a blocked (
   assert.deepEqual(run([1, 0], () => false), ['A 的全部技能 PP 减少了 5 点', 'B 的全部技能 PP 减少了 5 点']);
   assert.deepEqual(run([0, 1], f => f.name === 'A'), ['A 的全部技能 PP 减少了 5 点']);
 });
+
+test('attacker mechanism: the defender\'s on-hit reflect (462) resolves before the attacker\'s round-effect clear (180)', () => {
+  const moves = [mv(1, {SideEffect: [180]}), mv(2, {Category: 4, Power: 0, SideEffect: [462], SideEffectArg: [3, 100]}), mv(3, {Category: 4, Power: 0}), mv(4)];
+  const d = {...data, moves};
+  let s = createBattle({seed: 10, fighters: [901, 902].map(id => ({monsterId: id, stats: {...BASE}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+  s = stepBattle(s, [3, 2], d);
+  s = stepBattle(s, [1, 3], d);
+  const texts = s.events.filter(e => e.round === 2).map(e => e.text);
+  const reflect = texts.findIndex(t => t.includes('受到 100 点固定伤害'));
+  const cleared = texts.findIndex(t => t.includes('回合类效果被消除'));
+  assert.ok(reflect >= 0 && cleared > reflect, texts.join('\n'));
+  assert.equal(s.fighters[0].hp, 900);
+});
