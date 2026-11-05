@@ -1127,11 +1127,12 @@ export function foeAuraForcesMiss(auraHolder, firstMoverIndex, auraHolderSide) {
   return false;
 }
 
-export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan) {
-  for (let side = 0; side < 2; side++) {
+export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan, sides = [0, 1], blocked = () => false) {
+  for (const side of sides) {
     const move = selected[side];
     if (!move || move.item) continue;
     const self = fs[side];
+    if (self.hp <= 0 || blocked(self)) continue;
     const target = fs[1 - side];
     const plan = self.experimental
       ? experimentalPlan(move, data)
