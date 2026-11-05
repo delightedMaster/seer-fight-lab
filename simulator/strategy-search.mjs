@@ -1,7 +1,7 @@
 /**
  * Multi-turn simultaneous-move search for planning (not used in stepBattle).
  */
-import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackRollRaw, actingOrder, battleRandom, tickRoundEffects } from './engine.mjs';
+import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackRollRaw, actingOrder, challengerOf, battleRandom, tickRoundEffects } from './engine.mjs';
 import {
   legalActions,
   solveMatrix,
@@ -301,7 +301,7 @@ export function expectedStepState(state, actions, data) {
   const spd0 = actingSpeed(next.fighters[0], next.fighters[1], next);
   const spd1 = actingSpeed(next.fighters[1], next.fighters[0], next);
   const tied = !bothItems && priority[0] === priority[1] && spd0 === spd1;
-  const order = actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? battleRandom(next) : 1);
+  const order = actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? battleRandom(next) : 1, challengerOf(next));
   const opening = roundStartExpectation(next.fighters, actions, data);
   for (let side = 0; side < 2; side++) {
     next.fighters[side].moves.forEach((slot, index) => { slot.pp = opening.pp[side][index]; });
