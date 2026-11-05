@@ -189,5 +189,6 @@ test('battles without the new effects keep the same RNG draws and log (digest of
     }
   }
   // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'b36136da863deff200f9bf3cc46b3b19331345786565b58f86208f72522fbd98');
+  // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'b5839c1dfab94c230659c1d9fb86eaf38d0efbc220732a45636a07f0252bcb29');
 });
