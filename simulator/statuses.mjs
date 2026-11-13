@@ -204,12 +204,18 @@ export function modifyOutgoingPowerForStatus(fighter, move, power) {
   return value;
 }
 
-export function modifyIncomingAttackForStatus(fighter, amount, moveCategory) {
-  if (![1, 2].includes(moveCategory)) return amount;
-  let value = amount;
+export function incomingStatusAmpMultipliers(fighter, moveCategory) {
+  if (![1, 2].includes(moveCategory)) return [];
+  const muls = [];
   const weakness = (fighter.statuses || []).find((s) => s.id === 11);
-  if (weakness) value *= weaknessTakenMultiplier(weakness.turns);
-  if ((fighter.statuses || []).some((s) => s.id === 23)) value *= 1.5;
+  if (weakness) muls.push(weaknessTakenMultiplier(weakness.turns));
+  if ((fighter.statuses || []).some((s) => s.id === 23)) muls.push(1.5);
+  return muls;
+}
+
+export function modifyIncomingAttackForStatus(fighter, amount, moveCategory) {
+  let value = amount;
+  for (const mul of incomingStatusAmpMultipliers(fighter, moveCategory)) value *= mul;
   return value;
 }
 
