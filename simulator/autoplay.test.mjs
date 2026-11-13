@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBattle, stepBattle } from './engine.mjs';
+import { makeBattleRecord, replayBattleRecord } from './records.mjs';
 import {
   samplePolicyIndex,
   chooseFromStrategy,
@@ -305,4 +306,86 @@ test('estimateRemainingMs averages completed turn durations', () => {
     estimateRemainingMs({ completedTurnMs: [1000, 2000], roundsDone: 2, maxRounds: 10 }),
     8 * 1500
   );
+});
+
+test('simulateActionLine splits challenger identity evenly, handles odd reps, and maps perspectiveOutcomes (#40)', () => {
+  const moves = [1, 2, 3, 4].map((ID) => ({ ID, Name: '猛击' + ID, Category: 1, Type: 1, MaxPP: 10, Power: 120, Priority: 0, MustHit: true, Accuracy: 100, SideEffect: [], SideEffectArg: [] }));
+  const stats = { hp: 50, atk: 200, def: 50, spAtk: 100, spDef: 50, spd: 100 };
+  const data = {
+    moves,
+    effects: [],
+    types: [{ id: 1, en: ['normal'] }],
+    relations: [{ type: 'normal', Opponent: [{ type: 'normal', multiple: 1 }] }],
+    monsters: [1, 2].map((ID) => ({ ID, DefName: '精灵' + ID, Type: 1, stats, regularMoveIds: [1, 2, 3, 4], fifthMoveIds: [] })),
+  };
+  const state = createBattle({
+    seed: 10,
+    mode: 'experimental',
+    fighters: [
+      { monsterId: 1, moveIds: [1, 2, 3, 4], stats },
+      { monsterId: 2, moveIds: [1, 2, 3, 4], stats },
+    ],
+  }, data);
+  const forcedAura = { id: 694, kind: 'turn', turns: 3, hits: null, shield: null, spec: { op: 'forceFirst', attacksOnly: true, tier: 1 } };
+  state.fighters.forEach((f) => { f.effects = [{ ...forcedAura }]; });
+
+  const even = simulateActionLine(state, data, [[1, 1]], { repetitions: 10, seed: 55 });
+  assert.equal(even.challengerMode, 'split');
+  assert.deepEqual(even.identityCounts, [5, 5]);
+  assert.equal(even.oddChallenger, null);
+  assert.equal(even.outcomes.win, 0.5);
+  assert.equal(even.byIdentity[0].outcomes.win, 0);
+  assert.equal(even.byIdentity[1].outcomes.win, 1);
+
+  const viewA = perspectiveOutcomes(even, 0);
+  const viewB = perspectiveOutcomes(even, 1);
+  assert.equal(viewA.byIdentity[0].role, 'challenger');
+  assert.equal(viewA.byIdentity[0].outcomes.win, 0);
+  assert.equal(viewA.byIdentity[1].role, 'challenged');
+  assert.equal(viewA.byIdentity[1].outcomes.win, 1);
+  // For side B: B is challenger when challenger === 1 (where B loses), and B is challenged when challenger === 0 (where B wins).
+  assert.equal(viewB.byIdentity[0].role, 'challenger');
+  assert.equal(viewB.byIdentity[0].outcomes.win, 0);
+  assert.equal(viewB.byIdentity[1].role, 'challenged');
+  assert.equal(viewB.byIdentity[1].outcomes.win, 1);
+
+  const odd = simulateActionLine(state, data, [[1, 1]], { repetitions: 5, seed: 55 });
+  assert.equal(odd.challengerMode, 'split');
+  assert.ok(odd.oddChallenger === 0 || odd.oddChallenger === 1);
+  assert.equal(odd.identityCounts[odd.oddChallenger], 3);
+  assert.equal(odd.identityCounts[1 - odd.oddChallenger], 2);
+
+  const fixed = simulateActionLine(state, data, [[1, 1]], { repetitions: 6, seed: 55, challenger: 1 });
+  assert.equal(fixed.challengerMode, 1);
+  assert.deepEqual(fixed.identityCounts, [0, 6]);
+  assert.equal(fixed.outcomes.win, 1);
+
+  assert.ok(!canReuseStrategyReport({ round: 0, samples: 8, seed: 20261009, approximate: false, challengerMode: 0 }, { round: 0 }, { samples: 8, seed: 20261009, approximate: false, challenger: 'split' }));
+});
+
+test('makeBattleRecord includes challenger identity and remains replayable (#40)', () => {
+  const { state, data } = fixture();
+  const initialUnknown = {
+    seed: 1,
+    fighters: [
+      { monsterId: 1, moveIds: [1, 2, 3, 4], stats: state.fighters[0].stats },
+      { monsterId: 2, moveIds: [1, 2, 3, 4], stats: state.fighters[1].stats },
+    ],
+  };
+  const bUnknown = createBattle(initialUnknown, data);
+  const recUnknown = makeBattleRecord(initialUnknown, [[1, 1]], stepBattle(bUnknown, [1, 1], data), data);
+  assert.equal(recUnknown.challenger, 1);
+  assert.equal(recUnknown.identity.source, 'seed');
+  assert.equal(recUnknown.identity.challengerSide, 'B');
+  assert.match(recUnknown.identity.label, /未知身份/);
+  assert.equal(replayBattleRecord(recUnknown, data).challenger, 1);
+
+  const initialFixed = { ...initialUnknown, challenger: 0 };
+  const bFixed = createBattle(initialFixed, data);
+  const recFixed = makeBattleRecord(initialFixed, [[1, 1]], stepBattle(bFixed, [1, 1], data), data);
+  assert.equal(recFixed.challenger, 0);
+  assert.equal(recFixed.identity.source, 'fixed');
+  assert.equal(recFixed.identity.challengerSide, 'A');
+  assert.match(recFixed.identity.label, /手动指定/);
+  assert.equal(replayBattleRecord(recFixed, data).challenger, 0);
 });
