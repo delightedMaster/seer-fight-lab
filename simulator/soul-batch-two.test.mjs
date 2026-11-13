@@ -61,19 +61,19 @@ test('lifesteal uses actual physical and special attack HP loss with flooring an
   assert.equal(stepBattle(cap.state,[1,3],cap.data).fighters[0].hp,1000);
 });
 
-test('lifesteal sums every landed hit and fires once after a multi-hit attack',()=>{
+// 2026-11-05: multi-hit is one damage formula ×N (official note L99), resolved as one strike.
+test('lifesteal uses the ×N total and fires once after a multi-hit attack',()=>{
   const x=fixture();x.state.fighters[0].hp=500;x.data.moves[0].AtkNum=3;
   const next=stepBattle(x.state,[1,3],x.data),dealt=1000-next.fighters[1].hp;
   assert.ok(dealt>0);
   assert.equal(next.fighters[0].hp,500+Math.floor(dealt*.4));
   assert.equal(heals(next).length,1);
-  assert.equal(messages(next).filter(t=>t.includes('第 ')&&t.includes('/3 段')).length,3);
+  assert.equal(next.events.filter(e=>e.hits===3).length,1);
   const ko=fixture();ko.state.fighters[0].hp=500;ko.state.fighters[1].hp=30;ko.data.moves[0].AtkNum=3;
   const killed=stepBattle(ko.state,[1,3],ko.data);
   assert.equal(killed.fighters[1].hp,0);
   assert.equal(killed.fighters[0].hp,500+Math.floor(30*.4));
   assert.equal(heals(killed).length,1);
-  assert.ok(messages(killed).filter(t=>t.includes('/3 段')).length<3);
 });
 
 test('lifesteal excludes shield absorption and overkill and is zero on attack immunity',()=>{

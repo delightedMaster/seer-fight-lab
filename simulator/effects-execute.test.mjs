@@ -32,6 +32,7 @@ const turn = (state, data, action = [1, 4]) => stepBattle(state, action, data);
 
 test('battles without the new effects keep the same RNG draws and log (digest of 150 battles)', () => {
   // Digest computed on the parent commit (before this batch). Changing it means battles changed.
+  // Updated 2026-11-05 for step-wise attack rounding (docs/battle-mechanism-findings.md): hit damage moved by 1; a few battles then cross a threshold and diverge.
   const EFFECT_SETS = [[], [46], [49], [52], [44], [50], [41], [88], [447], [1568], [29], [6], [21], [1], [9], [31], [570], [972], [1204], [1315], [33], [3], [53, 54], [4], [5], [2], [35]];
   const ARGS = {46: [2], 49: [30], 52: [2], 44: [3], 50: [2], 41: [2, 3], 88: [50, 2], 447: [20], 1568: [], 29: [20], 6: [2], 21: [1, 2, 3], 1: [], 9: [1, 5], 31: [2, 4], 570: [1], 972: [1], 1204: [1], 1315: [40], 33: [], 3: [], 53: [2, 2], 54: [2, 2], 4: [0, 100, 1], 5: [1, 100, 1], 2: [], 35: []};
   const lines = [];
@@ -53,7 +54,9 @@ test('battles without the new effects keep the same RNG draws and log (digest of
       lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
     }
   }
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '0958d702ff6d8b1324c3a68705a7dd332d6d1e6b3d4add82237b21e884c86e24');
+  // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
+  // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'b4a28fe84c0b4a5a4ad53f9218bb97b22c498abbe224d8075eaf6a7497f577b2');
 });
 
 test('秒杀: 36 kills on a landed hit at 100%, never at 0%', () => {
