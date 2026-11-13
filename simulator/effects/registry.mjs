@@ -63,7 +63,7 @@ function applyStage(ctx, args, id) {
   const delta = args[2];
   const blocked = !ctx.canStage(fighter, delta) || (delta < 0 && ctx.blocksStatDown?.(fighter));
   if (blocked) {
-    ctx.log(`${fighter.name} 免疫能力下降，${gameStatName(args[0])}变化未生效`);
+    ctx.log(`${fighter.name} ${delta < 0 ? '免疫能力下降' : '无法进行能力提升'}，${gameStatName(args[0])}变化未生效`);
     return false;
   }
   const key = gameStatKey(args[0]);
@@ -734,11 +734,16 @@ function activeTurn(effect) {
 function applyStageVector(ctx, fighter, vec) {
   const parts = [];
   let changed = false;
-  let blocked = false;
+  let blockedDown = false;
+  let blockedUp = false;
   vec.forEach((delta, index) => {
     if (!delta) return;
     if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
-      blocked = true;
+      blockedDown = true;
+      return;
+    }
+    if (delta > 0 && !ctx.canStage(fighter, delta)) {
+      blockedUp = true;
       return;
     }
     const key = GAME_STAT_KEYS[index];
@@ -746,7 +751,8 @@ function applyStageVector(ctx, fighter, vec) {
     changed = addStage(fighter, key, delta) !== before || changed;
     parts.push(`${gameStatName(index)}${delta > 0 ? '+' : ''}${delta}`);
   });
-  if (blocked) ctx.log(`${fighter.name} 免疫能力下降，部分能力变化未生效`);
+  if (blockedDown) ctx.log(`${fighter.name} 免疫能力下降，部分能力变化未生效`);
+  if (blockedUp) ctx.log(`${fighter.name} 无法进行能力提升，部分能力变化未生效`);
   if (parts.length) ctx.log(`${fighter.name} ${parts.join('、')}`);
   return changed;
 }
@@ -845,6 +851,10 @@ function buffAll(ctx, base, fighter = ctx.self) {
     ctx.log(`${fighter.name} 免疫能力下降，全属性变化未生效`);
     return false;
   }
+  if (delta > 0 && !ctx.canStage(fighter, delta)) {
+    ctx.log(`${fighter.name} 无法进行能力提升，全属性变化未生效`);
+    return false;
+  }
   let changed = false;
   for (const key of STAT_KEYS) {
     const before = fighter.stages[key];
@@ -884,15 +894,18 @@ reg(77, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(85, {hooks: ['afterAttack'], apply(ctx) {
   let moved = false;
+  const canBoostSelf = ctx.canStage(ctx.self, 1);
   for (const key of STAT_KEYS) {
     const up = ctx.target.stages[key];
     if (up > 0) {
-      addStage(ctx.self, key, up);
+      if (canBoostSelf) addStage(ctx.self, key, up);
       ctx.target.stages[key] = 0;
       moved = true;
     }
   }
-  ctx.log(moved ? `${ctx.target.name} 的能力提升转移到 ${ctx.self.name}` : `${ctx.target.name} 没有可转移的能力提升`);
+  ctx.log(moved
+    ? (canBoostSelf ? `${ctx.target.name} 的能力提升转移到 ${ctx.self.name}` : `${ctx.target.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`)
+    : `${ctx.target.name} 没有可转移的能力提升`);
   return moved;
 }});
 

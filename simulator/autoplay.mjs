@@ -7,18 +7,7 @@ import {
   effectiveness,
   stabMultiplier,
 } from './engine.mjs';
-import { legalActions } from './strategy.mjs';
-
-function analysisRng(seed) {
-  let value = seed >>> 0;
-  return () => {
-    value = (value + 0x6d2b79f5) >>> 0;
-    let t = value;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { legalActions, resolveChallengerOption, trialSchedule } from './strategy.mjs';
 
 export function samplePolicyIndex(probabilities, random = Math.random) {
   let r = random();
@@ -35,14 +24,17 @@ export function chooseFromStrategy(result, random = Math.random) {
   );
 }
 
-export function canReuseStrategyReport(report, battle, { samples, seed, approximate }) {
+export function canReuseStrategyReport(report, battle, { samples, seed, approximate, challenger }) {
   if (!report) return false;
   const analysisSeed = (seed + battle.round) >>> 0;
+  const mode = resolveChallengerOption(challenger);
+  const reportMode = report.challengerMode ?? 'split';
   return (
     report.round === battle.round &&
     report.samples === samples &&
     report.seed === analysisSeed &&
-    !!report.approximate === approximate
+    !!report.approximate === approximate &&
+    reportMode === mode
   );
 }
 
@@ -223,12 +215,29 @@ export function wilsonInterval(successes, n, z = 1.96) {
 }
 
 export function perspectiveOutcomes(aggregate, side) {
+  const mapOutcome = (o) =>
+    o ? (side === 0 ? { ...o } : { win: o.loss, draw: o.draw, loss: o.win }) : null;
+  const mapCi = (ci) => (ci ? (side === 0 ? ci.win : ci.loss) : null);
+  const byIdentity = aggregate.byIdentity
+    ? [0, 1].map((role) => {
+        const entry = aggregate.byIdentity[role === 0 ? side : 1 - side];
+        if (!entry) return null;
+        return {
+          challenger: entry.challenger,
+          role: role === 0 ? 'challenger' : 'challenged',
+          count: entry.count,
+          outcomes: mapOutcome(entry.outcomes),
+          ciSelf: mapCi(entry.ci),
+        };
+      })
+    : null;
   if (side === 0) {
     return {
       win: aggregate.outcomes.win,
       draw: aggregate.outcomes.draw,
       loss: aggregate.outcomes.loss,
       ciSelf: aggregate.ci.win,
+      byIdentity,
     };
   }
   return {
@@ -236,6 +245,7 @@ export function perspectiveOutcomes(aggregate, side) {
     draw: aggregate.outcomes.draw,
     loss: aggregate.outcomes.win,
     ciSelf: aggregate.ci.loss,
+    byIdentity,
   };
 }
 
@@ -355,20 +365,27 @@ export function coerceReplayActions(state, planned, data) {
 /**
  * Replay a fixed per-round action line with common random numbers across trials.
  */
-export function simulateActionLine(start, data, line, { repetitions, seed }) {
+export function simulateActionLine(start, data, line, { repetitions, seed, challenger }) {
   if (!Number.isInteger(repetitions) || repetitions < 1) throw Error('重复次数无效');
-  const random = analysisRng(seed >>> 0);
-  const trialSeeds = Array.from({ length: repetitions }, () => Math.floor(random() * 0x100000000));
+  const schedule = trialSchedule(repetitions, seed >>> 0, challenger);
+  const trialSeeds = schedule.seeds;
   let win = 0;
   let draw = 0;
   let loss = 0;
+  const countsByIdentity = [
+    { win: 0, draw: 0, loss: 0, n: 0 },
+    { win: 0, draw: 0, loss: 0, n: 0 },
+  ];
   const rounds = line.length;
   const hpSumA = Array(rounds).fill(0);
   const hpSumB = Array(rounds).fill(0);
 
-  for (const trial of trialSeeds) {
+  for (let k = 0; k < repetitions; k++) {
+    const trial = trialSeeds[k];
+    const trialChallenger = schedule.challengers[k];
     let state = cloneBattleState(start);
     state.rng = trial;
+    state.challenger = trialChallenger;
     state.events = [];
     for (let r = 0; r < line.length && !state.result; r++) {
       const actions = coerceReplayActions(state, line[r], data);
@@ -376,15 +393,52 @@ export function simulateActionLine(start, data, line, { repetitions, seed }) {
       hpSumA[r] += state.fighters[0].hp;
       hpSumB[r] += state.fighters[1].hp;
     }
-    if (state.result === 'A') win++;
-    else if (state.result === 'B') loss++;
-    else draw++;
+    const bucket = countsByIdentity[trialChallenger];
+    bucket.n++;
+    if (state.result === 'A') {
+      win++;
+      bucket.win++;
+    } else if (state.result === 'B') {
+      loss++;
+      bucket.loss++;
+    } else {
+      draw++;
+      bucket.draw++;
+    }
   }
+
+  const byIdentity = [0, 1].map((c) => {
+    const b = countsByIdentity[c];
+    if (!b.n) {
+      return {
+        challenger: c,
+        count: 0,
+        counts: { win: 0, draw: 0, loss: 0 },
+        outcomes: null,
+        ci: null,
+      };
+    }
+    return {
+      challenger: c,
+      count: b.n,
+      counts: { win: b.win, draw: b.draw, loss: b.loss },
+      outcomes: { win: b.win / b.n, draw: b.draw / b.n, loss: b.loss / b.n },
+      ci: {
+        win: wilsonInterval(b.win, b.n),
+        draw: wilsonInterval(b.draw, b.n),
+        loss: wilsonInterval(b.loss, b.n),
+      },
+    };
+  });
 
   return {
     repetitions,
     seed: seed >>> 0,
     trialSeeds,
+    challengerMode: schedule.mode,
+    identityCounts: [countsByIdentity[0].n, countsByIdentity[1].n],
+    oddChallenger: schedule.oddChallenger,
+    byIdentity,
     outcomes: { win: win / repetitions, draw: draw / repetitions, loss: loss / repetitions },
     counts: { win, draw, loss },
     ci: {
@@ -401,11 +455,28 @@ export function simulateActionLine(start, data, line, { repetitions, seed }) {
   };
 }
 
-export function evaluateLineCatalog(startState, data, candidates, { repetitions, seed }) {
+export function evaluateLineCatalog(startState, data, candidates, { repetitions, seed, challenger }) {
   return candidates.map((candidate) => ({
     ...candidate,
-    aggregate: simulateActionLine(startState, data, candidate.line, { repetitions, seed }),
+    aggregate: simulateActionLine(startState, data, candidate.line, { repetitions, seed, challenger }),
   }));
+}
+
+function previewPlanOrder(state, actions, data, challengerMode) {
+  if (challengerMode === 0 || challengerMode === 1) {
+    const fixed = state.challenger === challengerMode ? state : { ...state, challenger: challengerMode };
+    return previewTurnOrder(fixed, actions, data);
+  }
+  const o0 = previewTurnOrder({ ...state, challenger: 0 }, actions, data);
+  const o1 = previewTurnOrder({ ...state, challenger: 1 }, actions, data);
+  if (o0.first === o1.first && o0.second === o1.second && o0.label === o1.label) return o0;
+  return {
+    ...o0,
+    first: null,
+    second: null,
+    identityDependent: true,
+    label: `${o0.label.split('：')[0]}：视挑战方身份而定`,
+  };
 }
 
 export async function buildStrategicPlan({
@@ -418,13 +489,15 @@ export async function buildStrategicPlan({
   onProgress = () => {},
   planner = 'global-search',
   searchOptions = {},
+  challenger,
 }) {
+  const challengerMode = resolveChallengerOption(challenger ?? searchOptions.challenger);
   if (planner === 'global-search') {
     const { planBattleWithSearch } = await import('./strategy-search.mjs');
     return planBattleWithSearch(
       startState,
       data,
-      { ...searchOptions, branchMinProb, seed: searchOptions.seed, maxRounds },
+      { ...searchOptions, challenger: challengerMode, branchMinProb, seed: searchOptions.seed, maxRounds },
       {
         shouldContinue,
         onProgress,
@@ -434,6 +507,7 @@ export async function buildStrategicPlan({
     );
   }
   let virtual = cloneBattleState(startState);
+  if (challengerMode === 0 || challengerMode === 1) virtual.challenger = challengerMode;
   const rounds = [];
   const line = [];
   while (!virtual.result && virtual.round < maxRounds) {
@@ -443,13 +517,13 @@ export async function buildStrategicPlan({
     if (!shouldContinue()) break;
     const main = mainLineActions(report, virtual, data);
     const branches = significantPolicyChoices(report, branchMinProb);
-    const order = previewTurnOrder(virtual, main, data);
+    const order = previewPlanOrder(virtual, main, data, challengerMode);
     rounds.push({ round: virtual.round + 1, main, branches, order, report });
     line.push(main);
     virtual = stepBattle(virtual, main, data);
     onProgress({ phase: 'plan-step', round: virtual.round, endResult: virtual.result });
   }
-  return { rounds, line, endOnMainLine: virtual };
+  return { rounds, line, endOnMainLine: virtual, challengerMode };
 }
 
 export async function runBattleSimulation({
@@ -464,7 +538,9 @@ export async function runBattleSimulation({
   planner = 'global-search',
   searchOptions = {},
   maxRounds = 10,
+  challenger,
 }) {
+  const challengerMode = resolveChallengerOption(challenger ?? searchOptions.challenger);
   const plan = await buildStrategicPlan({
     startState,
     data,
@@ -474,9 +550,10 @@ export async function runBattleSimulation({
     onProgress: (p) => onProgress({ ...p, stage: 'plan' }),
     planner,
     searchOptions,
+    challenger: challengerMode,
     maxRounds: searchOptions.maxRounds ?? maxRounds ?? startState.maxRounds ?? 10,
   });
-  if (!shouldContinue() || !plan.line.length) return { plan, evaluated: [], display: null };
+  if (!shouldContinue() || !plan.line.length) return { plan, evaluated: [], display: null, challengerMode };
 
   const candidates = branchLineCandidates(plan, branchThreshold);
   onProgress({ stage: 'monte-carlo', phase: 'start', total: candidates.length, repetitions });
@@ -489,6 +566,7 @@ export async function runBattleSimulation({
       aggregate: simulateActionLine(startState, data, candidates[i].line, {
         repetitions,
         seed: monteCarloSeed,
+        challenger: challengerMode,
       }),
     });
   }
@@ -496,7 +574,7 @@ export async function runBattleSimulation({
   const displayBySide = [0, 1].map((side) =>
     summarizeBranchDisplayForSide(evaluated, side, { topN: 3 })
   );
-  return { plan, evaluated, displayBySide };
+  return { plan, evaluated, displayBySide, challengerMode };
 }
 
 export async function runAutoPlayLoop({

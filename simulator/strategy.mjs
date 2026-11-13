@@ -341,7 +341,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
       const landed=enduresLethal(target, applyStrikeGuards(totalBase, target, effects, commit, move, {
         extraMul: reduceMul,
         floor: attackDamageFloor(effects),
-        ignoreCap: outIgnoreCap || effects.some(e => e.id === 697),
+        ignoreCap: outIgnoreCap || effects.some(e => e.id === 697) || Boolean(state && traitHasPassive(self, target, state, 'ignoreDamageCap')),
         ignoreShield: outIgnoreShield,
       }), {attackerEndure: outEnduresFoe || effects.some((e)=>e.id===8)});
       if(commit) consumeOutgoingAuraCharges(self, move);
@@ -476,38 +476,86 @@ export function partitionCells(rows,cols,workers){
   for(let k=0;k<pairs.length;k++)chunks[k%n].push(pairs[k]);
   return chunks;
 }
+export function resolveChallengerOption(challenger){
+  if(challenger===0||challenger===1)return challenger;
+  if(challenger==null||challenger==='split'||challenger==='unknown')return 'split';
+  throw Error('挑战方选项无效');
+}
+/** Per-trial RNG seeds and challenger assignment (#40); even pairs alternate 0/1, odd tail is random. */
+export function trialSchedule(samples,seed=20261009,challenger){
+  const mode=resolveChallengerOption(challenger),random=rng(seed>>>0);
+  const seeds=Array.from({length:samples},()=>Math.floor(random()*0x100000000));
+  let oddChallenger=null,challengers;
+  if(mode==='split'){
+    const paired=samples-(samples%2);
+    if(samples%2===1)oddChallenger=random()<0.5?0:1;
+    challengers=Array.from({length:samples},(_,k)=>k<paired?k%2:oddChallenger);
+  }else{
+    challengers=Array(samples).fill(mode);
+  }
+  return {mode,seeds,challengers,oddChallenger};
+}
+const emptyCell=()=>({win:0,draw:0,loss:0,byIdentity:[{win:0,draw:0,loss:0,n:0},{win:0,draw:0,loss:0,n:0}]});
 export function mergeCells(actions,partials){
-  const cells=actions[0].map(()=>actions[1].map(()=>({win:0,draw:0,loss:0})));
+  const cells=actions[0].map(()=>actions[1].map(()=>emptyCell()));
   for(const partial of partials)for(let i=0;i<cells.length;i++)for(let j=0;j<cells[i].length;j++){
-    const c=partial.cells[i][j];cells[i][j].win+=c.win;cells[i][j].draw+=c.draw;cells[i][j].loss+=c.loss;
+    const c=partial.cells[i][j],dst=cells[i][j];
+    dst.win+=c.win;dst.draw+=c.draw;dst.loss+=c.loss;
+    if(c.byIdentity)for(let id=0;id<2;id++){
+      const src=c.byIdentity[id],d=dst.byIdentity[id];
+      if(!src)continue;
+      d.win+=src.win;d.draw+=src.draw;d.loss+=src.loss;d.n+=src.n;
+    }
   }
   return cells;
 }
-export async function rolloutCells(state,source,{samples=16,seed=20261009,pairs=null,onProgress=()=>{},yieldControl=async()=>{},clone,approximate=false}={}){
+export async function rolloutCells(state,source,{samples=16,seed=20261009,pairs=null,onProgress=()=>{},yieldControl=async()=>{},clone,approximate=false,challenger}={}){
   validateAnalysis(state,samples,seed);
-  const data=compactData(state,source),a=legalActions(state,0),b=legalActions(state,1),random=rng(seed);
+  const data=compactData(state,source),a=legalActions(state,0),b=legalActions(state,1);
+  const schedule=trialSchedule(samples,seed,challenger);
   const selected=pairs??partitionCells(a.length,b.length,1).flat();
-  const cells=a.map(()=>b.map(()=>({win:0,draw:0,loss:0}))),total=selected.length*samples;let completed=0;
-  // Common random numbers compare different first actions under the same random seeds.
-  const seeds=Array.from({length:samples},()=>Math.floor(random()*0x100000000));
+  const cells=a.map(()=>b.map(()=>emptyCell())),total=selected.length*samples;let completed=0;
   const effective=strategyMode(state,approximate);
   const choose=effective.approximate?continuationExpected:(s,d,r)=>continuation(s,d,r,clone);
   for(const [i,j] of selected){
-    for(const trial of seeds){
-      const rollRandom=rng(trial);let simulated=cleanStep({...state,rng:trial,events:[]},[a[i],b[j]],data,clone);
+    for(let k=0;k<samples;k++){
+      const trial=schedule.seeds[k],trialChallenger=schedule.challengers[k],rollRandom=rng(trial);
+      let simulated=cleanStep({...state,rng:trial,challenger:trialChallenger,events:[]},[a[i],b[j]],data,clone);
       while(!simulated.result)simulated=cleanStep(simulated,choose(simulated,data,rollRandom),data,clone);
-      cells[i][j][simulated.result==='A'?'win':simulated.result==='B'?'loss':'draw']++;completed++;
+      const outcomeKey=simulated.result==='A'?'win':simulated.result==='B'?'loss':'draw';
+      cells[i][j][outcomeKey]++;
+      cells[i][j].byIdentity[trialChallenger][outcomeKey]++;
+      cells[i][j].byIdentity[trialChallenger].n++;
+      completed++;
     }
     onProgress({completed,total});await yieldControl();
   }
-  return {actions:[a,b],cells,completed,total};
+  return {actions:[a,b],cells,completed,total,challengerMode:schedule.mode,oddChallenger:schedule.oddChallenger};
 }
-export function assembleStrategy(state,actions,cells,{samples,seed,iterations=4000,approximate=false}={}){
+export function assembleStrategy(state,actions,cells,{samples,seed=20261009,iterations=4000,approximate=false,challenger}={}){
+  const schedule=trialSchedule(samples,seed,challenger);
   const matrix=cells.map(row=>row.map(c=>(c.win+c.draw/2)/samples)),solution=solveMatrix(matrix,iterations);
   const aggregate={win:0,draw:0,loss:0};
   for(let i=0;i<actions[0].length;i++)for(let j=0;j<actions[1].length;j++)for(const key of Object.keys(aggregate))aggregate[key]+=solution.a[i]*solution.b[j]*cells[i][j][key]/samples;
+  const sampleCell=cells[0]?.[0];
+  const identityCounts=sampleCell?.byIdentity
+    ? [sampleCell.byIdentity[0].n,sampleCell.byIdentity[1].n]
+    : [schedule.challengers.filter(c=>c===0).length,schedule.challengers.filter(c=>c===1).length];
+  const byIdentity=[0,1].map(c=>{
+    const count=identityCounts[c];
+    if(!count)return {challenger:c,count:0,outcomes:null};
+    const outcomes={win:0,draw:0,loss:0};
+    for(let i=0;i<actions[0].length;i++)for(let j=0;j<actions[1].length;j++){
+      const bucket=cells[i][j].byIdentity?.[c];
+      if(!bucket)continue;
+      const weight=solution.a[i]*solution.b[j]/count;
+      outcomes.win+=weight*bucket.win;outcomes.draw+=weight*bucket.draw;outcomes.loss+=weight*bucket.loss;
+    }
+    return {challenger:c,count,outcomes};
+  });
   const simulations=actions[0].length*actions[1].length*samples;
   const report={version:STRATEGY_VERSION,rules:state.rules,round:state.round,seed,samples,simulations,actions,policies:[solution.a,solution.b],matrix,cells,outcomes:aggregate,
+    challengerMode:schedule.mode,identityCounts,oddChallenger:schedule.oddChallenger,byIdentity,
     value:solution.value,lower:solution.lower,upper:solution.upper,gap:solution.gap,
     continuation:'后续回合按单回合战术评分计算双方混合策略；评分包含体力、能力等级与可用 PP。',
     limitations:state.limitations||[],notice:'这是当前引擎与后续战术策略下的采样估计，不是完整十回合最优解或真实游戏胜率。矩阵求解差距不包含采样误差。'};
@@ -523,8 +571,8 @@ export function assembleStrategy(state,actions,cells,{samples,seed,iterations=40
   }
   return report;
 }
-export async function analyzeStrategy(state,source,{samples=16,seed=20261009,iterations=4000,onProgress=()=>{},yieldControl=async()=>{},clone,approximate=false}={}){
-  const evaluated=await rolloutCells(state,source,{samples,seed,onProgress,yieldControl,clone,approximate});
-  return assembleStrategy(state,evaluated.actions,evaluated.cells,{samples,seed,iterations,approximate});
+export async function analyzeStrategy(state,source,{samples=16,seed=20261009,iterations=4000,onProgress=()=>{},yieldControl=async()=>{},clone,approximate=false,challenger}={}){
+  const evaluated=await rolloutCells(state,source,{samples,seed,onProgress,yieldControl,clone,approximate,challenger});
+  return assembleStrategy(state,evaluated.actions,evaluated.cells,{samples,seed,iterations,approximate,challenger});
 }
 

@@ -260,7 +260,10 @@ export function buildConditionalStage(h, k) {
   })(c, a));
 
   // Self-stage doubling on the applying action (964: not KO; 709: KO).
-  AFTER_IF(964, noko, c => { c.log(`${c.self.name} 的能力提升翻倍`); return doubleUp(c.self); });
-  AFTER_IF(709, ko, c => (selfUp(c) ? (c.log(`${c.self.name} 的能力提升翻倍`), doubleUp(c.self)) : false));
+  AFTER_IF(964, noko, c => {
+    if (!c.canStage(c.self, 1)) { c.log(`${c.self.name} 无法进行能力提升`); return false; }
+    c.log(`${c.self.name} 的能力提升翻倍`); return doubleUp(c.self);
+  });
+  AFTER_IF(709, ko, c => (selfUp(c) ? (c.canStage(c.self, 1) ? (c.log(`${c.self.name} 的能力提升翻倍`), doubleUp(c.self)) : (c.log(`${c.self.name} 无法进行能力提升`), false)) : false));
   return defs;
 }

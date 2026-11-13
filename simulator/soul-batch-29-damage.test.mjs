@@ -122,7 +122,7 @@ test('new forms compile to the intended rules and assumptions', () => {
 test('forms outside the step-2 scope stay unsupported', () => {
   for (const text of [
     '若受到的攻击伤害大于350，则造成伤害的50%恢复自身体力', // strike-size condition pairs only with afterHit
-    '若对手先出手则立即减少1/3HP（boss无效）',          // first-strike immediate effect
+    '先出手时一定概率造成双倍伤害',                       // undefined probability stays unsupported
     '受到的伤害大于400则伤害减少350点',
   ]) {
     const r = compileSoulText(text);
