@@ -61,10 +61,14 @@ test('cap (125) limits each incoming attack, immunity thresholds (576 below, 741
   assert.equal(hpOf(run({m1: fx(741, [1, 100000])}))[0], 300 - D); // not above threshold: normal
 });
 
-test('ordering: percent, then flat, then cap, then immunity thresholds (unit)', () => {
+test('ordering: flat, then percent (additive clamped ±100), then floor, then cap, then immunity thresholds (unit)', () => {
   const effects = (...specs) => specs.map((spec, i) => ({id: 900 + i, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', ...spec}}));
-  // 100 -> 50 (percent) -> 40 (flat) -> 30 (cap)
-  assert.equal(incomingAdjust({name: 'X', effects: effects({pct: 50}, {flat: 10}, {cap: 30})}, {kind: 'attack', amount: 100}), 30);
+  // 100 -> 80 (flat 20) -> 40 (pct 50), distinguishing REDUCE_FLAT before REDUCE_PCT (old order gave 100*0.5-20 = 30)
+  assert.equal(incomingAdjust({name: 'X', effects: effects({pct: 50}, {flat: 20})}, {kind: 'attack', amount: 100}), 40);
+  // 100 -> 80 (flat 20) -> 40 (pct 50) -> 30 (cap 30)
+  assert.equal(incomingAdjust({name: 'X', effects: effects({pct: 50}, {flat: 20}, {cap: 30})}, {kind: 'attack', amount: 100}), 30);
+  // additive pct specs sum and clamp at 100% max reduction
+  assert.equal(incomingAdjust({name: 'X', effects: effects({pct: 60}, {pct: 60})}, {kind: 'attack', amount: 100}), 0);
   // cap 20 happens before the immunity threshold 25, so the hit is immune
   assert.equal(incomingAdjust({name: 'X', effects: effects({cap: 20}, {immuneBelow: 25})}, {kind: 'attack', amount: 100}), 0);
   // cap 30 is not below the threshold 25, so the capped hit lands
@@ -190,5 +194,6 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   }
   // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
   // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'b5839c1dfab94c230659c1d9fb86eaf38d0efbc220732a45636a07f0252bcb29');
+  // Updated 2026-11-13 (#41 unified pipeline): 53/54 move after crit into AMP/REDUCE_PCT; 44/50/41 move into REDUCE_PCT before FLOOR/CAP/BLOCK.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'da93492848e541d0db6f786f67b2325b226c5bd7aeb35350d07a20fdab33df0b');
 });

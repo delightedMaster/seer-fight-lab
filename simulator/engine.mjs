@@ -6,8 +6,7 @@ import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
-  modifyIncomingAttackForStatus, blindCancelsAttack, shishenCancelsStatusMove,
-  isFireTypeId,
+  blindCancelsAttack, shishenCancelsStatusMove,
 } from './statuses.mjs';
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES} from './effects/ops.mjs';
 export {GAME_STAT_NAMES};
@@ -15,14 +14,15 @@ import {EFFECT_ARGS as ARGS, parseEffects} from './effects/validation.mjs';
 import {PARTIAL_ROUND_CLEAR} from './effects/conditional-round-clear.mjs';
 export {parseEffects} from './effects/validation.mjs';
 import {
-  SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillCritChance,
+  SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillEffectIgnoresDamageCap, skillCritChance,
   beginRoundAuras, hasSkillAura, procSkillAuras, procOnUse, auraPriority, moveHasPriorityHook, movePriorityAdd,
-  auraOutgoingMul, auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
+  auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
-  skillHitCount, attackDamageFloor, turnEffectLabel, effectsHaveHook,
+  skillHitCount, turnEffectLabel, effectsHaveHook,
   statusMoveBlockedByAura, procTriggers,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
+import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitCritImmunity, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
@@ -361,9 +361,8 @@ export function applyCritDefenseBreak(target, moveCategory, log) {
   }
 }
 
-// 红伤管线：免疫攻击 → 次数抵挡(46) → 免疫攻击伤害 → 物/特减半 → 点数抵挡(49) → 护盾。
-// options.ignoreShield：效果 1568 无视护盾（仍受 49 与免疫影响，实验假设）。
-export function applyIncomingAttack(target, amount, moveCategory, log, options = {}) {
+/** BLOCK guards: 攻击免疫 / 46 次数抵挡 / 攻击伤害免疫。 */
+export function applyBlockGuards(target, amount, log, options = {}) {
   ensureGuardFields(target);
   let dealt = Math.max(0, Math.floor(amount));
   if (dealt > 0 && !options.ignoreAttackImmune && consumeAttackImmune(target, log)) return 0;
@@ -375,18 +374,13 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
     return 0;
   }
   if (dealt > 0 && consumeAttackDamageImmune(target, log)) return 0;
-  if (moveCategory === 2 && target.effects.some(e => e.id === 44 && e.turns > 0)) {
-    dealt = Math.floor(dealt / 2);
-    log(`${target.name} 的特攻减半生效`);
-  }
-  if (moveCategory === 1 && target.effects.some(e => e.id === 50 && e.turns > 0)) {
-    dealt = Math.floor(dealt / 2);
-    log(`${target.name} 的物攻减半生效`);
-  }
-  if (dealt > 0 && target.effects.some(e => e.id === 41 && e.turns > 0) && isFireTypeId(options.moveType, options.types)) {
-    dealt = Math.floor(dealt / 2);
-    log(`${target.name} 的火系伤害减半生效`);
-  }
+  return dealt;
+}
+
+/** FINAL_CORRECT shields: 49 点数抵挡 → 资源护盾（1568 / 2079 无视资源护盾）。 */
+export function applyShieldGuards(target, amount, log, options = {}) {
+  ensureGuardFields(target);
+  let dealt = Math.max(0, Math.floor(amount));
   const pointGuard = target.effects.find(e => e.id === 49 && e.shield > 0);
   if (pointGuard && dealt > 0) {
     const absorbed = Math.min(pointGuard.shield, dealt);
@@ -397,6 +391,18 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
   }
   if (!options.ignoreShield) dealt = absorbResource(target, 'shield', dealt, '护盾', log);
   return dealt;
+}
+
+// 红伤管线兼容入口（供单独测试直接调用）：44/50/41 减半 -> BLOCK -> 49 -> 护盾。
+// options.ignoreShield：效果 1568 / 2079 无视护盾（仍受 49 与免疫影响）。
+export function applyIncomingAttack(target, amount, moveCategory, log, options = {}) {
+  let dealt = Math.max(0, Math.floor(amount));
+  if (dealt > 0) {
+    const mul = halvingMultiplier(target, moveCategory, options.moveType, options.types, log);
+    if (mul !== 1) dealt = Math.floor(dealt * mul);
+  }
+  dealt = applyBlockGuards(target, dealt, log, options);
+  return applyShieldGuards(target, dealt, log, options);
 }
 
 /** 粉伤（固定 / 百分比）：只吃护罩，不吃护盾与攻击免疫。 */
@@ -740,7 +746,8 @@ function effectContext(state, log, damage, self, target, extra) {
     move:extra.move??null, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, hit:extra.hit??false, crit:extra.crit??false,
     targetHpBefore:extra.targetHpBefore,
     movedFirst:extra.movedFirst??false, power:extra.power??0,
-    outgoingMul:1, incomingMul:1, priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
+    outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:false, ignoreDamageCap:false,
+    priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
     random:()=>battleRandom(state), heal:restore, damage, log,
     addShield:(f,n)=>addShield(f,n,log), addBarrier:(f,n)=>addBarrier(f,n,log),
@@ -969,13 +976,21 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const variablePower = isVariablePower(move, move.Power, strike.power);
     if (!variablePower) strike.power = modifyOutgoingPowerForStatus(self, move, strike.power);
     applySkillHook('outgoing', effects, strike);
-    const auraMul = variablePower ? 1 : auraOutgoingMul(self, move, target);
-    if (auraMul !== 1) strike.outgoingMul *= auraMul;
+    // Custom/direct outgoingMul overrides not using applyOutgoingAmp still enter AMP cleanly.
+    const trackedAmpMul = (1 + strike.ampAddPct / 100) * strike.ampExtraMuls.reduce((a, b) => a * b, 1);
+    const rawOutgoingMul = trackedAmpMul > 0 ? strike.outgoingMul / trackedAmpMul : 1;
     if (auraIgnoresFoeUp(self) || traitHasPassive(self, target, state, 'ignoreFoeUp')) strike.ignoreFoeUp = true;
+    let traitOutgoingMul = 1;
     if(self.traits?.length) {
-      const kept = {power: strike.power, outgoingMul: strike.outgoingMul};
+      const beforeOut = strike.outgoingMul;
+      const beforePow = strike.power;
       emit('modifyOutgoing', strike, self.traits);
-      if (variablePower) Object.assign(strike, kept);
+      if (variablePower) {
+        strike.power = beforePow;
+        strike.outgoingMul = beforeOut;
+      } else if (strike.outgoingMul !== beforeOut && beforeOut > 0) {
+        traitOutgoingMul = strike.outgoingMul / beforeOut;
+      }
     }
     if(target.traits?.length) {
       const foeSide=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, power:strike.power, movedFirst:order[0]===1-i});
@@ -983,7 +998,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       emit('modifyFoeOutgoing', foeSide, target.traits);
     }
     const power=strike.power;
-    const outgoingMul=strike.outgoingMul;
     let dealt=0;
     // Pre-HP-cap attack damage after shields and immunities. Suit thresholds read this, not overkill.
     let strikeDamage=0;
@@ -991,6 +1005,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     let attackResolved=false;
     const ignoreShield = skillEffectIgnoresShield(effects) || strike.ignoreShield;
     const ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune;
+    const ignoreDamageCap = skillEffectIgnoresDamageCap(effects) || strike.ignoreDamageCap;
     const hpBeforeHit = target.hp;
     const striking = [1,2].includes(move.Category) && power>0;
     // 连击（「1 回合做 x~y 次攻击」）：官方说明 L99《关于暴击对连击的影响》——一次伤害公式 ×N，
@@ -1002,20 +1017,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const atk=attackStat(self,move.Category===1?'atk':'spAtk',target);
       const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
-      const baseIncoming=def=>{
-        const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
-        return Math.floor(modifyIncomingAttackForStatus(target, factor===0 ? 0 : Math.max(1, Math.floor(raw)), move.Category));
-      };
-      let incoming = baseIncoming(defNow());
-      let traitFlat=0, traitMul=1;
-      if(target.traits?.length){
-        const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
-        incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
-        emit('modifyIncoming', incomingCtx, target.traits);
-        traitMul=incomingCtx.incomingMul;
-        if(traitMul!==1) incoming=Math.max(0, Math.floor(incoming*traitMul));
-        traitFlat=incomingCtx.incomingFlat??0;
-      }
+      const calcBase=def=>factor===0 ? 0 : Math.max(1, Math.floor(attackRollRaw(self.level, power, atk, def, factor, same, roll, 1)));
+      let incoming = calcBase(defNow());
       critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
       if (!critHit) {
         let chance = critChance(move, effects);
@@ -1027,42 +1030,51 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         chance=Math.max(chance,traitCrit);
         if (chance > 0) critHit = battleRandom(state) < chance;
       }
-      // Batch 29 r2 (group B): a defender's crit immunity zeroes this hit, after the roll for the crit (see traitCritImmunity).
+      // Batch 29 r2 (group B): defender crit immunity zeroes this hit in BLOCK (and reflects in DETECT) unless damageSuppress is active.
       const foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
-      // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，不再次触发受击方的伤害修正）。
-      const earlyBreak = variablePower && critHit && !foeCritImmune && incoming > 0;
+      const critSuppressed = Boolean(strike.damageSuppress);
+      // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
+      const earlyBreak = variablePower && critHit && (!foeCritImmune || critSuppressed) && incoming > 0;
       if (earlyBreak) {
         applyCritDefenseBreak(target, move.Category, log);
-        incoming = baseIncoming(defNow());
-        if (traitMul !== 1) incoming = Math.max(0, Math.floor(incoming * traitMul));
+        incoming = calcBase(defNow());
       }
-      if (foeCritImmune) {
-        const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) * hitCount : 0;
-        incoming = 0;
-        log(`${target.name} 免疫了致命一击造成的伤害`);
-        if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
-      } else if (critHit && incoming > 0 && critDamageImmune(target)) {
-        log(`${target.name} 免疫致命一击的伤害加成`);
-      } else if (critHit && incoming > 0) {
-        incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
-        log(`${self.name} 打出致命一击`);
+      const critReflectAmount = foeCritImmune?.reflect === true
+        ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) * hitCount
+        : 0;
+      if (critHit && incoming > 0 && (!foeCritImmune || critSuppressed)) {
+        if (critDamageImmune(target)) {
+          log(`${target.name} 免疫致命一击的伤害加成`);
+        } else {
+          incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
+          log(`${self.name} 打出致命一击`);
+        }
       }
       if (hitCount > 1) incoming *= hitCount;
-      const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
-      incomingCtx.incoming = incoming;
-      applySkillHook('incoming', effects, incomingCtx);
-      incoming = Math.floor(incoming * incomingCtx.incomingMul);
-      if (traitFlat > 0 && incoming > 0) incoming = Math.max(0, incoming - traitFlat);
-      const floorN = attackDamageFloor(effects);
-      if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-      incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
-      const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
+      const pipe = runAttackDamagePipeline({
+        baseAmount: incoming,
+        self, target, move, effects, data, state, turn, side: i, order,
+        random: () => battleRandom(state), log,
+        strike: {
+          ...strike,
+          variablePower,
+          traitOutgoingMul,
+          rawOutgoingMul,
+          ignoreShield,
+          ignoreAttackImmune,
+          ignoreDamageCap,
+          foeCritImmune,
+          critReflectAmount,
+        },
+        effectContext, emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage,
+      });
+      const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
       strikeDamage += piped;
       dealt = loseHp(target, piped);
-      if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
+      if (dealt > 0 && pipe.canReflect) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}${hitCount>1?` · ${hitCount} 段`:''}）`,{damage:dealt,factor,roll,crit:critHit,hits:hitCount});
-      if (critHit && !foeCritImmune && !earlyBreak) applyCritDefenseBreak(target, move.Category, log);
+      if (critHit && (!foeCritImmune || critSuppressed) && !earlyBreak) applyCritDefenseBreak(target, move.Category, log);
     } else if ([1, 2].includes(move.Category)) {
       attackResolved = true;
     }
