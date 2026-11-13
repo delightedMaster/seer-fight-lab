@@ -175,7 +175,8 @@ test('expectedDamage absorbs shields per hit and does not multiply leftover shie
   assert.ok(Math.abs(two.dealt - (one.dealt - 40) * 2) > 1);
   const blocked = { ...target, effects: [{ id: 46, kind: 'round', turns: null, hits: 1, shield: null }] };
   const afterBlock = expectedDamage(self, blocked, data.moves[0], data, null);
-  assert.equal(afterBlock.dealt, one.dealt);
+  // Multi-hit moves settle as one combined strike (#41), so a 1-hit block absorbs the entire move.
+  assert.equal(afterBlock.dealt, 0);
   const punished = { ...target, stages: { ...stages, spAtk: 2, spDef: 1, spd: 1 } };
   const plainPunish = expectedDamage({ ...self, stages: { ...stages } }, target, data.moves[2], data, null);
   const buffedPunish = expectedDamage(self, punished, data.moves[2], data, null);
@@ -202,4 +203,65 @@ test('approximate continuation is opt-in, deterministic, and labeled as a differ
   assert.match(approx.notice,/快速近似/);
   assert.ok(approx.matrix.flat().some((v,i,a)=>v!==exact.matrix.flat()[i]) || approx.continuation!==exact.continuation);
   assert.ok(approx.policies.every(p=>Math.abs(p.reduce((s,x)=>s+x,0)-1)<1e-8));
+});
+
+test('expectedDamage mirrors #41 variable power (burn, generic vs extra boosts) and single-pass multi-hit', () => {
+  const stats = { hp: 800, atk: 300, def: 200, spAtk: 300, spDef: 200, spd: 200 };
+  const stages = { atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0 };
+  const data = {
+    moves: [
+      { ID: 1, Category: 1, Type: 1, Power: 100, Accuracy: 100, MustHit: true, SideEffect: [], SideEffectArg: [] },
+      { ID: 2, Category: 1, Type: 1, Power: 100, Accuracy: 100, MustHit: true, SideEffect: [2], SideEffectArg: [] },
+      { ID: 3, Category: 1, Type: 1, Power: 0, Accuracy: 100, MustHit: true, SideEffect: [61], SideEffectArg: [] },
+      { ID: 4, Category: 1, Type: 1, Power: 80, Accuracy: 100, MustHit: true, AtkNum: 2, SideEffect: [], SideEffectArg: [] },
+    ],
+    effects: [{ id: 2, argsNum: 0 }, { id: 61, argsNum: 0 }],
+    types: [{ id: 1, en: ['n'] }],
+    relations: [{ type: 'n', Opponent: [{ type: 'n', multiple: 1 }] }],
+    monsters: [{ ID: 1, Type: 1, stats }],
+  };
+  const burnedSelf = { level: 100, type: 1, stats, stages, moves: [{ id: 1, pp: 5 }, { id: 2, pp: 5 }, { id: 3, pp: 5 }, { id: 4, pp: 5 }], maxHp: 800, hp: 800, effects: [], traits: [], statuses: [{ id: 3, turns: 3 }] };
+  const cleanSelf = { ...burnedSelf, statuses: [] };
+  const target = { level: 100, type: 1, stats, stages: { ...stages }, maxHp: 800, hp: 800, shield: 0, barrier: 0, effects: [], traits: [], statuses: [] };
+  const lowTarget = { ...target, hp: 300 };
+
+  // Fixed power is halved by burn; variable power (effect 2 at <50% HP, and effect 61) is NOT halved.
+  const normalClean = expectedDamage(cleanSelf, target, data.moves[0], data, null);
+  const normalBurn = expectedDamage(burnedSelf, target, data.moves[0], data, null);
+  assert.ok(normalBurn.dealt < normalClean.dealt * 0.6);
+
+  const varLowClean = expectedDamage(cleanSelf, lowTarget, data.moves[1], data, null);
+  const varLowBurn = expectedDamage(burnedSelf, lowTarget, data.moves[1], data, null);
+  assert.equal(varLowBurn.dealt, varLowClean.dealt);
+
+  const zeroVarClean = expectedDamage(cleanSelf, target, data.moves[2], data, null);
+  const zeroVarBurn = expectedDamage(burnedSelf, target, data.moves[2], data, null);
+  assert.equal(zeroVarBurn.dealt, zeroVarClean.dealt);
+  assert.equal(zeroVarClean.dealt, normalClean.dealt);
+
+  // Under variable power: generic boost aura (776 = 2x, AMP) is suppressed, while extra aura (693 / 1179, AMP_EXTRA) applies.
+  const ampSelf = {
+    ...cleanSelf,
+    effects: [
+      { id: 776, kind: 'turn', turns: 2, spec: { op: 'outgoingMul', a: 2, attacksOnly: true } },
+      { id: 693, kind: 'turn', turns: 2, spec: { op: 'outgoingMul', a: 1.5, attacksOnly: true, extra: true } },
+    ],
+  };
+  const normalAmp = expectedDamage(ampSelf, target, data.moves[0], data, null);
+  const varAmp = expectedDamage(ampSelf, target, data.moves[2], data, null);
+  assert.equal(normalAmp.dealt, Math.floor(Math.floor(normalClean.dealt * 2) * 1.5));
+  assert.equal(varAmp.dealt, Math.floor(zeroVarClean.dealt * 1.5));
+
+  // Multi-hit commits 1179 count-based outgoing aura ONCE per move and applies incoming flat reduction ONCE.
+  const chargeSelf = {
+    ...cleanSelf,
+    effects: [{ id: 1179, kind: 'turn', turns: null, countBased: true, spec: { op: 'outgoingMul', a: 1.5, attacksOnly: true, extra: true, left: 1 } }],
+  };
+  const boostedMulti = expectedDamage(chargeSelf, target, data.moves[3], data, null, { commitCharges: true });
+  assert.equal(chargeSelf.effects.length, 0);
+  const flatTarget = { ...target, effects: [{ id: 408, kind: 'turn', turns: 2, spec: { op: 'incoming', kind: 'attack', flat: 50 } }] };
+  const oneHit = expectedDamage(cleanSelf, target, { ...data.moves[3], AtkNum: 1 }, data, null);
+  const twoHitsFlat = expectedDamage(cleanSelf, flatTarget, data.moves[3], data, null);
+  assert.equal(twoHitsFlat.dealt, oneHit.dealt * 2 - 50);
+  assert.ok(boostedMulti.dealt > oneHit.dealt * 2);
 });

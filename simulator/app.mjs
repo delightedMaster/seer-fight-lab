@@ -5,7 +5,7 @@ import {describeMoveEffects} from '/effects/validation.mjs';
 import {makeBattleRecord} from '/records.mjs';
 import {defaultRegularMoveIds} from '/default-moves.mjs';
 import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.mjs';
-import {listSuits,listGoggles} from '/equipment/index.mjs';
+import {listSuits,listGoggles,listGemFamilies} from '/equipment/index.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
@@ -23,7 +23,7 @@ function renderConfig(i,id){
   function options(q=''){select.replaceChildren();for(const m of selectable.filter(m=>m.ID===id||m.DefName.includes(q)||String(m.ID)===q)){const o=el('option',`${m.DefName} · #${m.ID}`);o.value=m.ID;select.append(o);}select.value=id;}
   options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
   const m=data.monsters.find(m=>m.ID===id);
-  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[],equipment:{suit:null,goggles:null,title:null}};
+  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[],equipment:{suit:null,goggles:null,title:null,gems:{}}};
   const applyPresetStats=()=>{
     const raw=data.monsters.find(x=>x.ID===config[i].monsterId);
     const base=raw||m;
@@ -66,7 +66,7 @@ function renderConfig(i,id){
   const gogglesNone=el('option','无目镜');gogglesNone.value='';gogglesSelect.append(gogglesNone);
   for(const goggles of listGoggles()){const o=el('option',`${goggles.name}（攻击+${goggles.bonus.atk??0} 特攻+${goggles.bonus.spAtk??0} 体力+${goggles.bonus.hp??0}）`);o.value=goggles.id;gogglesSelect.append(o);}
   const syncEquipment=()=>{
-    config[i].equipment={suit:suitSelect.value||null,goggles:gogglesSelect.value||null,title:null};
+    config[i].equipment={suit:suitSelect.value||null,goggles:gogglesSelect.value||null,title:null,gems:config[i].equipment?.gems??{}};
     const suit=listSuits().find(s=>s.id===suitSelect.value);
     const goggles=listGoggles().find(g=>g.id===gogglesSelect.value);
     const lines=[];
@@ -85,11 +85,16 @@ function renderConfig(i,id){
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
   const moves=m.regularMoveIds.map(id=>data.moves.find(s=>s.ID===id)).filter(Boolean).sort((a,b)=>Number(b.support.ok)-Number(a.support.ok)||b.Power-a.Power||a.ID-b.ID);
   const defaults=new Set(defaultRegularMoveIds(m,data,{allowed:move=>allowed(move,id)}));
+  const gemFamilies=listGemFamilies(data.gems);
   for(const move of moves){const usable=allowed(move,id),warnings=limitations(move,id);const row=el('div',undefined,'skill-row'+(usable?'':' unsupported')),check=el('input');check.type='checkbox';check.id=`skill-${i}-${move.ID}`;check.disabled=!usable;check.checked=defaults.has(move.ID);if(check.checked)config[i].moveIds.push(move.ID);
     const label=el('label',move.Name);label.htmlFor=check.id;label.append(el('small',`${{1:'物理',2:'特殊',4:'属性'}[move.Category]||'未知'} · 威力 ${move.Power} · PP ${move.MaxPP} · 先制 ${move.Priority}`));label.append(el('small',effectsText(move)));if(warnings.length)label.append(el('small',(usable?'实验限制：':'暂不可用：')+warnings.join('；'),'warning'));
-    check.addEventListener('change',()=>{if(check.checked&&config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length>=4){check.checked=false;return error(Error('普通技能最多携带四个'));}config[i].moveIds=check.checked?[...config[i].moveIds,move.ID]:config[i].moveIds.filter(id=>id!==move.ID);count.textContent=`普通技能：已选 ${config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length} / 4`;error();});row.append(check,label);list.append(row);
+    const gemSelect=el('select',undefined,'gem-select');gemSelect.setAttribute('aria-label',`${move.Name} 宝石槽`);const gemNone=el('option','无宝石');gemNone.value='';gemSelect.append(gemNone);
+    for(const fam of gemFamilies){const group=document.createElement('optgroup');group.label=fam.name+(fam.pvpOnly?'（仅PVP）':'');for(const g of fam.tiers){const o=el('option',g.name);o.value=g.id;o.title=g.description;group.append(o);}gemSelect.append(group);}
+    gemSelect.disabled=!usable||!check.checked;
+    gemSelect.addEventListener('change',()=>{if(gemSelect.value)config[i].equipment.gems[move.ID]=Number(gemSelect.value);else delete config[i].equipment.gems[move.ID];error();});
+    check.addEventListener('change',()=>{if(check.checked&&config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length>=4){check.checked=false;return error(Error('普通技能最多携带四个'));}config[i].moveIds=check.checked?[...config[i].moveIds,move.ID]:config[i].moveIds.filter(id=>id!==move.ID);gemSelect.disabled=!usable||!check.checked;if(!check.checked){gemSelect.value='';delete config[i].equipment.gems[move.ID];}count.textContent=`普通技能：已选 ${config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length} / 4`;error();});row.append(check,label,gemSelect);list.append(row);
   }count.textContent=`普通技能：已选 ${defaults.size} / 4`;panel.append(list);if(defaults.size<4)panel.append(el('p','该精灵目前不足四个可结算普通技能，请选择其他精灵。'));
-  const fifthLabel=el('label','第五技能（独立槽）'),fifthSelect=el('select');fifthSelect.setAttribute('aria-label',side+' 方第五技能');const none=el('option',m.fifthMoveIds.length?'不携带第五技能':'该精灵没有第五技能');none.value='';fifthSelect.append(none);
+  const fifthLabel=el('label','第五技能（独立槽 · 不可镶嵌宝石）'),fifthSelect=el('select');fifthSelect.setAttribute('aria-label',side+' 方第五技能');const none=el('option',m.fifthMoveIds.length?'不携带第五技能':'该精灵没有第五技能');none.value='';fifthSelect.append(none);
   for(const id of m.fifthMoveIds){const move=data.moves.find(s=>s.ID===id);if(!move)continue;const option=el('option',move.Name+(move.support.ok?'':allowed(move,m.ID)?' · 实验':' · 暂不支持'));option.value=id;option.disabled=!allowed(move,m.ID);fifthSelect.append(option);}
   const fifthInfo=el('p',undefined,'warning');
   fifthSelect.disabled=!m.fifthMoveIds.length;fifthSelect.addEventListener('change',()=>{config[i].moveIds=config[i].moveIds.filter(id=>!m.fifthMoveIds.includes(id));const selected=Number(fifthSelect.value);if(selected)config[i].moveIds.push(selected);const move=data.moves.find(x=>x.ID===selected);fifthInfo.textContent=move?[effectsText(move),...limitations(move,m.ID)].join('；'):'';error();});fifthLabel.append(fifthSelect);panel.append(fifthLabel,fifthInfo);
@@ -117,7 +122,7 @@ function renderBattle(){
     if(guards.length)panel.append(el('p',guards.join(' · ')));
     panel.append(el('p',Object.entries(f.stages).filter(([,v])=>v).map(([k,v])=>`${statLabels[k]||'命中'} ${v>0?'+':''}${v}`).join(' · ')||'能力等级无变化'));
     if(!actions[i]?.item&&!f.moves.some(s=>s.id===actions[i]&&s.pp>0))actions[i]=f.moves.find(s=>s.pp>0)?.id??null;
-    for(const slot of f.moves){const move=data.moves.find(m=>m.ID===slot.id),warnings=f.experimental?experimentalPlan(move,data).warnings:[],button=el('button',move.Name+(slot.fifth?' · 第五技能':'')+(warnings.length?' · 实验':''),'move-button'+(slot.id===actions[i]?' active':''));button.append(el('small',`PP ${slot.pp} / ${move.MaxPP}`));button.title=[effectsText(move),...warnings].join('；');button.disabled=slot.pp===0||!!battle.result;button.addEventListener('click',()=>{actions[i]=slot.id;renderBattle();});panel.append(button);}
+    for(const slot of f.moves){const move=data.moves.find(m=>m.ID===slot.id),gem=f.equipment?.gems?.[slot.id],warnings=f.experimental?experimentalPlan(move,data).warnings:[],button=el('button',move.Name+(slot.fifth?' · 第五技能':'')+(gem?` · ${gem.name}`:'')+(warnings.length?' · 实验':''),'move-button'+(slot.id===actions[i]?' active':''));button.append(el('small',`PP ${slot.pp} / ${move.MaxPP}`));button.title=[effectsText(move),gem?.description,...warnings].filter(Boolean).join('；');button.disabled=slot.pp===0||!!battle.result;button.addEventListener('click',()=>{actions[i]=slot.id;renderBattle();});panel.append(button);}
     panel.append(el('p','药品 · 不限次数 · 使用后本回合不出招'));
     for(const [item,name] of [['hp','体力药 · 回复 250 HP'],['pp','PP 药 · 全技能回复 20 PP']]) {const button=el('button',name,'move-button'+(actions[i]?.item===item?' active':''));button.disabled=!!battle.result;button.addEventListener('click',()=>{actions[i]={type:'item',item};renderBattle();});panel.append(button);}
     $('fighters').append(panel);
