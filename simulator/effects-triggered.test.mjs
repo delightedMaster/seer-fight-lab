@@ -122,3 +122,44 @@ test('stat-down immunity (1260): a successful feed grants immunity to later stat
   assert.equal(blocked.fighters[0].stages.atk, 0);
   assert.equal(control.fighters[0].stages.atk, -2);
 });
+
+test('985 takes foe stat-ups and blocks foe status moves on the next N rounds on success', () => {
+  // Failure when foe has no stat-up
+  const {state: noUpState, data: noUpData} = setup({m1: withFx(ATTACK, 985, [1]), m3: withFx(STATUS, 983, [1])});
+  const afterFail = stepBattle(noUpState, [1, 3], noUpData);
+  assert.equal(afterFail.fighters[0].effects.length, 0);
+  assert.equal(afterFail.fighters[1].stages.atk, 1);
+
+  // Success on round 1 -> next round's status move is blocked, then expires after round 2
+  const {state, data} = setup({m1: withFx(ATTACK, 985, [1]), m3: withFx(STATUS, 983, [1])});
+  state.fighters[1].stages.atk = 2;
+  const r1 = stepBattle(state, [1, 3], data);
+  assert.equal(r1.fighters[0].stages.atk, 2);
+  assert.equal(r1.fighters[1].stages.atk, 1, 'round 1 status move was NOT blocked yet (985 says 下N回合)');
+  const r2 = stepBattle(r1, [2, 3], data);
+  assert.equal(r2.fighters[1].stages.atk, 1, 'round 2 status move blocked');
+  assert.equal(r2.fighters[0].effects.length, 0, 'expires at end of round 2');
+});
+
+test('980 blocks foe status moves in the same round only when acting first', () => {
+  const fast = run({m1: withFx(ATTACK, 980, []), m3: withFx(STATUS, 983, [1]), spd: [120, 80]}, [[1, 3]]);
+  assert.equal(fast.fighters[1].stages.atk, 0);
+  assert.equal(fast.fighters[0].effects.length, 0, '当回合 ends cleanly at round end');
+
+  const slow = run({m1: withFx(ATTACK, 980, []), m3: withFx(STATUS, 983, [1]), spd: [80, 120]}, [[1, 3]]);
+  assert.equal(slow.fighters[1].stages.atk, 1, 'acting second does not retroactively trigger 980');
+});
+
+test('1030 feeds self stat drops to foe and inflicts status on success', () => {
+  // No self drops -> no feed and no status
+  const s0 = run({m1: withFx(STATUS, 1030, [0])}, [[1, 3]]);
+  assert.equal(s0.fighters[1].statuses.length, 0);
+
+  // Has self drops -> feeds to foe, clears self drops, inflicts status (0 = 冻伤)
+  const {state, data} = setup({m1: withFx(STATUS, 1030, [0])});
+  state.fighters[0].stages.atk = -2;
+  const s1 = stepBattle(state, [1, 3], data);
+  assert.equal(s1.fighters[0].stages.atk, 0);
+  assert.equal(s1.fighters[1].stages.atk, -2);
+  assert.equal(s1.fighters[1].statuses.length, 1);
+});

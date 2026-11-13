@@ -17,17 +17,18 @@
 import {engineStatusFromClient, CLIENT_STATUS_NAMES} from '../statuses.mjs';
 import {GAME_STAT_KEYS} from './ops.mjs';
 import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {takeFoeUp} from './conditional-stage.mjs';
 
 export const TRIGGERED_SHAPES = {
   // status-move block (restriction on the foe)
-  478: 't', 695: 'tc', 781: 't', 1019: 'nt', 936: 'cDt',
+  478: 't', 695: 'tc', 781: 't', 980: '', 985: 't', 1019: 'nt', 936: 'cDt',
   // foe's move triggers
   469: 'tcD', 152: 'tcD', 703: 'tf', 764: 'tf', 526: 'tn', 806: 'tn', 1151: 'tn', 187: 'tf', 163: 't',
   // hit triggers (holder is attacked)
   535: 't', 406: 'tcn', 724: 'tcf', 775: 'tn', 1188: 'tDf', 1200: 'tcD', 1195: 'tcDn', 545: 'tnD',
   462: 'tn', 580: 'tp', 855: 'p',
   // stat drops fed back, and the stat-down immunity one can be granted
-  63: '', 813: '', 1192: '', 1260: 't',
+  63: '', 813: '', 1192: '', 1260: 't', 1030: 'D',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
@@ -80,6 +81,12 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   def(695, '属性技能概率无效', ['afterAttack'], (c, a) => block(c, 695, a[0], a[1]));
   // 781 clears the foe's round-class effects first; the restriction applies only if that clear succeeded.
   def(781, '消除成功则属性技能无效', ['afterAttack'], (c, a) => (clearedRound(c) ? block(c, 781, a[0], 100) : false));
+  def(980, '属性技能无效', ['afterAttack'], c => (c.movedFirst === true ? block(c, 980, 1, 100) : false));
+  def(985, '属性技能无效', ['afterAttack'], (c, a) => {
+    const got = takeFoeUp({...c, h});
+    if (!Object.keys(got).length) return false;
+    return h.delayedAura(c, 985, a[0], {op: 'blockStatus', chance: 100, actsOn: 'foe'}, c.self);
+  });
   def(1019, '高伤害则属性技能无效', ['afterAttack'], (c, a) => (c.dealt > a[0] ? block(c, 1019, a[1], 100) : false));
   // 936: the status roll; if it does not apply (roll failed or immune), the restriction applies instead.
   def(936, '概率异常，未触发则属性技能无效', ['afterAttack'], (c, a) => {
@@ -158,6 +165,12 @@ export function buildConditionalTriggered(h, {clearedRound}) {
     if (!fed) return false;
     clearSelfDrops(c, negative);
     return lasting(c, c.self, 1260, a[0], {op: 'statDownImmune'});
+  });
+  def(1030, '能力下降反馈并施加异常', ['afterAttack'], (c, a) => {
+    const {fed, negative} = feed(c, 1);
+    if (!fed) return false;
+    clearSelfDrops(c, negative);
+    return putStatus(c, 'foe', eng(a[0]));
   });
 
   return defs;

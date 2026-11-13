@@ -294,7 +294,7 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
     return c.hit === true ? on1630(c, a) : false;
   });
 
-  def(694, '下N回合攻击必定先出手', ['afterAttack'], (c, a) => {
+  def(694, '攻击必定先出手', ['afterAttack'], (c, a) => {
     // Granted by a status skill → 属性下回合无条件必先; by an attack → 攻击下回合无条件必先.
     const tier = Number(c.move?.Category) === 4 ? FIRST_TIER.statusNextRound : FIRST_TIER.attackNextRound;
     h.delayedAura(c, 694, a[0], {op: 'forceFirst', attacksOnly: true, tier}, c.self);

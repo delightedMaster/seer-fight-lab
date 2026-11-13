@@ -4,7 +4,7 @@
 import {hasStatUp, applyOutgoingAmp} from './ops.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
 import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} from './conditional-status.mjs';
-import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
+import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost} from '../statuses.mjs';
 import {DAMAGE_SHAPES, buildConditionalDamage} from './conditional-damage.mjs';
 import {STAGE_SHAPES, buildConditionalStage} from './conditional-stage.mjs';
 import {DEFENSE_SHAPES, buildConditionalDefense} from './conditional-defense.mjs';
@@ -31,7 +31,7 @@ export const SHAPES = {
   939: 'f', 815: 'p', 579: 'f', 644: 'f', 669: '', 1587: 'i', 920: 'p', 1549: 'i', 591: 'nti', 1029: 'nti',
   476: 'n', 565: 'f', 1317: 'f', 415: 'nn', 689: 'nf', 1341: 'nf', 949: 'n', 1008: 'nn', 1120: 'nn',
   1088: 'nf', 947: 'nf', 1104: 'nf', 1189: 'n', 1362: 'n', 458: 'p', 172: 'f', 632: 'bnt', 633: 'bnp',
-  1522: 'nn', 989: 'nn', 1613: 'nn', 483: 'vvvvvv', 2085: 'vvvvvvn', 938: 'd', 1679: 'ncDf', 1425: 'nvvvvvv',
+  1522: 'nn', 989: 'nn', 1613: 'nn', 483: 'vvvvvv', 2085: 'vvvvvvn', 938: 'd', 1679: 'ncDf', 1425: 'nvvvvvv', 562: 'vvvvvvD',
   678: 'tsd', 793: 'ntn', 1316: 'qd', 1467: 'qd',
   ...HEAL_SHAPES,
   ...STATUS_SHAPES,
@@ -82,6 +82,7 @@ export function buildConditional(h) {
   const selfUp = c => hasStatUp(c.self);
   const foeUp = c => hasStatUp(c.target);
   const notSelfUp = c => !hasStatUp(c.self);
+  const foeHasStatus = idx => (c, a) => Boolean(c.target.statuses?.some(s => s.id === engineStatusFromClient(a[idx])));
   const dirDealt = (c, a) => (a[0] === 0 ? c.dealt < a[1] : c.dealt > a[1]);
   const who = side => c => (side === 'self' ? c.self : c.target);
 
@@ -110,7 +111,11 @@ export function buildConditional(h) {
   };
   const inflict = (side, status, {chance, turns, x2} = {}) => (c, a, k) => {
     const id = engineStatusFromClient(status(a));
-    if (chance && !roll(c, Math.min(100, chance(a, c) * (x2 ? k : 1)))) return fail(c, statusLabel(id));
+    if (chance) {
+      let raw = Math.min(100, chance(a, c) * (x2 ? k : 1));
+      if (side === 'foe') raw = consumeStatusChanceBoost(c.self, raw, c.log);
+      if (!roll(c, raw)) return fail(c, statusLabel(id));
+    }
     return putStatus(c, side, id, turns ? turns(a) : null);
   };
   const heal = amount => (c, a) => {
@@ -254,6 +259,7 @@ export function buildConditional(h) {
     1613: [notSelfUp, drain((c, a) => a[0] + (first(c) ? a[1] : 0))],
     483: [always, vecOf('foe', 0, {x2: 'neg'}), last],
     2085: [always, vecOf('self', 0, {x2: true}), (c, a) => c.dealt > a[6]],
+    562: [always, vecOf('self', 0, {x2: true}), foeHasStatus(6)],
     938: [always, allOf('foe', NEG(0), {x2: true}), first],
     1679: [always, orElse(above(0), inflict('foe', A(2), {chance: A(1)}), drain(foeMaxFrac(3)))],
     1425: [below(0), vecOf('self', 1)],
@@ -281,7 +287,7 @@ export function buildConditional(h) {
   for (const [id, def] of buildConditionalCritPriority(h, {clearedRound: batch6.conds.clearedRound, clearedUp: batch6.conds.clearedUp, inflict})) defs.set(id, def);
   for (const [id, def] of buildConditionalTriggered(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalExecute(h)) defs.set(id, def);
-  for (const [id, def] of buildConditionalRoundClear(h)) defs.set(id, def);
+  for (const [id, def] of buildConditionalRoundClear(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalMisc(h)) defs.set(id, def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);

@@ -1,6 +1,6 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
 import { buildPresetStats } from './stat-presets.mjs';
-import {resolveEquipment} from './equipment/index.mjs';
+import {resolveEquipment, resolveGemEffects} from './equipment/index.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
@@ -20,6 +20,8 @@ import {
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
   skillHitCount, turnEffectLabel, effectsHaveHook,
   statusMoveBlockedByAura, procTriggers,
+  consumeOutgoingAuraCharges, procTurnEndEffects, clearPendingEffects,
+  gemPowerBonus, gemAccuracyModifier,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
@@ -229,6 +231,8 @@ export function clearShieldBarrier(fighter, log, label = '护盾与护罩') {
   ensureGuardFields(fighter);
   const had = fighter.shield > 0 || fighter.barrier > 0;
   const cleared = {shield: fighter.shield, barrier: fighter.barrier};
+  fighter.shieldLostThisRound = (fighter.shieldLostThisRound ?? 0) + cleared.shield;
+  fighter.barrierLostThisRound = (fighter.barrierLostThisRound ?? 0) + cleared.barrier;
   fighter.shield = 0;
   fighter.barrier = 0;
   if (had) log(`${fighter.name} 的${label}被消除（护盾 ${cleared.shield} / 护罩 ${cleared.barrier}）`);
@@ -307,6 +311,8 @@ function absorbResource(target, field, amount, label, log) {
   if (target[field] <= 0 || amount <= 0) return amount;
   const absorbed = Math.min(target[field], amount);
   target[field] -= absorbed;
+  if (field === 'shield') target.shieldLostThisRound = (target.shieldLostThisRound ?? 0) + absorbed;
+  else if (field === 'barrier') target.barrierLostThisRound = (target.barrierLostThisRound ?? 0) + absorbed;
   log(`${target.name} 的${label}吸收 ${absorbed} 点（剩余 ${target[field]}）`);
   return amount - absorbed;
 }
@@ -429,7 +435,7 @@ function fighter(config,data,mode) {
   if(!monster) throw Error('精灵不存在');
   const experimental=canUseExperimental(monster.ID,mode);
   if(!data.types.find(t=>t.id===monster.Type)) throw Error('精灵属性未知');
-  const equipped=resolveEquipment(config.equipment);
+  const equipped=resolveEquipment(config.equipment, data);
   const stats=config.stats || defaultStats(monster, equipped ? {equipment: config.equipment} : {});
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
   const level=config.level ?? 100;
@@ -439,6 +445,13 @@ function fighter(config,data,mode) {
   if(!Array.isArray(config.moveIds)||![4,5].includes(config.moveIds.length)||new Set(config.moveIds).size!==config.moveIds.length) throw Error('每方需携带四个不同普通技能，可另加一个第五技能');
   const pools=skillPools(monster);
   if(config.moveIds.filter(id=>pools.regular.includes(id)).length!==4 || config.moveIds.filter(id=>pools.fifth.includes(id)).length!==config.moveIds.length-4) throw Error('需选四个普通技能；第五槽只能携带该精灵的第五技能');
+  if(equipped?.gems){
+    for(const moveIdStr of Object.keys(equipped.gems)){
+      const moveId=Number(moveIdStr);
+      if(!config.moveIds.includes(moveId)) throw Error(`宝石只能绑定到已携带的普通技能 (${moveId})`);
+      if(pools.fifth.includes(moveId)) throw Error(`第五技能不能装备刻印宝石 (${moveId})`);
+    }
+  }
   const learned=new Set(learnedIds(monster));
   const moves=config.moveIds.map(id=>{
     if(!learned.has(id)) throw Error(`${monster.DefName} 未列出技能 ${id}`);
@@ -446,7 +459,8 @@ function fighter(config,data,mode) {
     if(!move) throw Error(`技能 ${id} 不存在`);
     const check=support(move,data); if(!experimental&&!check.ok) throw Error(`${move.Name}：${check.reasons.join('；')}`);
     if(!Number.isInteger(move.MaxPP)||move.MaxPP<=0) throw Error('技能 PP 无效');
-    return {id,pp:move.MaxPP,maxPp:move.MaxPP,fifth:pools.fifth.includes(id)};
+    const gem=equipped?.gems?.[id];
+    return {id,pp:move.MaxPP,maxPp:move.MaxPP,fifth:pools.fifth.includes(id),...(gem?{gemId:gem.id}:{})};
   });
   const fighterState={
     monsterId:monster.ID,name:monster.DefName,type:monster.Type,experimental,level,stats:{...stats},
@@ -513,7 +527,9 @@ export function createBattle(config,data) {
       const parts=[];
       if(f.equipment.suit) parts.push(`套装 ${f.equipment.suit.name}`);
       if(f.equipment.goggles) parts.push(`目镜 ${f.equipment.goggles.name}`);
-      const notes=resolveEquipment(config.fighters[side].equipment)?.assumptions??[];
+      const gemNames=Object.values(f.equipment.gems||{}).map(g=>g.name);
+      if(gemNames.length) parts.push(`宝石 ${gemNames.join('、')}`);
+      const notes=resolveEquipment(config.fighters[side].equipment, data)?.assumptions??[];
       limitations.push({side,name:f.name,kind:'equipment',warnings:[`${parts.join('，')}尚未实战校准。`,...notes]});
     }
   });
@@ -743,9 +759,10 @@ function effectContext(state, log, damage, self, target, extra) {
     boss:state.boss??0, round:state.round,
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:extra.turnIndex??0,
-    move:extra.move??null, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, hit:extra.hit??false, crit:extra.crit??false,
+    move:extra.move??null, slot:extra.slot??null, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, hit:extra.hit??false, crit:extra.crit??false,
     targetHpBefore:extra.targetHpBefore,
     movedFirst:extra.movedFirst??false, power:extra.power??0,
+    rawFactor:extra.rawFactor??1, variablePower:extra.variablePower??false,
     outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:false, ignoreDamageCap:false,
     priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
@@ -779,6 +796,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (!Array.isArray(f.effects)) f.effects = [];
     if (!Array.isArray(f.statuses)) f.statuses = [];
     ensureGuardFields(f);
+    f.shieldLostLastRound = f.shieldLostThisRound ?? 0;
+    f.shieldLostThisRound = 0;
+    f.barrierLostLastRound = f.barrierLostThisRound ?? 0;
+    f.barrierLostThisRound = 0;
+    f.turnsOnField = (f.turnsOnField ?? 0) + 1;
   }
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
   const selected=resolveSubmittedActions(fs,actions,data);
@@ -828,32 +850,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   // Items occupy the whole action and resolve before skills; two items resolve in side order.
   // 双方都不出手（都用药）：挑战方先（华尔兹、PVE 百科）。
   let order=[challengerOf(state),1-challengerOf(state)];
-  const priority=selected.map((m,i)=>{
-    if (m?.item) return Infinity;
-    if (m && hasPriorityBlock(fs[i])) return -999;
-    let value=m?.Priority ?? -999;
-    if(m && fs[i].nextPriority){value+=fs[i].nextPriority; delete fs[i].nextPriority;}
-    if(m && !m.item){
-      const bonus=auraPriority(fs[i], m, fs[1-i]);
-      if(bonus) value+=bonus;
-      // 必先：取持有的必先光环与本技能当回合必先（1251 等）中的最高等级，只加一次。
-      let tier=forcedFirst(fs[i], m);
-      if(moveHasPriorityHook(m)){
-        const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
-        Object.defineProperty(ctx,'foeCounters',{get:()=>effectiveness(fs[1-i].type,fs[i].type,data)>1});
-        const fromMove=movePriorityAdd(m, ctx);
-        if(fromMove) value+=fromMove;
-        tier=Math.max(tier, ctx.forcedTier??0);
-      }
-      value+=FORCED_FIRST_BONUS*tier;
-    }
-    if(m && fs[i].traits?.length){
-      const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
-      emit('priority', ctx, fs[i].traits);
-      value+=ctx.priorityAdd;
-    }
-    return value;
-  });
+  const priority=selected.map((m,i)=>actionPriority(fs, i, m, state, data, damage, log, true));
   const bothItems = selected.every(m => m?.item);
   if (!bothItems) {
     const spd0 = actingSpeed(fs[0], fs[1], state);
@@ -899,19 +896,24 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if(slot.pp<=0){log(`${self.name} 的所选技能 PP 已耗尽，无法出招`);continue;}
+    const gemEffects = resolveGemEffects(slot.gemId, data?.gems);
+    const freePpRule = gemEffects.find(e => e.id === 1703);
+    const ppSavedByGem = freePpRule && battleRandom(state) * 100 < freePpRule.args[0];
     const ppBefore = slot.pp;
     const cost = ppCost(target);
-    if (cost === 1) slot.pp--;
+    if (ppSavedByGem) {
+      log(`${self.name} 触发活力维持宝石，本次未消耗 PP`);
+    } else if (cost === 1) slot.pp--;
     else slot.pp = Math.max(0, slot.pp - cost);
     log(`${self.name} 使用「${move.Name}」`,{side:i,moveId:move.ID});
     // Batch 29 r2: skillCast runs once PP is paid (refund hook); ppPaid is what this use took from the slot.
     if (self.traits?.length) {
-      const use = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i});
+      const use = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, slot});
       use.ppPaid = ppBefore - slot.pp;
       emit('skillCast', use, self.traits);
     }
     const plan=self.experimental?experimentalPlan(move,data):{effects:parseEffects(move),warnings:[]};
-    const effects=plan.effects;
+    const effects=gemEffects.length?[...plan.effects,...gemEffects]:plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
     let negated=false;
@@ -927,10 +929,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     // 「使用」也包括被对手魂印无效（狮盔 / 龙威，时点表「命中前」）：本技能的 onUse 效果照常结算，
     // 「技能使用成功时」类（4 / 5 / 585，'voided' hook）也结算；只在 miss 时触发的效果（如 1282）不结算。
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
-      procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i}));
+      procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, slot}));
     if (negated) {
       log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
-      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i, slot}));
       continue;
     }
     if (hasSkillAura(self))
@@ -938,7 +940,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
     if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) continue;
-    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * accuracyStageMultiplier(self.stages.accuracy)));
+    const gemAcc = gemAccuracyModifier(gemEffects, (state.boss ?? 0) !== 0);
+    const effectiveAccStage = gemAcc.ignoreDrop > 0 && self.stages.accuracy < 0
+      ? Math.min(0, self.stages.accuracy + gemAcc.ignoreDrop)
+      : self.stages.accuracy;
+    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * accuracyStageMultiplier(effectiveAccStage) + gemAcc.hitPct));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
     const avoidDodge = missAvoidance(target, move);
@@ -949,7 +955,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     let mustHitByMove = false;
     let mustMissByMove = false;
     if (effectsHaveHook(effects, 'accuracy')) {
-      const accuracyCtx = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i});
+      const accuracyCtx = effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i, slot});
       applySkillHook('accuracy', effects, accuracyCtx);
       mustHitByMove = accuracyCtx.mustHit === true;
       mustMissByMove = accuracyCtx.mustMiss === true;
@@ -960,20 +966,22 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (mustMissByMove || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitNeeded))) {
       log('未命中');
       // Miss hook (1282): runs only when a move with that effect misses.
-      if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i, slot}));
       // Batch 29r2 (status): the defender's soul sees an attack that missed it (foeMiss nodes, e.g. 121).
       if (target.traits?.length && [1, 2].includes(Number(move.Category)))
         emit('foeMiss', effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i}), target.traits);
       continue;
     }
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
-    const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:move.Power, movedFirst:order[0]===i});
+    const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:move.Power, movedFirst:order[0]===i, slot});
     Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
+    Object.defineProperty(strike,'rawFactor',{get:()=>[1,2].includes(Number(move.Category))?effectiveness(move.Type,target.type,data):1});
     applySkillHook('power', effects, strike);
     // 变威力（PVE 百科「变威力」；simulation-battle-system 引官方说明 L128）：本技能的命中效果改了威力，
     // 即按当前状态重新结算伤害。变威力不受烧伤等面板威力减半影响，结算靠前的增伤
     // （回合类「N 回合伤害提升」光环、魂印 / 特性的增伤与威力提升）无效；暴击时先破防再结算。
     const variablePower = isVariablePower(move, move.Power, strike.power);
+    strike.variablePower = variablePower;
     if (!variablePower) strike.power = modifyOutgoingPowerForStatus(self, move, strike.power);
     applySkillHook('outgoing', effects, strike);
     // Custom/direct outgoingMul overrides not using applyOutgoingAmp still enter AMP cleanly.
@@ -997,7 +1005,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       foeSide.strike=strike;
       emit('modifyFoeOutgoing', foeSide, target.traits);
     }
-    const power=strike.power;
+    const gemFlatPower = !variablePower && [1, 2].includes(Number(move.Category)) && move.Power > 0 ? gemPowerBonus(gemEffects) : 0;
+    const power=strike.power + gemFlatPower;
     let dealt=0;
     // Pre-HP-cap attack damage after shields and immunities. Suit thresholds read this, not overkill.
     let strikeDamage=0;
@@ -1071,6 +1080,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
       strikeDamage += piped;
       dealt = loseHp(target, piped);
+      consumeOutgoingAuraCharges(self, move);
       if (dealt > 0 && pipe.canReflect) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}${hitCount>1?` · ${hitCount} 段`:''}）`,{damage:dealt,factor,roll,crit:critHit,hits:hitCount});
@@ -1106,8 +1116,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       emit('afterHit',received,target.traits);
       if(dealt>0) emit('afterDamage',received,target.traits);
     }
-    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
+    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, strikeDamage, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit, slot, variablePower});
     Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
+    Object.defineProperty(actx,'rawFactor',{get:()=>[1,2].includes(Number(move.Category))?effectiveness(move.Type,target.type,data):1});
     applySkillHook('afterAttack', effects, actx);
     if (self.effects?.length) procDealtAuras(self, actx);
     if(self.hp>0 && self.traits?.length) {
@@ -1119,7 +1130,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
     // 回合结束时的同时点：先手方先结算（#34，用户确认）。
     const endOrder=order.map(s=>fs[s]);
-    for(const f of endOrder) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+    for(const f of endOrder) {
+      if(f.hp<=0) continue;
+      procTurnEndEffects(f, effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}));
+      if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+    }
     endTraitTurn(fs, state.round);
     if (fs.every(f => f.hp > 0)) {
       tickStatusesOnRoundEnd(endOrder, {damage, log});
@@ -1130,6 +1145,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f))});
     }
   }
+  clearPendingEffects(fs);
   if(fs[0].hp<=0 && fs[1].hp<=0) state.result='draw';
   else if(fs[0].hp<=0) state.result='B'; else if(fs[1].hp<=0) state.result='A';
   else if(state.round>= (state.maxRounds??10)) state.result='draw';
@@ -1155,6 +1171,43 @@ function resolveSubmittedActions(fs, actions, data) {
   });
 }
 
+function actionPriority(fs, i, m, state, data, damage, log, consumeNext = false) {
+  if (m?.item) return Infinity;
+  if (m && hasPriorityBlock(fs[i])) return -999;
+  let value = m?.Priority ?? -999;
+  if (m && fs[i].nextPriority) {
+    value += fs[i].nextPriority;
+    if (consumeNext) delete fs[i].nextPriority;
+  }
+  if (m && !m.item) {
+    const bonus = auraPriority(fs[i], m, fs[1 - i]);
+    if (bonus) value += bonus;
+    // 必先：取持有的必先光环与本技能当回合必先（1251 等）中的最高等级，只加一次。
+    let tier = forcedFirst(fs[i], m);
+    const slot = fs[i].moves.find(s => s.id === m.ID);
+    if (moveHasPriorityHook(m)) {
+      const ctx = effectContext(state, log, damage, fs[i], fs[1 - i], {move: m, side: i, slot});
+      Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(fs[1 - i].type, fs[i].type, data) > 1});
+      const fromMove = movePriorityAdd(m, ctx);
+      if (fromMove) value += fromMove;
+      tier = Math.max(tier, ctx.forcedTier ?? 0);
+    }
+    const gemEffects = resolveGemEffects(slot?.gemId, data?.gems);
+    if (effectsHaveHook(gemEffects, 'priority')) {
+      const ctx = effectContext(state, log, damage, fs[i], fs[1 - i], {move: m, side: i, slot});
+      applySkillHook('priority', gemEffects, ctx);
+      value += ctx.priorityAdd;
+    }
+    value += FORCED_FIRST_BONUS * tier;
+  }
+  if (m && fs[i].traits?.length) {
+    const ctx = effectContext(state, log, damage, fs[i], fs[1 - i], {move: m, side: i});
+    emit('priority', ctx, fs[i].traits);
+    value += ctx.priorityAdd;
+  }
+  return value;
+}
+
 /** Preview move order for a turn without advancing battle state or consuming RNG. */
 export function previewTurnOrder(state, actions, data) {
   const probe = cloneBattleState(state);
@@ -1165,34 +1218,7 @@ export function previewTurnOrder(state, actions, data) {
   function damage() {
     return 0;
   }
-  const priority = selected.map((m, i) => {
-    if (m?.item) return Infinity;
-    if (m && hasPriorityBlock(fs[i])) return -999;
-    let value = m?.Priority ?? -999;
-    if (m && fs[i].nextPriority) {
-      value += fs[i].nextPriority;
-      delete fs[i].nextPriority;
-    }
-    if (m && !m.item) {
-      const bonus = auraPriority(fs[i], m, fs[1 - i]);
-      if (bonus) value += bonus;
-      let tier = forcedFirst(fs[i], m);
-      if (moveHasPriorityHook(m)) {
-        const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
-        Object.defineProperty(ctx, 'foeCounters', { get: () => effectiveness(fs[1 - i].type, fs[i].type, data) > 1 });
-        const fromMove = movePriorityAdd(m, ctx);
-        if (fromMove) value += fromMove;
-        tier = Math.max(tier, ctx.forcedTier ?? 0);
-      }
-      value += FORCED_FIRST_BONUS * tier;
-    }
-    if (m && fs[i].traits?.length) {
-      const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
-      emit('priority', ctx, fs[i].traits);
-      value += ctx.priorityAdd;
-    }
-    return value;
-  });
+  const priority = selected.map((m, i) => actionPriority(fs, i, m, probe, data, damage, log, true));
   if (selected.every((m) => m?.item)) {
     const c = challengerOf(probe);
     return { first: c, second: 1 - c, speedTie: false, label: `双方用药：挑战方 ${c ? 'B' : 'A'} 先结算` };
