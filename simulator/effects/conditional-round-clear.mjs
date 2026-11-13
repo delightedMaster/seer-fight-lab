@@ -13,12 +13,12 @@
 //   2369  clears both sides; if any cleared, the foe's status moves are blocked for the next N rounds (caster-bound).
 //   2433  clears both sides; if any cleared, the foe's status moves are blocked for N rounds (caster-bound, lasting).
 // Not registered (skipped, see docs/round-binding.md): 1783 (unknown {0}, switch lock), 2347 (3-layer condition).
-import {clearStageSign} from './ops.mjs';
+import {clearStageSign, clearMoveSlotsPp} from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus} from './conditional-status.mjs';
 
 export const ROUND_CLEAR_SHAPES = {
-  1237: '', 1738: 'cD', 1850: 'tp', 2336: 'p', 2369: 't', 2433: 't',
+  1237: '', 1738: 'cD', 1850: 'tp', 2336: 'p', 2369: 't', 2433: 't', 1179: 'tp',
 };
 
 /** Effects registered with only part of their text modelled. The static plan reports them as limited. */
@@ -48,17 +48,14 @@ function clearBoth(c) {
   return mine || theirs;
 }
 
-export function buildConditionalRoundClear(h) {
+export function buildConditionalRoundClear(h, {clearedRound} = {}) {
   const defs = new Map();
   const def = (id, label, apply) => defs.set(id, {hooks: ['afterAttack'], label, apply});
 
   def(1237, '双方 PP 归零并消除双方能力变化与回合类效果', c => {
     let changed = false;
     for (const fighter of [c.self, c.target]) {
-      for (const slot of fighter.moves) {
-        if (slot.pp > 0) changed = true;
-        slot.pp = 0;
-      }
+      if (clearMoveSlotsPp(fighter, fighter.moves, c)) changed = true;
       if (clearStageSign(fighter, 'up')) changed = true;
       if (clearStageSign(fighter, 'down')) changed = true;
     }
@@ -94,6 +91,13 @@ export function buildConditionalRoundClear(h) {
     if (!clearBoth(c)) return false;
     h.grantTurn(c.self, 2433, a[0], {spec: {op: 'blockStatus', chance: 100, actsOn: 'foe'}});
     h.announceTurn(c, c.target, 2433, a[0]);
+    return true;
+  });
+
+  def(1179, '消除成功则下 N 次攻击伤害额外提升', (c, a) => {
+    if (!clearedRound(c)) return false;
+    h.grantTurn(c.self, 1179, null, {spec: {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true, extra: true, left: a[0]}});
+    c.log(`${c.self.name} 获得下 ${a[0]} 次攻击技能造成的伤害额外提升 ${a[1]}%`);
     return true;
   });
 
