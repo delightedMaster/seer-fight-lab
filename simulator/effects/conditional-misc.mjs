@@ -11,6 +11,7 @@
 //    use, so the first use already gets one step: extra% = min(cap, step × uses). Unlike 1443 (which starts at 0), the text
 //    "每次使用则" applies on each use. Streaks reset when another move is used (effect 9 convention).
 //  - 1086: outgoing multiplier while the user's HP is below the foe's (read at the strike, like 1360).
+import {applyOutgoingAmp} from './ops.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 
 export const MISC_SHAPES = {
@@ -45,12 +46,10 @@ export function buildConditionalMisc(h) {
     return true;
   }});
 
-  // 1086: outgoing damage up while the holder's HP is below the foe's.
+  // 1086: outgoing damage up while the holder's HP is below the foe's (AMP phase).
   defs.set(1086, {hooks: ['outgoing'], label: '低血攻击伤害提升', apply(c, a) {
     if (!(c.self.hp < c.target.hp)) return false;
-    const before = c.outgoingMul;
-    c.outgoingMul *= 1 + a[0] / 100;
-    return c.outgoingMul !== before;
+    return applyOutgoingAmp(c, a[0]);
   }});
 
   return defs;

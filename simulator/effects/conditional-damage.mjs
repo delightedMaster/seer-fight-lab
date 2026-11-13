@@ -2,7 +2,7 @@
 // Registered through conditional.mjs (single registration path). Same argument-kind letters as SHAPES.
 // Streak counting reuses effect 9's moveStreak (bumped on 'onUse', read after the attack or in the power hook).
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
-import {stagedStatOf} from './ops.mjs';
+import {stagedStatOf, applyOutgoingAmp} from './ops.mjs';
 
 export const DAMAGE_SHAPES = {
   428: 'n', 990: 'n', 422: 'p', 534: '', 943: 'p', 459: 'p', 455: 'fn', 774: 'f',
@@ -105,18 +105,16 @@ export function buildConditionalDamage(h, k) {
     return true;
   }});
 
-  // Outgoing damage multipliers.
+  // Outgoing damage boosts (AMP phase, additive percentage).
   const OUT = {
-    1360: [selfHigher, (c, a) => 1 + a[0] / 100],
-    488: [(c, a) => c.target.hp < a[0], (c, a) => 1 + a[1] / 100],
-    567: [foeCounter, () => 2],
+    1360: [selfHigher, (c, a) => a[0]],
+    488: [(c, a) => c.target.hp < a[0], (c, a) => a[1]],
+    567: [foeCounter, () => 100],
   };
-  for (const [idText, [cond, mul]] of Object.entries(OUT)) {
+  for (const [idText, [cond, pct]] of Object.entries(OUT)) {
     defs.set(Number(idText), {hooks: ['outgoing'], apply(c, a) {
       if (!cond(c, a)) return false;
-      const before = c.outgoingMul;
-      c.outgoingMul *= mul(c, a);
-      return c.outgoingMul !== before;
+      return applyOutgoingAmp(c, pct(c, a));
     }});
   }
 

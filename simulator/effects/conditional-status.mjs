@@ -1,6 +1,6 @@
 // Batch 8: status (异常) effects: explicit-duration and random inflicts, status conditions,
 // 消除 -> inflict, and inflict-on-hit auras. Registered through conditional.mjs.
-import {hasStatDown, clearStageSign} from './ops.mjs';
+import {hasStatDown, clearStageSign, applyOutgoingAmp} from './ops.mjs';
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer,
 } from '../statuses.mjs';
@@ -151,7 +151,7 @@ export function buildStatus(h, k) {
     937: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), priority('foe', A(2), NEG(3)))],
     1033: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), critTurns(A(2)))],
     1122: [always, orElse(always, allOf('foe', NEG(0)), inflict('foe', A(1)))],
-    1111: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), damageAura(A(2), A(3)))],
+    1111: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), damageAura(A(2), A(3), true))],
     1035: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), hitAura('命中附加异常', A(2), a => hitSpec(a, 3), true))],
     1274: [always, inflict('foe', A(1), {chance: A(0), x2: true}), foeDown],
     1424: [always, inflict('foe', A(1), {chance: A(0), x2: true}), selfUp],
@@ -195,8 +195,7 @@ export function buildStatus(h, k) {
     [168, powerDouble(foeIs(8))], [500, powerDouble(foeIs(7))],
     [769, {hooks: ['outgoing'], apply(c, a) {
       if (foeStatus(c)) return false;
-      c.outgoingMul *= 1 + a[0] / 100;
-      return true;
+      return applyOutgoingAmp(c, a[0], {extra: true});
     }}],
     [1002, {hooks: ['priority'], apply(c) {
       if (!foeStatus(c)) return false;

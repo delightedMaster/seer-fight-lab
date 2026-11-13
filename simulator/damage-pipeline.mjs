@@ -1,0 +1,286 @@
+// 统一攻击红伤结算管线（Issue #41）：
+//   受高伤检测（GUARD_DETECT）→ 通用增伤（AMP）→ 额外增伤（AMP_EXTRA）→ 通用特性坚硬（REDUCE_TRAIT）
+//   → 点数减伤（REDUCE_FLAT）→ 百分比减伤（REDUCE_PCT）→ 保底（FLOOR）→ 锁伤（CAP）
+//   → 挡伤/免伤（BLOCK）→ 受击检测/反伤（DETECT）→ 最终修正与护盾（FINAL_CORRECT）。
+//
+// 被 beforeFoeSkill / 打盔等判定整段技能无效（skillNegated）或未命中时，调用方早退，本管线完全不执行，
+// 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
+import {incomingStatusAmpMultipliers, isFireTypeId} from './statuses.mjs';
+import {auraOutgoingEntries, attackDamageFloor} from './effects/registry.mjs';
+import {
+  collectIncomingDefenseSpecs,
+  consumeIncomingDefenseCharges,
+  applyDefenseFlat,
+  applyDefensePct,
+  applyDefenseCap,
+  applyDefenseBlocks,
+} from './effects/conditional-defense.mjs';
+
+export const DAMAGE_PHASES = Object.freeze([
+  'GUARD_DETECT',
+  'AMP',
+  'AMP_EXTRA',
+  'REDUCE_TRAIT',
+  'REDUCE_FLAT',
+  'REDUCE_PCT',
+  'FLOOR',
+  'CAP',
+  'BLOCK',
+  'DETECT',
+  'FINAL_CORRECT',
+]);
+
+/** Semantic category per phase; 「使对手挡伤失效」仅打断 BLOCK 与 DETECT，不打断 AMP / MITIGATE。 */
+export const DAMAGE_CATEGORIES = Object.freeze({
+  GUARD_DETECT: 'DETECT',
+  AMP: 'AMP',
+  AMP_EXTRA: 'AMP',
+  REDUCE_TRAIT: 'MITIGATE',
+  REDUCE_FLAT: 'MITIGATE',
+  REDUCE_PCT: 'MITIGATE',
+  FLOOR: 'AMP',
+  CAP: 'MITIGATE',
+  BLOCK: 'BLOCK',
+  DETECT: 'DETECT',
+  FINAL_CORRECT: 'MITIGATE',
+});
+
+/** Phase attribution inventory for all damage-modifying sources. */
+export const PIPELINE_SOURCE_PHASES = Object.freeze({
+  soulModifyIncomingThreshold: 'GUARD_DETECT',
+  skillGenericOutgoing: 'AMP',           // 488, 567, 999, 1021, 1086, 1152, 1198, 1357, 1360, 1439, 1472, 2003, 2183
+  turnGenericAmpAura: 'AMP',             // 53, 42, 776, 827, 920, 1010, 1044 (变威力无效)
+  soulAndSuitOutgoing: 'AMP',            // 魂印 / 皇御战甲 modifyOutgoing (变威力无效)
+  turnExtraAmpAura: 'AMP_EXTRA',         // 693, 913, 1111, 1124 (变威力仍有效)
+  skillExtraOutgoing: 'AMP_EXTRA',       // 769, 842, 986, 1048, 1103
+  skillIncomingChanceMul: 'AMP_EXTRA',   // 88 概率 N 倍伤害
+  statusVulnerability: 'AMP_EXTRA',      // 11 衰弱, 23 致命诅咒 (变威力仍有效)
+  traitHardness: 'REDUCE_TRAIT',         // 通用特性·坚硬（预留乘算减伤槽位）
+  skillFlatIncoming: 'REDUCE_FLAT',      // 408, 463, 624, 665, 969, 1153, 1171, 811, 1202
+  soulFlatIncoming: 'REDUCE_FLAT',       // 魂印 flatIncoming
+  skillPctIncomingAdd: 'REDUCE_PCT',     // 加算槽求和限 ±100: 127, 491, 599, 1265, 1548, 1584
+  halvingTurnAura: 'REDUCE_PCT',         // 乘算槽连乘: 44, 50, 41, 54
+  soulPctIncomingMul: 'REDUCE_PCT',      // 乘算槽连乘: 魂印 mulIncoming / mulIncomingPerMissing
+  skillDamageFloor: 'FLOOR',             // 447 (减伤之后、锁伤与挡伤之前)
+  skillDamageCap: 'CAP',                 // 125, 766 (可被 697「无视伤害限制」穿透)
+  attackImmunityGuards: 'BLOCK',         // 攻击免疫 / 46 抵挡 N 次 / 攻击伤害免疫 / 暴击免疫归零
+  skillThresholdBlocks: 'BLOCK',         // 1034, 576, 874, 741, 525
+  turnReflectAndHitDetect: 'DETECT',     // 21 反伤 / 暴击免疫反弹
+  pointGuardAndShield: 'FINAL_CORRECT',  // 49 点数抵挡 / 资源护盾 (1568/2079 无视资源护盾)
+});
+
+/** Multiplier from turn-based halving guards: 44 (special), 50 (physical), 41 (fire). */
+export function halvingMultiplier(target, moveCategory, moveType, types, log = null) {
+  let mul = 1;
+  const fx = target?.effects || [];
+  if (moveCategory === 2 && fx.some(e => e.id === 44 && e.turns > 0)) {
+    mul *= 0.5;
+    log?.(`${target.name} 的特攻减半生效`);
+  }
+  if (moveCategory === 1 && fx.some(e => e.id === 50 && e.turns > 0)) {
+    mul *= 0.5;
+    log?.(`${target.name} 的物攻减半生效`);
+  }
+  if (fx.some(e => e.id === 41 && e.turns > 0) && isFireTypeId(moveType, types)) {
+    mul *= 0.5;
+    log?.(`${target.name} 的火系伤害减半生效`);
+  }
+  return mul;
+}
+
+/** Phase 2 (AMP): additive generic percentage boosts (skipped turn-auras & traits/suits under 变威力). */
+export function computeAmpPhase(baseAmount, {
+  ampAddPct = 0,
+  variablePower = false,
+  auraEntries = [],
+  traitOutgoingMul = 1,
+  rawOutgoingMul = 1,
+} = {}) {
+  let totalAddPct = ampAddPct;
+  if (!variablePower) {
+    for (const entry of auraEntries) {
+      if (!entry.extra && !entry.actsOn) totalAddPct += (entry.factor - 1) * 100;
+    }
+    if (traitOutgoingMul !== 1) totalAddPct += (traitOutgoingMul - 1) * 100;
+  }
+  if (rawOutgoingMul !== 1) totalAddPct += (rawOutgoingMul - 1) * 100;
+  // Normalize IEEE-754 drift (e.g. (1.4 - 1) * 100 === 39.99999999999999 -> 40) before scaling.
+  const cleanPct = Math.round(totalAddPct * 1e9) / 1e9;
+  const amount = cleanPct === 0 ? baseAmount : Math.max(0, Math.floor(baseAmount * Math.max(0, 100 + cleanPct) / 100));
+  return {amount, totalAddPct: cleanPct};
+}
+
+/** Phase 3 (AMP_EXTRA): multiplicative extra boosts (693/769/842/986/1048/1103, 88, statuses 11/23). */
+export function computeAmpExtraPhase(amount, {
+  ampExtraMuls = [],
+  auraEntries = [],
+  statusMuls = [],
+  incomingHookMul = 1,
+} = {}) {
+  let mul = incomingHookMul;
+  for (const factor of ampExtraMuls) mul *= factor;
+  for (const entry of auraEntries) {
+    if (entry.extra && !entry.actsOn) mul *= entry.factor;
+  }
+  for (const factor of statusMuls) mul *= factor;
+  if (mul === 1) return amount;
+  return Math.max(0, Math.floor(amount * mul));
+}
+
+/** Product of opponent-acting mitigation turn auras (e.g. effect 54) in REDUCE_PCT's multiplicative slot. */
+export function foeReductionAuraMul(auraEntries) {
+  let mul = 1;
+  for (const entry of auraEntries) {
+    if (entry.actsOn === 'foe') mul *= entry.factor;
+  }
+  return mul;
+}
+
+/**
+ * Execute the 11-phase attack red-damage pipeline against `target`.
+ * Returns `{amount, preShieldAmount, blocked, canReflect, critReflected, phases}` before HP loss.
+ */
+export function runAttackDamagePipeline({
+  baseAmount,
+  self,
+  target,
+  move,
+  effects,
+  data,
+  state,
+  turn,
+  side,
+  order,
+  random,
+  log,
+  strike,
+  effectContext,
+  emit,
+  applySkillHook,
+  applyBlockGuards,
+  applyShieldGuards,
+  damage,
+}) {
+  const traces = {};
+  if (!(baseAmount > 0)) {
+    return {amount: 0, preShieldAmount: 0, blocked: false, canReflect: false, critReflected: 0, phases: traces};
+  }
+
+  // 1. GUARD_DETECT (犀牛类受高伤检测，读取增伤前红伤)
+  let traitMul = 1;
+  let traitFlat = 0;
+  if (target.traits?.length) {
+    const guardCtx = effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - side, movedFirst: order[0] === 1 - side});
+    guardCtx.incoming = baseAmount;
+    emit('modifyIncoming', guardCtx, target.traits);
+    traitMul = guardCtx.incomingMul;
+    traitFlat = guardCtx.incomingFlat ?? 0;
+  }
+  traces.GUARD_DETECT = baseAmount;
+
+  // 2. AMP (通用增伤：加算求和)
+  const auraEntries = auraOutgoingEntries(self, move, target);
+  let amount = computeAmpPhase(baseAmount, {
+    ampAddPct: strike.ampAddPct ?? 0,
+    variablePower: Boolean(strike.variablePower),
+    auraEntries,
+    traitOutgoingMul: strike.traitOutgoingMul ?? 1,
+    rawOutgoingMul: strike.rawOutgoingMul ?? 1,
+  }).amount;
+  traces.AMP = amount;
+
+  // 3. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 异常 11 & 23，对变威力保持有效)
+  const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side});
+  incomingCtx.incoming = amount;
+  applySkillHook('incoming', effects, incomingCtx);
+  const statusMuls = incomingStatusAmpMultipliers(target, move.Category);
+  amount = computeAmpExtraPhase(amount, {
+    ampExtraMuls: strike.ampExtraMuls ?? [],
+    auraEntries,
+    statusMuls,
+    incomingHookMul: incomingCtx.incomingMul,
+  });
+  traces.AMP_EXTRA = amount;
+
+  // 4. REDUCE_TRAIT (通用特性·坚硬：预留乘算减伤槽位，早于减伤区与保底)
+  const hardMul = strike.traitHardMul ?? 1;
+  if (hardMul !== 1) amount = Math.max(0, Math.floor(amount * hardMul));
+  traces.REDUCE_TRAIT = amount;
+
+  // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
+  const specs = collectIncomingDefenseSpecs(target, 'attack', move);
+  const preMitigate = amount;
+  amount = applyDefenseFlat(specs, amount, traitFlat);
+  traces.REDUCE_FLAT = amount;
+
+  // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/魂印连乘)
+  const halveMul = amount > 0 ? halvingMultiplier(target, move.Category, move.Type, data?.types, log) : 1;
+  const foeAuraMul = foeReductionAuraMul(auraEntries);
+  amount = applyDefensePct(specs, amount, traitMul * halveMul * foeAuraMul);
+  traces.REDUCE_PCT = amount;
+
+  // 7. FLOOR (保底伤害 447：在减伤之后、锁伤与挡伤之前)
+  const floorN = attackDamageFloor(effects);
+  if (floorN > 0 && amount > 0) amount = Math.max(amount, floorN);
+  traces.FLOOR = amount;
+
+  // 8. CAP (锁伤 125/766：697「无视伤害限制」可穿透)
+  const capSpecsPresent = specs.some(e => e.spec.cap != null);
+  const preCap = amount;
+  amount = applyDefenseCap(specs, amount, Boolean(strike.ignoreDamageCap));
+  if (strike.ignoreDamageCap && capSpecsPresent && preCap !== applyDefenseCap(specs, preCap, false)) {
+    log(`${self.name} 无视了伤害上限限制`);
+  }
+  traces.CAP = amount;
+
+  // Consume REDUCE_FLAT / REDUCE_PCT charges for hits reaching mitigation.
+  if (specs.length) consumeIncomingDefenseCharges(target, specs);
+
+  // 9. BLOCK (挡伤 / 免伤：可被 damageSuppress「使对手挡伤失效」跳过；MITIGATE/FLOOR/CAP 不受影响)
+  let blocked = false;
+  const suppressed = Boolean(strike.damageSuppress);
+  if (!suppressed) {
+    if (strike.foeCritImmune) {
+      amount = 0;
+      blocked = true;
+      log(`${target.name} 免疫了致命一击造成的伤害`);
+    } else if (amount > 0) {
+      const afterGuard = applyBlockGuards(target, amount, log, {ignoreAttackImmune: strike.ignoreAttackImmune});
+      if (afterGuard === 0) {
+        amount = 0;
+        blocked = true;
+      } else {
+        const afterSpecBlock = applyDefenseBlocks(specs, afterGuard, {random, suppressBlock: false});
+        if (afterSpecBlock !== afterGuard) {
+          amount = afterSpecBlock;
+          if (amount === 0) blocked = true;
+        }
+      }
+    }
+  }
+  if (specs.length && (amount === 0 || amount < preMitigate)) {
+    log(amount === 0
+      ? `${target.name} 免疫了本次攻击伤害`
+      : `${target.name} 受到的伤害减免为 ${amount}（原 ${preMitigate}）`);
+  }
+  traces.BLOCK = amount;
+
+  // 10. DETECT (受击检测 / 反伤权限判定与暴击免疫反弹；可被 damageSuppress 打断)
+  let critReflected = 0;
+  const canReflect = !suppressed;
+  if (canReflect && strike.foeCritImmune?.reflect === true && (strike.critReflectAmount ?? 0) > 0) {
+    critReflected = damage(self, strike.critReflectAmount);
+    if (critReflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${critReflected} 点`);
+  }
+  traces.DETECT = amount;
+
+  // 11. FINAL_CORRECT (最终修正与 49 / 资源护盾吸收；不被 damageSuppress 打断)
+  if (typeof strike.finalCorrect === 'function') {
+    amount = Math.max(0, Math.floor(strike.finalCorrect(amount)));
+  }
+  const preShieldAmount = amount;
+  amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});
+  traces.FINAL_CORRECT = amount;
+
+  return {amount, preShieldAmount, blocked, canReflect, critReflected, phases: traces};
+}

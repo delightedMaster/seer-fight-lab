@@ -56,7 +56,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   }
   // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
   // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'b4a28fe84c0b4a5a4ad53f9218bb97b22c498abbe224d8075eaf6a7497f577b2');
+  // Updated 2026-11-13 (#41 unified pipeline): 53/54 move after crit into AMP/REDUCE_PCT; 44/50/41 move into REDUCE_PCT before FLOOR/CAP/BLOCK.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'ba98f27c4c78dd5dc501f9eab377e9d32a0a9d275f620586a47c16a452c8679e');
 });
 
 test('秒杀: 36 kills on a landed hit at 100%, never at 0%', () => {
