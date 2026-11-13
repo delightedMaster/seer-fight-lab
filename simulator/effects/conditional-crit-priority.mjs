@@ -24,25 +24,56 @@ export const CRIT_PRIORITY_SHAPES = {
   681: 't', 1356: 'f', 1180: 't', 652: 't', 1395: '', 1527: '', 696: 'nnn', 620: 'tn', 498: 'tf', 95: 'n',
   540: 't', 731: 't', 1748: 't', 1722: 'tn', 555: 't', 662: 't', 2052: 't', 506: 'n', 1068: 'tn', 623: 't',
   1640: '', 1639: '', 1590: '', 1325: '', 1420: '', 1349: '',
-  170: 'f', 664: '', 694: 't', 619: 'tn', 1026: 'tn', 868: 'n', 867: 'n', 979: 'tn', 880: 'n', 1123: 'tn',
+  170: 'f', 664: '', 694: 't', 666: '', 83: '', 1552: '', 777: 't', 823: 't', 827: 'tt', 1310: 't', 1817: '',
+  1251: '', 1634: '', 1412: '', 1630: 'cS', 801: 'tt', 619: 'tn', 1026: 'tn', 868: 'n', 867: 'n', 979: 'tn', 880: 'n', 1123: 'tn',
   743: 'tn', 1223: 'ntn',
   828: '', 1174: '', 2020: '', 1484: '', 1117: '', 1292: 'n', 616: 'fn', 454: 'fn', 954: '', 836: 'n',
   747: 'n', 1070: '', 1243: '', 1081: '', 779: '', 668: '', 1956: '', 1487: '', 2079: '', 539: '', 1491: '',
   610: 'n', 1080: '', 482: 'cn',
 };
 
-// Priority added to a side that holds 694 and selects an attack. Large enough to beat any ordinary priority;
-// when both sides hold it, both get the same bonus and the normal priority / speed order decides.
+// 必先等级（PVE 百科「出手顺序」的必先优先级，从高到低）。数值越大越先。一个必先会给先制加 FORCED_FIRST_BONUS × 等级，
+// 所以不同等级的必先按等级决定先后；同一等级由被挑战方先（engine sameForcedTier；华尔兹）。
+// 「现代 boss 小翅膀必先」实际是先制 +300，不在这里。
 export const FORCED_FIRST_BONUS = 1000;
+export const FIRST_TIER = Object.freeze({
+  ancientBoss: 12,        // 远古少量 boss 必先
+  soul: 11,               // 魂印必先
+  attackCondition: 10,    // 攻击条件必先
+  bossOnHit: 9,           // 少量 boss 受击必先
+  attackSelfKO: 8,        // 攻击自爆必先
+  statusSelfKO: 7,        // 属性自爆必先
+  didoSelfKO: 6,          // 蒂朵自爆必先
+  statusNextRound: 5,     // 属性下回合无条件必先
+  attackNextRound: 4,     // 攻击下回合无条件必先
+  below200: 3,            // 低于 200 必先
+  below250: 2,            // 低于 250 必先
+  below300: 1,            // 低于 300 必先（1412）：PVE 百科未列；条件最宽，假设排在低于 250 之后
+});
+/** 必先等级 → 名称，用于日志和预览。 */
+export const FIRST_TIER_NAMES = Object.freeze({12: '远古 boss 必先', 11: '魂印必先', 10: '攻击条件必先', 9: 'boss 受击必先',
+  8: '攻击自爆必先', 7: '属性自爆必先', 6: '蒂朵自爆必先', 5: '属性下回合无条件必先', 4: '攻击下回合无条件必先', 3: '低于 200 必先',
+  2: '低于 250 必先', 1: '低于 300 必先'});
 
 const liveTurn = e => e.kind === 'turn' && !e.delay && (e.turns == null || e.turns > 0);
 const hasAura = (fighter, op) => (fighter?.effects || []).some(e => liveTurn(e) && e.spec?.op === op);
 const attackMove = move => [1, 2].includes(move?.Category);
 const count = o => Object.keys(o).length;
 
-/** 694: this side's attack moves act first (the bonus is added to the normal priority, see engine / strategy). */
+/**
+ * 694: this side's attack moves act first. Returns the highest 必先 tier the fighter holds for this move (0 = none);
+ * the engine adds FORCED_FIRST_BONUS × tier to the move's priority. Auras saved before tiers existed count as
+ * 攻击下回合无条件必先.
+ */
 export function forcedFirst(fighter, move) {
-  return attackMove(move) && hasAura(fighter, 'forceFirst');
+  if (!move || move.item) return 0;
+  let tier = 0;
+  for (const e of fighter?.effects || []) {
+    if (!liveTurn(e) || e.spec?.op !== 'forceFirst') continue;
+    if (e.spec.attacksOnly !== false && !attackMove(move)) continue;
+    tier = Math.max(tier, e.spec.tier ?? FIRST_TIER.attackNextRound);
+  }
+  return tier;
 }
 
 /** 662: the holder's crits do not double the damage it takes. */
@@ -67,7 +98,7 @@ export function critWithBonuses(chance, fighter, strike) {
   return Math.max(chance, Math.min(chance + bonus, strike.critCap ?? Infinity));
 }
 
-export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
+export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflict}) {
   const defs = new Map();
   const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
   const critNext = (c, turns) => { c.grantMustCrit(c.self, {turns, next: true}); return true; };
@@ -132,9 +163,16 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
     c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
     return n > 0;
   });
-  def(1180, '吸取能力提升后必定致命', ['afterAttack'], (c, a) => {
-    if (!count(takeFoeUp({...c, h}))) return false;
-    return critNext(c, a[0]);
+  // 1180: the steal resolves before damage (#34: 先吸取强化，再结算伤害); the 必定致命 grant stays after the attack
+  // so this hit does not consume it. The success flag lives only within this action.
+  def(1180, '吸取能力提升后必定致命', ['power', 'afterAttack'], (c, a) => {
+    if (c.hook === 'power') {
+      c.self.stole1180 = count(takeFoeUp({...c, h})) > 0;
+      return c.self.stole1180;
+    }
+    const stole = c.self.stole1180 === true;
+    delete c.self.stole1180;
+    return stole ? critNext(c, a[0]) : false;
   });
   def(652, '消除能力提升后必定暴击', ['afterAttack'], (c, a) => (clearedUp(c) ? critNext(c, a[0]) : false));
   def(623, '解除能力下降后直接攻击必定暴击', ['afterAttack'], (c, a) => (count(clearSelfDown({...c, h})) ? critNext(c, a[0]) : false));
@@ -191,8 +229,75 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp}) {
   critFloorIf(1349, '自身能力提升时 80% 致命', selfUp, () => 0.8);
 
   // ---- priority: foe-side auras (delayed, all skills unless noted)
+  // ---- 必先 grants (下回合起). Tier follows the granting move: status → 属性下回合无条件必先, attack → 攻击下回合无条件必先.
+  // `allSkills` grants cover every skill (「必定先出手」/「技能必定先手」); the others only attacks (「攻击必定先手」).
+  const nextTier = c => (Number(c.move?.Category) === 4 ? FIRST_TIER.statusNextRound : FIRST_TIER.attackNextRound);
+  const grantFirst = (c, id, turns, {allSkills = false} = {}) => {
+    h.delayedAura(c, id, turns, {op: 'forceFirst', attacksOnly: !allSkills, tier: nextTier(c)}, c.self);
+    return true;
+  };
+  def(666, '攻击必定先手', ['afterAttack'], c => { grantFirst(c, 666, 1); return critNext(c, 1); });
+  def(1552, '攻击必定先手', ['afterAttack'], c => {
+    grantFirst(c, 1552, 2);
+    h.delayedAura(c, '1552:sure', 2, {op: 'sure', attacksOnly: true}, c.self);
+    return critNext(c, 2);
+  });
+  // 83: male → 下两回合必定先手 (all skills); female → 下两回合必定致命一击; unset gender → nothing (logged).
+  def(83, '必定先手', ['afterAttack'], c => {
+    if (c.self.gender === 'male') return grantFirst(c, 83, 2, {allSkills: true});
+    if (c.self.gender === 'female') return critNext(c, 2);
+    c.log(`${c.self.name} 未设置性别，效果 83 不生效`);
+    return false;
+  });
+  def(777, '必定先出手', ['afterAttack'], (c, a) => (clearedUp(c) ? grantFirst(c, 777, a[0], {allSkills: true}) : false));
+  def(827, '必定先出手', ['afterAttack'], (c, a) => {
+    if (!clearedUp(c)) return false;
+    grantFirst(c, 827, a[0], {allSkills: true});
+    h.delayedAura(c, '827:dmg', a[1], {op: 'outgoingMul', a: 2, attacksOnly: true}, c.self);
+    return true;
+  });
+  // 801: the heal is the full damage dealt (「造成的伤害恢复自身体力」 gives no fraction; assumption: 100%).
+  def(801, '必定先出手', ['afterAttack'], (c, a) => {
+    if (!clearedUp(c)) return false;
+    grantFirst(c, 801, a[0], {allSkills: true});
+    h.delayedAura(c, '801:heal', a[1], {op: 'healDealt', pct: 100}, c.self);
+    return true;
+  });
+  def(1310, '必定先出手', ['power', 'afterAttack'], (c, a) => {
+    // The steal happens before damage (#34); the grant after the attack, like 1180.
+    if (c.hook === 'power') { c.self.stole1310 = count(takeFoeUp({...c, h})) > 0; return c.self.stole1310; }
+    const stole = c.self.stole1310 === true;
+    delete c.self.stole1310;
+    return stole ? grantFirst(c, 1310, a[0], {allSkills: true}) : false;
+  });
+  def(1817, '技能必定先手', ['afterAttack'], c => (clearedRound(c) ? grantFirst(c, 1817, 1, {allSkills: true}) : false));
+  def(823, '必定先出手', ['afterAttack'], (c, a) => (c.target.hp > 0 ? grantFirst(c, 823, a[0], {allSkills: true}) : false));
+  // ---- same-round 必先 on this move: checked when the order is decided (priority pass).
+  const firstIf = (id, label, cond, tier) => def(id, label, ['priority'], c => {
+    if (!cond(c)) return false;
+    c.forcedTier = Math.max(c.forcedTier ?? 0, tier);
+    return true;
+  });
+  firstIf(1251, '自身体力低于200时必定先手', c => c.self.hp < 200, FIRST_TIER.below200);
+  firstIf(1634, '自身体力低于250时必定先手', c => c.self.hp < 250, FIRST_TIER.below250);
+  firstIf(1412, '自身体力低于300时必定先手', c => c.self.hp < 300, FIRST_TIER.below300);
+  // 1630: if the foe's move this round is an attack, this move is 攻击条件必先 and, on a hit, X% inflicts a status.
+  // Both parts read the foe's chosen action (engine ctx.foeMove; strategy passes the foe action).
+  const foeAttacks = c => [1, 2].includes(Number(c.foeMove?.Category));
+  const on1630 = inflict('foe', a => a[1], {chance: a => a[0]});
+  def(1630, '对手使用攻击技能时必定先出手', ['priority', 'afterAttack'], (c, a) => {
+    if (!foeAttacks(c)) return false;
+    if (c.hook !== 'afterAttack') {
+      c.forcedTier = Math.max(c.forcedTier ?? 0, FIRST_TIER.attackCondition);
+      return true;
+    }
+    return c.hit === true ? on1630(c, a) : false;
+  });
+
   def(694, '下N回合攻击必定先出手', ['afterAttack'], (c, a) => {
-    h.delayedAura(c, 694, a[0], {op: 'forceFirst', attacksOnly: true}, c.self);
+    // Granted by a status skill → 属性下回合无条件必先; by an attack → 攻击下回合无条件必先.
+    const tier = Number(c.move?.Category) === 4 ? FIRST_TIER.statusNextRound : FIRST_TIER.attackNextRound;
+    h.delayedAura(c, 694, a[0], {op: 'forceFirst', attacksOnly: true, tier}, c.self);
     return true;
   });
   delayed(619, '令对手先制下降', A(0), a => -a[1], {fighter: 'foe'});

@@ -277,7 +277,7 @@ export function buildConditional(h) {
   for (const [id, def] of buildConditionalDamage(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalStage(h, {clearedUp: batch6.conds.clearedUp})) defs.set(id, def);
   for (const [id, def] of buildConditionalDefense(h, {clearedRound: batch6.conds.clearedRound, clearedUp: batch6.conds.clearedUp})) defs.set(id, def);
-  for (const [id, def] of buildConditionalCritPriority(h, {clearedRound: batch6.conds.clearedRound, clearedUp: batch6.conds.clearedUp})) defs.set(id, def);
+  for (const [id, def] of buildConditionalCritPriority(h, {clearedRound: batch6.conds.clearedRound, clearedUp: batch6.conds.clearedUp, inflict})) defs.set(id, def);
   for (const [id, def] of buildConditionalTriggered(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildConditionalExecute(h)) defs.set(id, def);
   for (const [id, def] of buildConditionalRoundClear(h)) defs.set(id, def);

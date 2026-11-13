@@ -71,8 +71,9 @@ function applyStage(ctx, args, id) {
   const value = addStage(fighter, key, delta);
   ctx.log(`${fighter.name} ${gameStatName(args[0])}等级变为 ${value}`); return value!==previous;
 }
-reg(4, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 4); }});
-reg(5, {hooks: ['afterAttack'], apply(ctx, args) { return applyStage(ctx, args, 5); }});
+// 4 / 5 / 585「技能使用成功时 N% 改变能力等级」：「使用」包括 miss 和被对手魂印无效（#34，用户确认），这两种情况也结算。
+reg(4, {hooks: ['afterAttack', 'miss', 'voided'], apply(ctx, args) { return applyStage(ctx, args, 4); }});
+reg(5, {hooks: ['afterAttack', 'miss', 'voided'], apply(ctx, args) { return applyStage(ctx, args, 5); }});
 
 reg(6, {hooks: ['afterAttack'], apply(ctx, args) {
   const n = applyChanneledDamage(ctx, ctx.self, damageAmount(ctx.self, ctx.target, {fractionOfDamage: args[0]}, ctx.dealt), 'direct');
@@ -255,7 +256,7 @@ for (const idText of Object.keys(STATUS_INFLICT)) {
 
 function applyRound(ctx, args, id) {
   ctx.self.effects = ctx.self.effects.filter(effect => effect.id !== id);
-  const created = ctx.createRound(id, args);
+  const created = ctx.createRound(id, args, {movedFirst: ctx.movedFirst === true});
   ctx.self.effects.push(created);
   ctx.log(`${ctx.self.name} 获得${ctx.describeRound(created)}`); return true;
 }
@@ -540,6 +541,10 @@ const TURN_LABEL = {
   52: '先手使对手攻击未命中',
   53: '攻击伤害提升',
   54: '攻击伤害降低',
+  // Second aura of an effect that grants two 下 N 回合 states (the first one uses the plain effect id).
+  '827:dmg': '攻击伤害翻倍',
+  '1552:sure': '攻击必定命中',
+  '801:heal': '造成的伤害恢复自身体力',
 };
 
 export function turnEffectLabel(id) {
@@ -817,7 +822,7 @@ reg(532, {hooks: ['afterAttack'], apply(ctx, args) {
   return skillGate(ctx, 532, args[0], {op: 'healFracPink', a: args[1]});
 }});
 
-reg(585, {hooks: ['afterAttack'], apply(ctx, args) {
+reg(585, {hooks: ['afterAttack', 'miss', 'voided'], apply(ctx, args) {
   return applyStageVector(ctx, ctx.self, args.slice(0, 6));
 }});
 
@@ -1127,11 +1132,12 @@ export function foeAuraForcesMiss(auraHolder, firstMoverIndex, auraHolderSide) {
   return false;
 }
 
-export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan) {
-  for (let side = 0; side < 2; side++) {
+export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan, sides = [0, 1], blocked = () => false) {
+  for (const side of sides) {
     const move = selected[side];
     if (!move || move.item) continue;
     const self = fs[side];
+    if (self.hp <= 0 || blocked(self)) continue;
     const target = fs[1 - side];
     const plan = self.experimental
       ? experimentalPlan(move, data)

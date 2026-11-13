@@ -194,6 +194,23 @@ test('rebirth ignores BOSS mode unless the clause says so', () => {
   assert.equal(stepBattle(off.state, [1, 3], off.data).result, null);
 });
 
+test('rebirth power window: the rebirth round\'s remainder is plain; the next 2 full rounds get 50 percent more power', () => {
+  // #34: reborn before acting in that round → that action is unboosted (REBIRTH_POWER_ASSUMPTION).
+  const early = lab({souls: [null, '100%重生一次,重生时清除敌我双方的能力上升和下降状态,重生后2回合内所有技能威力提升50%'], hp: [null, 1], seed: 3});
+  const control = cloneBattleState(early.state);
+  control.fighters[1].traits = undefined; control.fighters[1].traitState = undefined;
+  const reborn = stepBattle(early.state, [1, 1], early.data); // A (faster) kills B; B is reborn and still attacks this round
+  assert.equal(reborn.result, null);
+  control.fighters[1].hp = 1000;
+  const plain = stepBattle(control, [1, 1], early.data);
+  const lossA = st => 1000 - st.fighters[0].hp;
+  assert.ok(lossA(reborn) > 0);
+  assert.equal(lossA(reborn), lossA(plain), 'rebirth-round attack is not boosted');
+  // The next round is boosted.
+  const next = stepBattle(reborn, [3, 1], early.data), nextPlain = stepBattle(plain, [3, 1], early.data);
+  assert.ok(reborn.fighters[0].hp - next.fighters[0].hp > (plain.fighters[0].hp - nextPlain.fighters[0].hp) * 1.3);
+});
+
 test('rebirth power window: three rounds counting from the fall, 50 percent more power then back to normal', () => {
   const x = lab({souls: [null, '100%重生一次,重生时清除敌我双方的能力上升和下降状态,重生后2回合内所有技能威力提升50%'], hp: [null, 1], seed: 3});
   let state = stepBattle(x.state, [3, 3], x.data); // A waits with a status move; B is not hurt: no rebirth yet
@@ -248,17 +265,18 @@ test('lethal survival does not stop fixed damage, recoil or status damage; a dee
   assert.equal(out.fighters[1].hp, 30);
 });
 
-test('unlimited survival without a count saves every hit of a multi-hit attack; a counted one does not', () => {
+// 2026-11-05: multi-hit is one damage formula ×N (official note L99), resolved as one strike.
+test('survival treats a multi-hit attack as one strike (unlimited and counted both save it once)', () => {
   const unlimited = lab({souls: [null, '受到致死攻击时若对手体力不足1/4残留1点体力'], hp: [150, 20], moves: {1: {AtkNum: 3}}});
   const a = stepBattle(unlimited.state, [1, 3], unlimited.data);
   assert.equal(a.fighters[1].hp, 1); assert.equal(a.result, null);
-  assert.equal(texts(a).filter(t => t.includes('保留 1 点体力')).length, 3);
+  assert.equal(texts(a).filter(t => t.includes('保留 1 点体力')).length, 1);
   const healthy = lab({souls: [null, '受到致死攻击时若对手体力不足1/4残留1点体力'], hp: [900, 20]});
   assert.equal(stepBattle(healthy.state, [1, 3], healthy.data).fighters[1].hp, 0); // foe not below a quarter
   const bossOff = lab({souls: [null, '受到致死攻击时若对手体力不足1/4残留1点体力（boss无效）'], hp: [150, 20], boss: 1});
   assert.equal(stepBattle(bossOff.state, [1, 3], bossOff.data).fighters[1].hp, 0);
   const counted = lab({souls: [null, '受到致命伤害时有1次机会残留1点体力'], hp: [null, 20], moves: {1: {AtkNum: 3}}});
-  assert.equal(stepBattle(counted.state, [1, 3], counted.data).fighters[1].hp, 0);
+  assert.equal(stepBattle(counted.state, [1, 3], counted.data).fighters[1].hp, 1);
 });
 
 test('first-turn survival only protects round one', () => {
@@ -311,12 +329,12 @@ test('flat damage reduction arms next round after an undamaged round and re-arms
   // Round 2 was damaged: round 3 is not protected.
   const third = stepBattle(armed, [1, 3], x.data), thirdRef = stepBattle(unarmed, [1, 3], ref.data);
   assert.equal(third.fighters[1].hp - armed.fighters[1].hp, thirdRef.fighters[1].hp - unarmed.fighters[1].hp);
-  // Multi-hit: every hit loses 100; a hit that would go below zero is clamped.
+  // Multi-hit: one strike ×N, so the flat reduction applies once to the total (2026-11-05, official note L99).
   const multi = lab({souls: [null, text], stats: [{atk: 400}, {}], moves: {1: {AtkNum: 2}}});
   const mCalm = stepBattle(multi.state, [3, 3], multi.data);
   const mRef = lab({stats: [{atk: 400}, {}], moves: {1: {AtkNum: 2}}}); const mRefCalm = stepBattle(mRef.state, [3, 3], mRef.data);
   const mHit = stepBattle(mCalm, [1, 3], multi.data), mRefHit = stepBattle(mRefCalm, [1, 3], mRef.data);
-  assert.equal(1000 - mHit.fighters[1].hp, 1000 - mRefHit.fighters[1].hp - 200);
+  assert.equal(1000 - mHit.fighters[1].hp, 1000 - mRefHit.fighters[1].hp - 100);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -407,9 +425,9 @@ test('first attack always crits; a crit that deals damage ends the chain, a non-
   const missed = stepBattle(miss.state, [1, 3], miss.data);
   miss.data.moves[0].Accuracy = 100; miss.data.moves[0].MustHit = 1;
   assert.ok(texts(stepBattle(missed, [1, 3], miss.data)).some(t => t.includes('打出致命一击')));
-  // Multi-hit: every hit of a forced attack crits.
+  // Multi-hit: one crit check for the whole ×N strike (2026-11-05, official note L99).
   const multi = lab({souls: [text, null], seed: 9, moves: {1: {AtkNum: 3}}});
-  assert.equal(texts(stepBattle(multi.state, [1, 3], multi.data)).filter(t => t.includes('打出致命一击')).length, 3);
+  assert.equal(texts(stepBattle(multi.state, [1, 3], multi.data)).filter(t => t.includes('打出致命一击')).length, 1);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

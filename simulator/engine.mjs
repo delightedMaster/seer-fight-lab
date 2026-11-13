@@ -29,7 +29,7 @@ import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.13';
+export const RULE_VERSION = 'base-lab-0.14';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
 // Experimental mode covers every playable monster (1–MAX_MONSTER_ID); the bound is exclusive.
@@ -133,12 +133,12 @@ function describeRoundEffect(effect) {
  * Legacy round-class effects. All are bound to the caster (`bind: 'self'`) and stored on it.
  * 46 (抵挡 N 次) and 49 (护盾点数) are 次数类: `countBased`, never cleared by 消回合.
  */
-export function createRoundEffect(id, args) {
+export function createRoundEffect(id, args, {movedFirst = false} = {}) {
   if (!ROUND_CLASS_IDS.has(id)) throw Error(`效果 ${id} 不是已建模的回合类效果`);
   if (id === 46) return {id, kind: 'round', turns: null, hits: args[0], shield: null, bind: 'self', countBased: true};
   if (id === 49) return {id, kind: 'round', turns: null, hits: null, shield: args[0], bind: 'self', countBased: true};
-  // 821: client note says duration is increased by 1 when applied.
-  const turns = id === 821 ? args[0] + 1 : args[0];
+  // 821: 后出手时回合数 +1（BWIKI：后出手附加、当回合无法生效的回合类效果延长 1 回合）；先出手时不延长（#34）。
+  const turns = id === 821 && !movedFirst ? args[0] + 1 : args[0];
   return {id, kind: 'round', turns, hits: null, shield: null, bind: 'self'};
 }
 
@@ -329,7 +329,8 @@ export function tickGuardTimers(fighters, log) {
 
 /**
  * 致命一击率：攻击技能基础 1/16；CritRate>0 时按 CritRate/16（字段即致命值）。
- * 效果 1315 取 max(基础, 百分比)；58/1204 的必定暴击另走 mustCrit。抗性未建模。
+ * 效果 1315 取 max(基础, 百分比)；58/1204 的必定暴击另走 mustCrit。
+ * 暴击抗性不在这里：暴击伤害结算时由 applyCritDamage 按防守方 critResist（0–100）削减整段伤害。
  */
 export function critChance(move, effects = []) {
   if (![1, 2].includes(move.Category)) return 0;
@@ -427,6 +428,8 @@ function fighter(config,data,mode) {
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
   const level=config.level ?? 100;
   if(!Number.isInteger(level)||level<1||level>100) throw Error('等级需为 1–100');
+  const critResist=config.critResist ?? 0;
+  if(!Number.isInteger(critResist)||critResist<0||critResist>100) throw Error('暴击抗性需为 0–100');
   if(!Array.isArray(config.moveIds)||![4,5].includes(config.moveIds.length)||new Set(config.moveIds).size!==config.moveIds.length) throw Error('每方需携带四个不同普通技能，可另加一个第五技能');
   const pools=skillPools(monster);
   if(config.moveIds.filter(id=>pools.regular.includes(id)).length!==4 || config.moveIds.filter(id=>pools.fifth.includes(id)).length!==config.moveIds.length-4) throw Error('需选四个普通技能；第五槽只能携带该精灵的第五技能');
@@ -444,7 +447,7 @@ function fighter(config,data,mode) {
     hp:stats.hp,maxHp:stats.hp,stages:Object.fromEntries(STAT_KEYS.map(k=>[k,0])),moves,effects:[],statuses:[],
     shield:0,barrier:0,
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
-    mustCritHits:0,mustCritTurns:0,
+    mustCritHits:0,mustCritTurns:0,critResist,
   };
   let traits=null;
   const soul=resolveSoul(config,data);
@@ -492,7 +495,10 @@ export function createBattle(config,data) {
   const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
   const maxRounds=config.maxRounds??10;
   if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>99) throw Error('回合上限需为 1–99 的整数');
-  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[]};
+  // 挑战方（#35）：被挑战方即房主。未指定时由种子奇偶决定，不消耗战斗随机数。
+  const challenger=config.challenger ?? ((config.seed>>>0)&1);
+  if(![0,1].includes(challenger)) throw Error('挑战方需为 0 或 1');
+  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[],challenger};
   fighters.forEach((f,side)=>{
     if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
@@ -531,7 +537,26 @@ function runEntry(state) {
 export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t=state.rng; t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;}
 /** Next draw the engine would take, without advancing `state.rng`. */
 export function peekBattleRandom(state) {return battleRandom({rng: state.rng});}
+/** 挑战方下标；旧状态没有该字段时按 0。 */
+export function challengerOf(state) {return state.challenger===1?1:0;}
+/** 回合开始时的同时点：被挑战方先（BWIKI《对战机制》）。 */
+export function roundStartSides(state) {const c=challengerOf(state); return [1-c,c];}
+/** 变威力：攻击技能的命中效果把威力改成了与配置不同的值（PVE 百科「变威力」；官方说明 L128）。 */
+export function isVariablePower(move, configuredPower, effectivePower) {
+  return [1, 2].includes(Number(move?.Category)) && effectivePower !== configuredPower;
+}
 export function stageMultiplier(n) {return n>=0?(2+n)/2:2/(2-n);}
+// Accuracy stages: positive as stageMultiplier; negative -1..-6 are fixed 85/70/55/45/35/25% (waterfast, jiangshibiao).
+const ACCURACY_NEGATIVE_STAGE=[0.85,0.70,0.55,0.45,0.35,0.25];
+export function accuracyStageMultiplier(n) {
+  const s=Math.max(-6,Math.min(6,n));
+  return s>=0?(2+s)/2:ACCURACY_NEGATIVE_STAGE[-s-1];
+}
+// Critical damage: the crit multiplier is floored first, then the defender's 暴击抗性 (critResist, 0–100) cuts the result.
+export function applyCritDamage(incoming, critDamagePct = 0, critResist = 0) {
+  const doubled=Math.floor(incoming*(200+(critDamagePct??0))/100);
+  return Math.floor(doubled*(100-(critResist??0))/100);
+}
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
 // Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2).
 export function actingSpeed(fighter, foe, state) {
@@ -552,18 +577,41 @@ export function defenseStat(fighter, key, ignoreUp, foe) {
   const stage = ignoreUp ? Math.min(0, fighter.stages[key]) : fighter.stages[key];
   return base * stageMultiplier(stage);
 }
-// Same left-to-right expression as the battle loop. `outgoingMul` of 1 is skipped so a 1 stays a no-op.
+/**
+ * Step-wise attack rounding (waterfast/seer-battle docs; 2026 Bilibili low-power test; see
+ * docs/community-projects-survey.md "发现的差异" item 1):
+ *   B = (0.4×Lv+2)×power×atk/def/50 + 2            (not rounded)
+ *   T = floor(B × stab × typeFactor)
+ *   V = floor(T × R / 255)                          R integer 217..255
+ * `roll` is R/255. `outgoingMul` (if not 1) multiplies V afterwards and stays unrounded; callers floor it.
+ */
 export function attackRollRaw(level, power, atk, def, factor, stab, roll, outgoingMul) {
-  let raw=((level*0.4+2)*power*atk/def/50+2)*factor*stab*roll;
+  const base=(level*0.4+2)*power*atk/def/50+2;
+  const typed=Math.floor(base*factor*stab);
+  const r=Math.round(roll*255);
+  let raw=Number.isInteger(r)&&Math.abs(r/255-roll)<1e-9 ? Math.floor(typed*r/255) : Math.floor(typed*roll);
   if(outgoingMul!==1) raw*=outgoingMul;
   return raw;
+}
+/** 从先制值读出必先等级（0 = 无必先）。普通先制远小于 FORCED_FIRST_BONUS / 2。 */
+export function forcedTierOf(p) {
+  return Number.isFinite(p) && p >= FORCED_FIRST_BONUS / 2 ? Math.round(p / FORCED_FIRST_BONUS) : 0;
+}
+/**
+ * 双方使用同一等级的必先：由被挑战方先出手（华尔兹《出手、出手权、出手流程、攻击方机制》，用户 2026-11-05 选定；
+ * PVE 百科写挑战方先，不采用）。不比先制、速度，不掷随机。等级不同时，高等级先（PVE 百科必先优先级），由先制值自然决定。
+ */
+export function bothForcedFirst(p0, p1) {
+  const t = forcedTierOf(p0);
+  return t > 0 && t === forcedTierOf(p1);
 }
 /**
  * Side order from priority and speed. `tieRoll` is used only when priority and speed are equal
  * and the actions are not both items; the caller decides whether that draw is consumed.
  */
-export function actingOrder(p0, p1, spd0, spd1, bothItems, tieRoll) {
-  if (bothItems) return [0, 1];
+export function actingOrder(p0, p1, spd0, spd1, bothItems, tieRoll, challenger = 0) {
+  if (bothItems) return challenger === 1 ? [1, 0] : [0, 1];
+  if (bothForcedFirst(p0, p1)) return challenger === 1 ? [0, 1] : [1, 0];
   if (p0 < p1 || (p0 === p1 && (spd0 < spd1 || (spd0 === spd1 && tieRoll < 0.5)))) return [1, 0];
   return [0, 1];
 }
@@ -654,7 +702,7 @@ export function cloneBattleState(state) {
       shield:f.shield,barrier:f.barrier,
       attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
       attackDamageImmuneHits:f.attackDamageImmuneHits,attackDamageImmuneTurns:f.attackDamageImmuneTurns,
-      mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,
+      mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,critResist:f.critResist??0,
     };
     if(f.traits) fighters[i].traits=f.traits;
     if(f.soul) fighters[i].soul=f.soul;
@@ -684,6 +732,8 @@ function restore(f,n){const actual=Math.min(f.maxHp-f.hp,Math.max(0,Math.floor(n
 function effectContext(state, log, damage, self, target, extra) {
   const ctx = {
     state, self, foe:target, target,
+    // The action the foe chose this round (null: item / wait / no plan yet). Read by 1630.
+    get foeMove() { return turnInfoFor(state, self)?.move ?? null; },
     boss:state.boss??0, round:state.round,
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:extra.turnIndex??0,
@@ -761,10 +811,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     return Math.max(0, target.hp-keep);
   }
   beginTraitTurn(fs);
-  for(const f of fs) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
-  beginRoundAuras(fs, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
+  const startSides=roundStartSides(state);
+  const startOrder=startSides.map(s=>fs[s]);
+  for(const f of startOrder) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+  beginRoundAuras(startOrder, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
+  // 回合开始时类技能效果（如 39 降 PP）：在先后手判定之前、被挑战方先；被控的一方当回合无法出招，不生效（#34）。
+  procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
+    effectContext(state, log, damage, self, target, extra), data, experimentalPlan, startSides, isControlled);
   // Items occupy the whole action and resolve before skills; two items resolve in side order.
-  let order=[0,1];
+  // 双方都不出手（都用药）：挑战方先（华尔兹、PVE 百科）。
+  let order=[challengerOf(state),1-challengerOf(state)];
   const priority=selected.map((m,i)=>{
     if (m?.item) return Infinity;
     if (m && hasPriorityBlock(fs[i])) return -999;
@@ -773,13 +829,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if(m && !m.item){
       const bonus=auraPriority(fs[i], m, fs[1-i]);
       if(bonus) value+=bonus;
-      if(forcedFirst(fs[i], m)) value+=FORCED_FIRST_BONUS;
+      // 必先：取持有的必先光环与本技能当回合必先（1251 等）中的最高等级，只加一次。
+      let tier=forcedFirst(fs[i], m);
       if(moveHasPriorityHook(m)){
         const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
         Object.defineProperty(ctx,'foeCounters',{get:()=>effectiveness(fs[1-i].type,fs[i].type,data)>1});
         const fromMove=movePriorityAdd(m, ctx);
         if(fromMove) value+=fromMove;
+        tier=Math.max(tier, ctx.forcedTier??0);
       }
+      value+=FORCED_FIRST_BONUS*tier;
     }
     if(m && fs[i].traits?.length){
       const ctx=effectContext(state, log, damage, fs[i], fs[1-i], {move:m, side:i});
@@ -792,13 +851,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   if (!bothItems) {
     const spd0 = actingSpeed(fs[0], fs[1], state);
     const spd1 = actingSpeed(fs[1], fs[0], state);
-    const tied = priority[0] === priority[1] && spd0 === spd1;
+    const tied = priority[0] === priority[1] && spd0 === spd1 && !bothForcedFirst(priority[0], priority[1]);
     const tieRoll = tied ? battleRandom(state) : 1;
-    order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll);
+    order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll, challengerOf(state));
   }
   turnPlans.get(state).order = order;
-  procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
-    effectContext(state, log, damage, self, target, extra), data, experimentalPlan);
   // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
   // reads stage changes (stageCheck nodes) sees the stage changes made since the previous checkpoint. `lastActor` is the
   // side whose action produced them (-1 for round-start effects and round-end ticks).
@@ -850,19 +907,31 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const effects=plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
+    let negated=false;
     if (target.traits?.length) {
       const lock=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
       emit('beforeFoeSkill', lock, target.traits);
-      if (lock.skillNegated) {log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});continue;}
+      negated=lock.skillNegated===true;
     }
+    // #34 自身「命中前」节点：「使用技能时」类魂印效果在扣 PP 之后、命中判定之前结算；未命中或被对手魂印无效也触发。
+    // 受击方的 beforeFoeSkill 先判定（攻击方机制）。
+    if (self.traits?.length && self.hp > 0)
+      emit('beforeSkill', effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}), self.traits);
+    // 「使用」也包括被对手魂印无效（狮盔 / 龙威，时点表「命中前」）：本技能的 onUse 效果照常结算，
+    // 「技能使用成功时」类（4 / 5 / 585，'voided' hook）也结算；只在 miss 时触发的效果（如 1282）不结算。
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
       procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i}));
+    if (negated) {
+      log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
+      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
+      continue;
+    }
     if (hasSkillAura(self))
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
     if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) continue;
-    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * stageMultiplier(self.stages.accuracy)));
+    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * accuracyStageMultiplier(self.stages.accuracy)));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
     const avoidDodge = missAvoidance(target, move);
@@ -891,14 +960,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       continue;
     }
     if (blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
-    const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:modifyOutgoingPowerForStatus(self, move, move.Power), movedFirst:order[0]===i});
+    const strike=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, power:move.Power, movedFirst:order[0]===i});
     Object.defineProperty(strike,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
     applySkillHook('power', effects, strike);
+    // 变威力（PVE 百科「变威力」；simulation-battle-system 引官方说明 L128）：本技能的命中效果改了威力，
+    // 即按当前状态重新结算伤害。变威力不受烧伤等面板威力减半影响，结算靠前的增伤
+    // （回合类「N 回合伤害提升」光环、魂印 / 特性的增伤与威力提升）无效；暴击时先破防再结算。
+    const variablePower = isVariablePower(move, move.Power, strike.power);
+    if (!variablePower) strike.power = modifyOutgoingPowerForStatus(self, move, strike.power);
     applySkillHook('outgoing', effects, strike);
-    const auraMul = auraOutgoingMul(self, move, target);
+    const auraMul = variablePower ? 1 : auraOutgoingMul(self, move, target);
     if (auraMul !== 1) strike.outgoingMul *= auraMul;
     if (auraIgnoresFoeUp(self) || traitHasPassive(self, target, state, 'ignoreFoeUp')) strike.ignoreFoeUp = true;
-    if(self.traits?.length) emit('modifyOutgoing', strike, self.traits);
+    if(self.traits?.length) {
+      const kept = {power: strike.power, outgoingMul: strike.outgoingMul};
+      emit('modifyOutgoing', strike, self.traits);
+      if (variablePower) Object.assign(strike, kept);
+    }
     if(target.traits?.length) {
       const foeSide=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, power:strike.power, movedFirst:order[0]===1-i});
       foeSide.strike=strike;
@@ -915,21 +993,27 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune;
     const hpBeforeHit = target.hp;
     const striking = [1,2].includes(move.Category) && power>0;
+    // 连击（「1 回合做 x~y 次攻击」）：官方说明 L99《关于暴击对连击的影响》——一次伤害公式 ×N，
+    // 浮动与暴击各只判定一次，增减伤、保底、护盾等按整段结算一次（simulation-battle-system）。
     const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state)) : 1;
-    if(striking && hitCount===1) {
+    if(striking) {
       const factor=strikeEffectiveness(strike,move.Type,target.type,data);
       const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target);
+      const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const roll=(217+Math.floor(battleRandom(state)*39))/255;
-      const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
-      let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
-      incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
-      let traitFlat=0;
+      const baseIncoming=def=>{
+        const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
+        return Math.floor(modifyIncomingAttackForStatus(target, factor===0 ? 0 : Math.max(1, Math.floor(raw)), move.Category));
+      };
+      let incoming = baseIncoming(defNow());
+      let traitFlat=0, traitMul=1;
       if(target.traits?.length){
         const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
         incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
         emit('modifyIncoming', incomingCtx, target.traits);
-        if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
+        traitMul=incomingCtx.incomingMul;
+        if(traitMul!==1) incoming=Math.max(0, Math.floor(incoming*traitMul));
         traitFlat=incomingCtx.incomingFlat??0;
       }
       critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
@@ -945,17 +1029,25 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       }
       // Batch 29 r2 (group B): a defender's crit immunity zeroes this hit, after the roll for the crit (see traitCritImmunity).
       const foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
+      // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，不再次触发受击方的伤害修正）。
+      const earlyBreak = variablePower && critHit && !foeCritImmune && incoming > 0;
+      if (earlyBreak) {
+        applyCritDefenseBreak(target, move.Category, log);
+        incoming = baseIncoming(defNow());
+        if (traitMul !== 1) incoming = Math.max(0, Math.floor(incoming * traitMul));
+      }
       if (foeCritImmune) {
-        const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) : 0;
+        const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) * hitCount : 0;
         incoming = 0;
         log(`${target.name} 免疫了致命一击造成的伤害`);
         if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
       } else if (critHit && incoming > 0 && critDamageImmune(target)) {
         log(`${target.name} 免疫致命一击的伤害加成`);
       } else if (critHit && incoming > 0) {
-        incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
+        incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
         log(`${self.name} 打出致命一击`);
       }
+      if (hitCount > 1) incoming *= hitCount;
       const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
       incomingCtx.incoming = incoming;
       applySkillHook('incoming', effects, incomingCtx);
@@ -969,69 +1061,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       dealt = loseHp(target, piped);
       if (dealt > 0) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
-      log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}）`,{damage:dealt,factor,roll,crit:critHit});
-      if (critHit && !foeCritImmune) applyCritDefenseBreak(target, move.Category, log);
-    } else if (striking) {
-      const factor=strikeEffectiveness(strike,move.Type,target.type,data);
-      const same=stabMultiplier(self.type,move.Type,data);
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
-      const floorN = attackDamageFloor(effects);
-      const rebirthMark = rebirths;
-      // A rebirth ends the rest of the current multi-hit attack (REBIRTH_ENDS_MULTIHIT).
-      for (let hit = 0; hit < hitCount && target.hp > 0 && rebirthMark === rebirths; hit++) {
-        const roll=(217+Math.floor(battleRandom(state)*39))/255;
-        const raw=attackRollRaw(self.level, power, atk, def, factor, same, roll, outgoingMul);
-        let incoming = factor===0 ? 0 : Math.max(1, Math.floor(raw));
-        incoming = Math.floor(modifyIncomingAttackForStatus(target, incoming, move.Category));
-        let traitFlat=0;
-        if(target.traits?.length){
-          const incomingCtx=effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
-          incomingCtx.incoming=incoming; // batch 29 step 5: damage threshold predicates (pre-crit attack damage)
-          emit('modifyIncoming', incomingCtx, target.traits);
-          if(incomingCtx.incomingMul!==1) incoming=Math.max(0, Math.floor(incoming*incomingCtx.incomingMul));
-          traitFlat=incomingCtx.incomingFlat??0;
-        }
-        let hitCrit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
-        if (!hitCrit) {
-          let chance = critChance(move, effects);
-          if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
-          chance = critWithBonuses(chance, self, strike);
-          chance = Math.max(chance, fighterCritBonus(self));
-          const forced=self.traits?.length?traitMustCrit(self,target,state):null;
-          const traitCrit=Math.max(forced??0,strike.mustCritChance??0)/100;
-          chance=Math.max(chance,traitCrit);
-          if (chance > 0) hitCrit = battleRandom(state) < chance;
-        }
-        // Each hit rolls its own crit immunity (batch 29 r2 group B); an immune hit deals 0 and may reflect.
-        const foeCritImmune = hitCrit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
-        if (foeCritImmune) {
-          const reflected = foeCritImmune.reflect === true ? Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100) : 0;
-          incoming = 0;
-          log(`${target.name} 免疫了致命一击造成的伤害`);
-          if (reflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${damage(self, reflected)} 点`);
-        } else if (hitCrit && incoming > 0 && critDamageImmune(target)) {
-          log(`${target.name} 免疫致命一击的伤害加成`);
-        } else if (hitCrit && incoming > 0) {
-          incoming = Math.floor(incoming * (200 + (strike.critDamagePct ?? 0)) / 100);
-          log(`${self.name} 打出致命一击`);
-        }
-        const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i});
-        incomingCtx.incoming = incoming;
-        applySkillHook('incoming', effects, incomingCtx);
-        incoming = Math.floor(incoming * incomingCtx.incomingMul);
-        if (traitFlat > 0 && incoming > 0) incoming = Math.max(0, incoming - traitFlat);
-        if (floorN > 0 && incoming > 0) incoming = Math.max(incoming, floorN);
-        incoming = incomingAdjust(target, {kind: 'attack', amount: incoming, move, random: () => battleRandom(state), log});
-        const piped = soulSurvive(target, self, enduresLethal(target, applyIncomingAttack(target, incoming, move.Category, log, {ignoreShield, ignoreAttackImmune, moveType: move.Type, types: data.types}), {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
-        strikeDamage += piped;
-        const part = loseHp(target, piped);
-        if (part > 0) procDamageReflect(target, self, part, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
-        dealt += part;
-        if (hitCrit) critHit = true;
-        log(`${target.name} 受到 ${part} 点伤害（克制 ×${factor}${hitCrit?' · 致命一击':''} · 第 ${hit + 1}/${hitCount} 段）`,{damage:part,factor,roll,crit:hitCrit});
-        if (hitCrit && !foeCritImmune) applyCritDefenseBreak(target, move.Category, log);
-      }
-      attackResolved = true;
+      log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}${hitCount>1?` · ${hitCount} 段`:''}）`,{damage:dealt,factor,roll,crit:critHit,hits:hitCount});
+      if (critHit && !foeCritImmune && !earlyBreak) applyCritDefenseBreak(target, move.Category, log);
     } else if ([1, 2].includes(move.Category)) {
       attackResolved = true;
     }
@@ -1046,11 +1077,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       maybeWakeFromSleep(target, move, log);
       maybeConvertFlammable(target, move, data, log, {random:()=>battleRandom(state)});
     }
-    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
-    Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
-    applySkillHook('afterAttack', effects, actx);
-    if (self.effects?.length) procDealtAuras(self, actx);
-    // Triggered auras (batch 7): 受击 after the attack's own effects, only for a surviving holder; foe-move triggers after the foe's move resolved.
+    // 攻击方机制（华尔兹，#34）：同一时点上被攻击方先判定、攻击方后判定。
+    // 先结算受击方：受击触发（batch 7）、对手技能后触发、魂印 afterHit / afterDamage；再结算攻击方的技能附加效果与魂印。
     if (attackResolved && [1, 2].includes(move.Category) && target.hp > 0 && target.effects?.length)
       procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex:turn, move, side:1-i, dealt, crit:critHit, hit:true, movedFirst:order[0]===1-i}), 'hit');
     if (self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(Number(move.Category))) {
@@ -1061,25 +1089,31 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const peer = fs[1 - i];
       procStatOnOpponentStatus(peer, move, effectContext(state, log, damage, peer, self, {turnIndex: turn, move, side: 1 - i}));
     }
-    if(self.hp>0 && self.traits?.length) {
-      emit('afterSkill', actx, self.traits);
-      if(attackResolved) emit('afterAttack', actx, self.traits);
-    }
     if(attackResolved && target.hp>0 && target.traits?.length) {
       const received=effectContext(state,log,damage,target,self,{move,side:1-i,dealt,strikeDamage,hit:true,crit:critHit,movedFirst:order[0]===1-i});
       emit('afterHit',received,target.traits);
       if(dealt>0) emit('afterDamage',received,target.traits);
     }
+    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit});
+    Object.defineProperty(actx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
+    applySkillHook('afterAttack', effects, actx);
+    if (self.effects?.length) procDealtAuras(self, actx);
+    if(self.hp>0 && self.traits?.length) {
+      emit('afterSkill', actx, self.traits);
+      if(attackResolved) emit('afterAttack', actx, self.traits);
+    }
   }
   if (fs.every(f => f.hp > 0)) {
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
-    for(const f of fs) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+    // 回合结束时的同时点：先手方先结算（#34，用户确认）。
+    const endOrder=order.map(s=>fs[s]);
+    for(const f of endOrder) if(f.hp>0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     endTraitTurn(fs, state.round);
     if (fs.every(f => f.hp > 0)) {
-      tickStatusesOnRoundEnd(fs, {damage, log});
-      tickRoundEffects(fs, log);
-      tickGuardTimers(fs, log);
-      tickStatusDurations(fs, {damage, heal, random: () => battleRandom(state), log,
+      tickStatusesOnRoundEnd(endOrder, {damage, log});
+      tickRoundEffects(endOrder, log);
+      tickGuardTimers(endOrder, log);
+      tickStatusDurations(endOrder, {damage, heal, random: () => battleRandom(state), log,
         canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
         blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f))});
     }
@@ -1130,13 +1164,15 @@ export function previewTurnOrder(state, actions, data) {
     if (m && !m.item) {
       const bonus = auraPriority(fs[i], m, fs[1 - i]);
       if (bonus) value += bonus;
-      if (forcedFirst(fs[i], m)) value += FORCED_FIRST_BONUS;
+      let tier = forcedFirst(fs[i], m);
       if (moveHasPriorityHook(m)) {
         const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
         Object.defineProperty(ctx, 'foeCounters', { get: () => effectiveness(fs[1 - i].type, fs[i].type, data) > 1 });
         const fromMove = movePriorityAdd(m, ctx);
         if (fromMove) value += fromMove;
+        tier = Math.max(tier, ctx.forcedTier ?? 0);
       }
+      value += FORCED_FIRST_BONUS * tier;
     }
     if (m && fs[i].traits?.length) {
       const ctx = effectContext(probe, log, damage, fs[i], fs[1 - i], { move: m, side: i });
@@ -1146,10 +1182,16 @@ export function previewTurnOrder(state, actions, data) {
     return value;
   });
   if (selected.every((m) => m?.item)) {
-    return { first: 0, second: 1, speedTie: false, label: '双方用药：按 A→B 顺序独立结算' };
+    const c = challengerOf(probe);
+    return { first: c, second: 1 - c, speedTie: false, label: `双方用药：挑战方 ${c ? 'B' : 'A'} 先结算` };
   }
   const spd0 = actingSpeed(fs[0], fs[1], probe);
   const spd1 = actingSpeed(fs[1], fs[0], probe);
+  if (bothForcedFirst(priority[0], priority[1])) {
+    const c = challengerOf(probe);
+    return { first: 1 - c, second: c, speedTie: false, priorities: [priority[0], priority[1]],
+      label: `双方必先：被挑战方 ${c ? 'A' : 'B'} 先手` };
+  }
   if (priority[0] === priority[1] && spd0 === spd1) {
     return {
       first: null,
