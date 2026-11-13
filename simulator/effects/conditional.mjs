@@ -1,7 +1,7 @@
 // Condition -> existing action skill effects (先出手 / 后出手 / 击败 / 伤害阈值 ...).
 // One compact line per effect id. `SHAPES` is pure data (argument kinds, used for width + validation);
 // `buildConditional(h)` receives the registry helpers so this module never imports the registry.
-import {hasStatUp} from './ops.mjs';
+import {hasStatUp, applyOutgoingAmp} from './ops.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
 import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} from './conditional-status.mjs';
 import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
@@ -145,8 +145,9 @@ export function buildConditional(h) {
     act.label = '先制变化';
     return act;
   };
-  const damageAura = (turns, percent) => {
-    const act = (c, a, _k, id) => h.delayedAura(c, id, typeof turns === 'function' ? turns(a) : turns, {op: 'outgoingMul', a: 1 + percent(a) / 100, attacksOnly: true});
+  const damageAura = (turns, percent, extra = false) => {
+    const act = (c, a, _k, id) => h.delayedAura(c, id, typeof turns === 'function' ? turns(a) : turns,
+      {op: 'outgoingMul', a: 1 + percent(a) / 100, attacksOnly: true, ...(extra ? {extra: true} : {})});
     act.label = '攻击伤害提升';
     return act;
   };
@@ -262,11 +263,11 @@ export function buildConditional(h) {
     1467: [always, randomStats(A(1), {x2: true}), first],
   };
 
-  // Damage-multiplier effects run on the 'outgoing' hook.
+  // Damage-multiplier effects run on the 'outgoing' hook (additive percentage in AMP phase).
   const OUT = {
-    1472: [selfUp, (c, a, k) => 1 + a[0] * k / 100, first],
-    1357: [last, (c, a) => 1 + a[0] / 100],
-    2003: [foeUp, (c, a, k) => 1 + a[0] * k / 100, first],
+    1472: [selfUp, (c, a, k) => a[0] * k, first],
+    1357: [last, (c, a) => a[0]],
+    2003: [foeUp, (c, a, k) => a[0] * k, first],
   };
 
   const batch6 = buildHealPp(h, {A, who, always, first, noko, ko, below, orElse, seq, inflict, damageAura, critTurns, allOf, roll, fail});
@@ -289,12 +290,10 @@ export function buildConditional(h) {
       return act(c, a, dbl?.(c, a) ? 2 : 1, id);
     }});
   }
-  for (const [idText, [cond, mul, dbl]] of Object.entries(OUT)) {
+  for (const [idText, [cond, pct, dbl]] of Object.entries(OUT)) {
     defs.set(Number(idText), {hooks: ['outgoing'], apply(c, a) {
       if (!cond(c, a)) return false;
-      const before = c.outgoingMul;
-      c.outgoingMul *= mul(c, a, dbl?.(c, a) ? 2 : 1);
-      return c.outgoingMul !== before;
+      return applyOutgoingAmp(c, pct(c, a, dbl?.(c, a) ? 2 : 1));
     }});
   }
   const missing = CONDITIONAL_IDS.filter(id => !defs.has(id));
