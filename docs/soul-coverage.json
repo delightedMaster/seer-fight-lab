@@ -1,6 +1,6 @@
 {
   "schema": "soul-coverage-2",
-  "rulesVersion": "soul-rules-9",
+  "rulesVersion": "soul-rules-10",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -10,9 +10,9 @@
   "inRange": 2258,
   "supportedVariants": 148,
   "supportedPets": 105,
-  "modelVariants": 311,
-  "modelPets": 284,
-  "unsupportedVariants": 1799,
+  "modelVariants": 326,
+  "modelPets": 299,
+  "unsupportedVariants": 1784,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
@@ -38,9 +38,8 @@
     "timed-drain": 2
   },
   "reasons": {
-    "未完整解析": 590,
-    "长说明含未支持的规则": 1,
-    "含未支持的限定、持续、组合或专属机制": 1205,
+    "未完整解析": 578,
+    "含未支持的限定、持续、组合或专属机制": 1203,
     "短长说明的精灵关联冲突，待核对": 3
   },
   "model": [
@@ -1286,6 +1285,24 @@
       ]
     },
     {
+      "monsterId": 2662,
+      "id": "effectIcon:96",
+      "description": "每次自身使用回血技能都会使自身防御＋1，特防＋1",
+      "families": [
+        "heal-skill-stage"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 96
+        }
+      ],
+      "assumptions": [
+        "“回血技能”按出招结算期间通过自身技能触发体力恢复（传入正恢复量且未被封疗，含满血时使用恢复技能与带吸血效果的攻击技能）在技能结算后（afterSkill）触发。"
+      ]
+    },
+    {
       "monsterId": 2660,
       "id": "effectIcon:97",
       "description": "对手处于异常状态时则自身速度+1",
@@ -1319,6 +1336,26 @@
       ],
       "assumptions": [
         "造成伤害提升未注明范围：只作用于攻击直接造成的伤害，并入攻击伤害乘区；固伤、粉伤与异常跳伤不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2652,
+      "id": "effectIcon:99",
+      "description": "天邪龙王 30%的概率将本回合受到的伤害转化为自身体力（对BOSS无效)",
+      "families": [
+        "round-damage-convert"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 99
+        }
+      ],
+      "assumptions": [
+        "“本回合受到的伤害”按本回合内自身实际失去的体力累计（攻击、固定伤害、百分比伤害、异常跳伤与反伤合计，护盾吸收之后、体力截断之前的实际损失），回合结束时判断。",
+        "“有N%概率”在回合结束时判定一次（每回合独立判定一次，与每次使用技能的判定相互独立）。",
+        "“将本回合受到的伤害转化为自身体力”在回合结束时（turnEnd，持有者仍存活）结算，按本回合累计实际失去的体力值等量恢复自身体力。"
       ]
     },
     {
@@ -1619,6 +1656,25 @@
       ]
     },
     {
+      "monsterId": 2702,
+      "id": "effectIcon:116",
+      "description": "若本回合自身造成的攻击伤害为0，则本战斗阶段结束时{吸取}对手最大{体力}的1/3",
+      "families": [
+        "zero-attack-drain"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 116
+        }
+      ],
+      "assumptions": [
+        "“本回合自身造成的攻击伤害为0”指本回合持有者攻击技能对对手实际造成的红伤（HP损失）累计为0（含未使用攻击技能、未命中、技能失效、被免疫或被护盾完全吸收）；在回合结束时结算吸取。",
+        "“吸取/吸收对手1/N体力”按对手最大体力的 1/N 计，与「吸取对手最大体力的1/N」相同。"
+      ]
+    },
+    {
       "monsterId": 2703,
       "id": "effectIcon:117",
       "description": "自身每次攻击都有15%概率附加100点固定伤害",
@@ -1767,6 +1823,24 @@
       ]
     },
     {
+      "monsterId": 2719,
+      "id": "effectIcon:125",
+      "description": "每回合若自身的属性技能失效，则自身受到的伤害不会超过270",
+      "families": [
+        "status-fail-damage-cap"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 125
+        }
+      ],
+      "assumptions": [
+        "“属性技能失效”包括当回合使用属性技能后被对手魂印令其失效、失神/光环阻断或未命中；生效时当回合受到的攻击伤害（CAP 阶段，可被无视伤害限制穿透）及后续固定/百分比伤害不超过上限。"
+      ]
+    },
+    {
       "monsterId": 2718,
       "id": "effectIcon:126",
       "description": "每次受到攻击都会反馈给对手1/3的伤害",
@@ -1800,6 +1874,49 @@
       ],
       "assumptions": [
         "秒杀按真实伤害结算（等同对手当前体力），在攻击结算后判断；“直接秒杀”的体力条件同样按攻击结算后的对手体力判断。"
+      ]
+    },
+    {
+      "monsterId": 2724,
+      "id": "effectIcon:128",
+      "description": "首次登场前2回合受到致命伤害残留1点HP，首次登场前2回合免疫异常状态",
+      "families": [
+        "survive-lethal-hit",
+        "status-immunity"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 128
+        },
+        {
+          "table": "petEffectIcon",
+          "id": 1
+        }
+      ],
+      "assumptions": [
+        "窗口从登场时点所在回合起算，记为第 1 回合：“N回合内”“前N回合”表示第 1 至第 N 回合（含）生效，第 N+1 回合起失效。登场时点在战斗开始时结算一次，“首次”与“每场战斗只能触发一次”因此不需要额外条件。",
+        "致死保留体力约定：只拦截攻击技能造成的红伤（在护盾吸收与技能濒死保护之后判断），不拦截固定/百分比伤害、反伤与异常伤害；原文未写次数时，窗口内每次致死都生效（多段攻击每段独立判断）；写明 N 次时整场共 N 次；保留体力不超过当前体力。"
+      ]
+    },
+    {
+      "monsterId": 2729,
+      "id": "effectIcon:129",
+      "description": "每次使用攻击技能都有100%概率使对手在战斗阶段结束时减少1/5最大HP",
+      "families": [
+        "attack-turn-end-hp-cut"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 129
+        }
+      ],
+      "assumptions": [
+        "“每次使用攻击技能…在战斗阶段结束时减少对手1/N最大HP”按攻击技能命中结算后登记（afterAttack），在同回合结束（turnEnd）按粉伤管线扣除；单挑中每回合出手一次。",
+        "减少对手体力的伤害渠道源说明未区分：按粉伤管线结算（护罩可吸收，护盾不吸收）；比例基数为对手最大体力，或判定时的对手当前体力。"
       ]
     },
     {
@@ -2023,6 +2140,26 @@
       ]
     },
     {
+      "monsterId": 2758,
+      "id": "effectIcon:145",
+      "description": "自身体力高于1/2时每次使用攻击技能附加100点固定伤害；体力低于1/2时自身恢复能力翻倍",
+      "families": [
+        "hp-conditional-fixed-damage",
+        "low-hp-heal-double"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 145
+        }
+      ],
+      "assumptions": [
+        "“自身体力高于1/N时每次使用攻击技能附加M点固定伤害”按攻击技能结算后（afterAttack）持有者当前体力判定。",
+        "“体力低于1/N时自身恢复能力翻倍”为常驻恢复倍率，按恢复前当前体力是否低于最大体力的 1/N 判定，对技能、吸血、魂印及体力药的恢复量均乘 2。"
+      ]
+    },
+    {
       "monsterId": 2770,
       "id": "effectIcon:146",
       "description": "每次使用攻击技能都有50%概率降低对手1/5最大HP（boss无效）",
@@ -2099,6 +2236,26 @@
       "assumptions": [
         "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
         "威力翻倍与致命一击原文未说明叠加方式：威力先按乘区相乘进入伤害公式，致命一击的倍率在暴击判定后另行相乘。"
+      ]
+    },
+    {
+      "monsterId": 2777,
+      "id": "effectIcon:151",
+      "description": "若对手先出手则立即减少1/3HP（boss无效）；若自己先出手则造成的伤害提升20%",
+      "families": [
+        "turn-order-penalty",
+        "first-move-outgoing-boost"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 151
+        }
+      ],
+      "assumptions": [
+        "“若对手先出手则立即减少1/N HP”在双方先制与速度判定出先后手后、先手方行动前立即触发，按对手最大体力的 1/N 以粉伤管线扣除。",
+        "减少对手体力的伤害渠道源说明未区分：按粉伤管线结算（护罩可吸收，护盾不吸收）；比例基数为对手最大体力，或判定时的对手当前体力。"
       ]
     },
     {
@@ -2411,6 +2568,24 @@
       ],
       "assumptions": [
         "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。"
+      ]
+    },
+    {
+      "monsterId": 2825,
+      "id": "effectIcon:170",
+      "description": "对手无法强化自己(中途参战直接消除对手能力提升效果）（boss无效）",
+      "families": [
+        "block-foe-stat-up"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 170
+        }
+      ],
+      "assumptions": [
+        "“无法强化自己 / 无法进行能力提升”阻止对手一切能力等级提升（delta > 0），对已有能力提升及能力下降无影响。"
       ]
     },
     {
@@ -4278,6 +4453,26 @@
       ]
     },
     {
+      "monsterId": 2893,
+      "id": "effectIcon:309",
+      "description": "无视任何伤害限制效果；对方若使用属性技能则自身恢复1/2最大HP",
+      "families": [
+        "ignore-damage-limit",
+        "foe-status-move-heal"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 309
+        }
+      ],
+      "assumptions": [
+        "“无视任何伤害限制效果”按无视攻击伤害上限（CAP 阶段与锁伤效果，同效果 697）结算；对挡伤/免伤类触发不生效。",
+        "“若对手使用属性技能”按对手出招前（beforeFoeSkill）判断并结算；“若对手使用攻击技能”按攻击命中自身后结算（afterHit）。"
+      ]
+    },
+    {
       "monsterId": 2887,
       "id": "effectIcon:310",
       "description": "所有技能有35%的概率令对手麻痹（boss无效）;造成伤害的25%恢复自身体力",
@@ -4719,6 +4914,26 @@
       ]
     },
     {
+      "monsterId": 2932,
+      "id": "effectIcon:335",
+      "description": "若对手处于烧伤状态,则无法进行能力提升并且每回合{吸取}对手1/4最大{体力}",
+      "families": [
+        "burn-block-up-drain"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 335
+        }
+      ],
+      "assumptions": [
+        "“无法强化自己 / 无法进行能力提升”阻止对手一切能力等级提升（delta > 0），对已有能力提升及能力下降无影响。",
+        "源说明未写“每回合”的时点，按现有引擎的回合结束时点（turnEnd）结算，与“每回合结束时”相同。",
+        "“吸取/吸收对手1/N体力”按对手最大体力的 1/N 计，与「吸取对手最大体力的1/N」相同。"
+      ]
+    },
+    {
       "monsterId": 2940,
       "id": "effectIcon:336",
       "description": "攻击时有20%概率使对手瘫痪,每降低50点体力概率提升5%,最高50%;",
@@ -4734,6 +4949,26 @@
       ],
       "assumptions": [
         "“每降低N点体力”按持有者当前最大体力与当前体力之差计：每满 N 点提升一档概率；攻击技能成功结算后判定（afterAttack），未命中不判定。"
+      ]
+    },
+    {
+      "monsterId": 2938,
+      "id": "effectIcon:337",
+      "description": "首次上场,对手当回合技能失效并翻转对手能力提升状态（BOSS无效）",
+      "families": [
+        "entry-disable-reverse-up"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 337
+        }
+      ],
+      "assumptions": [
+        "技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。",
+        "“首次上场、当回合”在单挑中等同第 1 回合。",
+        "“翻转对手能力提升状态”将对手所有正能力等级翻转为等值负等级，受对手能力下降免疫影响；单挑中在开场时点结算。"
       ]
     },
     {
@@ -4945,6 +5180,26 @@
       ]
     },
     {
+      "monsterId": 2960,
+      "id": "effectIcon:349",
+      "description": "攻击技能随机附加15~35点威力;若对对手造成伤害超过250,则2回合内免疫并反弹异常状态(当回合生效)",
+      "families": [
+        "power-modifier",
+        "dealt-status-reflect-window"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 349
+        }
+      ],
+      "assumptions": [
+        "随机附加威力：仅对威力大于 0 的攻击技能，每次出招在区间内均匀取整一次（多段攻击各段共用）。",
+        "“2回合内免疫并反弹异常状态（当回合生效）”指造成攻击实际 HP 损失超过阈值后挂上 2 回合效果 191（触发当回合剩余行动及下一完整回合有效）。"
+      ]
+    },
+    {
       "monsterId": 2958,
       "id": "effectIcon:350",
       "description": "攻击特攻等于较高的一项;|使用物理攻击追加120点固定伤害,|使用特殊攻击恢复250点固定HP;(固定伤害对BOSS无效,回血对BOSS有效)",
@@ -5134,6 +5389,27 @@
       ],
       "assumptions": [
         "“免疫一切攻击技能”按攻击落空（闪避率 100%）结算，与闪避效果同机制；属性技能不受影响。"
+      ]
+    },
+    {
+      "monsterId": 2977,
+      "id": "effectIcon:360",
+      "description": "出场时所有攻击技能都有30%概率令对手害怕, 自身每战斗一回合概率增加5%(boss无效);|战斗后下场时令下一只登场精灵免疫首回合异常状态,受到的第一次伤害不超过250(包括正常切换和死亡切换);|所有特殊攻击必定命中",
+      "families": [
+        "entry-fear-ramp",
+        "no-single-battle-effect",
+        "sure-hit-special"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 360
+        }
+      ],
+      "assumptions": [
+        "“出场时所有攻击技能有N%概率令对手害怕，每战斗一回合增加M%”于开场初始化基础概率，并在每回合结束累加 M%（上限 100%），下回合起攻击命中结算后按当前概率判定害怕。",
+        "概率类效果在每次使用技能时独立判定一次；策略预测按期望值计入。"
       ]
     },
     {
@@ -5347,6 +5623,27 @@
       ],
       "assumptions": [
         "“对手双防值之和”取结算时对手防御与特防的当前能力值（含能力等级）之和；固定伤害向下取整，按固定伤害管线结算。"
+      ]
+    },
+    {
+      "monsterId": 2988,
+      "id": "effectIcon:373",
+      "description": "所有对于速度能力的强化同时应用于体力(刻印,学习力);回合开始时,若自身体力高于对手则免疫受到的异常状态;回合开始时,若自身体力低于对手则减少50%受到的攻击伤害(包括固定伤害)",
+      "families": [
+        "speed-build-to-hp",
+        "hp-compare-status-immunity",
+        "hp-compare-damage-reduction"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 373
+        }
+      ],
+      "assumptions": [
+        "“所有对于速度能力的强化同时应用于体力（刻印、学习力）”在本模拟器预设面板下，将速度刻印加成及学习力（若指定）计算的速度增量等量附加到开场体力与体力上限。",
+        "“回合开始时…减少N%受到的攻击伤害（包括固定伤害）”在回合开始判定并挂上当回合减伤窗口，作用于当回合受到的攻击伤害及通过 damage() 结算的固定/百分比等非攻击伤害。"
       ]
     },
     {
@@ -8123,7 +8420,7 @@
     }
   ],
   "sourceHashes": {
-    "effectIcon": "2f8201509f20b412b649aae3322bf63c5713398910eaeb38c9a643b6d1ebc0f3",
-    "petEffectIcon": "fcf1d020b668c4afad2ad9d894b21c2ee858630ccf4df2e638f73dee104ac25b"
+    "effectIcon": "671cab976ec91ec42a11fbfbadd957efc93369546d60391cd960870c6161a4fa",
+    "petEffectIcon": "a4a5d5c64fc7d74cfe9f285dd01e9119e515dc253b239a85c0f466bbf8bec7b4"
   }
 }

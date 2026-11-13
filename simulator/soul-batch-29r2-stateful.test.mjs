@@ -88,7 +88,7 @@ test('new stateful wording parses to the intended hook, predicates and body', ()
   assert.ok(compileSoulText('每经过3回合，女警凯瑟琳会积蓄一次强力攻击，这次攻击威力将提升150%且造成伤害60%恢复自身血量').assumptions.includes(CHARGE_ASSUMPTION));
 });
 
-test('the 14 batch-29 round-2 stateful entries (13 unlocked, 360 kept) compile and their catalog support', () => {
+test('the 14 batch-29 round-2 stateful entries (including 360 unlocked in #37) compile and their catalog support', () => {
   // Every whole description of the 13 unlocked icons compiles; each clause is also checked on its own below.
   const unlocked = [
     '在一场战斗中，每击败一只精灵则自身造成的伤害提升10%、受到的伤害降低10%；出场时自身造成的伤害提升5%、受到的伤害降低5%',
@@ -115,9 +115,10 @@ test('the 14 batch-29 round-2 stateful entries (13 unlocked, 360 kept) compile a
   for (const def of buildSoulCatalog(rows, []).definitions) assert.equal(def.support, 'model', def.description);
   assert.ok(compileSoulText('在一场战斗中，每击败一只精灵则自身造成的伤害提升10%、受到的伤害降低10%').assumptions.includes(KO_COUNT_ASSUMPTION));
 
-  // 360 keeps its team-dependent and BOSS-scoped clauses unsupported.
+  // 360 is unlocked in #37: its switch-out clause maps to no-single-battle-effect while keeping fear ramp & special sure-hit.
   const r360 = compileSoulText('出场时所有攻击技能都有30%概率令对手害怕, 自身每战斗一回合概率增加5%(boss无效);|战斗后下场时令下一只登场精灵免疫首回合异常状态,受到的第一次伤害不超过250(包括正常切换和死亡切换);|所有特殊攻击必定命中');
-  assert.equal(r360.supported, false);
+  assert.equal(r360.supported, true);
+  assert.ok(r360.families.includes('no-single-battle-effect'));
 });
 
 test('the stateful grammar rejects near misses instead of guessing', () => {

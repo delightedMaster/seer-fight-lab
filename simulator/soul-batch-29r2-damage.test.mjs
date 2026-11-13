@@ -111,10 +111,10 @@ test('new forms compile to the intended rules and assumptions', () => {
   assert.ok(compileSoulText('首次登场时2回合内若受到致命伤害，则保留1点体力，同时消除对手能力提升和回合类效果（触发一次）').assumptions.includes(ONCE_TRIGGER_ASSUMPTION));
 });
 
-test('the 145 and 125 texts stay unsupported', () => {
+test('unbounded / undefined damage and recovery wordings stay unsupported', () => {
   for (const text of [
-    '体力低于1/2时自身恢复能力翻倍', // 恢复能力 has no defined scope
-    '每回合若自身的属性技能失效，则自身受到的伤害不会超过270', // status-skill failure timing is not defined
+    '恢复能力随未知层数翻倍',
+    '每回合若自身的未知状态触发，则自身受到的伤害不会超过270',
   ]) {
     assert.equal(compileSoulText(text).supported, false, text);
   }
