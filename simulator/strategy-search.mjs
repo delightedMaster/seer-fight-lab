@@ -11,6 +11,7 @@ import {
   effectiveMovePower,
   actionPriorityValue,
   roundStartExpectation,
+  resolveChallengerOption,
 } from './strategy.mjs';
 import { traitApprox, beginTraitTurn, endTraitTurn } from './traits/index.mjs';
 import { isControlled, blocksFifthSkill } from './statuses.mjs';
@@ -235,7 +236,7 @@ function applyDominatedPrune(actions, matrix, data) {
     newM.push(row);
     ii++;
   }
-  return { actions: [a, b], matrix: newM };
+  return { actions: [a, b], matrix: newM, keepA, keepB };
 }
 
 function applyExpectedStages(self, move, data) {
@@ -396,7 +397,7 @@ function compressStateKey(state) {
   const bucket = (hp, max) => Math.min(10, Math.floor((hp / max) * 10));
   const f = (fighter, side) =>
     `${side}:${bucket(fighter.hp, fighter.maxHp)}:${STAT_KEYS.map((k) => fighter.stages[k] || 0).join(',')}:${fighter.moves.map((m) => m.pp).join(',')}`;
-  return `${state.round}|${f(state.fighters[0], 0)}|${f(state.fighters[1], 1)}`;
+  return `${state.round}|c${challengerOf(state)}|${f(state.fighters[0], 0)}|${f(state.fighters[1], 1)}`;
 }
 
 function adaptiveDepth(state, options) {
@@ -459,8 +460,30 @@ function searchValue(state, depth, data, options, ctx) {
   return solution.value;
 }
 
+function filterMatrixByMask(matrix, keepA, keepB) {
+  const out = [];
+  for (let i = 0; i < matrix.length; i++) {
+    if (!keepA[i]) continue;
+    const row = [];
+    for (let j = 0; j < matrix[i].length; j++) if (keepB[j]) row.push(matrix[i][j]);
+    out.push(row);
+  }
+  return out;
+}
+
+function evalMatrixPolicy(matrix, polA, polB) {
+  let total = 0;
+  for (let i = 0; i < matrix.length; i++) {
+    let rowSum = 0;
+    for (let j = 0; j < matrix[i].length; j++) rowSum += matrix[i][j] * polB[j];
+    total += polA[i] * rowSum;
+  }
+  return total;
+}
+
 export function searchTurnReport(state, source, options = {}) {
   const opts = { ...DEFAULT_SEARCH_OPTIONS, ...options };
+  const challengerMode = resolveChallengerOption(options.challenger);
   const data = compactData(state, source);
   const depth = options.depth ?? options.fixedDepth ?? adaptiveDepth(state, opts);
   const ctx = {
@@ -469,31 +492,104 @@ export function searchTurnReport(state, source, options = {}) {
   };
 
   let actions = [pruneLegalActions(state, 0, data), pruneLegalActions(state, 1, data)];
-  const quick = actions[0].map((a) => actions[1].map((b) => projectedScore(state, data, a, b)));
-  const pruned = applyDominatedPrune(actions, quick, data);
-  actions = pruned.actions;
-  const matrix = pruned.matrix.map((row) => [...row]);
-  const pairs = [];
-  for (let i = 0; i < actions[0].length; i++) {
-    for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
-  }
-  pairs.sort((x, y) => y.q - x.q);
+  let matrix;
+  let matrix0 = null;
+  let matrix1 = null;
 
-  for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
-    ctx.stats.nodes++;
-    const child = expectedStepState(state, [actions[0][i], actions[1][j]], data);
-    matrix[i][j] = searchValue(child, depth - 1, data, opts, ctx);
+  if (challengerMode === 'split') {
+    const state0 = { ...state, challenger: 0 };
+    const state1 = { ...state, challenger: 1 };
+    const quick0 = actions[0].map((a) => actions[1].map((b) => projectedScore(state0, data, a, b)));
+    const quick1 = actions[0].map((a) => actions[1].map((b) => projectedScore(state1, data, a, b)));
+    const quick = quick0.map((row, i) => row.map((v, j) => (v + quick1[i][j]) / 2));
+    const pruned = applyDominatedPrune(actions, quick, data);
+    actions = pruned.actions;
+    matrix0 = filterMatrixByMask(quick0, pruned.keepA, pruned.keepB);
+    matrix1 = filterMatrixByMask(quick1, pruned.keepA, pruned.keepB);
+    matrix = pruned.matrix.map((row) => [...row]);
+    const pairs = [];
+    for (let i = 0; i < actions[0].length; i++) {
+      for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
+    }
+    pairs.sort((x, y) => y.q - x.q);
+    for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
+      ctx.stats.nodes++;
+      const child0 = expectedStepState(state0, [actions[0][i], actions[1][j]], data);
+      matrix0[i][j] = searchValue(child0, depth - 1, data, opts, ctx);
+      ctx.stats.nodes++;
+      const child1 = expectedStepState(state1, [actions[0][i], actions[1][j]], data);
+      matrix1[i][j] = searchValue(child1, depth - 1, data, opts, ctx);
+      matrix[i][j] = (matrix0[i][j] + matrix1[i][j]) / 2;
+    }
+  } else {
+    const baseState = state.challenger === challengerMode ? state : { ...state, challenger: challengerMode };
+    const quick = actions[0].map((a) => actions[1].map((b) => projectedScore(baseState, data, a, b)));
+    const pruned = applyDominatedPrune(actions, quick, data);
+    actions = pruned.actions;
+    matrix = pruned.matrix.map((row) => [...row]);
+    const pairs = [];
+    for (let i = 0; i < actions[0].length; i++) {
+      for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
+    }
+    pairs.sort((x, y) => y.q - x.q);
+    for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
+      ctx.stats.nodes++;
+      const child = expectedStepState(baseState, [actions[0][i], actions[1][j]], data);
+      matrix[i][j] = searchValue(child, depth - 1, data, opts, ctx);
+    }
   }
 
   const solution = solveMatrix(matrix, opts.matrixIterations);
-  const cells = matrix.map((row) =>
-    row.map((v) => ({
-      win: Math.round(v * 1000),
-      draw: 0,
-      loss: Math.round((1 - v) * 1000),
-    }))
-  );
   const samples = 1000;
+  let cells;
+  let identityCounts;
+  let byIdentity;
+  if (challengerMode === 'split') {
+    const half = 500;
+    const v0 = evalMatrixPolicy(matrix0, solution.a, solution.b);
+    const v1 = evalMatrixPolicy(matrix1, solution.a, solution.b);
+    identityCounts = [half, half];
+    byIdentity = [
+      { challenger: 0, count: half, outcomes: { win: v0, draw: 0, loss: 1 - v0 } },
+      { challenger: 1, count: half, outcomes: { win: v1, draw: 0, loss: 1 - v1 } },
+    ];
+    cells = matrix.map((row, i) =>
+      row.map((_, j) => {
+        const w0 = Math.round(matrix0[i][j] * half);
+        const w1 = Math.round(matrix1[i][j] * half);
+        return {
+          win: w0 + w1,
+          draw: 0,
+          loss: (half - w0) + (half - w1),
+          byIdentity: [
+            { win: w0, draw: 0, loss: half - w0, n: half },
+            { win: w1, draw: 0, loss: half - w1, n: half },
+          ],
+        };
+      })
+    );
+  } else {
+    identityCounts = challengerMode === 0 ? [samples, 0] : [0, samples];
+    byIdentity = [0, 1].map((c) =>
+      c === challengerMode
+        ? { challenger: c, count: samples, outcomes: { win: solution.value, draw: 0, loss: 1 - solution.value } }
+        : { challenger: c, count: 0, outcomes: null }
+    );
+    cells = matrix.map((row) =>
+      row.map((v) => {
+        const w = Math.round(v * samples);
+        const l = samples - w;
+        return {
+          win: w,
+          draw: 0,
+          loss: l,
+          byIdentity: [0, 1].map((c) =>
+            c === challengerMode ? { win: w, draw: 0, loss: l, n: samples } : { win: 0, draw: 0, loss: 0, n: 0 }
+          ),
+        };
+      })
+    );
+  }
   const report = {
     version: SEARCH_PLANNER_VERSION,
     planner: 'global-search',
@@ -507,6 +603,10 @@ export function searchTurnReport(state, source, options = {}) {
     matrix,
     cells,
     outcomes: { win: solution.value, draw: 0, loss: 1 - solution.value },
+    challengerMode,
+    identityCounts,
+    oddChallenger: null,
+    byIdentity,
     value: solution.value,
     lower: solution.lower,
     upper: solution.upper,
@@ -524,9 +624,28 @@ export function searchTurnReport(state, source, options = {}) {
   return report;
 }
 
+export function previewSplitTurnOrder(state, actions, data, challengerMode) {
+  if (challengerMode === 0 || challengerMode === 1) {
+    const fixed = state.challenger === challengerMode ? state : { ...state, challenger: challengerMode };
+    return previewTurnOrder(fixed, actions, data);
+  }
+  const o0 = previewTurnOrder({ ...state, challenger: 0 }, actions, data);
+  const o1 = previewTurnOrder({ ...state, challenger: 1 }, actions, data);
+  if (o0.first === o1.first && o0.second === o1.second && o0.label === o1.label) return o0;
+  return {
+    ...o0,
+    first: null,
+    second: null,
+    identityDependent: true,
+    label: `${o0.label.split('：')[0]}：视挑战方身份而定`,
+  };
+}
+
 export function planBattleWithSearch(startState, source, options = {}, hooks = {}) {
   const opts = { ...DEFAULT_SEARCH_OPTIONS, ...options };
+  const challengerMode = resolveChallengerOption(options.challenger);
   let virtual = cloneBattleState(startState);
+  if (challengerMode === 0 || challengerMode === 1) virtual.challenger = challengerMode;
   const data = source;
   const rounds = [];
   const line = [];
@@ -540,7 +659,7 @@ export function planBattleWithSearch(startState, source, options = {}, hooks = {
     if (hooks.shouldContinue && !hooks.shouldContinue()) break;
     hooks.onProgress?.({ phase: 'plan-analyzing', round: virtual.round + 1 });
     const depth = options.fixedDepth ?? adaptiveDepth(virtual, opts);
-    const report = searchTurnReport(virtual, source, { ...opts, depth, seed: (options.seed ?? 0) + virtual.round });
+    const report = searchTurnReport(virtual, source, { ...opts, challenger: challengerMode, depth, seed: (options.seed ?? 0) + virtual.round });
     stats.nodes += report.searchStats.nodes;
     stats.ms += report.searchStats.ms;
     stats.turns++;
@@ -551,13 +670,13 @@ export function planBattleWithSearch(startState, source, options = {}, hooks = {
           structuredClone(report.actions[1][argmax(report.policies[1])]),
         ];
     const branches = significantPolicyChoices ? significantPolicyChoices(report, branchMinProb) : [];
-    const order = previewTurnOrder(virtual, main, data);
+    const order = previewSplitTurnOrder(virtual, main, data, challengerMode);
     rounds.push({ round: virtual.round + 1, main, report, branches, order });
     line.push(main);
     virtual = stepBattle(virtual, main, data);
     hooks.onProgress?.({ phase: 'plan-step', round: virtual.round, endResult: virtual.result });
   }
-  return { rounds, line, endOnMainLine: virtual, searchStats: stats };
+  return { rounds, line, endOnMainLine: virtual, searchStats: stats, challengerMode };
 }
 
 function argmax(arr) {

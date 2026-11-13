@@ -14,6 +14,7 @@ import {stripVersionLabels, teamClause} from './grammar-team.mjs';
 import {damageR2Atom, scopeBossParts} from './grammar-damage-r2.mjs'; // batch 29 r2 damage forms and boss scope
 import {statefulAtom} from './grammar-stateful.mjs'; // batch 29 round 2: counters and next-turn windows
 import {finalAtom, FULL_HP_TURN_ASSUMPTION} from './grammar-final.mjs'; // batch 29 round 2 closing forms (soul-rules-8)
+import {r3Atom} from './grammar-r3.mjs'; // issue #37 souls (soul-rules-10)
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -31,10 +32,15 @@ const timings = new Map([
 const DISPLAY_ONLY = [/^永久看穿敌方精灵血量$/];
 // Batch 29 r2 (decision 2026-11-03): clauses that only act on the NEXT fighter sent out. A single battle ends at the
 // first KO, so these never settle; they are complete with family 'no-single-battle-effect' (wording in app.mjs).
-const SINGLE_BATTLE_ONLY_TEAM = [/^若击败中毒的对手[，,]则下一个出场的对手也进入中毒状态$/, /^死亡时下一只出战精灵继承自己的能力提升状态$/];
+const SINGLE_BATTLE_ONLY_TEAM = [
+  /^若击败中毒的对手[，,]则下一个出场的对手也进入中毒状态$/,
+  /^死亡时下一只出战精灵继承自己的能力提升状态$/,
+  /^战斗后下场时令下一只登场精灵免疫首回合异常状态[，,]受到的第一次伤害不超过250（包括正常切换和死亡切换）$/,
+];
+const BATTLE_ONCE_HEADER = '限定效果（每场战斗限1次）：';
 const headers = new Map([
   ['常驻效果：',null],['触发效果：',null],['回合开始效果：','turnStart'],['回合结束效果：','turnEnd'],
-  ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],
+  ['战阶结束效果：','turnEnd'],['登场效果：','onEntry'],['登场时：','onEntry'],
 ]);
 
 export function normalizeSoulText(text) {
@@ -81,6 +87,7 @@ function atom(text, inheritedHook) {
   const immunity=immunityAtom(text,hook);if(immunity)return immunity; // batch 29 r2 group B immunity (grammar-immunity.mjs)
   const stateful=statefulAtom(text,hook);if(stateful)return stateful; // batch 29 round 2 (grammar-stateful.mjs)
   const final=finalAtom(text,hook);if(final)return final; // batch 29 round 2 closing forms (grammar-final.mjs)
+  const r3=r3Atom(text,hook);if(r3)return r3; // issue #37 forms (grammar-r3.mjs)
   const fresh=newFamilyAtom(text,hook);if(fresh)return fresh; // batch 29 step 3 families (grammar-new.mjs)
   let m;
   if((m=text.match(/^(?:自身)?(?:受到的所有|受到的|受到)攻击伤害减少(\d+)%$/)))
@@ -143,7 +150,7 @@ function atom(text, inheritedHook) {
 
 function clause(text, inheritedHook) {
   const predicates=[];
-  const boss=text.match(/（boss(无效|有效)）$/);
+  const boss=text.match(/（(?:对)?boss(无效|有效)）$/);
   if(boss){text=text.slice(0,-boss[0].length);if(boss[1]==='无效')predicates.push({op:'affectedBoss',value:0});}
   const windowed=windowClause(text,{damageHealAssumption:DAMAGE_HEAL_ASSUMPTION});
   if(windowed)return {...windowed,rules:windowed.rules.map(node=>conditional(node,predicates))};
@@ -213,10 +220,11 @@ export function compileSoulText(source) {
   const gated=/组合加成|限定|下回合|当回合|下\d+次|层|复活|重生|替换|未触发/;
   const gateReason={supported:false,reason:'含未支持的限定、持续、组合或专属机制',rules:[],families:[]};
   // A leading list marker (①, ②…) numbers a clause and carries no meaning; strip it per clause.
-  const parts=text.replace(/[，,](?=死亡时反弹)/g,';').replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\n]+/).filter(Boolean).map(p=>p.replace(/^[\u2460-\u2469]/,''));
-  const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null;
-  for(const part of scopeBossParts(parts,p=>headers.has(p))){ // batch 29 r2: standalone boss qualifiers join their clauses
-    if(headers.has(part)){inheritedHook=headers.get(part);continue;}
+  const parts=text.replace(/[，,](?=死亡时反弹)/g,';').replace(/[，,](?=(?:回合开始时|战斗阶段结束时|回合结束时|满体力时|对手处于|自身处于|受到伤害减少))/g,';').split(/[;；。|\r\n]+/).filter(Boolean).map(p=>p.replace(/^[\u2460-\u2469]/,''));
+  const rules=[],families=new Set(),assumptions=new Set();let inheritedHook=null,battleOnce=false;
+  for(const part of scopeBossParts(parts,p=>headers.has(p)||p===BATTLE_ONCE_HEADER)){ // batch 29 r2: standalone boss qualifiers join their clauses
+    if(part===BATTLE_ONCE_HEADER){inheritedHook=null;battleOnce=true;continue;}
+    if(headers.has(part)){inheritedHook=headers.get(part);if(part!=='登场时：'&&part!=='登场效果：')battleOnce=false;continue;}
     if(DISPLAY_ONLY.some(re=>re.test(part))){families.add('no-battle-effect');continue;}
     if(SINGLE_BATTLE_ONLY_TEAM.some(re=>re.test(part))){families.add('no-single-battle-effect');continue;}
     const team=teamClause(part); // #27 bag/teammate defaults (grammar-team.mjs)
@@ -224,6 +232,7 @@ export function compileSoulText(source) {
     if(team){
       const inner=clause(team.text,inheritedHook)??guardPanel(timedClause(team.text,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
       if(!inner)return {supported:false,reason:`未完整解析：${team.text}`,rules:[],families:[]};
+      if(battleOnce&&inner.rules.some(r=>r.hook!=='onEntry'))return gateReason;
       rules.push(...inner.rules);families.add(inner.family);for(const note of [...(inner.assumptions??[]),...team.assumptions])assumptions.add(note);
       continue;
     }
@@ -232,11 +241,15 @@ export function compileSoulText(source) {
       // Batch 29 step 5: "A，B" is accepted only when each half compiles on its own (grammar-misc.mjs joinedClause).
       // Halves compile without the header's inherited timing, so only untimed context may be split.
       const joined=inheritedHook?null:joinedClause(part,compileSoulText);
-      if(joined){rules.push(...joined.rules);joined.families.forEach(f=>families.add(f));for(const note of joined.assumptions)assumptions.add(note);continue;}
+      if(joined){
+        if(battleOnce&&joined.rules.some(r=>r.hook!=='onEntry'))return gateReason;
+        rules.push(...joined.rules);joined.families.forEach(f=>families.add(f));for(const note of joined.assumptions)assumptions.add(note);continue;
+      }
       return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     }
     if(gated.test(part)&&!parsed.engine)return gateReason;
     const timed=useTiming(part,parsed);
+    if(battleOnce&&timed.rules.some(r=>r.hook!=='onEntry'))return gateReason;
     rules.push(...timed.rules);families.add(timed.family);for(const note of timed.assumptions??[])assumptions.add(note);
   }
   if(!rules.length&&!families.has('no-battle-effect')&&!families.has('no-single-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};

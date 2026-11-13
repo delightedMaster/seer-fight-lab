@@ -6,7 +6,15 @@ import {STATUS_DEFS} from '../statuses.mjs';
 import {bothDefenseValue} from './damage-r2-ops.mjs'; // batch 29 r2 (foe defence sum for fixed damage)
 
 // Passive (hook-less) root nodes the trait validator must accept.
-export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp', 'permanentStatPct']);
+export const ENGINE_PASSIVE_OPS = new Set([
+  'highAttack',
+  'ignoreFoeUp',
+  'permanentStatPct',
+  'blockFoeStatUp',
+  'ignoreDamageCap',
+  'healMul',
+  'speedBuildToHp',
+]);
 
 // Hooks added by this batch (appended to HOOKS in traits/index.mjs).
 // Batch 29 (step 3): hitCheck runs on the attacker before the hit roll, defendHit on the defender (see traitHitModifiers).
@@ -14,7 +22,7 @@ export const ENGINE_PASSIVE_OPS = new Set(['highAttack', 'ignoreFoeUp', 'permane
 // stage checkpoints (before each action and before the battle-phase end), see engine.mjs stageCheckpoint.
 // Batch 29 r2 (damage): modifyDamage runs on the holder for every HP loss that is not an attack hit (fixed, percent,
 // status ticks, recoil); skillCast runs on the user right after its PP is paid.
-export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck', 'modifyDamage', 'skillCast', 'beforeSkill'];
+export const ENGINE_HOOKS = ['surviveLethal', 'beforeFoeSkill', 'modifyFoeOutgoing', 'hitCheck', 'defendHit', 'foeMiss', 'stageCheck', 'modifyDamage', 'skillCast', 'beforeSkill', 'turnOrder'];
 
 // Attack categories (1 physical, 2 special). Category 4 is a status move.
 const isAttackMove = move => Boolean(move) && [1, 2].includes(Number(move.Category));
@@ -213,6 +221,7 @@ export function installEnginePrimitives(PRIMITIVES) {
       let changed = false;
       for (const key of keys) {
         if (node.delta < 0 && (!ctx.canStage(fighter, node.delta) || ctx.blocksStatDown?.(fighter))) continue;
+        if (node.delta > 0 && !ctx.canStage(fighter, node.delta)) continue;
         const before = fighter.stages[key];
         addStage(fighter, key, node.delta);
         changed = changed || fighter.stages[key] !== before;
@@ -228,6 +237,7 @@ export function installEnginePrimitives(PRIMITIVES) {
       let changed = false;
       for (const key of keys) {
         if (node.delta < 0 && (!ctx.canStage(ctx.foe, node.delta) || ctx.blocksStatDown?.(ctx.foe))) continue;
+        if (node.delta > 0 && !ctx.canStage(ctx.foe, node.delta)) continue;
         const foeBefore = ctx.foe.stages[key];
         const selfBefore = ctx.self.stages[key];
         addStage(ctx.foe, key, node.delta);
@@ -384,15 +394,16 @@ function installStatusPrimitives(PRIMITIVES) {
     absorbStatUps(node, ctx) {
       if (ctx.approx) return false;
       let moved = false;
+      const canBoostSelf = ctx.canStage(ctx.self, 1);
       for (const key of STAT_KEYS) {
         const up = ctx.foe.stages[key];
-        if (up <= 0) continue;
-        addStage(ctx.self, key, up);
+        if (!(up > 0)) continue;
+        if (canBoostSelf) addStage(ctx.self, key, up);
         ctx.foe.stages[key] = 0;
         moved = true;
       }
       ctx.absorbedStatUps = moved;
-      if (moved) ctx.log(`${ctx.self.name} 吸收了 ${ctx.foe.name} 的能力提升`);
+      if (moved) ctx.log(canBoostSelf ? `${ctx.self.name} 吸收了 ${ctx.foe.name} 的能力提升` : `${ctx.foe.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`);
       return moved;
     },
     // afterSkill, after absorbStatUps in the same list: only when that node absorbed something.
@@ -400,27 +411,60 @@ function installStatusPrimitives(PRIMITIVES) {
       if (ctx.approx || !ctx.absorbedStatUps) return false;
       return rollInflict(node.status, node.chance, ctx);
     },
-    // afterAttack: one pending 1/N current-HP cut for the holder's next battle-phase end.
+    // afterAttack / afterSkill: one pending foe HP cut for the holder's next battle-phase end.
     queueFoeCut(node, ctx) {
       if (ctx.approx) return false;
       if (!ctx.self.traitState) ctx.self.traitState = {};
-      const rec = ctx.self.traitState[QUEUE_CUT] ?? {k: 'queue', a: 0, p: 0, l: 0, b: 0, e: 0, n: 0};
+      const slot = node.key ? `queue:${node.key}` : QUEUE_CUT;
+      const rec = ctx.self.traitState[slot] ?? {k: 'queue', a: 0, p: 0, l: 0, b: 0, e: 0, n: 0};
       rec.n += 1;
-      ctx.self.traitState[QUEUE_CUT] = rec;
+      ctx.self.traitState[slot] = rec;
       return true;
     },
-    // turnEnd: applies every queued cut in turn, each on the foe's current HP (true damage, shields do not absorb).
+    // turnEnd: applies every queued cut in turn (default: trueDamage of fractionOfCurrent; optional of:'max', channel:'fixed').
     flushFoeCuts(node, ctx) {
       if (ctx.approx) return false;
-      const rec = ctx.self.traitState?.[QUEUE_CUT];
+      const slot = node.key ? `queue:${node.key}` : QUEUE_CUT;
+      const rec = ctx.self.traitState?.[slot];
       if (!rec?.n) return false;
-      delete ctx.self.traitState[QUEUE_CUT];
+      delete ctx.self.traitState[slot];
+      const field = node.of === 'max' ? 'fractionOfMax' : 'fractionOfCurrent';
+      const channel = node.channel ?? 'trueDamage';
       let any = false;
       for (let i = 0; i < rec.n && ctx.foe.hp > 0; i++) {
-        any = PRIMITIVES.dealDamage({op: 'dealDamage', target: 'foe', channel: 'trueDamage', fractionOfCurrent: node.fraction}, ctx) || any;
+        any = PRIMITIVES.dealDamage({op: 'dealDamage', target: 'foe', channel, [field]: node.fraction}, ctx) || any;
       }
       return any;
     },
+    // (#37) Reverse foe positive stat stages into negative stages, respecting stat-down immunity.
+    reverseFoeStatUp(node, ctx) {
+      if (ctx.approx) return false;
+      let changed = false;
+      let blocked = false;
+      for (const key of STAT_KEYS) {
+        const up = ctx.foe.stages[key];
+        if (!(up > 0)) continue;
+        const delta = -2 * up;
+        if (!ctx.canStage(ctx.foe, delta) || ctx.blocksStatDown?.(ctx.foe)) {
+          blocked = true;
+          continue;
+        }
+        addStage(ctx.foe, key, delta);
+        changed = true;
+      }
+      if (blocked) ctx.log(`${ctx.foe.name} 免疫能力下降，部分翻转未生效`);
+      if (changed) ctx.log(`${ctx.foe.name} 的能力提升被特性翻转`);
+      return changed;
+    },
+    // (#37) Cap incoming attack or non-attack damage at `node.max`.
+    damageCap(node, ctx) {
+      ctx.damageCap = Math.min(ctx.damageCap ?? Infinity, node.max);
+      return true;
+    },
+    blockFoeStatUp() { return false; },
+    ignoreDamageCap() { return false; },
+    healMul() { return false; },
+    speedBuildToHp() { return false; },
   });
 }
 
@@ -494,7 +538,17 @@ export function validateEnginePrimitive(node) {
       if (!isStatusName(node.status)) throw Error('异常状态无效');
       if (!Number.isFinite(node.chance) || node.chance <= 0 || node.chance > 100) throw Error('异常概率无效');
       break;
-    case 'flushFoeCuts': integer(node.fraction, 1); break;
+    case 'queueFoeCut':
+      if (node.key != null && (typeof node.key !== 'string' || !/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('队列名无效');
+      break;
+    case 'flushFoeCuts':
+      integer(node.fraction, 1);
+      if (node.key != null && (typeof node.key !== 'string' || !/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('队列名无效');
+      if (node.of != null && !['current', 'max'].includes(node.of)) throw Error('比例基数无效');
+      if (node.channel != null && !['fixed', 'trueDamage'].includes(node.channel)) throw Error('伤害类型无效');
+      break;
+    case 'damageCap': finite(node.max, 0); break;
+    case 'healMul': finite(node.pct, -100); break;
     default: break;
   }
 }
@@ -538,13 +592,28 @@ export function installEnginePredicates(PREDICATES) {
       const line = node.fraction != null ? ctx.self.hp / node.fraction : node.value;
       return compareValue(node, ctx.incoming ?? 0, line);
     },
+    // (#37) Attack red damage dealt by the holder this round (0 when no attack dealt HP loss).
+    roundAttackDealt(node, ctx) {
+      const cur = round(ctx);
+      const dealt = ctx.self.roundAtkDealt?.r === cur ? ctx.self.roundAtkDealt.n : 0;
+      return compareValue(node, dealt, node.value);
+    },
+    // (#37) True when the holder's Category 4 skill failed/was negated this round.
+    statusSkillFailedRound(node, ctx) {
+      const failed = ctx.self.statusFailedRound != null && ctx.self.statusFailedRound === round(ctx);
+      return (node.present ?? true) ? failed : !failed;
+    },
+    // (#37) True when the holder's current skill triggered a skill heal (afterSkill).
+    usedHealSkill(node, ctx) {
+      return Boolean(ctx.usedHealSkill);
+    },
   });
   installStatusPredicates(PREDICATES);
 }
 
 export function validateEnginePredicate(node) {
   if (node.op === 'flag' && (typeof node.key !== 'string' || !/^[A-Za-z][\w-]*$/.test(node.key))) throw Error('标记名无效');
-  if (['damagedThisRound', 'flag'].includes(node.op) && node.present != null && typeof node.present !== 'boolean') throw Error('条件参数无效');
+  if (['damagedThisRound', 'flag', 'statusSkillFailedRound'].includes(node.op) && node.present != null && typeof node.present !== 'boolean') throw Error('条件参数无效');
   switch (node.op) {
     case 'moveCategory': if (![1, 2, 4].includes(node.value)) throw Error('招式类别条件无效'); break;
     case 'movePriorityAbove': integer(node.n, 0); break;
@@ -555,6 +624,7 @@ export function validateEnginePredicate(node) {
       if (!Array.isArray(node.of) || !node.of.length || !node.of.every(p => p && typeof p.op === 'string')) throw Error('或条件参数无效');
       break;
     case 'dealtDamage':
+    case 'roundAttackDealt':
       if (!Number.isFinite(node.value) || node.value < 0) throw Error('伤害条件阈值无效');
       if (!Object.hasOwn(COMPARE, node.compare ?? 'lt')) throw Error('伤害条件比较符无效');
       break;

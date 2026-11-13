@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
 import {createBattle, stepBattle, cloneBattleState} from './engine.mjs';
-import {legalActions, solveMatrix, analyzeStrategy, rolloutCells, partitionCells, mergeCells, assembleStrategy, expectedDamage} from './strategy.mjs';
+import {legalActions, solveMatrix, analyzeStrategy, rolloutCells, partitionCells, mergeCells, assembleStrategy, expectedDamage, trialSchedule} from './strategy.mjs';
 function fixture(){
   const moves=[1,2,3,4].map(ID=>({ID,Name:'技能'+ID,Category:4,Type:1,MaxPP:10,Power:0,Priority:0,MustHit:true,Accuracy:100,SideEffect:ID===1?[29]:[],SideEffectArg:ID===1?[120]:[]}));
   const stats={hp:100,atk:100,def:100,spAtk:100,spDef:100,spd:100};
@@ -264,4 +264,71 @@ test('expectedDamage mirrors #41 variable power (burn, generic vs extra boosts) 
   const twoHitsFlat = expectedDamage(cleanSelf, flatTarget, data.moves[3], data, null);
   assert.equal(twoHitsFlat.dealt, oneHit.dealt * 2 - 50);
   assert.ok(boostedMulti.dealt > oneHit.dealt * 2);
+});
+
+test('rolloutCells splits challenger identity evenly for even samples, randomly assigns odd tail, and respects pinned challenger (#40)', async () => {
+  const scheduleEven = trialSchedule(10, 42);
+  assert.equal(scheduleEven.mode, 'split');
+  assert.equal(scheduleEven.oddChallenger, null);
+  assert.deepEqual(scheduleEven.challengers, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+
+  const scheduleOdd = trialSchedule(5, 42);
+  assert.equal(scheduleOdd.mode, 'split');
+  assert.ok(scheduleOdd.oddChallenger === 0 || scheduleOdd.oddChallenger === 1);
+  assert.deepEqual(scheduleOdd.challengers.slice(0, 4), [0, 1, 0, 1]);
+  assert.equal(scheduleOdd.challengers[4], scheduleOdd.oddChallenger);
+
+  const moves = [1, 2, 3, 4].map((ID) => ({ ID, Name: '猛击' + ID, Category: 1, Type: 1, MaxPP: 10, Power: 120, Priority: 0, MustHit: true, Accuracy: 100, SideEffect: [], SideEffectArg: [] }));
+  const stats = { hp: 50, atk: 200, def: 50, spAtk: 100, spDef: 50, spd: 100 };
+  const data = {
+    moves,
+    effects: [],
+    types: [{ id: 1, en: ['normal'] }],
+    relations: [{ type: 'normal', Opponent: [{ type: 'normal', multiple: 1 }] }],
+    monsters: [1, 2].map((ID) => ({ ID, DefName: '精灵' + ID, Type: 1, stats, regularMoveIds: [1, 2, 3, 4], fifthMoveIds: [] })),
+  };
+  const state = createBattle({
+    seed: 10,
+    mode: 'experimental',
+    fighters: [
+      { monsterId: 1, moveIds: [1, 2, 3, 4], stats },
+      { monsterId: 2, moveIds: [1, 2, 3, 4], stats },
+    ],
+  }, data);
+  const forcedAura = { id: 694, kind: 'turn', turns: 3, hits: null, shield: null, spec: { op: 'forceFirst', attacksOnly: true, tier: 1 } };
+  state.fighters.forEach((f) => { f.effects = [{ ...forcedAura }]; });
+
+  // Under same-tier 必先, challenged side (1 - challenger) acts first and OHKOs.
+  const splitEven = await analyzeStrategy(state, data, { samples: 10, seed: 77, iterations: 2000 });
+  assert.equal(splitEven.challengerMode, 'split');
+  assert.deepEqual(splitEven.identityCounts, [5, 5]);
+  assert.equal(splitEven.oddChallenger, null);
+  assert.deepEqual(splitEven.cells[0][0].byIdentity, [
+    { win: 0, draw: 0, loss: 5, n: 5 },
+    { win: 5, draw: 0, loss: 0, n: 5 },
+  ]);
+  assert.ok(splitEven.byIdentity[0].outcomes.win < 0.01);
+  assert.ok(splitEven.byIdentity[1].outcomes.win > 0.99);
+  assert.ok(Math.abs(splitEven.outcomes.win - 0.5) < 0.01);
+
+  const splitOdd = await analyzeStrategy(state, data, { samples: 5, seed: 77, iterations: 400 });
+  assert.equal(splitOdd.challengerMode, 'split');
+  assert.ok(splitOdd.oddChallenger === 0 || splitOdd.oddChallenger === 1);
+  assert.equal(splitOdd.identityCounts[0] + splitOdd.identityCounts[1], 5);
+  assert.equal(splitOdd.identityCounts[splitOdd.oddChallenger], 3);
+  assert.equal(splitOdd.identityCounts[1 - splitOdd.oddChallenger], 2);
+  const workerOdd = await analyzeWithWorkers(state, data, 2, { samples: 5, seed: 77, iterations: 400 });
+  assert.deepEqual(workerOdd, splitOdd);
+
+  const pinnedA = await analyzeStrategy(state, data, { samples: 6, seed: 77, iterations: 400, challenger: 0 });
+  assert.equal(pinnedA.challengerMode, 0);
+  assert.deepEqual(pinnedA.identityCounts, [6, 0]);
+  assert.equal(pinnedA.byIdentity[1].outcomes, null);
+  assert.ok(pinnedA.outcomes.win < 0.01 && pinnedA.outcomes.loss > 0.99);
+
+  const pinnedB = await analyzeStrategy(state, data, { samples: 6, seed: 77, iterations: 400, challenger: 1 });
+  assert.equal(pinnedB.challengerMode, 1);
+  assert.deepEqual(pinnedB.identityCounts, [0, 6]);
+  assert.equal(pinnedB.byIdentity[0].outcomes, null);
+  assert.ok(pinnedB.outcomes.win > 0.99 && pinnedB.outcomes.loss < 0.01);
 });

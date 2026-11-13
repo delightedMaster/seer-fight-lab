@@ -53,8 +53,11 @@ export const PRIMITIVES = {
     return node.n !== 0;
   },
   heal(node, ctx) {
+    if (node.chance != null) {
+      if (ctx.approx || (node.chance < 100 && ctx.random() * 100 >= node.chance)) return false;
+    }
     const fighter = who(ctx, node.target);
-    const amount = healAmount(fighter, node, ctx.dealt ?? 0);
+    const amount = healAmount(fighter, node, ctx.dealt ?? 0, ctx.roundDmg ?? 0);
     if (ctx.approx) {
       const gained = Math.max(0, Math.floor(amount));
       ctx.healTotal = (ctx.healTotal ?? 0) + gained;
@@ -128,6 +131,10 @@ export const PRIMITIVES = {
     const keys = resolveStageKey(node.stat);
     if (node.delta < 0 && (!ctx.canStage(fighter, node.delta) || ctx.blocksStatDown?.(fighter))) {
       ctx.log(`${fighter.name} 免疫能力下降，特性未生效`);
+      return false;
+    }
+    if (node.delta > 0 && !ctx.canStage(fighter, node.delta)) {
+      ctx.log(`${fighter.name} 无法进行能力提升，特性未生效`);
       return false;
     }
     let changed = false;
@@ -268,7 +275,10 @@ export function validatePrimitive(node) {
   };
   if (['mulOutgoing','mulIncoming'].includes(node.op)) finite(node.pct,-100);
   if (node.op==='addPriority') integer(node.n,-10000);
-  if (node.op==='heal') amount(['flat','fraction','percentMax','full','ofDamage']);
+  if (node.op==='heal') {
+    amount(['flat','fraction','percentMax','full','ofDamage','ofRoundDamage']);
+    if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('恢复概率无效');
+  }
   if (node.op==='drain') amount(['flat','fraction']);
   if (node.op==='mulPower') {
     finite(node.pct,-100);

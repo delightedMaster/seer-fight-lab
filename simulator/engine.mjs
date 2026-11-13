@@ -1,5 +1,5 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
-import { buildPresetStats } from './stat-presets.mjs';
+import { buildPresetStats, speedBuildBonus } from './stat-presets.mjs';
 import {resolveEquipment, resolveGemEffects} from './equipment/index.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
@@ -26,7 +26,7 @@ import {
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
-import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitCritImmunity, traitMustCrit, traitHasPassive, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
+import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
@@ -484,9 +484,15 @@ function fighter(config,data,mode) {
   }
   if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
   if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));if(traits.some(n=>n.op==='highAttack'))fighterState.highAtk=true;}
+  let panelStats=stats;
+  if(traits?.some(n=>n.op==='speedBuildToHp')){
+    const mintmarkId=config.mintmarkId!==undefined?config.mintmarkId:config.mintmarkOverride==='auto'||config.mintmarkOverride===undefined?undefined:config.mintmarkOverride==='none'?null:config.mintmarkOverride;
+    const bonus=config.speedBuildHpBonus??speedBuildBonus(monster,{mode:config.useStatPreset===false?'plain':'pvp',level,mintmarkId,evs:config.evs,ev:config.ev});
+    if(bonus>0){panelStats={...panelStats,hp:panelStats.hp+bonus};Object.assign(fighterState,{stats:{...panelStats},hp:panelStats.hp,maxHp:panelStats.hp});}
+  }
   if(traits?.some(n=>n.op==='permanentStat'||n.op==='permanentStatPct')){ // batch 29 r2: percent panel bonus too
     // Soul panel bonus: 体力 goes into max HP and the starting HP together, since both come from the panel.
-    const panel=applyPermanentStats(stats,traits);
+    const panel=applyPermanentStats(panelStats,traits);
     Object.assign(fighterState,{stats:panel,hp:panel.hp,maxHp:panel.hp});
   }
   if(equipped) fighterState.equipment=immutable(equipped.meta);
@@ -749,14 +755,27 @@ function copyEffectSpec(spec) {
   }
   return copy;
 }
+const activeSkillHealTracker = new WeakMap();
 function hurt(f,n){const actual=Math.min(f.hp,Math.max(0,Math.floor(n)));f.hp-=actual;return actual;}
 function restore(f,n){const actual=Math.min(f.maxHp-f.hp,Math.max(0,Math.floor(n)));f.hp+=actual;return actual;}
+function restoreWithTraits(state, f, n) {
+  let amount = n;
+  if (f.traits?.length && amount > 0) {
+    const foe = state?.fighters?.find(other => other !== f);
+    const mul = traitHealMultiplier(f, foe, state);
+    if (mul !== 1) amount = Math.floor(amount * mul);
+  }
+  return restore(f, amount);
+}
 function effectContext(state, log, damage, self, target, extra) {
+  const peerOf = f => (f === self ? target : self);
   const ctx = {
     state, self, foe:target, target,
     // The action the foe chose this round (null: item / wait / no plan yet). Read by 1630.
     get foeMove() { return turnInfoFor(state, self)?.move ?? null; },
     boss:state.boss??0, round:state.round,
+    roundDmg:self.roundDmg?.r===state.round?self.roundDmg.n:0,
+    get usedHealSkill() { return extra.usedHealSkill ?? activeSkillHealTracker.get(state)?.used ?? false; },
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:extra.turnIndex??0,
     move:extra.move??null, slot:extra.slot??null, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, hit:extra.hit??false, crit:extra.crit??false,
@@ -774,15 +793,21 @@ function effectContext(state, log, damage, self, target, extra) {
     grantMustCrit:(f,spec)=>grantMustCrit(f,spec,log),
     createRound:createRoundEffect, clearRound:f=>clearRoundEffects(f), describeRound:describeRoundEffect,
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
-    canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,f===self?target:self,state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
+    canStage:(f,delta)=>canApplyStageChange(f,delta)
+      && (delta>=0 || !traitBlocks(f,peerOf(f),state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f)))
+      && (delta<=0 || !traitBlocksFoeStatUp(peerOf(f),f,state)),
     applyPink:(f,n)=>applyPinkDamage(f,n,log), applyTrue:(f,n)=>applyTrueDamage(f,n),
-    blocksStatus:(victim,id,opts)=>traitBlocks(victim, victim===self?target:self, state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts),
-    blocksStatDown:victim=>traitBlocks(victim, victim===self?target:self, state, 'statDown', undefined, null, turnInfoFor(state,victim)),
+    blocksStatus:(victim,id,opts)=>traitBlocks(victim, peerOf(victim), state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts),
+    blocksStatDown:victim=>traitBlocks(victim, peerOf(victim), state, 'statDown', undefined, null, turnInfoFor(state,victim)),
   };
   // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
   ctx.heal=(f,n)=>{
     if(!ctx.inTrait&&isHealBlocked(f,state)){ if(n>0)log(`${f.name} 本回合无法通过技能恢复体力`); return 0; }
-    return restore(f,n);
+    if(!ctx.inTrait && n>0){
+      const tracker = activeSkillHealTracker.get(state);
+      if (tracker && tracker.actor === f) tracker.used = true;
+    }
+    return restoreWithTraits(state, f, n);
   };
   return ctx;
 }
@@ -825,10 +850,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{});
       emit('modifyDamage',mod,f.traits);
       if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
+      if(mod.damageCap!=null && amount>mod.damageCap) amount=Math.max(0,Math.floor(mod.damageCap));
     }
     return loseHp(f,amount);
   }
-  function heal(f,n){return restore(f,n);}
+  function heal(f,n){return restoreWithTraits(state,f,n);}
   // Batch 5: a lethal red hit may leave a soul-granted HP remainder. Runs after shields and skill endure (68/506...).
   function soulSurvive(target, attacker, amount, turn, move, i) {
     if (!target.traits?.length || target.hp <= 0 || !(amount >= target.hp)) return amount;
@@ -860,6 +886,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll, challengerOf(state));
   }
   turnPlans.get(state).order = order;
+  // (#37) turnOrder runs once acting order is finalized and before the first side acts.
+  for (const idx of order) {
+    const f = fs[idx], foe = fs[1 - idx];
+    if (f.hp > 0 && foe.hp > 0 && f.traits?.length) {
+      emit('turnOrder', effectContext(state, log, damage, f, foe, {movedFirst: order[0] === idx}), f.traits);
+    }
+  }
   // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
   // reads stage changes (stageCheck nodes) sees the stage changes made since the previous checkpoint. `lastActor` is the
   // side whose action produced them (-1 for round-start effects and round-end ticks).
@@ -915,6 +948,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const plan=self.experimental?experimentalPlan(move,data):{effects:parseEffects(move),warnings:[]};
     const effects=gemEffects.length?[...plan.effects,...gemEffects]:plan.effects;
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
+    const tracker = {actor: self, used: false};
+    activeSkillHealTracker.set(state, tracker);
+    try {
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
     let negated=false;
     if (target.traits?.length) {
@@ -931,6 +967,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
       procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, slot}));
     if (negated) {
+      if (Number(move.Category) === 4) self.statusFailedRound = state.round;
       log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
       if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i, slot}));
       continue;
@@ -938,8 +975,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (hasSkillAura(self))
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i}));
     if (self.hp<=0 || target.hp<=0) continue;
-    if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) continue;
-    if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) continue;
+    if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) { self.statusFailedRound = state.round; continue; }
+    if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) { self.statusFailedRound = state.round; continue; }
     const gemAcc = gemAccuracyModifier(gemEffects, (state.boss ?? 0) !== 0);
     const effectiveAccStage = gemAcc.ignoreDrop > 0 && self.stages.accuracy < 0
       ? Math.min(0, self.stages.accuracy + gemAcc.ignoreDrop)
@@ -964,6 +1001,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     const auraMiss = foeAuraForcesMiss(target, order[0], 1 - i);
     const dodged = () => dodgeTotal >= 100 || (dodgeTotal > 0 && battleRandom(state) * 100 < dodgeTotal);
     if (mustMissByMove || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitNeeded))) {
+      if (Number(move.Category) === 4) self.statusFailedRound = state.round;
       log('未命中');
       // Miss hook (1282): runs only when a move with that effect misses.
       if (effectsHaveHook(effects, 'miss')) applySkillHook('miss', effects, effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, movedFirst:order[0]===i, slot}));
@@ -1014,7 +1052,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     let attackResolved=false;
     const ignoreShield = skillEffectIgnoresShield(effects) || strike.ignoreShield;
     const ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune;
-    const ignoreDamageCap = skillEffectIgnoresDamageCap(effects) || strike.ignoreDamageCap;
+    const ignoreDamageCap = skillEffectIgnoresDamageCap(effects) || strike.ignoreDamageCap || traitHasPassive(self, target, state, 'ignoreDamageCap');
     const hpBeforeHit = target.hp;
     const striking = [1,2].includes(move.Category) && power>0;
     // 连击（「1 回合做 x~y 次攻击」）：官方说明 L99《关于暴击对连击的影响》——一次伤害公式 ×N，
@@ -1080,6 +1118,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
       strikeDamage += piped;
       dealt = loseHp(target, piped);
+      if (dealt > 0 && self.traits?.length) {
+        const prev = self.roundAtkDealt?.r === state.round ? self.roundAtkDealt.n : 0;
+        self.roundAtkDealt = {r: state.round, n: prev + dealt};
+      }
       consumeOutgoingAuraCharges(self, move);
       if (dealt > 0 && pipe.canReflect) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
@@ -1125,6 +1167,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       emit('afterSkill', actx, self.traits);
       if(attackResolved) emit('afterAttack', actx, self.traits);
     }
+    } finally { activeSkillHealTracker.delete(state); }
   }
   if (fs.every(f => f.hp > 0)) {
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
@@ -1141,7 +1184,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
       tickRoundEffects(endOrder, log);
       tickGuardTimers(endOrder, log);
       tickStatusDurations(endOrder, {damage, heal, random: () => battleRandom(state), log,
-        canStage:(f,delta)=>canApplyStageChange(f,delta) && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f))),
+        canStage:(f,delta)=>canApplyStageChange(f,delta)
+          && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f)))
+          && (delta<=0 || !traitBlocksFoeStatUp(fs[1-fs.indexOf(f)],f,state)),
         blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f))});
     }
   }
