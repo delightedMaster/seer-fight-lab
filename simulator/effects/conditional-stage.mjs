@@ -11,7 +11,7 @@
 //  - 翻倍 (double): each positive stage of self is doubled, capped at +6.
 //  - 无视对手能力提升 (ignore foe stat-ups): for this attack the defender's positive stages count as 0 in the
 //    damage formula. Effects 195 (双防) and 494 (all stats) differ only in the text; damage reads def / spDef only.
-import {STAT_KEYS, GAME_STAT_KEYS} from './ops.mjs';
+import {STAT_KEYS, GAME_STAT_KEYS, applyOutgoingAmp} from './ops.mjs';
 
 export const STAGE_SHAPES = {
   911: 'd', 1338: 'd', 1020: 'd', 952: 'd',
@@ -147,11 +147,9 @@ export function buildConditionalStage(h, k) {
   const AFTER = (id, act, label) => defs.set(id, {hooks: ['afterAttack'], label, apply(c, a) {
     return act(wrap(c), a, 1, id);
   }});
-  const OUT = (id, cond, mul) => defs.set(id, {hooks: ['outgoing'], apply(c, a) {
+  const OUT = (id, cond, pct, extra = false) => defs.set(id, {hooks: ['outgoing'], apply(c, a) {
     if (!cond(c, a)) return false;
-    const before = c.outgoingMul;
-    c.outgoingMul *= mul(c, a);
-    return c.outgoingMul !== before;
+    return applyOutgoingAmp(c, pct(c, a), {extra});
   }});
   const POW = (id, cond, act) => defs.set(id, {hooks: ['power'], apply(c, a) {
     return cond(c, a) && act(c, a);
@@ -226,19 +224,18 @@ export function buildConditionalStage(h, k) {
     return true;
   }));
 
-  // Damage and effects that read the stages (outgoing multipliers, power, afterAttack).
-  OUT(842, selfUp, (c, a) => 1 + a[0] / 100);
-  OUT(1103, foeUp, (c, a) => 1 + a[0] / 100);
-  OUT(1152, selfNotUp, (c, a) => 1 + a[0] / 100);
-  OUT(1021, foeNotUp, (c, a) => 1 + a[0] / 100);
-  OUT(1439, foeDown, (c, a) => 1 + a[0] / 100);
-  OUT(1198, foeNotDown, (c, a) => 1 + a[0] / 100);
+  // Damage and effects that read the stages (outgoing boosts, power, afterAttack).
+  // 842 / 1103 read 「额外提升」 (AMP_EXTRA); the rest accumulate in AMP.
+  OUT(842, selfUp, (c, a) => a[0], true);
+  OUT(1103, foeUp, (c, a) => a[0], true);
+  OUT(1152, selfNotUp, (c, a) => a[0]);
+  OUT(1021, foeNotUp, (c, a) => a[0]);
+  OUT(1439, foeDown, (c, a) => a[0]);
+  OUT(1198, foeNotDown, (c, a) => a[0]);
   defs.set(999, {hooks: ['outgoing'], apply(c, a) {
     const steps = Math.floor(selfUpCount(c) / a[0]);
     if (steps <= 0) return false;
-    const before = c.outgoingMul;
-    c.outgoingMul *= 1 + steps * a[1] / 100;
-    return c.outgoingMul !== before;
+    return applyOutgoingAmp(c, steps * a[1]);
   }});
   POW(431, foeDown, c => { c.power *= 2; return true; });
   POW(882, selfUp, (c, a) => { c.power += a[0] * selfUpCount(c); return true; });

@@ -1,8 +1,9 @@
 import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom} from './engine.mjs';
-import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
+import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
-import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
+import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook, attackDamageFloor} from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
+import {computeAmpPhase, computeAmpExtraPhase, halvingMultiplier, foeReductionAuraMul} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
 import {hasStatUp} from './effects/ops.mjs';
 import {IGNORE_FOE_UP_IDS} from './effects/conditional-stage.mjs';
@@ -88,7 +89,7 @@ function probeOf(target) {
   if (!target.effects?.some(isIncoming)) return target;
   return {...target, effects: target.effects.map((e) => (isIncoming(e) ? {...e, spec: {...e.spec}} : e))};
 }
-function sequentialHitTotal(perHit, hitCount, target, effects, commit, move) {
+function sequentialHitTotal(perHit, hitCount, target, effects, commit, move, adjustOpts = {}) {
   if ((target.attackImmuneTurns || 0) > 0 || (target.attackDamageImmuneTurns || 0) > 0) return 0;
   const ignoreShield = effects.some((e) => e.id === 1568 || (e.id === 2079 && (target.shield || 0) > 0));
   const probe = probeOf(target);
@@ -108,7 +109,7 @@ function sequentialHitTotal(perHit, hitCount, target, effects, commit, move) {
     if (immuneLeft > 0) { immuneLeft -= 1; continue; }
     if (blocksLeft > 0) { blocksLeft -= 1; continue; }
     if (damageImmuneLeft > 0) { damageImmuneLeft -= 1; continue; }
-    let d = incomingAdjust(probe, {kind: 'attack', amount: perHit * portion, move});
+    let d = incomingAdjust(probe, {kind: 'attack', amount: perHit * portion, move, ...adjustOpts});
     if (pointLeft > 0 && d > 0) {
       const absorbed = Math.min(pointLeft, d);
       pointLeft -= absorbed;
@@ -235,11 +236,12 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===795){const n=self.moveStreak?.id===move.ID?self.moveStreak.n+1:1;power*=1+Math.min(e.args[1],e.args[0]*n)/100;}
   }
   const approxExtra={move,power,nextRound:true,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
-  let outgoingMul=auraOutgoingMul(self, move, target),incomingMul=1,traitHeal=0,attackBonus=0,defIgnorePct=0;
+  const auraEntries=auraOutgoingEntries(self, move, target);
+  let traitOutgoingMul=1, foePowerMul=1, incomingMul=1, traitHeal=0, attackBonus=0, defIgnorePct=0;
   const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id))||Boolean(state&&traitHasPassive(self,target,state,'ignoreFoeUp'));
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
-    outgoingMul*=out.outgoingMul;
+    traitOutgoingMul*=out.outgoingMul;
     // Batch 29 r2: the holder's defence ignore (342) lowers the foe's defence in the roll below.
     defIgnorePct=out.defIgnorePct;
     // Power multipliers (威力乘区) from traits enter the attack roll below.
@@ -250,10 +252,11 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     // The attacking move is passed so move-conditional reductions (e.g. 先制技能伤害减少, 353) are planned like settled.
     incomingMul=traitApprox(target,self,'modifyIncoming',state,{move}).incomingMul;
     // Batch 5: the defender's soul can lower this attacker's skill power (damage is linear in power).
-    outgoingMul*=traitApprox(target,self,'modifyFoeOutgoing',state).foePowerMul;
+    foePowerMul=traitApprox(target,self,'modifyFoeOutgoing',state).foePowerMul;
   }
-  // Batch 10 (approx): 1086 adds its percent while the user's HP is below the foe's.
-  for(const e of effects) if(e.id===1086&&self.hp<target.hp) outgoingMul*=1+e.args[0]/100;
+  // Batch 10 (approx): 1086 adds its percent while the user's HP is below the foe's (AMP phase).
+  let ampAddPct=0;
+  for(const e of effects) if(e.id===1086&&self.hp<target.hp) ampAddPct+=e.args[0];
   let dealt=0,strike=0;
   if([1,2].includes(move.Category)&&power>0){
     // 760 (approx): a weak relation counts as neutral when the move carries it.
@@ -261,13 +264,16 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     if(factor!==0){
       const stab=stabMultiplier(self.type,move.Type,data);
       const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp,self)*(1-defIgnorePct/100);
-      let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, outgoingMul);
+      let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, foePowerMul);
       perHit=Math.max(1, perHit);
-      if(incomingMul!==1) perHit=Math.max(0, perHit*incomingMul);
-      if(move.Category===2&&target.effects?.some(e=>e.id===44&&e.turns>0)) perHit*=0.5;
-      if(move.Category===1&&target.effects?.some(e=>e.id===50&&e.turns>0)) perHit*=0.5;
-      if(isFireTypeId(move.Type, data?.types)&&target.effects?.some(e=>e.id===41&&e.turns>0)) perHit*=0.5;
-      const landed=enduresLethal(target, sequentialHitTotal(perHit, hitCount, target, effects, extra.commitCharges===true && hitProb>=1, move), {attackerEndure: effects.some((e)=>e.id===8)});
+      perHit=computeAmpPhase(perHit, {ampAddPct, auraEntries, traitOutgoingMul}).amount;
+      perHit=computeAmpExtraPhase(perHit, {auraEntries, statusMuls: incomingStatusAmpMultipliers(target, move.Category)});
+      const reduceMul=incomingMul * halvingMultiplier(target, move.Category, move.Type, data?.types) * foeReductionAuraMul(auraEntries);
+      const landed=enduresLethal(target, sequentialHitTotal(perHit, hitCount, target, effects, extra.commitCharges===true && hitProb>=1, move, {
+        extraMul: reduceMul,
+        floor: attackDamageFloor(effects),
+        ignoreCap: effects.some(e => e.id === 697),
+      }), {attackerEndure: effects.some((e)=>e.id===8)});
       strike=landed;
       dealt=landed*(sure?1:hitProb);
     }

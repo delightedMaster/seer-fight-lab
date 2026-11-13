@@ -44,10 +44,11 @@ function expectedHit(state, data, hit, {attacker = 0, power = 100, outgoingMul =
   const physical = MOVES[0].Category === 1;
   const atk = attackStat(self, physical ? 'atk' : 'spAtk', foe), def = defenseStat(foe, physical ? 'def' : 'spDef', false, self);
   const same = stabMultiplier(self.type, MOVES[0].Type, data);
-  const raw = attackRollRaw(self.level, power, atk, def, hit.factor, same, hit.roll, outgoingMul);
+  const raw = attackRollRaw(self.level, power, atk, def, hit.factor, same, hit.roll, 1);
   let v = Math.max(1, Math.floor(raw));
-  if (incomingMul !== 1) v = Math.floor(v * incomingMul);
   if (hit.crit) v = Math.floor(v * 2);
+  if (outgoingMul !== 1) v = Math.floor(v * outgoingMul);
+  if (incomingMul !== 1) v = Math.floor(v * incomingMul);
   return v;
 }
 const limitationWarnings = state => state.limitations.flatMap(l => l.warnings ?? []);
@@ -121,7 +122,7 @@ test('incoming reduction floors the attack after the roll, only for direct attac
     const hitSoul = stepBattle(soul.state, [3, 1], soul.data);
     const hitBase = stepBattle(base.state, [3, 1], base.data);
     const hit = lastHit(hitSoul);
-    // Multiplier applies to the rolled value before the crit doubling, as in engine.mjs.
+    // Unified #41 pipeline applies REDUCE_PCT (mulIncoming) after crit doubling, matching engine.mjs.
     assert.equal(1000 - hitSoul.fighters[0].hp, expectedHit(soul.state, soul.data, hit, {attacker: 1, incomingMul: 0.9}), `seed ${seed}`);
     assert.equal(hitBase.fighters[0].hp, 1000 - lastHit(hitBase).damage, `seed ${seed}`);
   }
