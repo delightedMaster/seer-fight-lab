@@ -19,12 +19,13 @@ export function gameStatName(index) {
   return GAME_STAT_NAMES[index];
 }
 
-export function healAmount(fighter, spec, dealt = 0) {
+export function healAmount(fighter, spec, dealt = 0, roundDmg = 0) {
   if (spec.full) return fighter.maxHp - fighter.hp;
   if (spec.flat != null) return spec.flat;
   if (spec.fraction != null) return fighter.maxHp / spec.fraction;
   if (spec.percentMax != null) return fighter.maxHp * spec.percentMax / 100;
   if (spec.ofDamage != null) return dealt * spec.ofDamage / 100;
+  if (spec.ofRoundDamage != null) return roundDmg * spec.ofRoundDamage / 100;
   throw Error('治疗参数无效');
 }
 

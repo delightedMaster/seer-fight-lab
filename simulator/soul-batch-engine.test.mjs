@@ -109,8 +109,6 @@ test('keywords stay gated unless a whole clause is modelled; teammate revival an
     '重生后2回合内所有技能威力提升50%',
     '100%重生两次,重生时清除敌我双方的能力上升和下降状态',
     '受到致命伤害时有1次机会残留2点体力',
-    '首次上场,对手当回合技能失效并翻转对手能力提升状态（BOSS无效）',
-    '攻击技能随机附加15~35点威力;若对对手造成伤害超过250,则2回合内免疫并反弹异常状态(当回合生效)',
     '登场后,第一次攻击必定致命一击;若攻击技能未造成致命一击则下回合必定致命一击;',
   ];
   for (const text of still) assert.equal(compileSoulText(text).supported, false, text);

@@ -341,7 +341,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
       const landed=enduresLethal(target, applyStrikeGuards(totalBase, target, effects, commit, move, {
         extraMul: reduceMul,
         floor: attackDamageFloor(effects),
-        ignoreCap: outIgnoreCap || effects.some(e => e.id === 697),
+        ignoreCap: outIgnoreCap || effects.some(e => e.id === 697) || Boolean(state && traitHasPassive(self, target, state, 'ignoreDamageCap')),
         ignoreShield: outIgnoreShield,
       }), {attackerEndure: outEnduresFoe || effects.some((e)=>e.id===8)});
       if(commit) consumeOutgoingAuraCharges(self, move);
