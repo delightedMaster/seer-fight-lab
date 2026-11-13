@@ -109,10 +109,10 @@ test('batch 29r2 status: boss-invalid clauses are gated by affectedBoss and thei
   assert.ok(absorbIdx >= 0 && fearIdx > absorbIdx, `absorb ${absorbIdx}, fear ${fearIdx}`);
 });
 
-test('batch 29r2 status: entries outside the unlocked set stay unsupported', () => {
+test('batch 29r2 status: entries outside the closed set stay unsupported', () => {
   for (const text of [
-    '对手无法强化自己(中途参战直接消除对手能力提升效果）（boss无效）',
-    '若对手处于烧伤状态,则无法进行能力提升并且每回合吸取对手1/4最大体力',
+    '对手每次强化自身时都有一定概率令对手害怕',
+    '若对手处于烧伤状态,则有一定概率封印对手所有技能',
   ]) {
     assert.equal(compileSoulText(text).supported, false, text);
   }

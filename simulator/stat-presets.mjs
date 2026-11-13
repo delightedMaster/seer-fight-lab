@@ -166,9 +166,29 @@ export function defaultNatureForMonster(monster) {
   return atk >= spAtk ? 'adamant' : 'modest';
 }
 
+function resolveMintmarkId(monster, options = {}) {
+  return options.mintmarkId === null
+    ? null
+    : options.mintmarkId ?? (options.autoMintmark !== false ? defaultMintmarkForMonster(monster) : null);
+}
+
+/**
+ * Speed bonus contributed by mintmark and EVs (used by soul effects mirroring speed build into HP).
+ * Default PvP presets use EV 0 unless `options.evs?.spd` or `options.ev` is provided.
+ */
+export function speedBuildBonus(monster, options = {}) {
+  if (!monster || options.mode === 'plain') return 0;
+  const level = options.level ?? 100;
+  const mintmarkId = resolveMintmarkId(monster, options);
+  const markSpd = mintmarkId ? (MINTMARKS_HOLY_WAR_ALPHA[mintmarkId]?.bonus?.spd ?? 0) : 0;
+  const evSpd = options.evs?.spd ?? options.ev ?? 0;
+  const evBonus = evSpd > 0 ? Math.floor((Math.floor(evSpd / 4) * level) / 100) : 0;
+  return markSpd + evBonus;
+}
+
 /**
  * @param {object} monster catalog/raw monster with HP, Atk, ...
- * @param {{ mode?: 'plain'|'pvp', level?: number, iv?: number, mintmarkId?: string|null, natureId?: string|null, autoMintmark?: boolean, autoNature?: boolean, equipment?: {suit?: string|null, goggles?: string|null, title?: string|null}|null }} options
+ * @param {{ mode?: 'plain'|'pvp', level?: number, iv?: number, evs?: Partial<Record<StatKey, number>>, ev?: number, mintmarkId?: string|null, natureId?: string|null, autoMintmark?: boolean, autoNature?: boolean, equipment?: {suit?: string|null, goggles?: string|null, title?: string|null}|null }} options
  */
 export function buildPresetStats(monster, options = {}) {
   if (!monster) throw Error('精灵数据缺失');
@@ -192,10 +212,7 @@ export function buildPresetStats(monster, options = {}) {
   }
   if (mode === 'plain') return finish(stats);
 
-  const mintmarkId =
-    options.mintmarkId === null
-      ? null
-      : options.mintmarkId ?? (options.autoMintmark !== false ? defaultMintmarkForMonster(monster) : null);
+  const mintmarkId = resolveMintmarkId(monster, options);
   const natureId =
     options.natureId === null
       ? null
