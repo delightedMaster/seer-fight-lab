@@ -424,6 +424,22 @@ export function traitHasPassive(fighter, foe, battle, op) {
   return scan(fighter, foe, battle, node => (node.op === op ? true : null)) === true;
 }
 
+/** True when `holder` currently blocks `victim` from raising stat stages (active `blockFoeStatUp`). */
+export function traitBlocksFoeStatUp(holder, victim, battle) {
+  return traitHasPassive(holder, victim, battle, 'blockFoeStatUp');
+}
+
+/** Product of active `healMul` passive multipliers on `fighter` (read before healing). */
+export function traitHealMultiplier(fighter, foe, battle) {
+  if (!fighter?.traits?.length) return 1;
+  let mul = 1;
+  scan(fighter, foe, battle, node => {
+    if (node.op === 'healMul') mul *= 1 + node.pct / 100;
+    return null;
+  });
+  return mul;
+}
+
 export function traitApprox(fighter, foe, hook, battle, extra = {}) {
   const ctx = {
     self: fighter,

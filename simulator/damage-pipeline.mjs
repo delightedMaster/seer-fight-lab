@@ -169,12 +169,14 @@ export function runAttackDamagePipeline({
   // 1. GUARD_DETECT (犀牛类受高伤检测，读取增伤前红伤)
   let traitMul = 1;
   let traitFlat = 0;
+  let traitCap = null;
   if (target.traits?.length) {
     const guardCtx = effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - side, movedFirst: order[0] === 1 - side});
     guardCtx.incoming = baseAmount;
     emit('modifyIncoming', guardCtx, target.traits);
     traitMul = guardCtx.incomingMul;
     traitFlat = guardCtx.incomingFlat ?? 0;
+    traitCap = guardCtx.damageCap ?? null;
   }
   traces.GUARD_DETECT = baseAmount;
 
@@ -224,11 +226,16 @@ export function runAttackDamagePipeline({
   if (floorN > 0 && amount > 0) amount = Math.max(amount, floorN);
   traces.FLOOR = amount;
 
-  // 8. CAP (锁伤 125/766：697「无视伤害限制」可穿透)
-  const capSpecsPresent = specs.some(e => e.spec.cap != null);
+  // 8. CAP (锁伤 125/766 与魂印 damageCap：697 / 魂印「无视伤害限制」可穿透)
+  const capSpecsPresent = specs.some(e => e.spec.cap != null) || traitCap != null;
   const preCap = amount;
   amount = applyDefenseCap(specs, amount, Boolean(strike.ignoreDamageCap));
-  if (strike.ignoreDamageCap && capSpecsPresent && preCap !== applyDefenseCap(specs, preCap, false)) {
+  if (!strike.ignoreDamageCap && traitCap != null && amount > traitCap) {
+    amount = traitCap;
+    log(`${target.name} 的特性将受到的伤害限制为 ${traitCap} 点`);
+  }
+  const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
+  if (strike.ignoreDamageCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
     log(`${self.name} 无视了伤害上限限制`);
   }
   traces.CAP = amount;

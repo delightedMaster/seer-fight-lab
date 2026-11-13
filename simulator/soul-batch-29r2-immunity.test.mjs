@@ -110,20 +110,19 @@ test('wording outside the closed forms stays unsupported', () => {
   for (const text of [
     '0%概率免疫异常状态',
     '101%概率免疫异常状态',
-    '首次上场,对手当回合技能失效并翻转对手能力提升状态（BOSS无效）', // 翻转 has no closed primitive
+    '首次上场,随机偷取对手1件未知道具（BOSS无效）',
     '先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力；未知奖励', // unmatched sibling
   ]) {
     assert.equal(compileSoulText(text).supported, false, text);
   }
 });
 
-test('128 keeps its short text supported but its long text blocks the catalog entry', () => {
-  // The 限定效果（每场战斗限1次） long text is outside the closed grammar; the catalog must stay unsupported.
+test('128 short text and long text under 限定效果（每场战斗限1次）+ 登场时 agree and compile as model', () => {
   const catalog = buildSoulCatalog([{Id: 128, petId: [2724], tips: '首次登场前2回合受到致命伤害残留1点HP，首次登场前2回合免疫异常状态', isAdv: 0, intensify: 0, to: 0}],
     [{id: 1, effecticonid: 128, petid: 2724, Desc: '限定效果（每场战斗限1次）：\r\n登场时：\r\n2回合内受到致命伤害都保留1点体力\r\n2回合内免疫异常状态', isAdv: 0}]);
   const [def] = catalog.definitions;
-  assert.equal(def.support, 'unsupported');
-  assert.match(def.reason, /长说明/);
+  assert.equal(def.support, 'model');
+  assert.equal(def.reason, '');
 });
 
 test('probabilistic status immunity: the roll is per attempt and uses the given random only', () => {
