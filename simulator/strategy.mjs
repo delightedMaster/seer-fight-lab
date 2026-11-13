@@ -1,11 +1,12 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom} from './engine.mjs';
-import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers} from './statuses.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom, isVariablePower} from './engine.mjs';
+import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers, modifyOutgoingPowerForStatus} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
-import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook, attackDamageFloor} from './effects/registry.mjs';
+import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier} from './effects/registry.mjs';
+import {resolveGemEffects, GEM_NI_MING} from './equipment/index.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {computeAmpPhase, computeAmpExtraPhase, halvingMultiplier, foeReductionAuraMul} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
-import {hasStatUp} from './effects/ops.mjs';
+import {hasStatUp, GAME_STAT_KEYS} from './effects/ops.mjs';
 import {IGNORE_FOE_UP_IDS} from './effects/conditional-stage.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
 const item=name=>({type:'item',item:name});
@@ -37,9 +38,11 @@ function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;l
 function sample(probabilities,random){let r=random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
 export function compactData(state,data){
   const ids=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.id))),moves=data.moves.filter(m=>ids.has(m.ID)),effects=new Set(moves.flatMap(m=>m.SideEffect||[]));
+  const gemIds=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.gemId).filter(Boolean)));
   const visit=nodes=>{for(const n of nodes||[]){if(n.effectId!=null)effects.add(n.effectId);visit(n.then);visit(n.else);visit(n.actions);}};
   state.fighters.forEach(f=>visit(f.traits));
   const compact={...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id))};
+  if(data.gems)compact.gems=data.gems.filter(g=>gemIds.has(g.ID));
   if(data.soulCatalog)compact.soulCatalog={...data.soulCatalog,definitions:data.soulCatalog.definitions.filter(d=>state.fighters.some(f=>f.monsterId===d.monsterId&&f.soul?.id===d.id))};
   return compact;
 }
@@ -69,6 +72,20 @@ function continuation(state,data,random,clone){
 }
 function moveById(data,id){return data.moves.find(m=>m.ID===id);}
 function knownEffects(move){try{return parseEffects(move);}catch{return [];}}
+/** Expected base power before burn/status halving; accounts for zero-power random/variable attacks (61/70/118/604). */
+export function effectiveMovePower(move, self = null) {
+  let power = move?.Power || 0;
+  for (const e of knownEffects(move)) {
+    if (e.id === 61) power = 100;
+    else if (e.id === 70) power = 185;
+    else if (e.id === 118) power = (e.args[0] + e.args[1]) / 2;
+    else if (e.id === 604) {
+      const n = self?.moveStreak?.id === move.ID ? self.moveStreak.n + 1 : 1;
+      power = Math.min(e.args[3], (e.args[0] + e.args[1]) / 2 + (n - 1) * e.args[2]);
+    }
+  }
+  return power;
+}
 function expectedHitCount(effects, move) {
   for (const e of effects) {
     if (e.id === 31 && e.args?.length >= 2) return (e.args[0] + e.args[1]) / 2;
@@ -77,21 +94,24 @@ function expectedHitCount(effects, move) {
   if (Number.isInteger(n) && n > 1) return n;
   return 1;
 }
-function expectedHitProbability(move, self, sure = false) {
+function expectedHitProbability(move, self, sure = false, gemAcc = {hitPct: 0, ignoreDrop: 0}) {
   if (!move || move.MustHit || sure) return 1;
   if (![1, 2, 4].includes(move.Category)) return 1;
-  return Math.min(1, Math.max(0, move.Accuracy * accuracyStageMultiplier(self.stages.accuracy || 0) / 100));
+  const rawAccStage = self.stages.accuracy || 0;
+  const effStage = gemAcc.ignoreDrop > 0 && rawAccStage < 0 ? Math.min(0, rawAccStage + gemAcc.ignoreDrop) : rawAccStage;
+  return Math.min(1, Math.max(0, (move.Accuracy * accuracyStageMultiplier(effStage) + gemAcc.hitPct) / 100));
 }
-// One shield pool per hit. Multiplying (perHit - shield) by hitCount would bill the leftover shield again.
+// Multi-hit moves run the attack pipeline once on total base damage (perHit * hitCount) per #41,
+// so 1-hit blocks (46 / attackImmuneHits), point shields (49), and resource shields apply once.
 // Charges (left) are spent on a copy so that only a committed step changes the real effects.
 function probeOf(target) {
   const isIncoming = (e) => e.spec?.op === 'incoming';
   if (!target.effects?.some(isIncoming)) return target;
   return {...target, effects: target.effects.map((e) => (isIncoming(e) ? {...e, spec: {...e.spec}} : e))};
 }
-function sequentialHitTotal(perHit, hitCount, target, effects, commit, move, adjustOpts = {}) {
+function applyStrikeGuards(totalAmount, target, effects, commit, move, adjustOpts = {}) {
   if ((target.attackImmuneTurns || 0) > 0 || (target.attackDamageImmuneTurns || 0) > 0) return 0;
-  const ignoreShield = effects.some((e) => e.id === 1568 || (e.id === 2079 && (target.shield || 0) > 0));
+  const ignoreShield = adjustOpts.ignoreShield || effects.some((e) => e.id === 1568 || (e.id === 2079 && (target.shield || 0) > 0));
   const probe = probeOf(target);
   const blockFx = target.effects?.find((e) => e.id === 46 && e.hits > 0);
   const pointFx = target.effects?.find((e) => e.id === 49 && e.shield > 0);
@@ -101,15 +121,11 @@ function sequentialHitTotal(perHit, hitCount, target, effects, commit, move, adj
   let pointLeft = pointFx?.shield || 0;
   let resourceLeft = ignoreShield ? 0 : (target.shield || 0);
   let total = 0;
-  const full = Math.floor(hitCount + 1e-9);
-  const portions = Array.from({length: full}, () => 1);
-  const frac = hitCount - full;
-  if (frac > 1e-6) portions.push(frac);
-  for (const portion of portions) {
-    if (immuneLeft > 0) { immuneLeft -= 1; continue; }
-    if (blocksLeft > 0) { blocksLeft -= 1; continue; }
-    if (damageImmuneLeft > 0) { damageImmuneLeft -= 1; continue; }
-    let d = incomingAdjust(probe, {kind: 'attack', amount: perHit * portion, move, ...adjustOpts});
+  if (immuneLeft > 0) immuneLeft -= 1;
+  else if (blocksLeft > 0) blocksLeft -= 1;
+  else if (damageImmuneLeft > 0) damageImmuneLeft -= 1;
+  else {
+    let d = incomingAdjust(probe, {kind: 'attack', amount: totalAmount, move, ...adjustOpts});
     if (pointLeft > 0 && d > 0) {
       const absorbed = Math.min(pointLeft, d);
       pointLeft -= absorbed;
@@ -120,7 +136,7 @@ function sequentialHitTotal(perHit, hitCount, target, effects, commit, move, adj
       resourceLeft -= absorbed;
       d -= absorbed;
     }
-    total += Math.max(0, d);
+    total = Math.max(0, d);
   }
   if (commit) {
     if (probe !== target) target.effects = probe.effects;
@@ -166,15 +182,23 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   const bonus = auraPriority(fighter, move, state.fighters[1 - side]);
   if (bonus) value += bonus;
   let tier = forcedFirst(fighter, move);
+  const slot = fighter.moves.find(m => m.id === action);
+  const gemEffects = resolveGemEffects(slot?.gemId, data?.gems);
   if (moveHasPriorityHook(move)) {
     const foe = state.fighters[1 - side];
     // approx: a percent priority chance (482) counts as taken when its chance is at least 50.
     const foeMove = Number.isInteger(foeAction) ? moveById(data, foeAction) : null;
-    const ctx = {self: fighter, target: foe, foe, move, foeMove, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
+    const ctx = {self: fighter, target: foe, foe, move, slot, foeMove, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
     Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(foe.type, fighter.type, data) > 1});
     const fromMove = movePriorityAdd(move, ctx);
     if (fromMove) value += fromMove;
     tier = Math.max(tier, ctx.forcedTier ?? 0);
+  }
+  if (effectsHaveHook(gemEffects, 'priority')) {
+    const foe = state.fighters[1 - side];
+    const ctx = {self: fighter, target: foe, foe, move, slot, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
+    applySkillHook('priority', gemEffects, ctx);
+    value += ctx.priorityAdd;
   }
   value += FORCED_FIRST_BONUS * tier;
   // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
@@ -211,6 +235,9 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return noBlow();
   const effects=knownEffects(move);
+  const gemEffects=resolveGemEffects(slot?.gemId, data?.gems);
+  const allEffects=gemEffects.length?[...effects,...gemEffects]:effects;
+  const gemAcc=gemAccuracyModifier(gemEffects, (state?.boss ?? 0) !== 0);
   // Defender-held evasion (426 / 78 / 432 ...) and attacker-held sure hits (81, 1860 ...), as in engine.mjs.
   // Batch 29 (approx): soul hit modifiers for the round about to be played, mirroring traitHitModifiers in engine.mjs.
   const soulMust=Boolean(state&&self.traits?.length&&traitApprox(self,target,'hitCheck',state,{move,nextRound:true}).mustHit);
@@ -221,31 +248,45 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   if(extra.forceMiss && !sure)return noBlow();
   // 7: can only hit when the foe has more HP than the user (approx: a miss otherwise).
   if(effects.some(e=>e.id===7) && !(target.hp>self.hp))return noBlow();
-  const hitProb=sure?1:Math.max(0,expectedHitProbability(move,self)+soulDef.hitDelta/100)*(1-avoidDodge/100);
+  const hitProb=sure?1:Math.max(0,expectedHitProbability(move,self,false,gemAcc)+soulDef.hitDelta/100)*(1-avoidDodge/100);
   const hitCount=expectedHitCount(effects,move);
-  let power=move.Power||0;
+  const streakSelf={...self,moveStreak:self.moveStreak?.id===move.ID?{id:move.ID,n:self.moveStreak.n+1}:{id:move.ID,n:1}};
+  const powerCtx={
+    hook:'power',self:streakSelf,target,move,power:move.Power||0,noWeak:false,
+    turnIndex:extra.movedFirst===true?0:extra.movedFirst===false?1:null,
+    movedFirst:extra.movedFirst??null,random:()=>0.5,log(){},
+  };
+  Object.defineProperty(powerCtx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
   for(const e of effects){
-    if(e.id===2 && target.hp<target.maxHp/2) power*=2;
-    else if(e.id===539 && hasStatUp(target)) power*=2;
-    else if(e.id===35) power+=punishmentPowerBonus(move, target);
-    // Batch 9 (approx): random power uses the mean of its range; a streak (604) is not modelled.
-    else if(e.id===61) power=100;
-    else if(e.id===70) power=185;
-    else if(e.id===118||e.id===604) power=(e.args[0]+e.args[1])/2;
-    // Batch 10 (approx): 795 ramps power by min(cap, step × uses); uses counts this use on the shared moveStreak.
-    else if(e.id===795){const n=self.moveStreak?.id===move.ID?self.moveStreak.n+1:1;power*=1+Math.min(e.args[1],e.args[0]*n)/100;}
+    if(e.id===61) powerCtx.power=100;
+    else if(e.id===70) powerCtx.power=185;
+    else if(e.id===118) powerCtx.power=(e.args[0]+e.args[1])/2;
+    else if(e.id===604){
+      const n=streakSelf.moveStreak.n;
+      powerCtx.power=Math.min(e.args[3],(e.args[0]+e.args[1])/2+(n-1)*e.args[2]);
+    }else if(e.id===1129){
+      const chance=Math.min(100,e.args[0]*(hasStatUp(self)?2:1))/100;
+      powerCtx.power*=1+chance*(e.args[1]-1);
+    }else{
+      applySkillHook('power',[e],powerCtx);
+    }
   }
+  let power=powerCtx.power;
+  const noWeak=powerCtx.noWeak===true;
+  const variablePower=isVariablePower(move,move.Power||0,power);
+  if(!variablePower) power=modifyOutgoingPowerForStatus(self,move,power);
   const approxExtra={move,power,nextRound:true,armDurations:extra.armDurations===true,commitCharges:extra.commitCharges===true};
   const auraEntries=auraOutgoingEntries(self, move, target);
   let traitOutgoingMul=1, foePowerMul=1, incomingMul=1, traitHeal=0, attackBonus=0, defIgnorePct=0;
   const ignoreFoeUp=auraIgnoresFoeUp(self)||effects.some(e=>IGNORE_FOE_UP_IDS.has(e.id))||Boolean(state&&traitHasPassive(self,target,state,'ignoreFoeUp'));
   if(state&&self.traits?.length){
     const out=traitApprox(self,target,'modifyOutgoing',state,approxExtra);
-    traitOutgoingMul*=out.outgoingMul;
-    // Batch 29 r2: the holder's defence ignore (342) lowers the foe's defence in the roll below.
     defIgnorePct=out.defIgnorePct;
-    // Power multipliers (威力乘区) from traits enter the attack roll below.
-    if(out.power!=null&&out.power!==approxExtra.power){power=out.power;approxExtra.power=out.power;}
+    if(!variablePower){
+      traitOutgoingMul*=out.outgoingMul;
+      // Power multipliers (威力乘区) from traits enter the attack roll below unless 变威力 suppresses them.
+      if(out.power!=null&&out.power!==approxExtra.power){power=out.power;approxExtra.power=out.power;}
+    }
     traitHeal+=out.heal;
   }
   if(state&&target.traits?.length){
@@ -254,26 +295,56 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     // Batch 5: the defender's soul can lower this attacker's skill power (damage is linear in power).
     foePowerMul=traitApprox(target,self,'modifyFoeOutgoing',state).foePowerMul;
   }
-  // Batch 10 (approx): 1086 adds its percent while the user's HP is below the foe's (AMP phase).
-  let ampAddPct=0;
-  for(const e of effects) if(e.id===1086&&self.hp<target.hp) ampAddPct+=e.args[0];
+  const gemFlatPower=!variablePower&&[1,2].includes(move.Category)&&(move.Power||0)>0?gemPowerBonus(gemEffects):0;
+  if(gemFlatPower) power+=gemFlatPower;
+  let ampAddPct=0, ampExtraMuls=[], rawOutgoingMul=1;
+  let outIgnoreShield=false, outIgnoreCap=false, outEnduresFoe=false;
+  if(effectsHaveHook(allEffects,'outgoing')){
+    const outCtx={
+      hook:'outgoing',state,self,target,move,slot,power,movedFirst:extra.movedFirst??null,
+      variablePower,
+      ampAddPct:0,ampExtraMuls:[],outgoingMul:1,
+      ignoreShield:false,ignoreDamageCap:false,enduresFoe:false,
+      log(){},random:()=>1,
+    };
+    Object.defineProperty(outCtx,'foeCounters',{get:()=>effectiveness(target.type,self.type,data)>1});
+    Object.defineProperty(outCtx,'rawFactor',{get:()=>[1,2].includes(Number(move.Category))?effectiveness(move.Type,target.type,data):1});
+    applySkillHook('outgoing',allEffects,outCtx);
+    ampAddPct=outCtx.ampAddPct;
+    ampExtraMuls=outCtx.ampExtraMuls;
+    const trackedAmpMul=(1+ampAddPct/100)*ampExtraMuls.reduce((a,b)=>a*b,1);
+    rawOutgoingMul=trackedAmpMul>0?outCtx.outgoingMul/trackedAmpMul:1;
+    outIgnoreShield=outCtx.ignoreShield===true;
+    outIgnoreCap=outCtx.ignoreDamageCap===true;
+    outEnduresFoe=outCtx.enduresFoe===true;
+  }
   let dealt=0,strike=0;
   if([1,2].includes(move.Category)&&power>0){
-    // 760 (approx): a weak relation counts as neutral when the move carries it.
-    const factor=strikeEffectiveness({noWeak:effects.some(e=>e.id===760)},move.Type,target.type,data);
+    // 760 (approx): a weak relation counts as neutral when the move carries it; 逆命宝石 blends weak -> 1.
+    let factor=strikeEffectiveness({noWeak},move.Type,target.type,data);
+    if(factor>0&&factor<1&&!variablePower){
+      for(const ge of gemEffects){
+        const niMing=GEM_NI_MING[ge.id];
+        if(niMing){const p=niMing/100; factor=factor*(1-p)+p;}
+      }
+    }
     if(factor!==0){
       const stab=stabMultiplier(self.type,move.Type,data);
       const atk=attackStat(self,move.Category===1?'atk':'spAtk',target),def=defenseStat(target,move.Category===1?'def':'spDef',ignoreFoeUp,self)*(1-defIgnorePct/100);
       let perHit=attackRollRaw(self.level, power, atk, def, factor, stab, 236/255, foePowerMul);
       perHit=Math.max(1, perHit);
-      perHit=computeAmpPhase(perHit, {ampAddPct, auraEntries, traitOutgoingMul}).amount;
-      perHit=computeAmpExtraPhase(perHit, {auraEntries, statusMuls: incomingStatusAmpMultipliers(target, move.Category)});
+      let totalBase=perHit*hitCount;
+      totalBase=computeAmpPhase(totalBase, {ampAddPct, variablePower, auraEntries, traitOutgoingMul, rawOutgoingMul}).amount;
+      totalBase=computeAmpExtraPhase(totalBase, {ampExtraMuls, auraEntries, statusMuls: incomingStatusAmpMultipliers(target, move.Category)});
       const reduceMul=incomingMul * halvingMultiplier(target, move.Category, move.Type, data?.types) * foeReductionAuraMul(auraEntries);
-      const landed=enduresLethal(target, sequentialHitTotal(perHit, hitCount, target, effects, extra.commitCharges===true && hitProb>=1, move, {
+      const commit=extra.commitCharges===true && hitProb>=1;
+      const landed=enduresLethal(target, applyStrikeGuards(totalBase, target, effects, commit, move, {
         extraMul: reduceMul,
         floor: attackDamageFloor(effects),
-        ignoreCap: effects.some(e => e.id === 697),
-      }), {attackerEndure: effects.some((e)=>e.id===8)});
+        ignoreCap: outIgnoreCap || effects.some(e => e.id === 697),
+        ignoreShield: outIgnoreShield,
+      }), {attackerEndure: outEnduresFoe || effects.some((e)=>e.id===8)});
+      if(commit) consumeOutgoingAuraCharges(self, move);
       strike=landed;
       dealt=landed*(sure?1:hitProb);
     }
@@ -294,17 +365,19 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   }
   const attackDealt=dealt;
   let pink=0,heal=0;
-  for(const e of effects){
+  for(const e of allEffects){
     const a=e.args;
     if(e.id===93)pink+=(a[0]/100)*a[1]*hitProb;
     else if(e.id===11)pink+=(a[0]/100)*hitProb*(target.maxHp/8);
     else if(e.id===29)pink+=a[0];
     else if(e.id===1528)dealt+=a[0];
+    else if(e.id===1706&&(state?.boss??0)===0&&[1,2].includes(move.Category)&&strike===0){const amt=Math.floor(target.maxHp*a[0]/100);dealt+=amt*hitProb;heal+=amt*hitProb;}
     // Batch 9 (approx): kill chance counts as the foe's remaining HP times the chance (1318/1591/1673 roll first, then their alternative).
     else if(e.id===36||e.id===1318||e.id===1591)dealt+=target.hp*a[0]/100*hitProb;
     else if(e.id===1673)dealt+=target.hp*a[0]/100*hitProb+Math.max(0,a[1]-attackDealt)*(1-a[0]/100)*hitProb;
     else if(e.id===1282)dealt+=a[0]*hitProb;
     else if(e.id===423)dealt+=Math.floor(defenseStat(target,'def',ignoreFoeUp,self))*hitProb;
+    else if(e.id===593)pink+=stagedStat(a[0]===0?self:target,GAME_STAT_KEYS[a[1]])*a[2]/100*hitProb;
     else if(e.id===7)dealt+=Math.max(0,target.hp-self.hp)*hitProb;
     else if(e.id===831)pink+=self.maxHp*a[0]/100;
     else if(e.id===906)pink+=target.maxHp*a[0]/100;
@@ -343,7 +416,7 @@ export function projectedScore(state,data,actionA,actionB){
     if(opening.act[i]<=0)continue;
     const move=moveById(data,action);
     if(!move)continue;
-    const blow=expectedDamage(self,state.fighters[foe],move,data,state,{forceMiss:foeAuraForcesMiss(state.fighters[foe], order[0], foe)});
+    const blow=expectedDamage(self,state.fighters[foe],move,data,state,{forceMiss:foeAuraForcesMiss(state.fighters[foe], order[0], foe),movedFirst:order[0]===i});
     const scale=opening.act[i];
     hp[foe]=Math.max(0,hp[foe]-blow.dealt*scale);
     if(blow.recoil) hp[i]=Math.max(0,hp[i]-blow.recoil*scale);

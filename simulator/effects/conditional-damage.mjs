@@ -2,12 +2,12 @@
 // Registered through conditional.mjs (single registration path). Same argument-kind letters as SHAPES.
 // Streak counting reuses effect 9's moveStreak (bumped on 'onUse', read after the attack or in the power hook).
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
-import {stagedStatOf, applyOutgoingAmp} from './ops.mjs';
+import {stagedStatOf, applyOutgoingAmp, GAME_STAT_KEYS} from './ops.mjs';
 
 export const DAMAGE_SHAPES = {
-  428: 'n', 990: 'n', 422: 'p', 534: '', 943: 'p', 459: 'p', 455: 'fn', 774: 'f',
+  428: 'n', 990: 'n', 422: 'p', 534: '', 943: 'p', 459: 'p', 593: 'bsp', 455: 'fn', 774: 'f', 728: 'f',
   1155: 'ppp', 411: 'ppp', 1072: 'ppp', 1163: 'ppp', 429: 'nnn', 497: 'nnn',
-  645: 'ff', 132: '', 845: 'fp', 1652: 'fn', 1443: 'pp', 1360: 'p', 488: 'np', 567: '',
+  645: 'ff', 132: '', 845: 'fp', 1652: 'fn', 1443: 'pp', 1360: 'p', 488: 'np', 567: '', 1252: 'fnfn',
   611: 'tn', 1004: 'tn',
 };
 
@@ -52,6 +52,7 @@ export function buildConditionalDamage(h, k) {
     534: [always, pink(c => defSum(c.self) * 10 / 100)],
     943: [always, pink((c, a) => defSum(c.self) * a[0] / 100)],
     459: [always, pink((c, a) => stagedStatOf(c.target, 'def') * a[0] / 100)],
+    593: [always, pink((c, a) => stagedStatOf(a[0] === 0 ? c.self : c.target, GAME_STAT_KEYS[a[1]]) * a[2] / 100)],
     455: [always, fixed((c, a) => Math.floor(lostHp(c) / a[0]) * a[1])],
     774: [selfHigher, pink((c, a) => c.target.maxHp / a[0])],
   };
@@ -117,6 +118,21 @@ export function buildConditionalDamage(h, k) {
       return applyOutgoingAmp(c, pct(c, a));
     }});
   }
+  defs.set(1252, {hooks: ['outgoing'], apply(c, a) {
+    const ratio = c.self.hp / c.self.maxHp;
+    const hit2 = ratio < 1 / a[2];
+    const hit1 = ratio < 1 / a[0];
+    let mul = null;
+    if (hit2 && (!hit1 || a[2] >= a[0])) mul = a[3];
+    else if (hit1) mul = a[1];
+    if (mul == null || mul <= 1) return false;
+    return applyOutgoingAmp(c, (mul - 1) * 100);
+  }});
+  defs.set(728, {hooks: ['afterAttack'], apply(c, a) {
+    if (c.target.hp <= 0) return false;
+    h.queueTurnEnd(c.self, 728, {op: 'turnEndCut', denom: a[0]});
+    return true;
+  }});
 
   // Skill-gated fixed damage for N rounds after the applying move (the applying move does not trigger it).
   const skillFixedAura = (spec, label) => {
