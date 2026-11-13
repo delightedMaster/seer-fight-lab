@@ -243,3 +243,14 @@ test('per-round auras and random stat picks', () => {
   assert.equal(Object.values(rnd).filter(v => v === 1).length, 3);
   assert.equal(Object.values(self(run(FIRST, fx(1467, [3, 1]))).stages).filter(v => v === 2).length, 3);
 });
+
+test('562 applies self stage vector and doubles when foe has the matching status', () => {
+  const args = [1, 0, 1, 0, 1, 0, 1]; // +1 atk/+1 spAtk/+1 spd, doubled when foe is burned (client status 1)
+  const normal = self(run({}, fx(562, args, {Category: 4, Power: 0})));
+  assert.deepEqual([normal.stages.atk, normal.stages.spAtk, normal.stages.spd], [1, 1, 1]);
+
+  const b = lab({moves: [fx(562, args, {Category: 4, Power: 0})]});
+  b.state.fighters[1].statuses = [{id: 1, turns: 2}]; // 烧伤 (engine id 1 === client index 1)
+  const doubled = stepBattle(b.state, [1, 2], b.data).fighters[0];
+  assert.deepEqual([doubled.stages.atk, doubled.stages.spAtk, doubled.stages.spd], [2, 2, 2]);
+});

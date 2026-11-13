@@ -8,6 +8,7 @@ import {
   projectedScore,
   compactData,
   expectedDamage,
+  effectiveMovePower,
   actionPriorityValue,
   roundStartExpectation,
 } from './strategy.mjs';
@@ -46,8 +47,10 @@ function bestDamagingMove(fighter, data) {
   for (const slot of fighter.moves) {
     if (slot.pp <= 0) continue;
     const move = data.moves.find((m) => m.ID === slot.id);
-    if (!move || ![1, 2].includes(move.Category) || !(move.Power > 0)) continue;
-    const s = move.Power * (move.Category === 1 ? 1.02 : 1);
+    if (!move || ![1, 2].includes(move.Category)) continue;
+    const power = effectiveMovePower(move, fighter);
+    if (!(power > 0)) continue;
+    const s = power * (move.Category === 1 ? 1.02 : 1);
     if (s > score) {
       score = s;
       best = move;
@@ -78,7 +81,7 @@ export function evaluateStateValue(state, data) {
     const defKey = move.Category === 1 ? 'def' : 'spDef';
     const raw = attackRollRaw(
       self.level,
-      move.Power,
+      effectiveMovePower(move, self),
       self.stats[atkKey] * stageMultiplier(self.stages[atkKey] || 0),
       foe.stats[defKey] * stageMultiplier(foe.stages[defKey] || 0),
       1,
@@ -169,7 +172,7 @@ export function pruneLegalActions(state, side, data) {
 function isDamagingAction(action, data) {
   if (!Number.isInteger(action)) return false;
   const move = moveById(data, action);
-  return Boolean(move && [1, 2].includes(move.Category) && move.Power > 0);
+  return Boolean(move && [1, 2].includes(move.Category) && effectiveMovePower(move) > 0);
 }
 
 export function eliminateDominated(matrix, { rowMask = null, colMask = null } = {}) {
@@ -342,6 +345,7 @@ export function expectedStepState(state, actions, data) {
       armDurations: true,
       commitCharges: opening.act[i] >= 1,
       forceMiss,
+      movedFirst: order[0] === i,
     });
     if (blow.connected && opening.act[i] >= 1) {
       applyExpectedStages(self, move, data);

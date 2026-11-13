@@ -166,5 +166,6 @@ test('694 granted by a status skill is 属性下回合无条件必先; by an att
     const s = createBattle({seed: 10, fighters: [901, 902].map(id => ({monsterId: id, stats: {...BASE}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
     const next = stepBattle(s, [1, 2], d);
     assert.equal(next.fighters[0].effects.find(e => e.id === 694)?.spec.tier, tier);
+    assert.ok(next.events.some(e => e.text.includes('下 2 回合攻击必定先出手') && !e.text.includes('下N回合')));
   }
 });

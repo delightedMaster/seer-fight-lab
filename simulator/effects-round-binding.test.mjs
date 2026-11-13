@@ -105,6 +105,45 @@ test('clearRoundEffects skips count-based and trait-origin entries', () => {
   assert.deepEqual(fighter.effects.map(e => e.id), [46, 60, 855]);
 });
 
+test('1179 clears foe round effects and grants count-based extra outgoing boost immune to round clear', () => {
+  const {data} = lab();
+  const m1179 = {ID: 7, Name: '消强增伤', Category: 1, Type: 1, MaxPP: 10, Power: 50, Priority: 0, MustHit: true, Accuracy: 100, CritRate: 0, SideEffect: [1179], SideEffectArg: [2, 100]};
+  const d = {
+    ...data,
+    moves: [...data.moves.map(m => (m.ID === 4 ? {...m, Category: 1, Power: 50, SideEffect: [], SideEffectArg: []} : m)), m1179],
+    monsters: data.monsters.map(m => ({...m, regularMoveIds: [...m.regularMoveIds, 7]})),
+  };
+  let s = createBattle({seed: 1, fighters: [0, 1].map(i => ({monsterId: i + 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: i ? 90 : 120}, moveIds: [7, 2, 3, 4]}))}, d);
+
+  // Without foe round effects: fails to grant 1179
+  let s0 = stepBattle(s, [7, 3], d);
+  assert.equal(s0.fighters[0].effects.some(e => e.id === 1179), false);
+
+  // With foe round effect: clears it, grants 2-hit 1179 (+100% extra) countBased aura
+  s0.fighters[1].effects.push(createRoundEffect(47, [2]));
+  let s1 = stepBattle(s0, [7, 3], d);
+  const fx = s1.fighters[0].effects.find(e => e.id === 1179);
+  assert.equal(fx?.countBased, true);
+  assert.equal(fx?.spec.left, 2);
+
+  // Status move (3) neither consumes 1179 nor gets boosted; foe 180 does not clear countBased 1179
+  let s2 = stepBattle(s1, [3, 2], d);
+  assert.equal(s2.fighters[0].effects.find(e => e.id === 1179)?.spec.left, 2);
+
+  // Attacking with move 4 (Power 50) consumes 1 charge and applies ~2x (AMP_EXTRA)
+  const hpBefore = s2.fighters[1].hp;
+  let s3 = stepBattle(s2, [4, 3], d);
+  assert.equal(s3.fighters[0].effects.find(e => e.id === 1179)?.spec.left, 1);
+  const dealtBoosted = hpBefore - s3.fighters[1].hp;
+
+  let s4 = stepBattle(s3, [4, 3], d);
+  assert.equal(s4.fighters[0].effects.some(e => e.id === 1179), false, 'exhausted after 2 attacks');
+  const hpAfterExhaust = s4.fighters[1].hp;
+  let s5 = stepBattle(s4, [4, 3], d);
+  const dealtUnboosted = hpAfterExhaust - s5.fighters[1].hp;
+  assert.ok(dealtBoosted > dealtUnboosted * 1.5);
+});
+
 function cloneWith(state, index, effects) {
   const next = structuredClone(state);
   next.fighters[index].effects = effects;

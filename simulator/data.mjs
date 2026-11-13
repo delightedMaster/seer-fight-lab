@@ -14,10 +14,14 @@ export function loadSoulData(root = defaultDataRoot()) {
 }
 export function loadData({dataRoot = defaultDataRoot()} = {}) {
   const read = name => JSON.parse(fs.readFileSync(path.join(dataRoot, 'client-decoded', name + '.json'), 'utf8')).data;
+  const readOptional = name => {
+    const file = path.join(dataRoot, 'client-decoded', name + '.json');
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).data : null;
+  };
   const supplementalPath=path.join(dataRoot, 'mw-effects/supplemental-effects.json');
   const supplemental=fs.existsSync(supplementalPath)?JSON.parse(fs.readFileSync(supplementalPath,'utf8')):null;
   return {monsters:read('monsters').Monsters.Monster.filter(m=>m.ID>=1 && m.ID<=MAX_MONSTER_ID), moves:read('moves').MovesTbl.Moves.Move,
     types:read('skillTypes').root.item, relations:read('typesRelation').Root.Relation,
-    effects:read('skill_effect').data, supplemental, soulCatalog:loadSoulData(dataRoot)};
+    effects:read('skill_effect').data, gems:readOptional('gems')?.Gems?.Gem ?? [], supplemental, soulCatalog:loadSoulData(dataRoot)};
 }
 

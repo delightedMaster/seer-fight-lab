@@ -1,5 +1,6 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp, clearMoveSlotsPp} from './ops.mjs';
+import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU} from '../equipment/gems.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
@@ -404,8 +405,7 @@ reg(583, {hooks: ['afterAttack'], apply(ctx, args) {
     return false;
   }
   const chosen = pickSome(ctx.target.moves, args[0], ctx.random);
-  const changed=chosen.some(slot=>slot.pp>0);
-  for (const slot of chosen) slot.pp = 0;
+  const changed = clearMoveSlotsPp(ctx.target, chosen, ctx);
   ctx.log(`${ctx.target.name} 的 ${chosen.length} 个技能 PP 被归零`); return changed;
 }});
 
@@ -513,8 +513,149 @@ reg(2181, {hooks: ['afterAttack'], apply(ctx) {
 }});
 
 reg(2183, {hooks: ['outgoing'], apply(ctx, args) {
+  if (ctx.isGem && (ctx.state?.boss ?? 0) !== 0) return false;
   if (!hasStatUp(ctx.self)) return false;
   return applyOutgoingAmp(ctx, args[0]);
+}});
+
+reg(543, {hooks: ['outgoing'], apply(ctx, args) {
+  if (!(args[0] > 0)) return false;
+  ctx.critBonus = (ctx.critBonus ?? 0) + args[0] / 100;
+  return true;
+}});
+
+for (const id of Object.keys(GEM_POWER_BONUS)) reg(Number(id), {hooks: [], apply() { return false; }});
+
+reg(1703, {hooks: [], apply() { return false; }});
+
+reg(1704, {hooks: ['afterAttack'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0 || !ctx.hit || ctx.target.hp <= 0) return false;
+  if (ctx.random() * 100 >= args[0]) return false;
+  let changed = false;
+  for (const slot of ctx.target.moves) {
+    if (slot.pp > 0) { slot.pp = Math.max(0, slot.pp - 1); changed = true; }
+  }
+  ctx.log(`${ctx.self.name} 触发活力消耗宝石，${ctx.target.name} 全技能 PP 减少 1 点`);
+  return changed;
+}});
+
+reg(1705, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (!ctx.hit) return false;
+  if (ctx.random() * 100 >= args[0]) return false;
+  let changed = false;
+  for (const slot of ctx.self.moves) {
+    const cap = slot.maxPp ?? Infinity;
+    if (slot.pp < cap) { slot.pp = Math.min(cap, slot.pp + 1); changed = true; }
+  }
+  ctx.log(`${ctx.self.name} 触发活力恢复宝石，全技能 PP 恢复 1 点`);
+  return changed;
+}});
+
+reg(1706, {hooks: ['afterAttack'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0 || !ctx.hit || ctx.target.hp <= 0) return false;
+  if (![1, 2].includes(Number(ctx.move?.Category)) || (ctx.dealt ?? 0) !== 0) return false;
+  const amount = Math.floor(ctx.target.maxHp * args[0] / 100);
+  if (amount <= 0) return false;
+  const {removed, gained} = skillDrain(ctx, ctx.target, amount);
+  ctx.log(`${ctx.self.name} 触发追命宝石，吸取 ${ctx.target.name} ${removed} 点体力（恢复 ${gained} 点）`);
+  return removed > 0 || gained > 0;
+}});
+
+reg(1707, {hooks: ['outgoing'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0 || ![1, 2].includes(Number(ctx.move?.Category))) return false;
+  if (!((ctx.rawFactor ?? 1) > 1)) return false;
+  return applyOutgoingAmp(ctx, args[0]);
+}});
+
+for (const [id, chance] of Object.entries(GEM_NI_MING)) {
+  reg(Number(id), {hooks: ['outgoing'], apply(ctx) {
+    if (![1, 2].includes(Number(ctx.move?.Category)) || ctx.variablePower) return false;
+    const f = ctx.rawFactor ?? 1;
+    if (!(f > 0 && f < 1)) return false;
+    if (ctx.random() * 100 >= chance) return false;
+    ctx.noWeak = true;
+    ctx.log(`${ctx.self.name} 触发逆命宝石，微弱攻击克制关系变为普通`);
+    return true;
+  }});
+}
+
+for (const [id, threshold] of Object.entries(GEM_JI_FENG)) {
+  reg(Number(id), {hooks: ['priority'], apply(ctx) {
+    if (ctx.self.hp >= threshold) return false;
+    ctx.priorityAdd += 1;
+    return true;
+  }});
+}
+
+for (const [id, threshold] of Object.entries(GEM_XUN_LEI)) {
+  reg(Number(id), {hooks: ['priority'], apply(ctx) {
+    if (ctx.target.hp >= threshold) return false;
+    ctx.priorityAdd += 1;
+    return true;
+  }});
+}
+
+for (const id of Object.keys(GEM_ZHEN_MU)) reg(Number(id), {hooks: [], apply() { return false; }});
+
+reg(2215, {hooks: ['outgoing'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0 || ![1, 2].includes(Number(ctx.move?.Category))) return false;
+  const maxPp = ctx.slot?.maxPp ?? ctx.move?.MaxPP;
+  const pp = ctx.slot?.pp;
+  if (!(maxPp > 0) || pp == null) return false;
+  const ratioPct = Math.max(0, maxPp - pp) / maxPp * 100;
+  const steps = Math.floor((ratioPct + 1e-9) / 20);
+  if (steps <= 0) return false;
+  return applyOutgoingAmp(ctx, steps * args[0]);
+}});
+
+reg(2216, {hooks: ['outgoing'], apply(ctx, args) {
+  if (ctx.isGem && (ctx.state?.boss ?? 0) !== 0) return false;
+  if (!(args[0] > 0)) return false;
+  ctx.critDamagePct = (ctx.critDamagePct ?? 0) + args[0];
+  return true;
+}});
+
+for (const [id, rule] of Object.entries(GEM_MI_ZHOU)) {
+  reg(Number(id), {hooks: ['onUse'], apply(ctx) {
+    if ((ctx.state?.boss ?? 0) !== 0) return false;
+    ctx.self.nextStatusBoost = {minChance: rule.minChance, boostPct: rule.boostPct};
+    ctx.log(`${ctx.self.name} 触发秘咒宝石，下次 >${rule.minChance}% 异常附加概率 +${rule.boostPct}%`);
+    return true;
+  }});
+}
+
+reg(2516, {hooks: ['afterAttack', 'miss'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0) return false;
+  let downLevels = 0;
+  for (const key of STAT_KEYS) {
+    const v = ctx.target.stages?.[key] ?? 0;
+    if (v < 0) downLevels += -v;
+  }
+  const pct = Math.min(args[1], downLevels * args[0]);
+  if (!(pct > 0)) return false;
+  grantTurn(ctx.self, 2516, 1, {bind: 'self', spec: {op: 'outgoingMul', actsOn: 'foe', attacksOnly: true, a: Math.max(0, 1 - pct / 100)}});
+  ctx.log(`${ctx.self.name} 触发失力宝石，当回合 ${ctx.target.name} 攻击伤害减少 ${pct}%`);
+  return true;
+}});
+
+for (const id of [2517, 2518, 2519, 2520, 2521]) reg(id, {hooks: [], apply() { return false; }});
+
+reg(2522, {hooks: ['afterAttack', 'miss'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0) return false;
+  const lost = ctx.self.shieldLostLastRound ?? 0;
+  const gain = Math.min(args[1], Math.floor(lost * args[0] / 100));
+  if (!(gain > 0)) return false;
+  ctx.addShield(ctx.self, gain);
+  return true;
+}});
+
+reg(2523, {hooks: ['afterAttack', 'miss'], apply(ctx, args) {
+  if ((ctx.state?.boss ?? 0) !== 0) return false;
+  const lost = ctx.self.barrierLostLastRound ?? 0;
+  const gain = Math.min(args[1], Math.floor(lost * args[0] / 100));
+  if (!(gain > 0)) return false;
+  ctx.addBarrier(ctx.self, gain);
+  return true;
 }});
 
 const TURN_LABEL = {
@@ -542,6 +683,7 @@ const TURN_LABEL = {
   52: '先手使对手攻击未命中',
   53: '攻击伤害提升',
   54: '攻击伤害降低',
+  2516: '对手攻击伤害降低',
   // Second aura of an effect that grants two 下 N 回合 states (the first one uses the plain effect id).
   '827:dmg': '攻击伤害翻倍',
   '1552:sure': '攻击必定命中',
@@ -974,9 +1116,13 @@ reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 // Condition -> action effects (先出手 / 击败 / 伤害阈值 ...), see conditional.mjs.
+function queueTurnEnd(fighter, id, spec) {
+  replaceEffect(fighter, {id, kind: 'pending', turns: null, hits: null, shield: null, spec});
+}
+
 const CONDITIONAL_HELPERS = {
   skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
-  skillGate, turnGate, grantTurn, announceTurn,
+  skillGate, turnGate, grantTurn, announceTurn, queueTurnEnd,
   kill: ctx => applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage'),
   applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
 };
@@ -991,10 +1137,35 @@ export function applySkillHook(hook, effects, ctx) {
     if (!def) throw Error(`未注册技能效果 ${effect.id}`);
     if (!def.hooks.includes(hook)) continue;
     const prev = ctx.hook;
+    const prevGem = ctx.isGem;
     ctx.hook = hook;
+    ctx.isGem = Boolean(effect.gem);
     def.apply(ctx, effect.args);
+    ctx.isGem = prevGem;
     ctx.hook = prev;
   }
+}
+
+export function gemPowerBonus(effects) {
+  let bonus = 0;
+  for (const effect of effects || []) {
+    const v = GEM_POWER_BONUS[effect.id];
+    if (v) bonus += v;
+  }
+  return bonus;
+}
+
+export function gemAccuracyModifier(effects, isBoss = false) {
+  if (isBoss) return {hitPct: 0, ignoreDrop: 0};
+  let hitPct = 0;
+  let ignoreDrop = 0;
+  for (const effect of effects || []) {
+    const rule = GEM_ZHEN_MU[effect.id];
+    if (!rule) continue;
+    hitPct += rule.hitPct;
+    ignoreDrop = Math.max(ignoreDrop, rule.ignoreDrop);
+  }
+  return {hitPct, ignoreDrop};
 }
 
 export function invokeSkillEffect(id, args, ctx) {
@@ -1166,7 +1337,8 @@ export function auraIgnoresFoeUp(fighter) {
 export function auraOutgoingEntries(fighter, move, foe = null) {
   const entries = [];
   const matches = spec => (!spec.attacksOnly || [1, 2].includes(move?.Category))
-    && (spec.moveType == null || move?.Type === spec.moveType);
+    && (spec.moveType == null || move?.Type === spec.moveType)
+    && (spec.left == null || spec.left > 0);
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul' || effect.spec.actsOn) continue;
     if (!matches(effect.spec)) continue;
@@ -1177,6 +1349,39 @@ export function auraOutgoingEntries(fighter, move, foe = null) {
     entries.push({id: effect.id, factor: effect.spec.a, actsOn: effect.spec.actsOn, extra: Boolean(effect.spec.extra)});
   }
   return entries;
+}
+
+/** Consume count-based outgoing aura charges (e.g. 1179) after a hitting attack strike. */
+export function consumeOutgoingAuraCharges(fighter, move) {
+  if (!fighter?.effects?.length) return;
+  const matches = spec => spec?.op === 'outgoingMul' && !spec.actsOn && spec.left != null
+    && (!spec.attacksOnly || [1, 2].includes(move?.Category))
+    && (spec.moveType == null || move?.Type === spec.moveType);
+  const charged = fighter.effects.filter(effect => activeTurn(effect) && matches(effect.spec));
+  if (!charged.length) return;
+  for (const effect of charged) effect.spec.left -= 1;
+  fighter.effects = fighter.effects.filter(effect => !(effect.spec?.op === 'outgoingMul' && effect.spec.left != null && effect.spec.left <= 0));
+}
+
+export function procTurnEndEffects(fighter, ctx) {
+  if (!fighter?.effects?.length) return;
+  const due = fighter.effects.filter(effect => effect.kind === 'pending' && effect.spec?.op === 'turnEndCut');
+  if (!due.length) return;
+  fighter.effects = fighter.effects.filter(effect => effect.kind !== 'pending');
+  for (const effect of due) {
+    if (fighter.hp <= 0 || ctx.target.hp <= 0) break;
+    if (!hasStatUp(fighter)) continue;
+    const n = applyChanneledDamage(ctx, ctx.target, ctx.target.maxHp / effect.spec.denom, 'direct');
+    ctx.log(`${ctx.target.name} 体力直接减少 ${n} 点`);
+  }
+}
+
+export function clearPendingEffects(fighters) {
+  for (const fighter of fighters) {
+    if (fighter?.effects?.some(effect => effect.kind === 'pending')) {
+      fighter.effects = fighter.effects.filter(effect => effect.kind !== 'pending');
+    }
+  }
 }
 
 export function auraOutgoingMul(fighter, move, foe = null) {
