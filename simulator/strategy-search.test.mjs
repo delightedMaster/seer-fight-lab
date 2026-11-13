@@ -256,3 +256,53 @@ test('legacy stepBattle unchanged when search only plans', () => {
   const after = stepBattle(state, [11, 12], data);
   assert.deepEqual(before, after);
 });
+
+test('searchTurnReport and planBattleWithSearch split or pin challenger identity (#40)', () => {
+  const stats = { hp: 50, atk: 200, def: 50, spAtk: 100, spDef: 50, spd: 100 };
+  const moves = [1, 2, 3, 4].map((ID) => ({ ID, Name: '猛击' + ID, Category: 1, Type: 1, MaxPP: 10, Power: 120, Priority: 0, MustHit: true, Accuracy: 100, SideEffect: [], SideEffectArg: [] }));
+  const data = {
+    moves,
+    effects: [],
+    types: [{ id: 1, en: ['normal'] }],
+    relations: [{ type: 'normal', Opponent: [{ type: 'normal', multiple: 1 }] }],
+    monsters: [1, 2].map((ID) => ({ ID, DefName: '精灵' + ID, Type: 1, stats, regularMoveIds: [1, 2, 3, 4], fifthMoveIds: [] })),
+  };
+  const state = createBattle({
+    seed: 10,
+    mode: 'experimental',
+    fighters: [
+      { monsterId: 1, moveIds: [1, 2, 3, 4], stats },
+      { monsterId: 2, moveIds: [1, 2, 3, 4], stats },
+    ],
+  }, data);
+  const forcedAura = { id: 694, kind: 'turn', turns: 3, hits: null, shield: null, spec: { op: 'forceFirst', attacksOnly: true, tier: 1 } };
+  state.fighters.forEach((f) => { f.effects = [{ ...forcedAura }]; });
+
+  const split = searchTurnReport(state, data, { fixedDepth: 2, seed: 5, timeBudgetMs: null, nodeBudget: 2000 });
+  assert.equal(split.challengerMode, 'split');
+  assert.deepEqual(split.identityCounts, [500, 500]);
+  assert.equal(split.byIdentity[0].outcomes.win, 0);
+  assert.equal(split.byIdentity[1].outcomes.win, 1);
+  assert.ok(Math.abs(split.outcomes.win - 0.5) < 1e-6);
+
+  const pinned0 = searchTurnReport(state, data, { fixedDepth: 2, seed: 5, challenger: 0, timeBudgetMs: null, nodeBudget: 2000 });
+  assert.equal(pinned0.challengerMode, 0);
+  assert.equal(pinned0.byIdentity[0].outcomes.win, 0);
+  assert.equal(pinned0.byIdentity[1].outcomes, null);
+  assert.equal(pinned0.outcomes.win, 0);
+
+  const pinned1 = searchTurnReport(state, data, { fixedDepth: 2, seed: 5, challenger: 1, timeBudgetMs: null, nodeBudget: 2000 });
+  assert.equal(pinned1.challengerMode, 1);
+  assert.equal(pinned1.byIdentity[1].outcomes.win, 1);
+  assert.equal(pinned1.byIdentity[0].outcomes, null);
+  assert.equal(pinned1.outcomes.win, 1);
+
+  const planSplit = planBattleWithSearch(state, data, { fixedDepth: 1, seed: 5 }, { mainLineActions });
+  assert.equal(planSplit.challengerMode, 'split');
+  assert.ok(planSplit.rounds[0].order.identityDependent);
+  assert.match(planSplit.rounds[0].order.label, /视挑战方身份而定/);
+
+  const planFixed = planBattleWithSearch(state, data, { fixedDepth: 1, seed: 5, challenger: 1 }, { mainLineActions });
+  assert.equal(planFixed.challengerMode, 1);
+  assert.equal(planFixed.rounds[0].order.first, 0);
+});
