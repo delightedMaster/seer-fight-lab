@@ -126,3 +126,51 @@ test('HP conditions: 132 compares current HP, 845 and 645 read the self HP ratio
   assert.ok(Math.abs(power(845, [2, 50], [200, 300], 300) - 150) < 1e-9);
   assert.equal(power(845, [2, 50], [100, 300], 300), 100);
 });
+
+test('593 adds staged self or target stat percent pink damage', () => {
+  const b = lab({
+    move: fx(593, [0, 4, 20], {Category: 4, Power: 0}), // 20% of self spd
+  });
+  b.state.fighters[0].stages.spd = 2; // 110 * 2 = 220 -> 44 pink
+  const s1 = stepBattle(b.state, [1, 2], b.data);
+  assert.equal(s1.fighters[1].hp, 256);
+
+  const b2 = lab({
+    move: fx(593, [1, 1, 50], {Category: 4, Power: 0}), // 50% of foe def
+  });
+  b2.state.fighters[1].stages.def = 1; // 100 * 1.5 = 150 -> 75 pink
+  const s2 = stepBattle(b2.state, [1, 2], b2.data);
+  assert.equal(s2.fighters[1].hp, 225);
+});
+
+test('1252 applies two-tier low-HP outgoing damage multiplier cleanly', () => {
+  const ctx = (hp, maxHp = 400) => ({hook: 'outgoing', self: {hp, maxHp}, ampAddPct: 0, ampExtraMuls: [], outgoingMul: 1});
+  const def = SKILL_EFFECTS.get(1252);
+  const full = ctx(400);
+  assert.equal(def.apply(full, [2, 1.5, 4, 2.5]), false);
+  assert.equal(full.ampAddPct, 0);
+
+  const mid = ctx(150); // < 1/2, >= 1/4 -> 1.5x (+50%)
+  assert.equal(def.apply(mid, [2, 1.5, 4, 2.5]), true);
+  assert.equal(mid.ampAddPct, 50);
+
+  const low = ctx(80); // < 1/4 -> 2.5x (+150%)
+  assert.equal(def.apply(low, [2, 1.5, 4, 2.5]), true);
+  assert.equal(low.ampAddPct, 150);
+});
+
+test('728 deals turn-end direct max-HP fraction cut when self has a stat-up', () => {
+  const bNoUp = lab({move: fx(728, [4], {Category: 4, Power: 0})});
+  const sNoUp = stepBattle(bNoUp.state, [1, 2], bNoUp.data);
+  assert.equal(sNoUp.fighters[1].hp, 300);
+  assert.equal(sNoUp.fighters[0].effects.some(e => e.kind === 'pending'), false);
+
+  const bUp = lab({move: fx(728, [4], {Category: 4, Power: 0})});
+  bUp.state.fighters[0].stages.atk = 1;
+  bUp.state.fighters[1].barrier = 200; // direct cut bypasses barrier
+  const sUp = stepBattle(bUp.state, [1, 2], bUp.data);
+  assert.equal(sUp.fighters[1].hp, 225);
+  // Pending effect only runs for the current round, not future rounds.
+  const sNext = stepBattle(sUp, [2, 2], bUp.data);
+  assert.equal(sNext.fighters[1].hp, 225);
+});

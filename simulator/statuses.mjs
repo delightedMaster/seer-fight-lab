@@ -348,14 +348,25 @@ export function tickStatusDurations(fighters, ctx) {
   }
 }
 
+export function consumeStatusChanceBoost(attacker, baseChance, log) {
+  const boost = attacker?.nextStatusBoost;
+  if (!boost || !(baseChance > boost.minChance)) return baseChance;
+  attacker.nextStatusBoost = null;
+  const boosted = Math.min(100, baseChance + boost.boostPct);
+  log?.(`${attacker.name} 触发秘咒宝石，异常状态附加概率提升 ${boost.boostPct}%（${baseChance}% → ${boosted}%）`);
+  return boosted;
+}
+
 export function tryInflictFromEffect(effect, self, target, random, log) {
   const spec = STATUS_INFLICT[effect.id];
   if (!spec) return false;
-  if (random() * 100 >= effect.args[spec.chanceIndex]) {
+  const victim = spec.target === 'self' ? self : target;
+  let chance = effect.args[spec.chanceIndex];
+  if (victim !== self) chance = consumeStatusChanceBoost(self, chance, log);
+  if (random() * 100 >= chance) {
     log(`${STATUS_DEFS[spec.statusId].name}未触发`);
     return {processed: true, succeeded: false, reason: 'chance'};
   }
-  const victim = spec.target === 'self' ? self : target;
   const source = victim === self ? target : self;
   if (spec.stack && spec.statusId === 11) {
     const succeeded = addWeaknessLayer(victim, log, source);

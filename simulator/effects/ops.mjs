@@ -1,5 +1,6 @@
 // Shared mechanics for skill SideEffects and trait primitives.
 // Logging stays with the caller so skill text can stay byte-for-byte.
+import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 
 export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
 export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
@@ -114,5 +115,34 @@ export function resolveStageKey(stat) {
   if (stat === 'bothDefenses' || stat === 'both defenses') return ['def', 'spDef'];
   if (!STAT_KEYS.includes(stat)) throw Error(`能力项无效：${stat}`);
   return [stat];
+}
+
+export function clearMoveSlotsPp(target, slots, ctx) {
+  let changed = false;
+  const pvp = (ctx?.state?.boss ?? 0) === 0;
+  const turnsOnField = target.turnsOnField ?? ctx?.state?.round ?? 1;
+  const gemsData = ctx?.state?.data?.gems;
+  const random = ctx?.random ?? Math.random;
+  for (const slot of slots) {
+    if (slot.pp <= 0) continue;
+    let keep = 0;
+    if (pvp && slot.gemId) {
+      const gem = gemById(slot.gemId, gemsData);
+      for (const eff of gem?.skillEffects ?? []) {
+        const rule = GEM_PP_KEEP[eff.id];
+        if (rule && turnsOnField <= rule.rounds && random() * 100 < rule.chancePct) {
+          keep = Math.max(keep, Math.min(slot.pp, rule.keepPp));
+        }
+      }
+    }
+    if (keep > 0) {
+      if (slot.pp > keep) { slot.pp = keep; changed = true; }
+      ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
+    } else {
+      slot.pp = 0;
+      changed = true;
+    }
+  }
+  return changed;
 }
 

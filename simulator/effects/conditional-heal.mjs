@@ -1,7 +1,7 @@
 // Batch 6: heal / drain / PP effects, skill-gated heal auras and 消除 conditions.
 // Registered through conditional.mjs (single registration path). Specs stored on fighters are plain data
 // ({op:'heal'|'drain'|...}) interpreted by `runHealSpec`, which registry.mjs calls from `runSpec`.
-import {hasStatUp, hasStatDown, clearStageSign} from './ops.mjs';
+import {hasStatUp, hasStatDown, clearStageSign, clearMoveSlotsPp} from './ops.mjs';
 
 /** Same argument-kind letters as conditional.mjs SHAPES. */
 export const HEAL_SHAPES = {
@@ -177,8 +177,7 @@ export function buildHealPp(h, k) {
   // No BOSS exemption: these templates either say （boss有效） (1114, 805) or say nothing.
   const ppZero = count => (c, a) => {
     const chosen = h.pickSome(c.target.moves, count(a), c.random);
-    const changed = chosen.some(slot => slot.pp > 0);
-    for (const slot of chosen) slot.pp = 0;
+    const changed = clearMoveSlotsPp(c.target, chosen, c);
     c.log(`${c.target.name} 的 ${chosen.length} 个技能 PP 被归零`);
     return changed;
   };
