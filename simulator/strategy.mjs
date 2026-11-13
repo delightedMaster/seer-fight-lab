@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, peekBattleRandom} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, isFireTypeId} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingMul, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, punishmentPowerBonus, applySkillHook, effectsHaveHook} from './effects/registry.mjs';
@@ -79,7 +79,7 @@ function expectedHitCount(effects, move) {
 function expectedHitProbability(move, self, sure = false) {
   if (!move || move.MustHit || sure) return 1;
   if (![1, 2, 4].includes(move.Category)) return 1;
-  return Math.min(1, Math.max(0, move.Accuracy * stageMultiplier(self.stages.accuracy || 0) / 100));
+  return Math.min(1, Math.max(0, move.Accuracy * accuracyStageMultiplier(self.stages.accuracy || 0) / 100));
 }
 // One shield pool per hit. Multiplying (perHit - shield) by hitCount would bill the leftover shield again.
 // Charges (left) are spent on a copy so that only a committed step changes the real effects.
@@ -151,7 +151,7 @@ function spendsPp(fighter,action){
   return !(slot?.fifth&&blocksFifthSkill(fighter));
 }
 const noBlow = () => ({dealt:0, heal:0, recoil:0, strikeDamage:0, attacked:false, connected:false});
-export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null} = {}) {
+export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null, foeAction = null} = {}) {
   if (action?.item) return Infinity;
   const fighter = state.fighters[side];
   if (Number.isInteger(action) && hasPriorityBlock(fighter)) return -999;
@@ -164,15 +164,18 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   }
   const bonus = auraPriority(fighter, move, state.fighters[1 - side]);
   if (bonus) value += bonus;
-  if (forcedFirst(fighter, move)) value += FORCED_FIRST_BONUS;
+  let tier = forcedFirst(fighter, move);
   if (moveHasPriorityHook(move)) {
     const foe = state.fighters[1 - side];
     // approx: a percent priority chance (482) counts as taken when its chance is at least 50.
-    const ctx = {self: fighter, target: foe, foe, move, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
+    const foeMove = Number.isInteger(foeAction) ? moveById(data, foeAction) : null;
+    const ctx = {self: fighter, target: foe, foe, move, foeMove, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
     Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(foe.type, fighter.type, data) > 1});
     const fromMove = movePriorityAdd(move, ctx);
     if (fromMove) value += fromMove;
+    tier = Math.max(tier, ctx.forcedTier ?? 0);
   }
+  value += FORCED_FIRST_BONUS * tier;
   // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
   if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state, {move, nextRound: true}).priorityAdd;
   return value;
@@ -319,11 +322,11 @@ export function projectedScore(state,data,actionA,actionB){
   }
   const heal=[0,0];
   const actions=[actionA,actionB];
-  const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data));
+  const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data, {foeAction: actions[1-i]}));
   const bothItems=actions.every(action=>action?.item);
   const spd0=actingSpeed(state.fighters[0],state.fighters[1],state), spd1=actingSpeed(state.fighters[1],state.fighters[0],state);
-  const tied=!bothItems && priority[0]===priority[1] && spd0===spd1;
-  const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1);
+  const tied=!bothItems && priority[0]===priority[1] && spd0===spd1 && !bothForcedFirst(priority[0],priority[1]);
+  const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1, challengerOf(state));
   const opening=roundStartExpectation(state.fighters, actions, data);
   for(const i of order){
     if(hp[0]<=0||hp[1]<=0)break;

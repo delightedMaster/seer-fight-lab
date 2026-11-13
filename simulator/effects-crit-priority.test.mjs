@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createBattle, stepBattle, critChance} from './engine.mjs';
-import {critWithBonuses, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
+import {critWithBonuses, FORCED_FIRST_BONUS, FIRST_TIER} from './effects/conditional-crit-priority.mjs';
 import {hasStatusImmunity} from './statuses.mjs';
 import {actionPriorityValue} from './strategy.mjs';
 
@@ -50,10 +50,13 @@ test('forced first (694): a holder attack acts before a faster priority move', (
   assert.deepEqual(orderOf(run({moves: {4: {Priority: 1}}}, [[1, 2], [4, 2]]), 2), [0, 1]);
 });
 
-test('forced first: when both sides hold it, normal priority and speed decide', () => {
+// 2026-11-05: both sides 必先 → the challenged side acts first (华尔兹, user decision); priority and speed are not compared.
+test('forced first: when both sides hold it, the challenged side acts first', () => {
   const moves = {1: atk(694, [2]), 2: atk(694, [2], {Priority: 1})};
-  // Fighter 0 is faster, but fighter 1 has the higher priority move.
-  assert.deepEqual(orderOf(run({moves}, [[1, 2], [1, 2]]), 2), [1, 0]);
+  // Seed 7 → challenger side 1, challenged side 0; side 1 has the higher priority move and side 0 is faster.
+  assert.deepEqual(orderOf(run({moves}, [[1, 2], [1, 2]]), 2), [0, 1]);
+  // Seed 8 → challenger side 0: the challenged side 1 acts first even though side 0 is faster.
+  assert.deepEqual(orderOf(run({moves: {1: atk(694, [2]), 2: atk(694, [2])}, seed: 8}, [[1, 2], [1, 2]]), 2), [1, 0]);
 });
 
 test('foe-side priority aura (619): the foe loses priority for N rounds', () => {
@@ -204,11 +207,12 @@ test('immunity to attack damage with heal when moving first (170)', () => {
   assert.ok(second.fighters[0].hp < 200, 'moving second: the foe hit lands, no heal');
 });
 
-test('strategy: forced first adds the bonus to the action priority', () => {
+// 2026-11-05: the bonus is FORCED_FIRST_BONUS × 必先 tier; an aura without a tier counts as 攻击下回合无条件必先.
+test('strategy: forced first adds the tier bonus to the action priority', () => {
   const {state, data} = battle();
   const plain = battle().state;
   state.fighters[1].effects.push({id: 694, kind: 'turn', turns: 2, spec: {op: 'forceFirst', attacksOnly: true}});
-  assert.equal(actionPriorityValue(state, 2, 1, data) - actionPriorityValue(plain, 2, 1, data), FORCED_FIRST_BONUS);
+  assert.equal(actionPriorityValue(state, 2, 1, data) - actionPriorityValue(plain, 2, 1, data), FORCED_FIRST_BONUS * FIRST_TIER.attackNextRound);
   assert.equal(actionPriorityValue(state, 4, 1, data), actionPriorityValue(plain, 4, 1, data), 'a status move gets no bonus');
 });
 
@@ -232,6 +236,7 @@ test('crit bonus that grows per consecutive use (696) reaches 100% when the cap 
 
 test('battles without the new effects keep the same RNG draws and log (digest of 150 battles)', () => {
   // Digest computed on the parent commit (origin/effects/batch4-defense) with the same loop. Changing it means battles changed.
+  // Updated 2026-11-05 for step-wise attack rounding (docs/battle-mechanism-findings.md): hit damage moved by 1; a few battles then cross a threshold and diverge.
   const EFFECT_SETS = [[], [46], [49], [52], [44], [50], [41], [88], [447], [1568], [29], [6], [21], [1], [9], [31], [570], [972], [1204], [1315], [33], [3], [53, 54], [4], [5], [32], [58], [1220], [2]];
   const ARGS = {46: [2], 49: [30], 52: [2], 44: [3], 50: [2], 41: [2, 3], 88: [50, 2], 447: [20], 1568: [], 29: [20], 6: [2], 21: [1, 2, 3], 1: [], 9: [1, 5], 31: [2, 4], 570: [1], 972: [1], 1204: [1], 1315: [40], 33: [], 3: [], 53: [2, 2], 54: [2, 2], 4: [0, 100, 1], 5: [1, 100, 1], 32: [2], 58: [2], 1220: [2], 2: []};
   const lines = [];
@@ -253,5 +258,7 @@ test('battles without the new effects keep the same RNG draws and log (digest of
       lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
     }
   }
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '7875c04378a51faa9e5deb1cf6afc1e6fe39bcf980434c8c7e4b1f7d196d77f7');
+  // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
+  // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '83ef02597202da0c229ffcccb9c083bd4efe74d8c161f317b08382071382d3f3');
 });

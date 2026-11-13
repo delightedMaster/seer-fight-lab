@@ -183,6 +183,28 @@ function guardPanel(parsed) {
   return parsed.rules.some(n=>n.op!==PERMANENT_STAT_OP&&JSON.stringify(n).includes(`"op":"${PERMANENT_STAT_OP}"`))?null:parsed;
 }
 
+// #34「使用」包括 miss：「使用技能时 / 使用攻击技能 / 所有技能 / 每次使用技能」概率附加异常或能力变化，以及「每回合若自身后出手」
+// 降 PP，在出手流程「命中前」结算（beforeSkill：扣 PP 之后、命中判定之前；被对手魂印无效时也触发）。攻击限定的改为
+// beforeSkill + attackMove。需要命中或伤害的条款（固定伤害、造成伤害高于 N、吸血）不在此列，仍在命中后结算。
+const USE_FAMILIES=new Set(['skill-status-inflict','skill-stage-chance','attack-status','foe-pp-reduce']);
+const USE_WORDS=/使用(?:所有|攻击|属性)?技能|所有(?:攻击)?技能/;
+const MOVED_SECOND_PP=/^每回合若自身后出手/;
+function toBeforeSkill(node){
+  if(node.hook==='afterSkill')return {...node,hook:'beforeSkill'};
+  if(node.hook!=='afterAttack')return node;
+  const {hook,...rest}=node;
+  if(rest.if)return {...rest,hook:'beforeSkill',if:[{op:'attackMove'},...rest.if]};
+  return {hook:'beforeSkill',if:[{op:'attackMove'}],then:[rest]};
+}
+function useTiming(part,parsed){
+  if(!USE_FAMILIES.has(parsed.family))return parsed;
+  const pp=parsed.family==='foe-pp-reduce';
+  if(pp?!(MOVED_SECOND_PP.test(part)||USE_WORDS.test(part)):!USE_WORDS.test(part))return parsed;
+  if(!parsed.rules.some(n=>n.hook==='afterSkill'||n.hook==='afterAttack'))return parsed;
+  // A confirmed rule (user, #34), not a modelling guess: no extra assumption, so a 'complete' soul stays complete.
+  return {...parsed,rules:parsed.rules.map(toBeforeSkill)};
+}
+
 export function compileSoulText(source) {
   const text=stripSoulNamePrefix(stripVersionLabels(normalizeSoulText(source))); // batch 29 step 2: leading monster names
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
@@ -214,7 +236,8 @@ export function compileSoulText(source) {
       return gated.test(text)?gateReason:{supported:false,reason:`未完整解析：${part}`,rules:[],families:[]};
     }
     if(gated.test(part)&&!parsed.engine)return gateReason;
-    rules.push(...parsed.rules);families.add(parsed.family);for(const note of parsed.assumptions??[])assumptions.add(note);
+    const timed=useTiming(part,parsed);
+    rules.push(...timed.rules);families.add(timed.family);for(const note of timed.assumptions??[])assumptions.add(note);
   }
   if(!rules.length&&!families.has('no-battle-effect')&&!families.has('no-single-battle-effect'))return {supported:false,reason:'没有可执行的完整规则',rules:[],families:[]};
   try{validateTraits(rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
