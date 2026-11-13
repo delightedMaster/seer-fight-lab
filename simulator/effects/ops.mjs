@@ -90,6 +90,25 @@ export function addStage(fighter, key, delta) {
   return fighter.stages[key];
 }
 
+/**
+ * Record an outgoing damage boost into `ctx`. Generic boosts accumulate into additive
+ * `ampAddPct` (AMP phase); extra boosts accumulate into multiplicative `ampExtraMuls`
+ * (AMP_EXTRA phase). Also updates `ctx.outgoingMul` so isolated hook tests still observe it.
+ */
+export function applyOutgoingAmp(ctx, pct, {extra = false} = {}) {
+  if (!pct) return false;
+  const factor = 1 + pct / 100;
+  if (factor <= 0) return false;
+  ctx.outgoingMul *= factor;
+  if (extra) {
+    if (!ctx.ampExtraMuls) ctx.ampExtraMuls = [];
+    ctx.ampExtraMuls.push(factor);
+  } else {
+    ctx.ampAddPct = (ctx.ampAddPct ?? 0) + pct;
+  }
+  return true;
+}
+
 export function resolveStageKey(stat) {
   if (stat === 'all') return [...STAT_KEYS];
   if (stat === 'bothDefenses' || stat === 'both defenses') return ['def', 'spDef'];

@@ -270,7 +270,7 @@ export function buildHealPp(h, k) {
     1114: [clearedRound, ppZero(A(0))], 805: [clearedUp, ppZero(A(0))],
     548: [clearedUp, healFlat(A(0))], 995: [clearedUp, drainFoe(A(0))], 1523: [clearedRound, drainFlat(A(0))],
     959: [clearedRound, allOf('self', A(0))],
-    913: [clearedRound, damageAura(1, A(0))], 1124: [clearedRound, damageAura(A(0), A(1))],
+    913: [clearedRound, damageAura(1, A(0), true)], 1124: [clearedRound, damageAura(A(0), A(1), true)],
     1224: [clearedRound, critTurns(A(0))],
     1423: [always, orElse(clearedRound, inflict('foe', A(1), {chance: A(0)}), H(a => ({amt: {frac: a[2]}})))],
     1471: [always, orElse(clearedUp, inflict('foe', A(1), {chance: A(0)}), H(a => ({amt: {frac: a[2]}})))],

@@ -11,10 +11,10 @@
 //   spec.op === 'sure'     : the holder's own attacks always hit (81, delayed aura, attacks only).
 // `left` is a charge count ("下 N 次"): the entry is removed once it reaches 0.
 //
-// Order for one incoming attack (engine.mjs strike sections):
-//   attack damage -> percent reductions (all sources multiply) -> flat reductions -> cap
-//   -> immunity thresholds / immuneAll / immuneChance -> existing red pipeline (46 hit guard,
-//   44/50/41 halving, 49 point guard, shield) -> endure (last: lethal hit leaves 1 HP).
+// Order for one incoming attack (damage-pipeline.mjs REDUCE_FLAT -> REDUCE_PCT -> FLOOR -> CAP -> BLOCK):
+//   attack damage -> flat reductions -> percent reductions (additive specs summed & clamped to ±100,
+//   multiplied by extraMul such as 44/50/41/54 and soul mulIncoming) -> floor (447) -> cap (unless 697
+//   ignoreCap) -> block immunities / thresholds (unless suppressBlock) -> shield (49 / resource shield).
 // Fixed and percent (pink) damage use only the pct / cap / charge parts, before barrier absorption.
 //
 // Passive effects ("N 回合内") are granted by the applying action and count that round, like effect 52.
@@ -35,22 +35,48 @@ const PINK = 'pink';
 const live = e => e.kind === 'turn' && !e.delay && (e.turns == null || e.turns > 0);
 const attackLike = move => [1, 2].includes(move?.Category);
 
-/** Incoming damage modifiers. Returns the amount after percent, flat, cap and immunity steps (see header). */
-export function incomingAdjust(defender, {kind, amount, move = null, random = null, log = () => {}}) {
-  const list = defender.effects;
-  if (!list?.length || !(amount > 0)) return amount;
-  const specs = list.filter(e => live(e) && e.spec?.op === 'incoming' && e.spec.kind === kind
+export function collectIncomingDefenseSpecs(defender, kind, move = null) {
+  const list = defender?.effects;
+  if (!list?.length) return [];
+  return list.filter(e => live(e) && e.spec?.op === 'incoming' && e.spec.kind === kind
     && (e.spec.category == null || e.spec.category === move?.Category));
-  if (!specs.length) return amount;
+}
+
+export function consumeIncomingDefenseCharges(defender, specs) {
+  const charged = specs.filter(e => e.spec?.left != null);
+  if (!charged.length) return;
+  for (const e of charged) e.spec.left -= 1;
+  defender.effects = defender.effects.filter(e => !(e.spec?.left != null && e.spec.left <= 0));
+}
+
+export function applyDefenseFlat(specs, amount, extraFlat = 0) {
   let value = amount;
-  let mul = 1;
-  for (const e of specs) if (e.spec.pct != null) mul *= 1 - e.spec.pct / 100;
-  value = Math.floor(value * mul);
+  if (extraFlat > 0) value = Math.max(0, value - extraFlat);
   for (const e of specs) if (e.spec.flat != null) value = Math.max(0, value - e.spec.flat);
+  return value;
+}
+
+export function applyDefensePct(specs, amount, extraMul = 1) {
+  let addPct = 0;
+  for (const e of specs) if (e.spec.pct != null) addPct += e.spec.pct;
+  const clampedPct = Math.max(-100, Math.min(100, addPct));
+  const addFactor = 1 - clampedPct / 100;
+  return Math.max(0, Math.floor(amount * addFactor * extraMul));
+}
+
+export function applyDefenseCap(specs, amount, ignoreCap = false) {
+  if (ignoreCap) return amount;
+  let value = amount;
   for (const e of specs) if (e.spec.cap != null) value = Math.min(value, e.spec.cap);
-  if (specs.some(e => e.spec.immuneAll)) value = 0;
-  if (specs.some(e => e.spec.immuneBelow != null && value < e.spec.immuneBelow)) value = 0;
-  if (specs.some(e => e.spec.immuneAbove != null && value > e.spec.immuneAbove)) value = 0;
+  return value;
+}
+
+export function applyDefenseBlocks(specs, amount, {random = null, suppressBlock = false} = {}) {
+  if (suppressBlock || !(amount > 0)) return amount;
+  let value = amount;
+  if (specs.some(e => e.spec.immuneAll)) return 0;
+  if (specs.some(e => e.spec.immuneBelow != null && value < e.spec.immuneBelow)) return 0;
+  if (specs.some(e => e.spec.immuneAbove != null && value > e.spec.immuneAbove)) return 0;
   for (const e of specs) {
     if (e.spec.immuneChance == null || value <= 0) continue;
     // Expected value when no random source is given (strategy approximation).
@@ -60,13 +86,24 @@ export function incomingAdjust(defender, {kind, amount, move = null, random = nu
       value = Math.floor(value * (1 - e.spec.immuneChance / 100));
     }
   }
-  // Every charge is spent by a hit that reaches the modifiers.
-  const charged = specs.filter(e => e.spec.left != null);
-  if (charged.length) {
-    for (const e of charged) e.spec.left -= 1;
-    defender.effects = defender.effects.filter(e => !(e.spec?.left != null && e.spec.left <= 0));
-  }
-  if (value !== amount) {
+  return value;
+}
+
+/** Incoming damage modifiers: REDUCE_FLAT -> REDUCE_PCT (additive clamped ±100) -> FLOOR -> CAP -> BLOCK. */
+export function incomingAdjust(defender, {
+  kind, amount, move = null, random = null, log = () => {},
+  extraFlat = 0, extraMul = 1, floor = 0, ignoreCap = false, suppressBlock = false,
+}) {
+  if (!(amount > 0)) return amount;
+  const specs = collectIncomingDefenseSpecs(defender, kind, move);
+  if (!specs.length && !extraFlat && extraMul === 1 && !(floor > 0)) return amount;
+  let value = applyDefenseFlat(specs, amount, extraFlat);
+  value = applyDefensePct(specs, value, extraMul);
+  if (floor > 0 && value > 0) value = Math.max(value, floor);
+  value = applyDefenseCap(specs, value, ignoreCap);
+  value = applyDefenseBlocks(specs, value, {random, suppressBlock});
+  consumeIncomingDefenseCharges(defender, specs);
+  if (value === 0 || value < amount) {
     log(value === 0
       ? `${defender.name} 免疫了本次${kind === PINK ? '粉伤' : '攻击'}伤害`
       : `${defender.name} 受到的伤害减免为 ${value}（原 ${amount}）`);

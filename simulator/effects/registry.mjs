@@ -1,5 +1,5 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown} from './ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp} from './ops.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
@@ -513,7 +513,8 @@ reg(2181, {hooks: ['afterAttack'], apply(ctx) {
 }});
 
 reg(2183, {hooks: ['outgoing'], apply(ctx, args) {
-  if (hasStatUp(ctx.self)) {ctx.outgoingMul *= 1 + args[0] / 100;return true;} return false;
+  if (!hasStatUp(ctx.self)) return false;
+  return applyOutgoingAmp(ctx, args[0]);
 }});
 
 const TURN_LABEL = {
@@ -859,12 +860,14 @@ reg(683, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(693, {hooks: ['afterAttack'], apply(ctx, args) {
-  return delayedAura(ctx, 693, args[0], {op: 'outgoingMul', a: 1 + args[1] / 100, attacksOnly: true});
+  return delayedAura(ctx, 693, args[0], {op: 'outgoingMul', a: 1 + args[1] / 100, attacksOnly: true, extra: true});
 }});
 
-reg(697, {hooks: ['afterAttack'], apply(ctx) {
-  ctx.log('实验限制：效果 697 无视伤害限制，当前没有伤害上限可忽略', {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
-  return false;
+reg(697, {hooks: ['outgoing'], ignoreDamageCap: true, apply(ctx) {
+  if (ctx.hook !== 'outgoing') return false;
+  ctx.ignoreDamageCap = true;
+  ctx.log('效果 697：无视伤害限制生效', {side: ctx.side, moveId: ctx.move?.ID});
+  return true;
 }});
 
 reg(707, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -940,9 +943,7 @@ reg(962, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(986, {hooks: ['outgoing'], apply(ctx, args) {
   if (!ctx.movedFirst) return false;
-  const before = ctx.outgoingMul;
-  ctx.outgoingMul *= 1 + args[0] / 100;
-  return ctx.outgoingMul !== before;
+  return applyOutgoingAmp(ctx, args[0], {extra: true});
 }});
 
 reg(1001, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -952,9 +953,7 @@ reg(1001, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(1048, {hooks: ['outgoing'], apply(ctx, args) {
   if (!ctx.target.statuses?.length) return false;
-  const before = ctx.outgoingMul;
-  ctx.outgoingMul *= 1 + args[0] / 100;
-  return ctx.outgoingMul !== before;
+  return applyOutgoingAmp(ctx, args[0], {extra: true});
 }});
 
 reg(1084, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -1012,6 +1011,10 @@ export function skillEffectIgnoresShield(effects) {
 
 export function skillEffectIgnoresAttack(effects) {
   return effects.some(effect => SKILL_EFFECTS.get(effect.id)?.ignoreAttackImmune);
+}
+
+export function skillEffectIgnoresDamageCap(effects) {
+  return effects.some(effect => SKILL_EFFECTS.get(effect.id)?.ignoreDamageCap);
 }
 
 export function skillCritChance(effects) {
@@ -1155,19 +1158,30 @@ export function auraIgnoresFoeUp(fighter) {
   return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'ignoreFoeUp');
 }
 
-export function auraOutgoingMul(fighter, move, foe = null) {
-  let mul = 1;
+/**
+ * Collect active `outgoingMul` turn auras affecting `fighter` vs `foe`, tagged with
+ * `{id, factor, actsOn, extra}` so the damage pipeline routes generic boosts to AMP (additive),
+ * 「额外」 boosts to AMP_EXTRA (multiplicative), and foe-acting debuffs (e.g. effect 54) to REDUCE_PCT.
+ */
+export function auraOutgoingEntries(fighter, move, foe = null) {
+  const entries = [];
+  const matches = spec => (!spec.attacksOnly || [1, 2].includes(move?.Category))
+    && (spec.moveType == null || move?.Type === spec.moveType);
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul' || effect.spec.actsOn) continue;
-    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
-    if (effect.spec.moveType != null && move?.Type !== effect.spec.moveType) continue;
-    mul *= effect.spec.a;
+    if (!matches(effect.spec)) continue;
+    entries.push({id: effect.id, factor: effect.spec.a, actsOn: null, extra: Boolean(effect.spec.extra)});
   }
   for (const effect of foeActingAuras(foe, 'outgoingMul')) {
-    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
-    if (effect.spec.moveType != null && move?.Type !== effect.spec.moveType) continue;
-    mul *= effect.spec.a;
+    if (!matches(effect.spec)) continue;
+    entries.push({id: effect.id, factor: effect.spec.a, actsOn: effect.spec.actsOn, extra: Boolean(effect.spec.extra)});
   }
+  return entries;
+}
+
+export function auraOutgoingMul(fighter, move, foe = null) {
+  let mul = 1;
+  for (const entry of auraOutgoingEntries(fighter, move, foe)) mul *= entry.factor;
   return mul;
 }
 
