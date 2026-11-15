@@ -13,10 +13,15 @@ const counterRecord = key => `cnt:${key}`;
 
 /** Current value of a holder's counter (0 when never set). Pure read; safe in predictions. */
 export function counterOf(fighter, key) {
+  if (key === 'glory') return fighter?.gloryLayers ?? 0;
   return fighter?.traitState?.[counterRecord(key)]?.v ?? 0;
 }
 
 function setCounter(fighter, key, value) {
+  if (key === 'glory') {
+    fighter.gloryLayers = value;
+    return;
+  }
   if (!fighter.traitState) fighter.traitState = {};
   // a: 1 keeps the record out of the duration logic (k is not a duration kind); v carries the value.
   fighter.traitState[counterRecord(key)] = {k: 'cnt', a: 1, p: 0, l: 0, b: 0, e: 0, v: value};
@@ -82,6 +87,32 @@ export function installStatefulPrimitives(PRIMITIVES) {
       ctx.speedStage = (ctx.speedStage ?? 0) + node.delta;
       return node.delta !== 0;
     },
+    // (#38 重生之翼 6层清零): resets glory energy counter (and 4-turn PvE timer).
+    gloryReset(node, ctx) {
+      if (ctx.approx) return false;
+      const prev = counterOf(ctx.self, 'glory');
+      setCounter(ctx.self, 'glory', 0);
+      setCounter(ctx.self, 'glorySixTurns', 0);
+      if (prev > 0) ctx.log?.(`${ctx.self.name} 的神耀能量清零`);
+      return prev > 0;
+    },
+    // (#38 重生之翼 非赛尔对战 6层维持 N 回合后清零): counts turns holding >= 6 layers at turnEnd.
+    glorySixTick(node, ctx) {
+      if (ctx.approx) return false;
+      if (counterOf(ctx.self, 'glory') < 6) {
+        if (counterOf(ctx.self, 'glorySixTurns') !== 0) setCounter(ctx.self, 'glorySixTurns', 0);
+        return false;
+      }
+      const turns = counterOf(ctx.self, 'glorySixTurns') + 1;
+      if (turns < node.turns) {
+        setCounter(ctx.self, 'glorySixTurns', turns);
+        return false;
+      }
+      setCounter(ctx.self, 'glory', 0);
+      setCounter(ctx.self, 'glorySixTurns', 0);
+      ctx.log?.(`${ctx.self.name} 的神耀能量维持 ${node.turns} 回合后清零`);
+      return true;
+    },
   });
 }
 
@@ -112,6 +143,7 @@ export function validateStatefulPrimitive(node) {
       if (!Object.values(STATUS_DEFS).some(def => def.name === node.status)) throw Error('异常状态无效');
       break;
     case 'speedStage': integer(node.delta, -6); if (Math.abs(node.delta) > 6) throw Error('速度等级无效'); break;
+    case 'glorySixTick': integer(node.turns, 1); break;
     default: break;
   }
 }
