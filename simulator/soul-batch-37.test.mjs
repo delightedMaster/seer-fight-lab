@@ -90,7 +90,7 @@ test('all 15 target souls compile with explicit assumptions, 128 long agrees, an
   const soulData = loadSoulData();
   const cov = soulCoverage(soulData);
   const in1to2999Unsupported = soulData.definitions.filter(d => d.support === 'unsupported' && d.monsterId >= 1 && d.monsterId <= 2999);
-  assert.equal(in1to2999Unsupported.length, 38);
+  assert.equal(in1to2999Unsupported.length, 13);
   const byId = new Set(cov.model.map(d => d.id));
   for (const id of [96, 99, 116, 125, 128, 129, 145, 151, 170, 309, 335, 337, 349, 360, 373]) {
     assert.equal(byId.has(`effectIcon:${id}`), true, `effectIcon:${id} in catalog model`);

@@ -1,7 +1,7 @@
 import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom, isVariablePower} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers, modifyOutgoingPowerForStatus} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
-import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier} from './effects/registry.mjs';
+import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier, attackMoveBlockedByAura, convertAttackDamageActive} from './effects/registry.mjs';
 import {resolveGemEffects, GEM_NI_MING} from './equipment/index.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {computeAmpPhase, computeAmpExtraPhase, halvingMultiplier, foeReductionAuraMul} from './damage-pipeline.mjs';
@@ -234,6 +234,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   if(!move||isControlled(self))return noBlow();
   const slot=self.moves.find(s=>s.id===move.ID);
   if(slot?.fifth&&blocksFifthSkill(self))return noBlow();
+  if(attackMoveBlockedByAura(self,move,null,target))return noBlow();
   const effects=knownEffects(move);
   const gemEffects=resolveGemEffects(slot?.gemId, data?.gems);
   const allEffects=gemEffects.length?[...effects,...gemEffects]:effects;
@@ -252,7 +253,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   const hitCount=expectedHitCount(effects,move);
   const streakSelf={...self,moveStreak:self.moveStreak?.id===move.ID?{id:move.ID,n:self.moveStreak.n+1}:{id:move.ID,n:1}};
   const powerCtx={
-    hook:'power',self:streakSelf,target,move,power:move.Power||0,noWeak:false,
+    hook:'power',self:streakSelf,target,move,slot,power:move.Power||0,noWeak:false,approx:true,
     turnIndex:extra.movedFirst===true?0:extra.movedFirst===false?1:null,
     movedFirst:extra.movedFirst??null,random:()=>0.5,log(){},
   };
@@ -345,8 +346,8 @@ export function expectedDamage(self,target,move,data,state,extra={}){
         ignoreShield: outIgnoreShield,
       }), {attackerEndure: outEnduresFoe || effects.some((e)=>e.id===8)});
       if(commit) consumeOutgoingAuraCharges(self, move);
-      strike=landed;
-      dealt=landed*(sure?1:hitProb);
+      if([1,2].includes(move.Category)&&convertAttackDamageActive(target)){strike=0;dealt=0;}
+      else{strike=landed;dealt=landed*(sure?1:hitProb);}
     }
   }
   // afterAttack traits see the foe's HP after this strike (estimate), and their damage counts like other trait damage.
@@ -383,6 +384,7 @@ export function expectedDamage(self,target,move,data,state,extra={}){
     else if(e.id===906)pink+=target.maxHp*a[0]/100;
     else if(e.id===436)pink+=(self.maxHp-self.hp)*a[0]/100;
     else if(e.id===514||e.id===1844)pink+=(target.maxHp-target.hp)*a[0]/100;
+    else if(e.id===807)pink+=(target.lastDamageDealt??0)*hitProb;
     else if(e.id===6)recoil+=attackDealt/a[0];
     else if(e.id===1)heal+=attackDealt/2;
     else if(e.id===43)heal+=self.maxHp/a[0];
