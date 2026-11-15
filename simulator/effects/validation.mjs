@@ -23,7 +23,7 @@ export const EFFECT_ARGS = new Map([
   // N 回合包装、先制/伤害光环、能力向量、多段，以及新技能里常见的直接效果。
   [9,2],[57,2],[60,2],[77,2],[85,0],[93,2],[101,1],[164,3],[191,1],
   [433,7],[440,2],[448,7],[447,1],[450,2],[456,1],[481,2],[532,2],[585,6],[597,2],[598,2],
-  [679,1],[683,2],[693,2],[697,0],[707,3],[749,2],[776,1],[797,1],[843,2],[881,0],
+  [679,1],[683,2],[693,2],[697,0],[707,3],[749,2],[776,1],[797,1],[807,0],[843,2],[860,1],[862,1],[863,1],[864,2],[865,1],[866,2],[881,0],
   [885,1],[925,1],[946,1],[962,1],[986,1],[1001,1],[1048,1],[1084,1],[1220,1],
 ]);
 
@@ -37,9 +37,9 @@ function validateStageVector(vec) {
 }
 
 function validateBatch(id, values) {
-  const turnsFirst = [57, 60, 77, 164, 191, 433, 440, 448, 481, 532, 597, 679, 693, 707, 776, 797, 843];
+  const turnsFirst = [57, 60, 77, 164, 191, 433, 440, 448, 481, 532, 597, 679, 693, 707, 776, 797, 843, 863, 864];
   if (turnsFirst.includes(id) && (!Number.isInteger(values[0]) || values[0] <= 0)) throw Error('回合类效果参数无效');
-  if ([57, 532, 597].includes(id) && !(values[1] > 0)) throw Error('效果分母无效');
+  if ([57, 532, 597, 864].includes(id) && !(values[1] > 0)) throw Error('效果分母无效');
   if (id === 707 && (!(values[1] > 0) || !(values[2] > 0))) throw Error('效果分母无效');
   if (id === 77 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('效果参数无效');
   if (id === 60 && (!Number.isInteger(values[1]) || values[1] < 0)) throw Error('固定伤害无效');
@@ -62,6 +62,9 @@ function validateBatch(id, values) {
   if (id === 604 && (values[0] < 0 || values[1] < values[0] || values[2] < 0 || values[3] < 0)) throw Error('随机威力参数无效');
   if ([101, 1048, 925, 986].includes(id) && !(values[0] >= 0)) throw Error('伤害比例无效');
   if (id === 1084 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('固定伤害无效');
+  if ([860, 865].includes(id) && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('效果参数无效');
+  if (id === 862 && (!Number.isInteger(values[0]) || values[0] < 0)) throw Error('威力参数无效');
+  if (id === 866 && (!Number.isInteger(values[0]) || values[0] < 0 || !Number.isInteger(values[1]) || values[1] < 0)) throw Error('效果参数无效');
   if (id === 585) validateStageVector(values);
   if (id === 433 || id === 448) validateStageVector(values.slice(1));
 }

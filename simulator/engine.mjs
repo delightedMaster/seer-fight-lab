@@ -19,7 +19,7 @@ import {
   auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects, procDealtAuras,
   skillHitCount, turnEffectLabel, effectsHaveHook,
-  statusMoveBlockedByAura, procTriggers,
+  statusMoveBlockedByAura, attackMoveBlockedByAura, convertAttackDamageActive, procTriggers,
   consumeOutgoingAuraCharges, procTurnEndEffects, clearPendingEffects,
   gemPowerBonus, gemAccuracyModifier,
 } from './effects/registry.mjs';
@@ -785,6 +785,7 @@ function effectContext(state, log, damage, self, target, extra) {
     outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:false, ignoreDamageCap:false,
     priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
+    channel:extra.channel??null, source:extra.source??null, damageAmount:extra.damageAmount??0, reflected:extra.reflected??false,
     random:()=>battleRandom(state), heal:restore, damage, log,
     addShield:(f,n)=>addShield(f,n,log), addBarrier:(f,n)=>addBarrier(f,n,log),
     clearShieldBarrier:f=>clearShieldBarrier(f,log),
@@ -842,12 +843,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   }
   // Batch 29 r2: raw HP loss. Attack hits call it directly (their reduction already ran in modifyIncoming); roundDmg
   // is the HP the holder lost this round, read by roundDamageTaken at turn end.
-  function loseHp(f,n){const actual=hurt(f,n); if(actual>0&&f.traits?.length){f.hpLostRound=state.round; const prev=f.roundDmg?.r===state.round?f.roundDmg.n:0; f.roundDmg={r:state.round,n:prev+actual};} if(actual>0&&f.hp<=0) noteKo(f); return actual;}
+  let activeActor=-1;
+  function loseHp(f,n){const actual=hurt(f,n); if(actual>0&&activeActor>=0&&f===fs[1-activeActor]) fs[activeActor].lastDamageDealt=(fs[activeActor].lastDamageDealt??0)+actual; if(actual>0&&f.traits?.length){f.hpLostRound=state.round; const prev=f.roundDmg?.r===state.round?f.roundDmg.n:0; f.roundDmg={r:state.round,n:prev+actual};} if(actual>0&&f.hp<=0) noteKo(f); return actual;}
   // Every other HP loss (fixed, percent, status ticks, recoil) passes the holder's modifyDamage hook first.
-  function damage(f,n){
+  function damage(f,n,meta){
     let amount=n;
     if(f.traits?.length&&n>0){
-      const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{});
+      const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{
+        channel: meta?.channel ?? null,
+        source: meta?.source ?? null,
+        damageAmount: n,
+        reflected: Boolean(meta?.reflected),
+      });
       emit('modifyDamage',mod,f.traits);
       if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
       if(mod.damageCap!=null && amount>mod.damageCap) amount=Math.max(0,Math.floor(mod.damageCap));
@@ -908,11 +915,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
   };
   for(let turn=0;turn<2;turn++) {
     const i=order[turn],self=fs[i],target=fs[1-i],move=selected[i];
+    activeActor=-1;
     if(self.hp<=0||target.hp<=0) break;
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=i;}
     // 「对手行动开始时」：当前行动者是对方的对手，先结算对方身上的毒/烧等。
     tickStatusesOnOpponentActionStart(target, self, {damage, heal, random:()=>battleRandom(state), log});
     if(self.hp<=0||target.hp<=0) break;
+    delete self.lastDamageDealt;
+    activeActor=i;
     if(!move) {log(`${self.name} 的技能 PP 已耗尽，本回合等待`);continue;}
     if(move.item==='hp') {log(`${self.name} 使用体力药，恢复 ${heal(self,250)} HP（本回合不出招）`,{side:i,item:'hp'});continue;}
     if(move.item==='pp') {
@@ -977,6 +987,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     if (self.hp<=0 || target.hp<=0) continue;
     if (shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) { self.statusFailedRound = state.round; continue; }
     if (statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) { self.statusFailedRound = state.round; continue; }
+    if (attackMoveBlockedByAura(self, move, log, target)) continue;
     const gemAcc = gemAccuracyModifier(gemEffects, (state.boss ?? 0) !== 0);
     const effectiveAccStage = gemAcc.ignoreDrop > 0 && self.stages.accuracy < 0
       ? Math.min(0, self.stages.accuracy + gemAcc.ignoreDrop)
@@ -1115,9 +1126,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
         },
         effectContext, emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage,
       });
-      const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
-      strikeDamage += piped;
-      dealt = loseHp(target, piped);
+      if (pipe.amount > 0 && !strike.damageSuppress && convertAttackDamageActive(target)) {
+        const healedHp = heal(target, pipe.amount);
+        log(`${target.name} 将受到的 ${pipe.amount} 点攻击伤害转化为自身体力，恢复 ${healedHp} 点体力`);
+      } else {
+        const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
+        strikeDamage += piped;
+        dealt = loseHp(target, piped);
+      }
       if (dealt > 0 && self.traits?.length) {
         const prev = self.roundAtkDealt?.r === state.round ? self.roundAtkDealt.n : 0;
         self.roundAtkDealt = {r: state.round, n: prev + dealt};
@@ -1169,6 +1185,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState) {
     }
     } finally { activeSkillHealTracker.delete(state); }
   }
+  activeActor=-1;
   if (fs.every(f => f.hp > 0)) {
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
     // 回合结束时的同时点：先手方先结算（#34，用户确认）。

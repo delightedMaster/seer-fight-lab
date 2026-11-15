@@ -1,5 +1,9 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount, applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp, clearMoveSlotsPp} from './ops.mjs';
+import {
+  STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount,
+  applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
+  clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
+} from './ops.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU} from '../equipment/gems.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
@@ -662,6 +666,7 @@ const TURN_LABEL = {
   57: '技能恢复',
   60: '每回合固定伤害',
   77: '技能恢复',
+  128: '伤害转化体力',
   164: '受击反制',
   191: '免疫并反弹异常',
   433: '每回合能力变化',
@@ -676,6 +681,9 @@ const TURN_LABEL = {
   776: '攻击伤害翻倍',
   797: '禁疗',
   843: '全技能先制提升',
+  861: '对手属性技能减PP',
+  863: '攻击技能无效',
+  864: '反弹伤害',
   42: '电系攻击伤害提升',
   21: '攻击伤害反弹',
   174: '对手属性技能触发强化',
@@ -695,7 +703,7 @@ export function turnEffectLabel(id) {
 }
 
 function replaceEffect(fighter, effect) {
-  fighter.effects = (fighter.effects || []).filter(entry => entry.id !== effect.id);
+  fighter.effects = (fighter.effects || []).filter(entry => entry.id !== effect.id || (Boolean(effect.delay) && !entry.delay));
   fighter.effects.push(effect);
 }
 
@@ -1066,6 +1074,52 @@ reg(797, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(843, {hooks: ['afterAttack'], apply(ctx, args) {
   return delayedAura(ctx, 843, args[0], {op: 'priority', a: args[1]});
+}});
+
+reg(807, {hooks: ['afterAttack'], apply(ctx) {
+  const amount = ctx.target.lastDamageDealt ?? 0;
+  if (!(amount > 0)) return false;
+  const n = hurt(ctx, ctx.target, {fixed: amount}, 'fixed');
+  ctx.log(`${ctx.target.name} 受到对手上次造成伤害等额的固定伤害 ${n} 点`);
+  return n > 0;
+}});
+
+reg(860, {hooks: ['afterAttack'], apply(ctx, args) {
+  return gainGloryLayers(ctx.self, args[0], ctx.log);
+}});
+
+reg(862, {hooks: ['power'], apply(ctx, args) {
+  const layers = gloryLayers(ctx.self);
+  if (layers <= 0) return false;
+  const boost = layers * args[0];
+  ctx.power += boost;
+  const keepFifth = Boolean(ctx.slot?.fifth) && gloryNoConsumeFifth(ctx.self);
+  if (!ctx.approx && !keepFifth) {
+    ctx.self.gloryLayers = 0;
+    ctx.log(`${ctx.self.name} 消耗了 ${layers} 层神耀能量，技能威力提升 ${boost}`);
+  } else if (!ctx.approx && keepFifth) {
+    ctx.log(`${ctx.self.name} 触发神耀能量 6 层效果，技能威力提升 ${boost}（不消耗层数）`);
+  }
+  return true;
+}});
+
+reg(863, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.movedFirst !== false) return false;
+  return delayedAura(ctx, 863, args[0], {op: 'blockAttack', actsOn: 'foe'}, ctx.self);
+}});
+
+reg(864, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (ctx.target.hp <= 0) return false;
+  return delayedAura(ctx, 864, args[0], {op: 'damageReflect', divisor: args[1]}, ctx.self);
+}});
+
+reg(865, {hooks: ['afterAttack'], apply(ctx, args) {
+  if (!(ctx.target.hp <= 0 && (ctx.targetHpBefore ?? 1) > 0)) return false;
+  return gainGloryLayers(ctx.self, args[0], ctx.log);
+}});
+
+reg(866, {hooks: ['afterAttack'], apply(ctx, args) {
+  return gainGloryLayers(ctx.self, ctx.crit ? args[0] : args[1], ctx.log);
 }});
 
 reg(881, {hooks: ['priority'], apply(ctx) {
@@ -1448,6 +1502,19 @@ export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) 
     return true;
   }
   return false;
+}
+
+/** 效果 863：下 N 回合令对手使用的攻击技能无效（同样绑定在施放者身上，作用于对手攻击技能）。 */
+export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
+  if (![1, 2].includes(Number(move?.Category))) return false;
+  if (!foeActingAuras(foe, 'blockAttack').length) return false;
+  log?.(`${fighter.name} 因攻击技能无效，「${move.Name}」未生效`);
+  return true;
+}
+
+/** 效果 128：{0}回合内将受到的攻击伤害转化为自身体力。 */
+export function convertAttackDamageActive(fighter) {
+  return (fighter?.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'convertAttackDamage');
 }
 
 /**
