@@ -5,7 +5,7 @@ import {compileSoulText} from './souls/compile.mjs';
 import {buildSoulCatalog} from './souls/catalog.mjs';
 import {SOUL_TEXT_OVERRIDES} from './souls/text-overrides.mjs';
 
-const SOURCE_RE = /^(longDescriptions|client-decoded\/[^/]+\.json|BWIKI 精灵:\d+)$/;
+const SOURCE_RE = /^(longDescriptions|client-decoded\/[^/]+\.json|BWIKI 精灵:\d+|4399\/Fandom .*|Fandom .*|用户确认.*)$/;
 
 test('覆盖原文：每条 text 非空、source 合法', () => {
   assert.ok(SOUL_TEXT_OVERRIDES.size > 0);

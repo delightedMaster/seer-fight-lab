@@ -23,7 +23,7 @@ export const TRIGGERED_SHAPES = {
   // status-move block (restriction on the foe)
   478: 't', 695: 'tc', 781: 't', 980: '', 985: 't', 1019: 'nt', 936: 'cDt',
   // foe's move triggers
-  469: 'tcD', 152: 'tcD', 703: 'tf', 764: 'tf', 526: 'tn', 806: 'tn', 1151: 'tn', 187: 'tf', 163: 't',
+  469: 'tcD', 152: 'tcD', 703: 'tf', 764: 'tf', 526: 'tn', 806: 'tn', 861: 'tp', 1151: 'tn', 187: 'tf', 163: 't',
   // hit triggers (holder is attacked)
   535: 't', 406: 'tcn', 724: 'tcf', 775: 'tn', 1188: 'tDf', 1200: 'tcD', 1195: 'tcDn', 545: 'tnD',
   462: 'tn', 580: 'tp', 855: 'p',
@@ -101,6 +101,15 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   trig(703, '对手属性技能触发降体力', 'foeStatus', (c, a) => pinkFoe(c, c.target.maxHp / a[1]));
   trig(764, '对手攻击技能触发降体力', 'foeAttack', (c, a) => pinkFoe(c, c.target.maxHp / a[1]));
   trig(526, '对手属性技能触发固伤', 'foeStatus', (c, a) => fixedTo(c, c.target, a[1]));
+  trig(861, '对手属性技能减PP', 'foeStatus', (c, a) => {
+    let changed = false;
+    for (const slot of c.target.moves || []) {
+      const next = Math.max(0, slot.pp - a[1]);
+      if (next !== slot.pp) { slot.pp = next; changed = true; }
+    }
+    if (changed) c.log(`${c.target.name} 的全部技能 PP 减少了 ${a[1]} 点`);
+    return changed;
+  });
   trig(806, '对手攻击技能触发全属性提升', 'foeAttack', (c, a) => h.buffAll(c, a[1], c.self));
   trig(1151, '对手攻击技能触发全属性提升', 'foeAttack', (c, a) => h.buffAll(c, a[1], c.self));
   trig(187, '对手属性技能触发回血', 'foeStatus', (c, a) => heal(c, c.self, c.self.maxHp / a[1]));

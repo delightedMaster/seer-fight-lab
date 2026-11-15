@@ -22,6 +22,7 @@
 import {hasStatUp, clearStageSign} from './ops.mjs';
 
 export const DEFENSE_SHAPES = {
+  128: 't',
   408: 'tn', 463: 'tn', 125: 'tn', 576: 'tn', 741: 'tn', 874: 'tn', 599: 'tAc', 127: 'ct', 525: 'tc',
   1475: 'tc', 2228: 'tc', 491: 'tc', 2576: 'tn', 68: 't', 766: 'tn', 624: 'tn', 1153: 'tn', 1171: 'tn',
   665: 'ntn', 1548: 'c', 1584: 'c', 969: 'n', 1034: 't', 811: '', 1202: 'ntn', 1265: 'tc', 1121: 'tc',
@@ -185,6 +186,7 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
   const A = i => a => a[i];
 
   // ---- mitigation: incoming attack damage (kind attack) unless noted
+  lasting(128, '伤害转化体力', {turns: A(0), spec: () => ({op: 'convertAttackDamage'})});
   lasting(408, '所受伤害减少', {turns: A(0), spec: a => inc({kind: ATTACK, flat: a[1]})});
   lasting(463, '每回合所受伤害减少', {turns: A(0), spec: a => inc({kind: ATTACK, flat: a[1]})});
   lasting(125, '被攻击伤害上限', {turns: A(0), spec: a => inc({kind: ATTACK, cap: a[1]})});

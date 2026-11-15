@@ -1,7 +1,7 @@
 // Whole-description compilation is independent of the NLP candidate files.
 import {compileSoulText, compatibleDescriptions, ruleRequirements} from './compile.mjs';
 import {SOUL_TEXT_OVERRIDES} from './text-overrides.mjs';
-export const SOUL_RULE_VERSION = 'soul-rules-10';
+export const SOUL_RULE_VERSION = 'soul-rules-11';
 export const SOUL_DATA_REVISION = 'c0bc740d7d0a6dec01330e73c60d1870f101ca26';
 
 export function plainText(text) {

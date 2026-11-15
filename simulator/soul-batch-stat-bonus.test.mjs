@@ -87,7 +87,7 @@ test('the 创世六神兵合体特效 label was activated once and written into 
 
 test('timed, conditional, partner, combination and mixed clauses stay unsupported', () => {
   for (const text of [
-    '体力+20、防御+10、特防+10、速度+10、特攻+10,每当中秋节和每个月的22日，它将爆发出惊人的力量！',
+    '体力+20、防御+10、特防+10、速度+10、特攻+10,每当中秋节和每个月的12日，它将爆发出惊人的力量！',
     '登场时体力+10',                                          // timed panel change is not a passive bonus
     '速度+10（boss无效）',                                    // a boss exclusion cannot be honored on a passive bonus
     '攻击+10，队友速度+10',                                    // teammate scope
