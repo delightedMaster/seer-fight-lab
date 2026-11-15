@@ -1,6 +1,6 @@
 {
   "schema": "soul-coverage-2",
-  "rulesVersion": "soul-rules-10",
+  "rulesVersion": "soul-rules-11",
   "reviewedAgainst": "c0bc740d7d0a6dec01330e73c60d1870f101ca26",
   "sourcePairs": 2258,
   "simulatorRange": [
@@ -10,9 +10,9 @@
   "inRange": 2258,
   "supportedVariants": 148,
   "supportedPets": 105,
-  "modelVariants": 326,
-  "modelPets": 299,
-  "unsupportedVariants": 1784,
+  "modelVariants": 351,
+  "modelPets": 322,
+  "unsupportedVariants": 1759,
   "calibratedVariants": 0,
   "families": {
     "attack-reduction": 3,
@@ -38,8 +38,8 @@
     "timed-drain": 2
   },
   "reasons": {
-    "未完整解析": 578,
-    "含未支持的限定、持续、组合或专属机制": 1203,
+    "未完整解析": 556,
+    "含未支持的限定、持续、组合或专属机制": 1200,
     "短长说明的精灵关联冲突，待核对": 3
   },
   "model": [
@@ -369,6 +369,25 @@
       ],
       "assumptions": [
         "限时护盾约定：点数并入通用护盾池，登场时获得则第 1 回合起算，持续 N 回合，到期时清除池中至多该次授予点数；被击破或被消除的部分不补回。“首次出场”在单挑中等同于登场。"
+      ]
+    },
+    {
+      "monsterId": 2484,
+      "id": "effectIcon:22",
+      "description": "体力+20、防御+10、特防+10、速度+10、特攻+10, 每当中秋节和每个月的22日，它将爆发出惊人的力量！",
+      "families": [
+        "permanent-stat-bonus",
+        "date-burst-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 22
+        }
+      ],
+      "assumptions": [
+        "“每当中秋节和每个月的22日，它将爆发出惊人的力量！”按用户确认（日期类魂印默认当作可触发）并结合 4399 实测数值处理：常驻攻击+50、特攻+50、速度+50。"
       ]
     },
     {
@@ -3257,6 +3276,402 @@
       ]
     },
     {
+      "monsterId": 1446,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1447,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1394,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1395,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1587,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1588,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1483,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1484,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1689,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1688,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1755,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1756,
+      "id": "effectIcon:217",
+      "description": "无限战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 217
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 2420,
+      "id": "effectIcon:218",
+      "description": "圣化战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 218
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 2400,
+      "id": "effectIcon:218",
+      "description": "圣化战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 218
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 2393,
+      "id": "effectIcon:218",
+      "description": "圣化战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 218
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 2388,
+      "id": "effectIcon:218",
+      "description": "圣化战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 218
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 2415,
+      "id": "effectIcon:218",
+      "description": "圣化战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 218
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 2356,
+      "id": "effectIcon:218",
+      "description": "圣化战意",
+      "families": [
+        "permanent-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 218
+        }
+      ],
+      "assumptions": [
+        "原文限定“在多精灵对战中、指定队友同时存活于出战背包时”；单挑按条件已满足处理（见 #27 的默认值约定）。"
+      ]
+    },
+    {
+      "monsterId": 1019,
+      "id": "effectIcon:219",
+      "description": "九尾重生",
+      "families": [
+        "rebirth-on-ko"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 219
+        }
+      ],
+      "assumptions": [
+        "“九尾重生”按用户确认及 4399 资料按单挑二命处理：被击败时 100% 重生一次并恢复全部体力（不额外清除能力等级）。"
+      ]
+    },
+    {
+      "monsterId": 461,
+      "id": "effectIcon:220",
+      "description": "每当中秋节和每个月的22日，它将爆发出惊人的力量！",
+      "families": [
+        "date-burst-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 220
+        }
+      ],
+      "assumptions": [
+        "“每当中秋节和每个月的22日，它将爆发出惊人的力量！”按用户确认（日期类魂印默认当作可触发）并结合 4399 实测数值处理：常驻攻击+50、特攻+50、速度+50。"
+      ]
+    },
+    {
+      "monsterId": 462,
+      "id": "effectIcon:220",
+      "description": "每当中秋节和每个月的22日，它将爆发出惊人的力量！",
+      "families": [
+        "date-burst-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 220
+        }
+      ],
+      "assumptions": [
+        "“每当中秋节和每个月的22日，它将爆发出惊人的力量！”按用户确认（日期类魂印默认当作可触发）并结合 4399 实测数值处理：常驻攻击+50、特攻+50、速度+50。"
+      ]
+    },
+    {
+      "monsterId": 2484,
+      "id": "effectIcon:220",
+      "description": "每当中秋节和每个月的22日，它将爆发出惊人的力量！",
+      "families": [
+        "date-burst-stat-bonus"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 220
+        }
+      ],
+      "assumptions": [
+        "“每当中秋节和每个月的22日，它将爆发出惊人的力量！”按用户确认（日期类魂印默认当作可触发）并结合 4399 实测数值处理：常驻攻击+50、特攻+50、速度+50。"
+      ]
+    },
+    {
       "monsterId": 1211,
       "id": "effectIcon:225",
       "description": "每回合5%概率令对手麻痹",
@@ -5626,6 +6041,30 @@
       ]
     },
     {
+      "monsterId": 2987,
+      "id": "effectIcon:372",
+      "description": "[辅助效果]:|自身被击败后有50%概率随机复活出战背包内已被击败的1只精灵（无法复活重生之翼，boss有效）;|[神耀能量]:|自身可以储存最多5层神耀能量，神耀能量的层数越多，获得的效果越多:  |1层:减少自身受到伤害的8%,每增加1层额外获得8%的减伤（boss有效）|2层:免疫所有异常状态、免疫所有能力下降状态（boss有效）|3层:自身出手起则每回合结束后恢复自身最大体力的1/3（boss有效）|4层:免疫并反弹自身受到的固定伤害（boss有效） |5层:所有攻击技能先制额外+1（boss有效）",
+      "families": [
+        "no-single-battle-effect",
+        "glory-energy"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 372
+        },
+        {
+          "table": "petEffectIcon",
+          "id": 4
+        }
+      ],
+      "assumptions": [
+        "“自身被击败后随机复活出战背包内已被击败的1只精灵”在 1v1 单挑中没有出战背包队友可复活，单挑中忽略该复活队友条款。",
+        "“神耀能量”开局初始为 0 层，依赖技能效果叠加（5 技能及特定回合效果消耗或清零）；第 6 层“赛尔对战中击败对手后清零且下回合先制+3”按主动出招击败对手时触发（1v1 中对手体力归零随即分出胜负），非赛尔对战按维持 6 层满 4 个回合结束后清零并在下一回合先制+3。"
+      ]
+    },
+    {
       "monsterId": 2988,
       "id": "effectIcon:373",
       "description": "所有对于速度能力的强化同时应用于体力(刻印,学习力);回合开始时,若自身体力高于对手则免疫受到的异常状态;回合开始时,若自身体力低于对手则减少50%受到的攻击伤害(包括固定伤害)",
@@ -6099,6 +6538,30 @@
       "assumptions": [
         "“对手体力的1/N”的基数取攻击前对手的当前体力（不含本次伤害）；“造成伤害”指攻击实际造成的体力损失（护盾吸收后），未命中的攻击不判断。",
         "“伙伴效果/伙伴特性”按开启后常驻处理，不检查背包或队友是否在场（依据社区资料，见 #27）。"
+      ]
+    },
+    {
+      "monsterId": 2987,
+      "id": "effectIcon:574",
+      "description": "[辅助效果]:|自身被击败后100%随机复活出战背包内已被击败的1只精灵（无法复活重生之翼，boss有效）;|[神耀能量]:|自身可以储存最多6层神耀能量,神耀能量的层数越多,获得的效果越多: |1层:减少自身受到伤害的8%,每增加1层额外获得8%的减伤（boss有效）|2层:免疫所有异常状态、免疫所有能力下降状态（boss有效） |3层:自身出手起则每回合结束后恢复自身最大体力的1/3（boss有效） |4层:免疫并反弹自身受到的固定伤害（boss有效） |5层:所有攻击技能先制额外+1（boss有效） |6层：自身所有攻击技能伤害提升60%且第五技能威力提升不再消耗自身神耀能量；（boss有效）|赛尔对战中击败对手后自身神耀能量清零且下回合先制额外+3，非赛尔对战4回合后自身神耀能量清零且下回合先制额外+3",
+      "families": [
+        "no-single-battle-effect",
+        "glory-energy"
+      ],
+      "requirements": [],
+      "sources": [
+        {
+          "table": "effectIcon",
+          "id": 574
+        },
+        {
+          "table": "petEffectIcon",
+          "id": 5
+        }
+      ],
+      "assumptions": [
+        "“自身被击败后随机复活出战背包内已被击败的1只精灵”在 1v1 单挑中没有出战背包队友可复活，单挑中忽略该复活队友条款。",
+        "“神耀能量”开局初始为 0 层，依赖技能效果叠加（5 技能及特定回合效果消耗或清零）；第 6 层“赛尔对战中击败对手后清零且下回合先制+3”按主动出招击败对手时触发（1v1 中对手体力归零随即分出胜负），非赛尔对战按维持 6 层满 4 个回合结束后清零并在下一回合先制+3。"
       ]
     },
     {

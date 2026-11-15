@@ -47,9 +47,10 @@ export function damageAmount(self, target, spec, dealt = 0) {
 
 // direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
 export function applyChanneledDamage(ctx, target, amount, channel) {
-  if (channel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount));
-  if (channel === 'direct') return ctx.damage(target, amount);
-  return ctx.damage(target, ctx.applyPink(target, amount));
+  const meta = {channel, source: ctx.self};
+  if (channel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount), meta);
+  if (channel === 'direct') return ctx.damage(target, amount, meta);
+  return ctx.damage(target, ctx.applyPink(target, amount), meta);
 }
 
 // Drain removes HP directly and heals the attacker by the HP actually removed.
@@ -146,4 +147,32 @@ export function clearMoveSlotsPp(target, slots, ctx) {
   }
   return changed;
 }
+
+export const GLORY_DEFAULT_CAP = 5;
+
+export function gloryLayers(fighter) {
+  return fighter?.gloryLayers ?? 0;
+}
+
+export function gloryCap(fighter) {
+  const node = (fighter?.traits || []).find(n => n.op === 'glorySoul');
+  if (node?.cap != null) return node.cap;
+  return fighter?.isAdv === 1 ? 6 : GLORY_DEFAULT_CAP;
+}
+
+export function gloryNoConsumeFifth(fighter) {
+  const cap = gloryCap(fighter);
+  return gloryLayers(fighter) >= cap && (fighter?.traits || []).some(n => n.op === 'glorySoul' && n.noConsumeFifthAtMax);
+}
+
+export function gainGloryLayers(fighter, amount, log) {
+  if (!fighter || !(amount > 0)) return false;
+  const before = gloryLayers(fighter);
+  const cap = gloryCap(fighter);
+  const next = Math.min(cap, before + amount);
+  fighter.gloryLayers = next;
+  log?.(`${fighter.name} 获得 ${amount} 层神耀能量（当前 ${next}/${cap} 层）`);
+  return next > before;
+}
+
 
