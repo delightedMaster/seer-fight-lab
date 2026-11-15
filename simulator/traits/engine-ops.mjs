@@ -14,6 +14,7 @@ export const ENGINE_PASSIVE_OPS = new Set([
   'ignoreDamageCap',
   'healMul',
   'speedBuildToHp',
+  'glorySoul',
 ]);
 
 // Hooks added by this batch (appended to HOOKS in traits/index.mjs).
@@ -465,6 +466,16 @@ function installStatusPrimitives(PRIMITIVES) {
     ignoreDamageCap() { return false; },
     healMul() { return false; },
     speedBuildToHp() { return false; },
+    glorySoul() { return false; },
+    immuneReflectDamage(node, ctx) {
+      ctx.incomingMul = 0;
+      ctx.damageCap = 0;
+      if (!ctx.approx && !ctx.reflected && ctx.source && ctx.source !== ctx.self && ctx.source.hp > 0 && (ctx.damageAmount ?? 0) > 0) {
+        const bounced = ctx.damage(ctx.source, ctx.damageAmount, {channel: 'fixed', source: ctx.self, reflected: true});
+        ctx.log?.(bounced > 0 ? `${ctx.self.name} 免疫并反弹 ${bounced} 点固定伤害` : `${ctx.self.name} 免疫了固定伤害`);
+      }
+      return true;
+    },
   });
 }
 
@@ -549,6 +560,10 @@ export function validateEnginePrimitive(node) {
       break;
     case 'damageCap': finite(node.max, 0); break;
     case 'healMul': finite(node.pct, -100); break;
+    case 'glorySoul':
+      integer(node.cap, 1);
+      if (node.noConsumeFifthAtMax != null && typeof node.noConsumeFifthAtMax !== 'boolean') throw Error('神耀魂印参数无效');
+      break;
     default: break;
   }
 }
@@ -607,6 +622,9 @@ export function installEnginePredicates(PREDICATES) {
     usedHealSkill(node, ctx) {
       return Boolean(ctx.usedHealSkill);
     },
+    damageChannel(node, ctx) {
+      return ctx.channel === node.value;
+    },
   });
   installStatusPredicates(PREDICATES);
 }
@@ -635,6 +653,9 @@ export function validateEnginePredicate(node) {
       if (node.value != null && (!Number.isFinite(node.value) || node.value < 0)) throw Error('受伤条件阈值无效');
       if (node.fraction != null && (!Number.isFinite(node.fraction) || node.fraction <= 0)) throw Error('受伤条件分母无效');
       if (!Object.hasOwn(COMPARE, node.compare ?? 'lt')) throw Error('受伤条件比较符无效');
+      break;
+    case 'damageChannel':
+      if (!['fixed', 'percent', 'trueDamage', 'direct'].includes(node.value)) throw Error('伤害渠道无效');
       break;
     default: break;
   }
