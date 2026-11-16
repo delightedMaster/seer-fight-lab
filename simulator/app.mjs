@@ -1,6 +1,8 @@
 import {createBattle,stepBattle,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
 import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,formatEta,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
+import {searchTurnReport} from '/strategy-search.mjs';
+import {mctsTurnReport} from '/strategy-mcts.mjs';
 import {describeMoveEffects} from '/effects/validation.mjs';
 import {makeBattleRecord} from '/records.mjs';
 import {defaultRegularMoveIds} from '/default-moves.mjs';
@@ -142,6 +144,7 @@ function updateStrategyControls(){
   $('strategy-samples').disabled=analysisBusy||autoPlaying;$('strategy-seed').disabled=analysisBusy||autoPlaying;
   $('strategy-approximate').disabled=analysisBusy||autoPlaying;
   $('strategy-legacy-planner').disabled=analysisBusy||autoPlaying;
+  if($('strategy-planner'))$('strategy-planner').disabled=analysisBusy||autoPlaying||$('strategy-legacy-planner').checked;
   $('auto-play-reps').disabled=analysisBusy||autoPlaying;$('auto-play-branch-threshold').disabled=analysisBusy||autoPlaying;
   $('strategy-stop').hidden=!analysisBusy&&!autoPlaying;
 }
@@ -159,7 +162,7 @@ function identityMeta(){
   return {challenger:c,mode:battleChallengerMode(),source,label:`A 方为${c===0?'挑战方':'被挑战方'}，B 方为${c===1?'挑战方':'被挑战方'}`};
 }
 function strategyOptions(){return{samples:Number($('strategy-samples').value),seed:Number($('strategy-seed').value),approximate:$('strategy-approximate').checked,challenger:battleChallengerMode()};}
-function plannerOptions(){return{planner:$('strategy-legacy-planner').checked?'legacy-rollout':'global-search',searchOptions:{seed:Number($('strategy-seed').value),challenger:battleChallengerMode()}};}
+function plannerOptions(){const mode=$('strategy-legacy-planner').checked?'legacy-rollout':($('strategy-planner')?.value||'mcts');return{planner:mode,searchOptions:{seed:Number($('strategy-seed').value),challenger:battleChallengerMode()}};}
 function setAutoPlayPanelVisible(show){$('auto-play-panel').hidden=!show;}
 function renderAutoPlayProgress({round,phase,analysisText,etaMs}){
   setAutoPlayPanelVisible(true);$('strategy-output').replaceChildren();
@@ -325,11 +328,35 @@ function runAnalysis({render=true,statusPrefix='',battleState=null}={}){
   if(!subject||subject.result)return Promise.reject(Error('对局已经结束'));
   const {samples,seed,approximate,challenger}=strategyOptions();
   if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)return Promise.reject(Error('分析种子需为 0–4294967295 的整数'));
-  const sides=[legalActions(subject,0),legalActions(subject,1)];
-  const analysisSeed=(seed+subject.round)>>>0,options={samples,seed:analysisSeed,iterations:4000,approximate,challenger};
-  const chunks=partitionCells(sides[0].length,sides[1].length,workerCount()),total=sides[0].length*sides[1].length*samples;
+  const {planner}=plannerOptions();
+  const analysisSeed=(seed+subject.round)>>>0;
   const statusBase=statusPrefix||'';
   const setStatus=text=>{$('strategy-status').textContent=statusBase+text;};
+  if(planner==='mcts'||planner==='global-search'){
+    analysisBusy=true;updateStrategyControls();
+    setStatus(`正在使用 ${planner==='mcts'?'同步 MCTS (SM-MCTS)':'多回合矩阵搜索'} 分析当前局面…`);
+    return new Promise((resolve,reject)=>{
+      setTimeout(()=>{
+        try{
+          const catalog=compactData(subject,data);
+          const simCount=samples<=8?200:samples<=32?400:800;
+          const result=planner==='mcts'
+            ? mctsTurnReport(subject,catalog,{simulations:simCount,seed:analysisSeed,challenger})
+            : searchTurnReport(subject,catalog,{seed:analysisSeed,challenger});
+          analysisBusy=false;updateStrategyControls();
+          lastStrategy=result;
+          if(render&&!autoPlaying){setStatus(`第 ${result.round+1} 回合分析完成（${planner==='mcts'?'SM-MCTS':'多回合矩阵搜索'}）`);renderStrategy(result);}
+          else if(!autoPlaying)setStatus(`第 ${result.round+1} 回合分析完成`);
+          resolve(result);
+        }catch(err){
+          analysisBusy=false;updateStrategyControls();setStatus('分析失败');reject(err);
+        }
+      },0);
+    });
+  }
+  const sides=[legalActions(subject,0),legalActions(subject,1)];
+  const options={samples,seed:analysisSeed,iterations:4000,approximate,challenger};
+  const chunks=partitionCells(sides[0].length,sides[1].length,workerCount()),total=sides[0].length*sides[1].length*samples;
   analysisBusy=true;updateStrategyControls();setStatus(`正在用 ${chunks.length} 个线程比较双方行动…`);
   const id=++analysisId,pool=ensurePool(chunks.length),catalog=compactData(subject,data);
   const turnStarted=performance.now();

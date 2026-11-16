@@ -1,21 +1,15 @@
 /**
  * Multi-turn simultaneous-move search for planning (not used in stepBattle).
  */
-import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, battleRandom, tickRoundEffects } from './engine.mjs';
+import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, attackRollRaw, challengerOf } from './engine.mjs';
 import {
   legalActions,
   solveMatrix,
-  projectedScore,
   compactData,
-  expectedDamage,
   effectiveMovePower,
-  actionPriorityValue,
-  roundStartExpectation,
   resolveChallengerOption,
 } from './strategy.mjs';
-import { traitApprox, beginTraitTurn, endTraitTurn } from './traits/index.mjs';
-import { isControlled, blocksFifthSkill } from './statuses.mjs';
-import { foeAuraForcesMiss } from './effects/registry.mjs';
+import { isControlled } from './statuses.mjs';
 import { gameStatKey } from './effects/ops.mjs';
 
 export const SEARCH_PLANNER_VERSION = 'global-search-0.1';
@@ -60,6 +54,33 @@ function bestDamagingMove(fighter, data) {
   return best;
 }
 
+function fighterTacticalBonus(self, foe) {
+  let bonus = 0;
+  const buffer = (self.shield || 0) + (self.barrier || 0) * 0.5;
+  if (buffer > 0 && self.maxHp > 0) bonus += Math.min(0.15, (buffer / self.maxHp) * 0.18);
+  if (isControlled(foe)) bonus += 0.12;
+  if (foe.statuses?.length) bonus += Math.min(0.06, foe.statuses.length * 0.025);
+  if ((self.gloryLayers || 0) > 0) bonus += Math.min(6, self.gloryLayers) * 0.035;
+  if ((self.mustCritHits || 0) > 0 || (self.mustCritTurns || 0) > 0) bonus += 0.045;
+  const hasHitBlock =
+    (self.attackImmuneHits || 0) > 0 ||
+    (self.attackImmuneTurns || 0) > 0 ||
+    (self.attackDamageImmuneHits || 0) > 0 ||
+    (self.attackDamageImmuneTurns || 0) > 0 ||
+    self.effects?.some((e) => (e.id === 46 && e.hits > 0) || (e.id === 128 && e.turns > 0));
+  if (hasHitBlock) bonus += 0.055;
+  if (self.effects?.some((e) => (e.id === 48 || e.id === 191) && e.turns > 0)) bonus += 0.03;
+  if (self.effects?.some((e) => e.id === 47 && e.turns > 0)) bonus += 0.02;
+  if (self.effects?.some((e) => e.spec?.op === 'forceFirst' && e.turns > 0)) bonus += 0.035;
+  if (self.effects?.some((e) => (e.id === 532 || e.spec?.op === 'turnHeal' || e.spec?.op === 'skillHeal') && e.turns > 0)) bonus += 0.045;
+  if (self.effects?.some((e) => e.spec?.op === 'blockAttack' && e.turns > 0)) bonus += 0.08;
+  if (self.effects?.some((e) => e.spec?.op === 'blockStatus' && e.turns > 0)) bonus += 0.04;
+  if (self.effects?.some((e) => e.spec?.op === 'damageReflect' && e.turns > 0)) bonus += 0.04;
+  const subStages = (self.stages.def || 0) + (self.stages.spDef || 0) + (self.stages.spd || 0);
+  bonus += Math.tanh(subStages / 6) * 0.04;
+  return bonus;
+}
+
 /** Leaf evaluation V(s) for side A win rate scale. */
 export function evaluateStateValue(state, data) {
   const end = terminalOutcome(state);
@@ -94,17 +115,12 @@ export function evaluateStateValue(state, data) {
     return Math.min(3, foe.hp / perTurn) * 0.04;
   };
   const ttkTerm = ttk(b, a, preferB) - ttk(a, b, preferA);
-  return Math.max(0.02, Math.min(0.98, 0.5 + health + stages + ppTerm + ttkTerm));
+  const tactical = fighterTacticalBonus(a, b) - fighterTacticalBonus(b, a);
+  return Math.max(0.02, Math.min(0.98, 0.5 + health + stages + ppTerm + ttkTerm + tactical));
 }
 
 function moveById(data, id) {
   return data.moves.find((m) => m.ID === id);
-}
-
-function spendsPp(fighter, action) {
-  if (!Number.isInteger(action) || isControlled(fighter)) return false;
-  const slot = fighter.moves.find((m) => m.id === action);
-  return !(slot?.fifth && blocksFifthSkill(fighter));
 }
 
 /** Self stage changes from effect 4 and effect 585 (six-stat vector, game stat order). */
@@ -176,15 +192,28 @@ function isDamagingAction(action, data) {
   return Boolean(move && [1, 2].includes(move.Category) && effectiveMovePower(move) > 0);
 }
 
-export function eliminateDominated(matrix, { rowMask = null, colMask = null } = {}) {
+function isPlainDamagingAction(action, data) {
+  if (!Number.isInteger(action)) return false;
+  const move = moveById(data, action);
+  return Boolean(
+    move &&
+    [1, 2].includes(move.Category) &&
+    effectiveMovePower(move) > 0 &&
+    !move.SideEffect?.length &&
+    (move.Priority ?? 0) <= 0
+  );
+}
+
+export function eliminateDominated(matrix, { rowMask = null, colMask = null, rowDomMask = rowMask, colDomMask = colMask } = {}) {
   const n = matrix.length;
   const m = matrix[0]?.length ?? 0;
   const keepA = new Array(n).fill(true);
   const keepB = new Array(m).fill(true);
   for (let i = 0; i < n; i++) {
+    if (rowMask && !rowMask[i]) continue;
     for (let ip = 0; ip < n; ip++) {
       if (i === ip || !keepA[i] || !keepA[ip]) continue;
-      if (rowMask && (!rowMask[i] || !rowMask[ip])) continue;
+      if (rowDomMask && !rowDomMask[ip]) continue;
       let le = true;
       let strict = false;
       for (let j = 0; j < m; j++) {
@@ -198,9 +227,10 @@ export function eliminateDominated(matrix, { rowMask = null, colMask = null } = 
     }
   }
   for (let j = 0; j < m; j++) {
+    if (colMask && !colMask[j]) continue;
     for (let jp = 0; jp < m; jp++) {
       if (j === jp || !keepB[j] || !keepB[jp]) continue;
-      if (colMask && (!colMask[j] || !colMask[jp])) continue;
+      if (colDomMask && !colDomMask[jp]) continue;
       let le = true;
       let strict = false;
       for (let i = 0; i < n; i++) {
@@ -216,10 +246,12 @@ export function eliminateDominated(matrix, { rowMask = null, colMask = null } = 
   return { keepA, keepB };
 }
 
-function applyDominatedPrune(actions, matrix, data) {
-  const rowMask = actions[0].map((a) => isDamagingAction(a, data));
-  const colMask = actions[1].map((a) => isDamagingAction(a, data));
-  const { keepA, keepB } = eliminateDominated(matrix, { rowMask, colMask });
+export function applyDominatedPrune(actions, matrix, data) {
+  const rowMask = actions[0].map((a) => isPlainDamagingAction(a, data));
+  const colMask = actions[1].map((a) => isPlainDamagingAction(a, data));
+  const rowDomMask = actions[0].map((a) => isDamagingAction(a, data));
+  const colDomMask = actions[1].map((a) => isDamagingAction(a, data));
+  const { keepA, keepB } = eliminateDominated(matrix, { rowMask, colMask, rowDomMask, colDomMask });
   const a = actions[0].filter((_, i) => keepA[i]);
   const b = actions[1].filter((_, j) => keepB[j]);
   const newM = [];
@@ -239,164 +271,20 @@ function applyDominatedPrune(actions, matrix, data) {
   return { actions: [a, b], matrix: newM, keepA, keepB };
 }
 
-function applyExpectedStages(self, move, data) {
-  if (!move || move.Category !== 4) return;
-  try {
-    const hit = move.MustHit
-      ? 1
-      : Math.min(1, Math.max(0, (move.Accuracy * accuracyStageMultiplier(self.stages.accuracy || 0)) / 100));
-    for (const {key, delta, chance} of selfStageChanges(parseEffects(move))) {
-      const applied = delta * hit * chance;
-      const cur = self.stages[key] || 0;
-      self.stages[key] = Math.max(-STAGE_CAP, Math.min(STAGE_CAP, cur + applied));
-    }
-  } catch {
-    /* ignore */
-  }
-}
-
-function spendPpSlot(fighter, action) {
-  if (!spendsPp(fighter, action)) return;
-  const slot = fighter.moves.find((m) => m.id === action);
-  if (slot) slot.pp = Math.max(0, slot.pp - 1);
-}
-
-function armExpectedEffects(self, foe, move, round) {
-  let effects;
-  try { effects = parseEffects(move); } catch { return; }
-  const replace = (fighter, id, turns, spec) => {
-    fighter.effects = (fighter.effects || []).filter((entry) => entry.id !== id);
-    fighter.effects.push({id, kind: 'turn', turns, hits: null, shield: null, bind: 'self', gate: 'skill', born: round, spec});
-  };
-  for (const effect of effects) {
-    if (effect.id === 41) {
-      const turns = (effect.args[0] + effect.args[1]) / 2;
-      self.effects = (self.effects || []).filter((entry) => entry.id !== 41);
-      self.effects.push({id: 41, kind: 'round', turns, hits: null, shield: null, bind: 'self'});
-    } else if (effect.id === 52) {
-      replace(self, 52, effect.args[0] + 1, {op: 'foeForceMiss'});
-    } else if (effect.id === 53) {
-      replace(self, 53, effect.args[0] + 1, {op: 'outgoingMul', a: effect.args[1], attacksOnly: true});
-    } else if (effect.id === 54) {
-      replace(self, 54, effect.args[0] + 1, {op: 'outgoingMul', a: 1 / effect.args[1], attacksOnly: true, actsOn: 'foe'});
-    }
-  }
-}
-
-/** Expected one-turn transition for search only. */
+/** One-turn transition for search: directly invokes the real stepBattle engine in silent mean-roll mode. */
 export function expectedStepState(state, actions, data) {
-  const next = cloneBattleState(state);
-  if (next.result) return next;
-  next.round += 1;
-  beginTraitTurn(next.fighters);
-  const hp = [next.fighters[0].hp, next.fighters[1].hp];
-  for (let i = 0; i < 2; i++) {
-    const fighter = next.fighters[i];
-    if (!fighter.traits?.length) continue;
-    const gained = traitApprox(fighter, next.fighters[1 - i], 'turnStart', next).heal;
-    if (gained) hp[i] = Math.min(fighter.maxHp, hp[i] + gained);
-  }
-  const heal = [0, 0];
-  const priority = actions.map((action, i) => actionPriorityValue(next, action, i, data, {
-    commitNext: true,
-    foeAction: actions[1 - i],
-    random: () => battleRandom(next),
-  }));
-  const bothItems = actions.every((action) => action?.item);
-  const spd0 = actingSpeed(next.fighters[0], next.fighters[1], next);
-  const spd1 = actingSpeed(next.fighters[1], next.fighters[0], next);
-  const tied = !bothItems && priority[0] === priority[1] && spd0 === spd1 && !bothForcedFirst(priority[0], priority[1]);
-  const order = actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? battleRandom(next) : 1, challengerOf(next));
-  const opening = roundStartExpectation(next.fighters, actions, data);
-  for (let side = 0; side < 2; side++) {
-    next.fighters[side].moves.forEach((slot, index) => { slot.pp = opening.pp[side][index]; });
-  }
-  const struck = [false, false];
-  // Expected HP loss this round, mirrored into hpLostRound so damagedThisRound souls (33/104/105) see it at turn end.
-  const lost = [false, false];
-  // Batch 29 r2: expected HP each side loses this round, mirrored into roundDmg for roundDamageTaken (turn end).
-  const taken = [0, 0];
-  for (const i of order) {
-    if (hp[0] <= 0 || hp[1] <= 0) break;
-    const action = actions[i];
-    const self = next.fighters[i];
-    const foe = next.fighters[1 - i];
-    if (!action) continue;
-    if (action.item === 'hp') {
-      hp[i] = Math.min(self.maxHp, hp[i] + 250);
-      continue;
-    }
-    if (action.item === 'pp') {
-      for (const slot of self.moves) {
-        const move = moveById(data, slot.id);
-        if (move) slot.pp = Math.min(move.MaxPP, slot.pp + Math.min(20, move.MaxPP - slot.pp));
-      }
-      continue;
-    }
-    if (opening.act[i] <= 0) continue;
-    const move = moveById(data, action);
-    if (!move) continue;
-    if (opening.act[i] >= 1) spendPpSlot(self, action);
-    else {
-      const slot = self.moves.find((entry) => entry.id === action);
-      if (slot) slot.pp = Math.max(0, slot.pp - opening.act[i]);
-    }
-    const forceMiss = foeAuraForcesMiss(foe, order[0], 1 - i);
-    const blow = expectedDamage(self, foe, move, data, next, {
-      armDurations: true,
-      commitCharges: opening.act[i] >= 1,
-      forceMiss,
-      movedFirst: order[0] === i,
-    });
-    if (blow.connected && opening.act[i] >= 1) {
-      applyExpectedStages(self, move, data);
-      armExpectedEffects(self, foe, move, next.round);
-    }
-    const scale = opening.act[i];
-    hp[1 - i] = Math.max(0, hp[1 - i] - blow.dealt * scale);
-    if (blow.dealt * scale > 0) lost[1 - i] = true;
-    taken[1 - i] += blow.dealt * scale;
-    if (blow.recoil) hp[i] = Math.max(0, hp[i] - blow.recoil * scale);
-    if (blow.recoil * scale > 0) lost[i] = true;
-    taken[i] += blow.recoil * scale;
-    if (blow.attacked) struck[1 - i] = true;
-    heal[i] += blow.heal * scale;
-  }
-  const endDamage = [0, 0];
-  for (let i = 0; i < 2; i++) {
-    const fighter = next.fighters[i];
-    if (lost[i] && fighter.traits?.length) fighter.hpLostRound = next.round;
-    if (fighter.traits?.length) fighter.roundDmg = {r: next.round, n: taken[i]};
-    if (struck[i] && fighter.traits?.length) {
-      if (!fighter.traitState) fighter.traitState = {};
-      fighter.traitState['mark:struck'] = {k: 'mark', a: 1, p: 0, l: 0, b: next.round, e: 0};
-    }
-    if (hp[i] > 0 && fighter.traits?.length) {
-      const end = traitApprox(fighter, next.fighters[1 - i], 'turnEnd', next, {armDurations: true, commitCounters: true});
-      if (end.heal) hp[i] += end.heal;
-      // Turn-end damage a trait deals to the foe (batch 3). Both sides' damage lands before the final clamp.
-      endDamage[1 - i] += end.bonusDamage || 0;
-    }
-  }
-  for (let i = 0; i < 2; i++) {
-    const fighter = next.fighters[i];
-    hp[i] = Math.max(0, Math.min(fighter.maxHp, hp[i] - endDamage[i] + heal[i]));
-    fighter.hp = hp[i];
-  }
-  endTraitTurn(next.fighters, next.round);
-  if (hp[0] > 0 && hp[1] > 0) tickRoundEffects(next.fighters, () => {});
-  if (hp[0] <= 0 && hp[1] <= 0) next.result = 'draw';
-  else if (hp[0] <= 0) next.result = 'B';
-  else if (hp[1] <= 0) next.result = 'A';
-  else if (next.round >= (next.maxRounds ?? state.maxRounds ?? 10)) next.result = 'draw';
-  next.events = [];
-  return next;
+  if (state.result) return cloneBattleState(state);
+  return stepBattle(state, actions, data, cloneBattleState, { silent: true, meanRoll: true });
 }
 
-function compressStateKey(state) {
+export function compressStateKey(state) {
   const bucket = (hp, max) => Math.min(10, Math.floor((hp / max) * 10));
-  const f = (fighter, side) =>
-    `${side}:${bucket(fighter.hp, fighter.maxHp)}:${STAT_KEYS.map((k) => fighter.stages[k] || 0).join(',')}:${fighter.moves.map((m) => m.pp).join(',')}`;
+  const f = (fighter, side) => {
+    const st = (fighter.statuses || []).map((s) => `${s.id}:${s.turns ?? 0}`).join(',');
+    const fx = (fighter.effects || []).map((e) => `${e.id}:${e.turns ?? e.hits ?? e.shield ?? 0}`).join(',');
+    const guards = `${fighter.gloryLayers || 0},${fighter.shield ? Math.ceil(fighter.shield / 50) : 0},${fighter.attackImmuneHits || 0},${fighter.attackImmuneTurns || 0},${fighter.mustCritHits || 0},${fighter.mustCritTurns || 0}`;
+    return `${side}:${bucket(fighter.hp, fighter.maxHp)}:${STAT_KEYS.map((k) => fighter.stages[k] || 0).join(',')}:${fighter.moves.map((m) => m.pp).join(',')}:${guards}:${st}:${fx}`;
+  };
   return `${state.round}|c${challengerOf(state)}|${f(state.fighters[0], 0)}|${f(state.fighters[1], 1)}`;
 }
 
@@ -414,6 +302,22 @@ function searchBudgetExhausted(options, ctx) {
   if (options.nodeBudget != null && ctx.stats.nodes >= options.nodeBudget) return true;
   if (options.timeBudgetMs == null || !Number.isFinite(options.timeBudgetMs)) return false;
   return performance.now() - ctx.stats.started > options.timeBudgetMs;
+}
+
+function stepAndScoreMatrix(state, actions, data, ctx) {
+  const n = actions[0].length;
+  const m = actions[1].length;
+  const children = Array.from({ length: n }, () => new Array(m));
+  const quick = Array.from({ length: n }, () => new Array(m));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < m; j++) {
+      ctx.stats.nodes++;
+      const child = expectedStepState(state, [actions[0][i], actions[1][j]], data);
+      children[i][j] = child;
+      quick[i][j] = evaluateStateValue(child, data);
+    }
+  }
+  return { children, quick };
 }
 
 function searchValue(state, depth, data, options, ctx) {
@@ -438,21 +342,23 @@ function searchValue(state, depth, data, options, ctx) {
   ];
   if (!actions[0].length || !actions[1].length) return evaluateStateValue(state, data);
 
-  const quick = actions[0].map((a) => actions[1].map((b) => projectedScore(state, data, a, b)));
+  const { children, quick } = stepAndScoreMatrix(state, actions, data, ctx);
   const pruned = applyDominatedPrune(actions, quick, data);
   actions = pruned.actions;
   const matrix = pruned.matrix.map((row) => [...row]);
 
-  const pairs = [];
-  for (let i = 0; i < actions[0].length; i++) {
-    for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
-  }
-  pairs.sort((x, y) => y.q - x.q);
+  if (depth > 1) {
+    const prunedChildren = filterMatrixByMask(children, pruned.keepA, pruned.keepB);
+    const pairs = [];
+    for (let i = 0; i < actions[0].length; i++) {
+      for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
+    }
+    pairs.sort((x, y) => y.q - x.q);
 
-  for (const { i, j } of pairs.slice(0, options.beamWidth)) {
-    ctx.stats.nodes++;
-    const child = expectedStepState(state, [actions[0][i], actions[1][j]], data);
-    matrix[i][j] = searchValue(child, depth - 1, data, options, ctx);
+    for (const { i, j } of pairs.slice(0, options.beamWidth)) {
+      if (searchBudgetExhausted(options, ctx)) break;
+      matrix[i][j] = searchValue(prunedChildren[i][j], depth - 1, data, options, ctx);
+    }
   }
 
   const solution = solveMatrix(matrix, options.matrixIterations);
@@ -499,43 +405,44 @@ export function searchTurnReport(state, source, options = {}) {
   if (challengerMode === 'split') {
     const state0 = { ...state, challenger: 0 };
     const state1 = { ...state, challenger: 1 };
-    const quick0 = actions[0].map((a) => actions[1].map((b) => projectedScore(state0, data, a, b)));
-    const quick1 = actions[0].map((a) => actions[1].map((b) => projectedScore(state1, data, a, b)));
-    const quick = quick0.map((row, i) => row.map((v, j) => (v + quick1[i][j]) / 2));
+    const step0 = stepAndScoreMatrix(state0, actions, data, ctx);
+    const step1 = stepAndScoreMatrix(state1, actions, data, ctx);
+    const quick = step0.quick.map((row, i) => row.map((v, j) => (v + step1.quick[i][j]) / 2));
     const pruned = applyDominatedPrune(actions, quick, data);
     actions = pruned.actions;
-    matrix0 = filterMatrixByMask(quick0, pruned.keepA, pruned.keepB);
-    matrix1 = filterMatrixByMask(quick1, pruned.keepA, pruned.keepB);
+    matrix0 = filterMatrixByMask(step0.quick, pruned.keepA, pruned.keepB);
+    matrix1 = filterMatrixByMask(step1.quick, pruned.keepA, pruned.keepB);
     matrix = pruned.matrix.map((row) => [...row]);
-    const pairs = [];
-    for (let i = 0; i < actions[0].length; i++) {
-      for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
-    }
-    pairs.sort((x, y) => y.q - x.q);
-    for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
-      ctx.stats.nodes++;
-      const child0 = expectedStepState(state0, [actions[0][i], actions[1][j]], data);
-      matrix0[i][j] = searchValue(child0, depth - 1, data, opts, ctx);
-      ctx.stats.nodes++;
-      const child1 = expectedStepState(state1, [actions[0][i], actions[1][j]], data);
-      matrix1[i][j] = searchValue(child1, depth - 1, data, opts, ctx);
-      matrix[i][j] = (matrix0[i][j] + matrix1[i][j]) / 2;
+    if (depth > 1) {
+      const children0 = filterMatrixByMask(step0.children, pruned.keepA, pruned.keepB);
+      const children1 = filterMatrixByMask(step1.children, pruned.keepA, pruned.keepB);
+      const pairs = [];
+      for (let i = 0; i < actions[0].length; i++) {
+        for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
+      }
+      pairs.sort((x, y) => y.q - x.q);
+      for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
+        matrix0[i][j] = searchValue(children0[i][j], depth - 1, data, opts, ctx);
+        matrix1[i][j] = searchValue(children1[i][j], depth - 1, data, opts, ctx);
+        matrix[i][j] = (matrix0[i][j] + matrix1[i][j]) / 2;
+      }
     }
   } else {
     const baseState = state.challenger === challengerMode ? state : { ...state, challenger: challengerMode };
-    const quick = actions[0].map((a) => actions[1].map((b) => projectedScore(baseState, data, a, b)));
-    const pruned = applyDominatedPrune(actions, quick, data);
+    const step = stepAndScoreMatrix(baseState, actions, data, ctx);
+    const pruned = applyDominatedPrune(actions, step.quick, data);
     actions = pruned.actions;
     matrix = pruned.matrix.map((row) => [...row]);
-    const pairs = [];
-    for (let i = 0; i < actions[0].length; i++) {
-      for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
-    }
-    pairs.sort((x, y) => y.q - x.q);
-    for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
-      ctx.stats.nodes++;
-      const child = expectedStepState(baseState, [actions[0][i], actions[1][j]], data);
-      matrix[i][j] = searchValue(child, depth - 1, data, opts, ctx);
+    if (depth > 1) {
+      const children = filterMatrixByMask(step.children, pruned.keepA, pruned.keepB);
+      const pairs = [];
+      for (let i = 0; i < actions[0].length; i++) {
+        for (let j = 0; j < actions[1].length; j++) pairs.push({ i, j, q: matrix[i][j] });
+      }
+      pairs.sort((x, y) => y.q - x.q);
+      for (const { i, j } of pairs.slice(0, opts.beamWidth)) {
+        matrix[i][j] = searchValue(children[i][j], depth - 1, data, opts, ctx);
+      }
     }
   }
 

@@ -492,6 +492,20 @@ export async function buildStrategicPlan({
   challenger,
 }) {
   const challengerMode = resolveChallengerOption(challenger ?? searchOptions.challenger);
+  if (planner === 'mcts') {
+    const { planBattleWithMcts } = await import('./strategy-mcts.mjs');
+    return planBattleWithMcts(
+      startState,
+      data,
+      { ...searchOptions, challenger: challengerMode, branchMinProb, seed: searchOptions.seed, maxRounds },
+      {
+        shouldContinue,
+        onProgress,
+        mainLineActions,
+        significantPolicyChoices,
+      }
+    );
+  }
   if (planner === 'global-search') {
     const { planBattleWithSearch } = await import('./strategy-search.mjs');
     return planBattleWithSearch(
