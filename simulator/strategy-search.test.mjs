@@ -306,3 +306,39 @@ test('searchTurnReport and planBattleWithSearch split or pin challenger identity
   assert.equal(planFixed.challengerMode, 1);
   assert.equal(planFixed.rounds[0].order.first, 0);
 });
+
+test('search directly executes real stepBattle mechanics (clear buffs 33, hit block 46, heal 43)', () => {
+  const { state, data } = miniBattle();
+  const clearMove = {
+    ID: 20, Name: '消强', Category: 1, Type: 1, Power: 70, Priority: 0, MaxPP: 10,
+    Accuracy: 100, MustHit: true, SideEffect: [33], SideEffectArg: [],
+  };
+  const guardMove = {
+    ID: 21, Name: '神盾', Category: 4, Type: 1, Power: 0, Priority: 0, MaxPP: 10,
+    Accuracy: 100, MustHit: true, SideEffect: [46], SideEffectArg: [1],
+  };
+  const healMove = {
+    ID: 22, Name: '再生', Category: 4, Type: 1, Power: 0, Priority: 0, MaxPP: 10,
+    Accuracy: 100, MustHit: true, SideEffect: [43], SideEffectArg: [2],
+  };
+  data.moves.push(clearMove, guardMove, healMove);
+  data.effects.push(
+    { id: 33, argsNum: 0, info: '消除强化' },
+    { id: 46, argsNum: 1, info: '抵挡攻击' },
+    { id: 43, argsNum: 1, info: '恢复体力' },
+  );
+  state.fighters[0].moves[0] = { id: 20, pp: 10, fifth: false };
+  state.fighters[0].moves[1] = { id: 21, pp: 10, fifth: false };
+  state.fighters[0].moves[2] = { id: 22, pp: 10, fifth: false };
+  state.fighters[1].stages.spAtk = 4;
+  state.fighters[0].hp = 80;
+
+  const afterClear = expectedStepState(state, [20, 12], data);
+  assert.equal(afterClear.fighters[1].stages.spAtk, 0);
+
+  const afterGuard = expectedStepState(state, [21, 11], data);
+  assert.equal(afterGuard.fighters[0].hp, 80);
+
+  const afterHeal = expectedStepState(state, [22, 10], data);
+  assert.equal(afterHeal.fighters[0].hp, 180);
+});

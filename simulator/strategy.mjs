@@ -20,28 +20,44 @@ export function solveMatrix(matrix,iterations=2500){
   if(!Number.isInteger(iterations)||iterations<1||iterations>100000)throw Error('策略求解次数无效');
   const n=matrix.length,m=matrix[0]?.length;
   if(!n||!m||matrix.some(row=>row.length!==m||row.some(x=>!Number.isFinite(x))))throw Error('策略收益矩阵无效');
-  const ra=Array(n).fill(0),rb=Array(m).fill(0),sa=Array(n).fill(0),sb=Array(m).fill(0);
-  const policy=r=>{const positive=r.map(x=>Math.max(0,x)),sum=positive.reduce((a,b)=>a+b,0);return positive.map(x=>sum?x/sum:1/r.length);};
+  const ra=new Array(n).fill(0),rb=new Array(m).fill(0),sa=new Array(n).fill(0),sb=new Array(m).fill(0);
+  const a=new Array(n),b=new Array(m),va=new Array(n),vb=new Array(m);
+  const invN=1/n,invM=1/m;
   for(let k=0;k<iterations;k++){
-    const a=policy(ra),b=policy(rb),va=matrix.map(row=>row.reduce((s,x,j)=>s+x*b[j],0)),vb=Array.from({length:m},(_,j)=>matrix.reduce((s,row,i)=>s+row[j]*a[i],0));
-    const value=a.reduce((s,p,i)=>s+p*va[i],0);
+    let sumA=0,sumB=0;
+    for(let i=0;i<n;i++){const p=ra[i]>0?ra[i]:0;a[i]=p;sumA+=p;}
+    if(sumA>0){for(let i=0;i<n;i++)a[i]/=sumA;}else{for(let i=0;i<n;i++)a[i]=invN;}
+    for(let j=0;j<m;j++){const p=rb[j]>0?rb[j]:0;b[j]=p;sumB+=p;}
+    if(sumB>0){for(let j=0;j<m;j++)b[j]/=sumB;}else{for(let j=0;j<m;j++)b[j]=invM;}
+    let value=0;
+    for(let i=0;i<n;i++){
+      const row=matrix[i];let s=0;
+      for(let j=0;j<m;j++)s+=row[j]*b[j];
+      va[i]=s;value+=a[i]*s;
+    }
+    for(let j=0;j<m;j++){
+      let s=0;
+      for(let i=0;i<n;i++)s+=matrix[i][j]*a[i];
+      vb[j]=s;
+    }
     for(let i=0;i<n;i++){ra[i]+=va[i]-value;sa[i]+=a[i];}
     for(let j=0;j<m;j++){rb[j]+=value-vb[j];sb[j]+=b[j];}
   }
-  const a=sa.map(x=>x/iterations),b=sb.map(x=>x/iterations);
-  const lower=Math.min(...Array.from({length:m},(_,j)=>matrix.reduce((s,row,i)=>s+row[j]*a[i],0)));
-  const upper=Math.max(...matrix.map(row=>row.reduce((s,x,j)=>s+x*b[j],0)));
-  const value=matrix.reduce((s,row,i)=>s+a[i]*row.reduce((v,x,j)=>v+x*b[j],0),0);
-  return {a,b,value,lower,upper,gap:upper-lower};
+  const polA=sa.map(x=>x/iterations),polB=sb.map(x=>x/iterations);
+  const lower=Math.min(...Array.from({length:m},(_,j)=>matrix.reduce((s,row,i)=>s+row[j]*polA[i],0)));
+  const upper=Math.max(...matrix.map(row=>row.reduce((s,x,j)=>s+x*polB[j],0)));
+  const value=matrix.reduce((s,row,i)=>s+polA[i]*row.reduce((v,x,j)=>v+x*polB[j],0),0);
+  return {a:polA,b:polB,value,lower,upper,gap:upper-lower};
 }
 function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;let t=value;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
 function sample(probabilities,random){let r=random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
 export function compactData(state,data){
+  if(data._compacted)return data;
   const ids=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.id))),moves=data.moves.filter(m=>ids.has(m.ID)),effects=new Set(moves.flatMap(m=>m.SideEffect||[]));
   const gemIds=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.gemId).filter(Boolean)));
   const visit=nodes=>{for(const n of nodes||[]){if(n.effectId!=null)effects.add(n.effectId);visit(n.then);visit(n.else);visit(n.actions);}};
   state.fighters.forEach(f=>visit(f.traits));
-  const compact={...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id))};
+  const compact={...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id)),_compacted:true};
   if(data.gems)compact.gems=data.gems.filter(g=>gemIds.has(g.ID));
   if(data.soulCatalog)compact.soulCatalog={...data.soulCatalog,definitions:data.soulCatalog.definitions.filter(d=>state.fighters.some(f=>f.monsterId===d.monsterId&&f.soul?.id===d.id))};
   return compact;
