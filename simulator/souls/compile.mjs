@@ -18,6 +18,7 @@ import {r3Atom} from './grammar-r3.mjs'; // issue #37 souls (soul-rules-10)
 import {compileGlorySoul, classicSoulAtom} from './grammar-glory.mjs'; // issue #38 souls
 import {compileMetaBatch1Soul} from './grammar-meta-batch1.mjs'; // meta top 20 batch 1 souls
 import {compileMetaBatch2Soul} from './grammar-meta-batch2.mjs'; // meta top 20 batch 2 souls
+import {compileMetaBatch3Soul} from './grammar-meta-batch3.mjs'; // meta BP batch 3 souls
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -233,6 +234,11 @@ export function compileSoulText(source) {
   if(meta2){
     try{validateTraits(meta2.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
     return meta2;
+  }
+  const meta3=compileMetaBatch3Soul(text);
+  if(meta3){
+    try{validateTraits(meta3.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
+    return meta3;
   }
   // These markers change scope/activation. Never discard them as formatting. A clause containing one is only
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.

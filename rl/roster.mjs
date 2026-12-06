@@ -27,6 +27,21 @@ function pickFullBuildMoves(monster, entry, data) {
   return fifth != null ? [...regular, fifth] : regular;
 }
 
+export const RULE_MODES = {
+  sports: {maxLimit2: 2, maxLimit3: 3},
+  wild: {maxLimit2: 99, maxLimit3: 99},
+};
+
+export function isLegalSelection(entries, ruleMode = 'sports') {
+  const lim = RULE_MODES[ruleMode] ?? RULE_MODES.sports;
+  let c2 = 0, c3 = 0;
+  for (const e of entries) {
+    if (e?.limit === '限2') c2++;
+    else if (e?.limit === '限3') c3++;
+  }
+  return c2 <= lim.maxLimit2 && c3 <= lim.maxLimit3;
+}
+
 export function loadReadyRoster(data = null) {
   const resolvedData = data ?? loadData({dataRoot: defaultDataRoot()});
   const meta = JSON.parse(fs.readFileSync(META_PATH, 'utf8'));
@@ -62,6 +77,7 @@ export function loadReadyRoster(data = null) {
       rank: entry.rank,
       id: entry.id,
       name: mon.DefName,
+      limit: entry.limit ?? null,
       soulId: soul.id,
       moveIds,
       stats,

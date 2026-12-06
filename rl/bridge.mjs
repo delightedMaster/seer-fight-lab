@@ -4,7 +4,7 @@ import readline from 'node:readline';
 import {createBattle, stepBattle, isTeamBattle} from '../simulator/engine.mjs';
 import {evaluateStateValue} from '../simulator/strategy-search.mjs';
 import {analyzeStrategy} from '../simulator/strategy.mjs';
-import {loadReadyRoster} from './roster.mjs';
+import {loadReadyRoster, RULE_MODES} from './roster.mjs';
 import {
   GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM,
   numFightersForTeamSize, numActionsForTeamSize,
@@ -17,8 +17,13 @@ const getArg = (flag, fallback) => {
   const i = args.indexOf(flag);
   return i >= 0 ? Number(args[i + 1]) || fallback : fallback;
 };
+const getStrArg = (flag, fallback) => {
+  const i = args.indexOf(flag);
+  return i >= 0 && args[i + 1] ? String(args[i + 1]) : fallback;
+};
 const NUM_ENVS = Math.max(1, getArg('--envs', 16));
 const TEAM_SIZE = Math.min(6, Math.max(1, getArg('--team-size', 1)));
+const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--rule-mode', 'sports') : 'sports';
 const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
@@ -39,14 +44,26 @@ const envs = new Array(NUM_ENVS).fill(null);
 const envMeta = new Array(NUM_ENVS).fill(null);
 
 function sampleTeamIndices(k) {
+  const lim = RULE_MODES[RULE_MODE] ?? RULE_MODES.sports;
   const pool = Array.from({length: roster.length}, (_, i) => i);
   const out = [];
+  let c2 = 0, c3 = 0;
   for (let i = 0; i < k; i++) {
-    if (pool.length === 0) {
+    const eligible = pool.filter(idx => {
+      const l = roster[idx].limit;
+      if (l === '限2' && c2 >= lim.maxLimit2) return false;
+      if (l === '限3' && c3 >= lim.maxLimit3) return false;
+      return true;
+    });
+    const src = eligible.length ? eligible : pool;
+    if (src.length === 0) {
       out.push(Math.floor(nextRand() * roster.length));
     } else {
-      const j = Math.floor(nextRand() * pool.length);
-      out.push(pool.splice(j, 1)[0]);
+      const pick = src[Math.floor(nextRand() * src.length)];
+      pool.splice(pool.indexOf(pick), 1);
+      if (roster[pick].limit === '限2') c2++;
+      else if (roster[pick].limit === '限3') c3++;
+      out.push(pick);
     }
   }
   return out;
@@ -242,10 +259,11 @@ rl.on('line', async (line) => {
         ok: true,
         num_envs: NUM_ENVS,
         team_size: TEAM_SIZE,
+        rule_mode: RULE_MODE,
         dims: {global: GLOBAL_DIM, fighter: FIGHTER_DIM, action: ACTION_DIM, num_fighters: NUM_FIGHTERS, num_actions: NUM_ACTIONS},
         monster_vocab_size: monsterVocab.size + 1,
         move_vocab_size: moveVocab.size + 1,
-        roster: roster.map((r, i) => ({idx: i, id: r.id, name: r.name, soulId: r.soulId, moveIds: r.moveIds})),
+        roster: roster.map((r, i) => ({idx: i, id: r.id, name: r.name, limit: r.limit ?? null, soulId: r.soulId, moveIds: r.moveIds})),
         monster_vocab: Object.fromEntries(monsterVocab),
         move_vocab: Object.fromEntries(moveVocab),
       }) + '\n');

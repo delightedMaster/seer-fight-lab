@@ -82,6 +82,33 @@ def _score_outcome(o: str) -> float:
     return 1.0 if o == "A" else (0.0 if o == "B" else 0.5)
 
 
+def _is_legal_team(team: list[int], roster: list[dict], rule_mode: str) -> bool:
+    if rule_mode != "sports":
+        return True
+    c2 = sum(1 for m in team if roster[m].get("limit") == "限2")
+    c3 = sum(1 for m in team if roster[m].get("limit") == "限3")
+    return c2 <= 2 and c3 <= 3
+
+
+def _sample_legal_team(rng: np.random.Generator, roster: list[dict], k: int, rule_mode: str) -> list[int]:
+    max_l2 = 2 if rule_mode == "sports" else 99
+    max_l3 = 3 if rule_mode == "sports" else 99
+    pool = list(range(len(roster)))
+    out: list[int] = []
+    c2 = c3 = 0
+    for _ in range(k):
+        elig = [i for i in pool if not (roster[i].get("limit") == "限2" and c2 >= max_l2) and not (roster[i].get("limit") == "限3" and c3 >= max_l3)]
+        src = elig if elig else pool
+        pick = int(src[int(rng.integers(0, len(src)))])
+        pool.remove(pick)
+        if roster[pick].get("limit") == "限2":
+            c2 += 1
+        elif roster[pick].get("limit") == "限3":
+            c3 += 1
+        out.append(pick)
+    return out
+
+
 def recommend_best_teams(
     env: SeerVecEnv,
     model: SeerEntityTransformer | None,
@@ -89,6 +116,7 @@ def recommend_best_teams(
     team_size: int,
     games_per_team: int,
     top_k: int,
+    rule_mode: str = "sports",
 ) -> None:
     roster = env.roster
     n = len(roster)
@@ -99,12 +127,20 @@ def recommend_best_teams(
     total_combos = math.comb(n, team_size)
 
     if total_combos <= 120:
-        candidates = [list(c) for c in itertools.combinations(range(n), team_size)]
-        search_mode = f"全量枚举 C({n},{team_size})={total_combos} 套阵容"
+        candidates = [list(c) for c in itertools.combinations(range(n), team_size) if _is_legal_team(list(c), roster, rule_mode)]
+        search_mode = f"全量合法枚举 ({rule_mode}: 限2≤2, 限3≤3, 共 {len(candidates)} 套)"
     else:
-        # Scalable 2-stage evolutionary beam search for N=20..100 monsters
-        search_mode = f"大规模两阶段进化搜索 (从 C({n},{team_size}) 中筛选)"
-        candidates = [rng.choice(n, size=team_size, replace=False).tolist() for _ in range(96)]
+        search_mode = f"约束进化采样 ({rule_mode}: 限2≤2, 限3≤3, 从 C({n},{team_size}) 中采样)"
+        seen: set[tuple[int, ...]] = set()
+        candidates = []
+        for _ in range(400):
+            t = _sample_legal_team(rng, roster, team_size, rule_mode)
+            key = tuple(sorted(t))
+            if key not in seen:
+                seen.add(key)
+                candidates.append(t)
+            if len(candidates) >= 96:
+                break
 
     print(f"\n=== Seer {team_size}v{team_size} 组队与首发推荐（{search_mode}）===")
     print(f"可用满配精灵池 ({n} 只): {', '.join(r['name'] for r in roster)}")
@@ -272,6 +308,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Seer 6v6/3v3 Team, Lead, and Counter-Pick Recommender")
     p.add_argument("--ckpt", type=str, default="checkpoints/best_6v6.pt", help="Trained RL checkpoint")
     p.add_argument("--team-size", type=int, default=6, help="Team size (e.g., 6 for 6v6, 3 for 3v3)")
+    p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"], help="sports (限2<=2, 限3<=3) or wild")
     p.add_argument("--foe-team", type=str, default="", help="Optional comma-separated foe team for counter-pick mode")
     p.add_argument("--games", type=int, default=24, help="Simulated games per candidate team")
     p.add_argument("--top", type=int, default=7, help="Number of top recommendations to show")
@@ -292,11 +329,11 @@ def main() -> None:
     foe_names = [s.strip() for s in args.foe_team.split(",") if s.strip()]
     team_size = len(foe_names) if foe_names else args.team_size
 
-    with SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker, team_size=team_size) as env:
+    with SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker, team_size=team_size, rule_mode=args.rule_mode) as env:
         if foe_names:
             recommend_counter_team(env, model, device, foe_names, games_per_cand=max(8, args.games // 2), top_k=args.top)
         else:
-            recommend_best_teams(env, model, device, team_size=team_size, games_per_team=args.games, top_k=args.top)
+            recommend_best_teams(env, model, device, team_size=team_size, games_per_team=args.games, top_k=args.top, rule_mode=args.rule_mode)
 
 
 if __name__ == "__main__":

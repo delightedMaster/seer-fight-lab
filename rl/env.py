@@ -49,11 +49,12 @@ class ObsBatch:
 
 
 class _NodeWorker:
-    def __init__(self, envs_per_worker: int, team_size: int = 1, node_bin: str = "node"):
+    def __init__(self, envs_per_worker: int, team_size: int = 1, rule_mode: str = "sports", node_bin: str = "node"):
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
+        self.rule_mode = rule_mode
         self.proc = subprocess.Popen(
-            [node_bin, str(BRIDGE_SCRIPT), "--envs", str(envs_per_worker), "--team-size", str(team_size)],
+            [node_bin, str(BRIDGE_SCRIPT), "--envs", str(envs_per_worker), "--team-size", str(team_size), "--rule-mode", str(rule_mode)],
             cwd=str(REPO_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -96,14 +97,16 @@ class SeerVecEnv:
         num_workers: int = 4,
         envs_per_worker: int = 16,
         team_size: int = 1,
+        rule_mode: str = "sports",
         node_bin: str = "node",
     ):
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
+        self.rule_mode = rule_mode
         self.num_envs = num_workers * envs_per_worker
         self.workers = [
-            _NodeWorker(envs_per_worker, team_size=team_size, node_bin=node_bin)
+            _NodeWorker(envs_per_worker, team_size=team_size, rule_mode=rule_mode, node_bin=node_bin)
             for _ in range(num_workers)
         ]
         self.pool = ThreadPoolExecutor(max_workers=num_workers)

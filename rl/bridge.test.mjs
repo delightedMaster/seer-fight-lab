@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
+import {isLegalSelection, loadReadyRoster} from './roster.mjs';
 
-function startBridge(envs = 16, teamSize = 1) {
-  const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', String(envs), '--team-size', String(teamSize)], {
+function startBridge(envs = 16, teamSize = 1, extraArgs = []) {
+  const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', String(envs), '--team-size', String(teamSize), ...extraArgs], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const rl = readline.createInterface({input: proc.stdout});
@@ -20,13 +21,14 @@ function startBridge(envs = 16, teamSize = 1) {
   return {proc, send, close: () => { rl.close(); proc.kill(); }};
 }
 
-test('rl/bridge.mjs (1v1) loads all 7 READY meta monsters, encodes finite tensors, and runs high-throughput batches', async () => {
+test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool, and runs high-throughput batches', async () => {
   const bridge = startBridge(16, 1);
   try {
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 1);
-    assert.ok(info.roster.length >= 14, `expected >=14 READY monsters, got ${info.roster.length}`);
+    assert.equal(info.rule_mode, 'sports');
+    assert.ok(info.roster.length >= 20, `expected >=20 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {global: 14, fighter: 64, action: 34, num_fighters: 2, num_actions: 7});
 
     const reset = await bridge.send({cmd: 'reset_batch'});
@@ -107,4 +109,19 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
   } finally {
     bridge.close();
   }
+});
+
+test('rl/roster.mjs enforces competitive sports restriction pool (限2<=2, 限3<=3) and supports wild mode', () => {
+  const {roster} = loadReadyRoster();
+  assert.ok(roster.length >= 20, `expected >=20 READY monsters, got ${roster.length}`);
+  const l2 = roster.filter(r => r.limit === '限2');
+  const l3 = roster.filter(r => r.limit === '限3');
+  const open = roster.filter(r => !r.limit);
+  assert.ok(l2.length >= 3, 'roster should have >=3 限2 monsters to test cap');
+  assert.ok(l3.length >= 4, 'roster should have >=4 限3 monsters to test cap');
+
+  assert.equal(isLegalSelection([...l2.slice(0, 2), ...l3.slice(0, 3), open[0]], 'sports'), true);
+  assert.equal(isLegalSelection([...l2.slice(0, 3), ...open.slice(0, 3)], 'sports'), false, '3 限2 illegal in sports');
+  assert.equal(isLegalSelection([...l3.slice(0, 4), ...open.slice(0, 2)], 'sports'), false, '4 限3 illegal in sports');
+  assert.equal(isLegalSelection([...l2.slice(0, 3), ...l3.slice(0, 3)], 'wild'), true, 'wild mode allows >2 限2');
 });
