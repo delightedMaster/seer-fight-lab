@@ -161,6 +161,16 @@ export function describeStatus(status) {
  * Attach a status. `turns` null = not declared by the effect: rolled 2~3 with the battle RNG after immunity / reflect checks.
  * Re-applying the same status replaces its duration (helper.json 4002/126: refreshed to the latest duration).
  */
+function effectiveStatusResistPct(fighter, statusId, def, source) {
+  const res = fighter?.resistance;
+  if (!res || !def || def.tab === 3) return 0;
+  let base = res.otherPct ?? 0;
+  if (res.primary != null && statusId === res.primary) base = res.primaryPct ?? 55;
+  else if (res.secondary != null && statusId === res.secondary) base = res.secondaryPct ?? 18;
+  const ignore = source?._activeIgnoreStatusResist ?? 0;
+  return Math.max(0, Math.min(100, base - ignore));
+}
+
 export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false} = {}) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
@@ -177,6 +187,13 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   }
   if (!convert && consumeStatusImmunityCharge(fighter, log, def.name)) {
     return false;
+  }
+  if (!convert && fighter.resistance) {
+    const resPct = effectiveStatusResistPct(fighter, statusId, def, source);
+    if (resPct > 0 && battleRandomOrThrow(random)() * 100 < resPct) {
+      log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
+      return false;
+    }
   }
   if (!convert && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
     log(`${fighter.name} 免疫并反弹${def.name}`);
@@ -201,7 +218,7 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   return true;
 }
 
-export function addWeaknessLayer(fighter, log, source, reflected) {
+export function addWeaknessLayer(fighter, log, source, reflected, random) {
   if (!reflected && source && source !== fighter) recordInflictAttempt(source, 11);
   if (moonNightBlocks(source, fighter, 11)) {
     log(`${fighter.name} 因没夜之月免疫非限制类异常，衰弱未生效`);
@@ -213,6 +230,14 @@ export function addWeaknessLayer(fighter, log, source, reflected) {
   }
   if (consumeStatusImmunityCharge(fighter, log, '衰弱')) {
     return false;
+  }
+  if (fighter.resistance) {
+    const resPct = effectiveStatusResistPct(fighter, 11, STATUS_DEFS[11], source);
+    const rng = typeof random === 'function' ? random : Math.random;
+    if (resPct > 0 && rng() * 100 < resPct) {
+      log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱`);
+      return false;
+    }
   }
   if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
     log(`${fighter.name} 免疫并反弹衰弱`);
@@ -230,9 +255,12 @@ export function addWeaknessLayer(fighter, log, source, reflected) {
 
 export function applyStatusResult(fighter, id, turns, log, source, random) {
   const existing=fighter.statuses?.find(s=>s.id===id);
-  const hasChargeImmunity = (fighter.effects || []).some((e) => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0);
-  const reflected=!hasStatusImmunity(fighter) && !hasChargeImmunity && !moonNightBlocks(source, fighter, id) && source && source!==fighter && reflectsIncomingStatus(fighter);
-  const applied=applyStatus(fighter,id,turns,log,source,false,random);
+  let reflected = false;
+  const wrappedLog = (msg) => {
+    if (typeof msg === 'string' && msg.includes('免疫并反弹')) reflected = true;
+    log?.(msg);
+  };
+  const applied=applyStatus(fighter,id,turns,wrappedLog,source,false,random);
   if (reflected) return {processed:true, succeeded:false, reason:'reflected'};
   // A status that is present after the attempt counts as attached (helper.json 4002/127), refresh included.
   return {processed:true,succeeded:applied,

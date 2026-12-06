@@ -1,6 +1,7 @@
 // Experimental rules: all battle semantics require comparison with real game logs.
 import { buildPresetStats, speedBuildBonus } from './stat-presets.mjs';
-import {resolveEquipment, resolveGemEffects} from './equipment/index.mjs';
+import {resolveEquipment, resolveGemEffects, GEM_MI_ZHOU} from './equipment/index.mjs';
+import {normalizeResistance, applyDamageResistance} from './resistance.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
   isControlled, hasPriorityBlock, blocksFifthSkill, hasOverclock, hasSubjugated, hasXingci, hasDili, hasLeijie, applyStatus, clearStatus,
@@ -450,7 +451,8 @@ function fighter(config,data,mode) {
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
   const level=config.level ?? 100;
   if(!Number.isInteger(level)||level<1||level>100) throw Error('等级需为 1–100');
-  const critResist=config.critResist ?? 0;
+  const resistance=normalizeResistance(config.resistance);
+  const critResist=config.critResist ?? resistance?.critPct ?? 0;
   if(!Number.isInteger(critResist)||critResist<0||critResist>100) throw Error('暴击抗性需为 0–100');
   if(!Array.isArray(config.moveIds)||![4,5].includes(config.moveIds.length)||new Set(config.moveIds).size!==config.moveIds.length) throw Error('每方需携带四个不同普通技能，可另加一个第五技能');
   const pools=skillPools(monster);
@@ -478,6 +480,7 @@ function fighter(config,data,mode) {
     shield:0,barrier:0,
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
     mustCritHits:0,mustCritTurns:0,critResist,
+    ...(resistance ? {resistance} : {}),
   };
   let traits=null;
   const soul=resolveSoul(config,data);
@@ -957,6 +960,7 @@ function cloneFighter(f) {
   if(f.traits) cloned.traits=f.traits;
   if(f.soul) cloned.soul=f.soul;
   if(f.equipment) cloned.equipment=f.equipment;
+  if(f.resistance) cloned.resistance={...f.resistance};
   if(f.traitState) cloned.traitState=cloneTraitState(f.traitState);
   if(f.gender!=null) cloned.gender=f.gender;
   if(f.isAdv!=null) cloned.isAdv=f.isAdv;
@@ -1199,6 +1203,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     if (fSide >= 0 && (state.sideState?.[fSide]?.foeNoDmgStatusTurns ?? 0) > 0 && meta?.source === fs[1 - fSide]) {
       return 0;
+    }
+    if (amount > 0 && ['fixed', 'percent'].includes(meta?.channel)) {
+      amount = applyDamageResistance(f, amount, meta.channel);
+      const yyRed = f.traitState?.['yingyi:pinkReduce'];
+      if (yyRed?.a === 1 && yyRed.b === state.round && yyRed.n > 0) {
+        amount = Math.floor((amount * (100 - yyRed.n)) / 100);
+      }
     }
     if(f.traits?.length&&n>0){
       const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{

@@ -182,11 +182,12 @@ test('catalog auto nature matches raw panels, including equipment, and is not ap
       assert.deepEqual(buildPresetStats(catalogRow, presetOptions(equipment)), equipment ? manual : once);
     }
     const withGear = buildPresetStats(catalogRow, { equipment: both });
-    assert.equal(withGear.hp, once.hp + 145);
+    // 皇御神临 (+105 hp, +55 def/spDef/spd) + 漫游者-AH (+40 hp, +30 atk/spAtk) + 神话称号 (+100 hp, +25 def/spDef)
+    assert.equal(withGear.hp, once.hp + 245);
     assert.equal(withGear.atk, once.atk + 30);
-    assert.equal(withGear.def, once.def + 55);
+    assert.equal(withGear.def, once.def + 80);
     assert.equal(withGear.spAtk, once.spAtk + 30);
-    assert.equal(withGear.spDef, once.spDef + 55);
+    assert.equal(withGear.spDef, once.spDef + 80);
     assert.equal(withGear.spd, once.spd + 55);
     assert.notEqual(withGear.atk, once.atk + 30 + 30);
   }

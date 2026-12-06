@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {loadData, defaultDataRoot} from '../simulator/data.mjs';
-import {support, skillPools, defaultStats} from '../simulator/engine.mjs';
+import {support, skillPools} from '../simulator/engine.mjs';
 import {soulOptions} from '../simulator/souls/catalog.mjs';
+import {buildPeakFighterConfig} from './builds.mjs';
 
 const META_PATH = fileURLToPath(new URL('../simulator/meta-top20.json', import.meta.url));
 
@@ -66,21 +67,20 @@ export function loadReadyRoster(data = null) {
     });
     if (!allSupported) continue;
 
-    const stats = defaultStats(mon, {mode: 'pvp'});
-    const fighterConfig = {
-      monsterId: entry.id,
-      moveIds,
-      stats,
-      soul: {mode: soul.support, id: soul.id},
-    };
-    roster.push({
+    const baseEntry = {
       rank: entry.rank,
       id: entry.id,
       name: mon.DefName,
       limit: entry.limit ?? null,
       soulId: soul.id,
+      soulMode: soul.support,
       moveIds,
-      stats,
+      monster: mon,
+    };
+    const fighterConfig = buildPeakFighterConfig(baseEntry, mon);
+    roster.push({
+      ...baseEntry,
+      stats: fighterConfig.stats,
       config: fighterConfig,
     });
     monsterIdList.push(entry.id);

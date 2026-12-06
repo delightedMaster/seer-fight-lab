@@ -259,6 +259,47 @@ export const PRIMITIVES = {
     ctx.self.traitState[`mark:${node.key}`] = {k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0};
     return true;
   },
+  // 影翼裁决套装 (SuitID=462): 仅限赛尔间对战 (boss === 0)
+  yingyiEntry(_node, ctx) {
+    if (ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    // Reset field-stay barrier outgoing boost on every entry
+    ctx.self.traitState['yingyi:boost'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+    return true;
+  },
+  yingyiTurnStart(_node, ctx) {
+    if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    const round = ctx.state?.round ?? 0;
+    if ((ctx.self.barrier ?? 0) <= 0) {
+      const lostPct = ((ctx.self.maxHp - ctx.self.hp) * 100) / Math.max(1, ctx.self.maxHp);
+      const pct = Math.min(25, 5 + Math.floor(lostPct / 15) * 5);
+      ctx.self.traitState['yingyi:pinkReduce'] = {k: 'counter', a: 1, p: 0, l: 0, b: round, e: 0, n: pct};
+      return true;
+    }
+    ctx.self.traitState['yingyi:pinkReduce'] = {k: 'counter', a: 0, p: 0, l: 0, b: -1, e: 0, n: 0};
+    return false;
+  },
+  yingyiOutgoing(_node, ctx) {
+    if ((ctx.state?.boss ?? 0) !== 0) return false;
+    const extra = Math.min(40, Math.max(0, ctx.self.traitState?.['yingyi:boost']?.n ?? 0));
+    ctx.outgoingMul *= (140 + extra) / 100;
+    return true;
+  },
+  yingyiFirstTurnEnd(_node, ctx) {
+    if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
+    if ((ctx.self.turnsOnField ?? 0) !== 1) return false;
+    const lostPct = ((ctx.self.maxHp - ctx.self.hp) * 100) / Math.max(1, ctx.self.maxHp);
+    const gain = Math.min(300, Math.floor(lostPct / 10) * 50);
+    if (gain > 0) ctx.addBarrier(ctx.self, gain);
+    const boost = Math.min(40, Math.floor((ctx.self.barrier ?? 0) / 50) * 10);
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    ctx.self.traitState['yingyi:boost'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: boost};
+    if (gain > 0 || boost > 0) {
+      ctx.log?.(`${ctx.self.name} 影翼裁决首回合获得 ${gain} 点护罩，本次在场攻击伤害额外 +${boost}%`);
+    }
+    return gain > 0 || boost > 0;
+  },
 };
 
 installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits

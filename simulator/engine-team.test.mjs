@@ -51,7 +51,7 @@ test('createBattle supports 6v6 teams, preserves active fighter reference identi
 
 test('voluntary switch resolves before opponent attack, clears stages/statuses, keeps HP/PP, and fires onEntry + Aishala turnStart', () => {
   const teamA = [makeCfg(3056), makeCfg(3673)]; // 圣甲·盖亚 -> 切 艾夏拉
-  const teamB = [makeCfg(3432), makeCfg(3896)]; // 柯尔霍德
+  const teamB = [{...makeCfg(3432), resistance: null}, makeCfg(3896)]; // 柯尔霍德 (disable sleep resist for deterministic turnStart check)
   let state = createBattle({seed: 7, mode: 'experimental', teams: [teamA, teamB]}, data);
 
   // Buff A's lead & inflict burn, buff B's lead so switching in 艾夏拉 should clear B's buffs & sleep B!

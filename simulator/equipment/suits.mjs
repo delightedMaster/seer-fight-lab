@@ -18,6 +18,19 @@ export const HUANGYU_QUIET_PERCENT = 15;
 /** 1v1: the first round on the field is battle round 1. */
 export const HUANGYU_FIRST_ROUND = 1;
 
+/** 影翼裁决 constants (equip.json SuitID=462). */
+export const YINGYI_BASE_OUTGOING_PCT = 40;
+export const YINGYI_BARRIER_STEP_LOSS_PCT = 10;
+export const YINGYI_BARRIER_PER_STEP = 50;
+export const YINGYI_BARRIER_MAX = 300;
+export const YINGYI_BARRIER_BOOST_STEP = 50;
+export const YINGYI_BARRIER_BOOST_PCT = 10;
+export const YINGYI_BARRIER_BOOST_MAX_PCT = 40;
+export const YINGYI_PINK_REDUCE_BASE = 5;
+export const YINGYI_PINK_REDUCE_STEP_LOSS = 15;
+export const YINGYI_PINK_REDUCE_STEP_PCT = 5;
+export const YINGYI_PINK_REDUCE_MAX = 25;
+
 const STRUCK = 'struck';
 
 export const HUANGYU_ASSUMPTIONS = [
@@ -77,6 +90,15 @@ function huangyuRules() {
   ];
 }
 
+function yingyiRules() {
+  return [
+    {hook: 'onEntry', op: 'yingyiEntry'},
+    {hook: 'turnStart', op: 'yingyiTurnStart'},
+    {hook: 'modifyOutgoing', if: [{op: 'damagingAttack'}], then: [{op: 'yingyiOutgoing'}]},
+    {hook: 'turnEnd', op: 'yingyiFirstTurnEnd'},
+  ];
+}
+
 function freeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
@@ -87,6 +109,7 @@ function freeze(value) {
 
 const huangyuCompiled = huangyuRules();
 validateTraits(huangyuCompiled);
+const yingyiCompiled = yingyiRules();
 
 export const SUITS = {
   huangyu_shenlin: {
@@ -98,6 +121,21 @@ export const SUITS = {
     assumptions: HUANGYU_ASSUMPTIONS,
     rules: freeze(huangyuCompiled),
     source: '手册截图：皇御神临战甲（四件套）',
+  },
+  yingyi_caijue: {
+    id: 'yingyi_caijue',
+    suitId: 462,
+    name: '影翼裁决',
+    pieces: ['裁决之盔', '裁决之刃', '裁决腰带', '裁决战靴'],
+    bonus: {atk: 60, spAtk: 60, spd: 80},
+    description: '背包内所有精灵攻击、特攻+60、速度+80，造成的攻击伤害提升40%；登场首回合若自身未被击败则自身每损失10%的体力，获得50点护罩，最高300点，然后自身每有50点护罩本次在场自身造成的攻击伤害提升10%，最高提升40%；回合开始时，若自身没有护罩，则自身受到的固定伤害、百分比伤害减少5%，自身的体力值每下降15%，效果提升5%，最高25%（仅限赛尔与赛尔间对战）',
+    assumptions: [
+      '仅限赛尔与赛尔间对战（boss === 0 时生效）。',
+      '登场首回合结束时结算护罩与本次在场增伤（最高 +40%，切出后重置），与常驻 +40% 增伤合并在通用增伤乘区。',
+      '回合开始无护罩时的固/粉伤减免（5%~25%）作用于当回合所有固定伤害与百分比伤害，不影响真实伤害。',
+    ],
+    rules: freeze(yingyiCompiled),
+    source: 'equip.json SuitID=462：影翼裁决（四件套）',
   },
 };
 

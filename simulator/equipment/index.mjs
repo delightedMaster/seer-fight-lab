@@ -5,13 +5,18 @@
  */
 import {gogglesById} from './goggles.mjs';
 import {suitById} from './suits.mjs';
+import {titleById} from './titles.mjs';
 import {gemById, GEM_MI_ZHOU} from './gems.mjs';
 
 export {GOGGLES, gogglesById, listGoggles} from './goggles.mjs';
+export {TITLES, titleById, listTitles} from './titles.mjs';
 export {
   SUITS, suitById, listSuits,
   HUANGYU_RETALIATION, HUANGYU_BOOST_PCT, HUANGYU_OPENING_HEAL_FRACTION, HUANGYU_QUIET_PERCENT, HUANGYU_FIRST_ROUND,
   HUANGYU_ASSUMPTIONS,
+  YINGYI_BASE_OUTGOING_PCT, YINGYI_BARRIER_STEP_LOSS_PCT, YINGYI_BARRIER_PER_STEP, YINGYI_BARRIER_MAX,
+  YINGYI_BARRIER_BOOST_STEP, YINGYI_BARRIER_BOOST_PCT, YINGYI_BARRIER_BOOST_MAX_PCT,
+  YINGYI_PINK_REDUCE_BASE, YINGYI_PINK_REDUCE_STEP_LOSS, YINGYI_PINK_REDUCE_STEP_PCT, YINGYI_PINK_REDUCE_MAX,
 } from './suits.mjs';
 export {
   DEFAULT_GEMS,
@@ -54,11 +59,12 @@ export function readEquipment(equipment) {
     : {suit: suit || null, goggles: goggles || null, title: title || null};
 }
 
-/** Active suit/goggles/gems, or null when empty. A reserved title alone changes nothing. */
+/** Active suit/goggles/title/gems, or null when empty. */
 export function resolveEquipment(equipment, data) {
   const spec = readEquipment(equipment);
   const suit = spec.suit ? suitById(spec.suit) : null;
   const goggles = spec.goggles ? gogglesById(spec.goggles) : null;
+  const title = spec.title ? titleById(spec.title) : null;
   let gems = null;
   let gemsMeta = null;
   const gemAssumptions = [];
@@ -71,21 +77,22 @@ export function resolveEquipment(equipment, data) {
       gems[moveKey] = resolved;
       gemsMeta[moveKey] = {id: resolved.id, name: resolved.name, category: resolved.category, lv: resolved.lv};
       if (resolved.skillEffects.some(e => GEM_MI_ZHOU[e.id] != null) && !gemAssumptions.length) {
-        gemAssumptions.push('秘咒宝石的忽略异常抗性部分尚未建模（引擎暂未接入异常抗性）。');
+        gemAssumptions.push('秘咒宝石在防守方配置抗性时会按等级扣减对应异常抗性。');
       }
     }
   }
-  if (!suit && !goggles && !gems) return null;
+  if (!suit && !goggles && !title && !gems) return null;
   return {
     spec,
     suit,
     goggles,
+    title,
     gems,
     rules: suit?.rules ?? [],
     meta: {
       suit: suit ? {id: suit.id, name: suit.name} : null,
       goggles: goggles ? {id: goggles.id, name: goggles.name} : null,
-      title: null,
+      title: title ? {id: title.id, name: title.name} : null,
       ...(gemsMeta ? {gems: gemsMeta} : {}),
     },
     assumptions: [...(suit?.assumptions ?? []), ...gemAssumptions],
@@ -96,7 +103,7 @@ export function applyEquipmentBonus(stats, equipment) {
   const resolved = resolveEquipment(equipment);
   if (!resolved) return {...stats};
   const out = {...stats};
-  for (const bonus of [resolved.suit?.bonus, resolved.goggles?.bonus]) {
+  for (const bonus of [resolved.suit?.bonus, resolved.goggles?.bonus, resolved.title?.bonus]) {
     if (!bonus) continue;
     for (const key of STAT_KEYS) if (bonus[key]) out[key] = (out[key] ?? 0) + bonus[key];
   }

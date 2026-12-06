@@ -1,0 +1,243 @@
+"""Outer Co-Evolution Build & Resistance Optimizer for Seer Peak 6v6.
+
+Evaluates and evolves:
+  - Team-level loadout: Suit (皇御神临 vs 影翼裁决) x Title (神话 / 星光之旅 / 星光铸就者)
+  - Per-monster build archetype: 攻速流 (atk_spd) / 攻体流 (atk_hp) / 体速流 (hp_spd) / 盾体流 (bulk)
+  - Environment-responsive primary (55%) & secondary (18%) resistance from the 6 core controls:
+      ['睡眠', '害怕', '疲惫', '麻痹', '冰封', '焚烬']
+
+Outputs an updated `build_profile.json` that feeds directly back into `rl/train.py --build-mode random --build-profile ...`
+for Bilevel Co-Evolution (Inner Build-Aware RL <-> Outer Build/Resistance Meta-Evolution).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from bp_engine import sample_legal_bag
+from env import SeerVecEnv
+from model import load_checkpoint
+from train import _pick_curriculum_action
+
+SUITS = ["huangyu_shenlin", "yingyi_caijue"]
+SUIT_CN = {"huangyu_shenlin": "皇御神临战甲", "yingyi_caijue": "影翼裁决"}
+TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
+TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
+ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]
+ARCH_CN = {"atk_spd": "攻速流", "atk_hp": "攻体流", "hp_spd": "体速流", "bulk": "盾体流"}
+CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
+
+
+def _softmax_weights(scores: np.ndarray, temp: float = 0.08, floor: float = 0.05) -> list[float]:
+    s = np.asarray(scores, dtype=np.float64)
+    s = (s - np.max(s)) / max(1e-6, temp)
+    p = np.exp(s)
+    p /= p.sum()
+    p = (1.0 - floor) * p + floor / len(p)
+    return [round(float(x), 4) for x in p]
+
+
+def _make_random_team_build(rng: np.random.Generator, team_size: int) -> tuple[str, str, list[dict]]:
+    suit = SUITS[int(rng.integers(0, len(SUITS)))]
+    title = TITLES[int(rng.integers(0, len(TITLES)))]
+    specs = []
+    for _ in range(team_size):
+        arch = ARCHETYPES[int(rng.integers(0, len(ARCHETYPES)))]
+        p_idx = int(rng.integers(0, len(CORE_RES)))
+        sec_pool = [i for i in range(len(CORE_RES)) if i != p_idx]
+        s_idx = sec_pool[int(rng.integers(0, len(sec_pool)))]
+        specs.append({
+            "suit": suit,
+            "title": title,
+            "archetype": arch,
+            "primaryRes": CORE_RES[p_idx],
+            "secondaryRes": CORE_RES[s_idx],
+        })
+    return suit, title, specs
+
+
+@torch.no_grad()
+def run_build_coevolution(
+    games: int = 256,
+    workers: int = 4,
+    envs_per_worker: int = 16,
+    rule_mode: str = "sports",
+    checkpoint: str | None = None,
+    out_path: Path = Path("rl/checkpoints/build_profile.json"),
+    seed: int = 20261207,
+) -> dict:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    rng = np.random.default_rng(seed)
+
+    with SeerVecEnv(num_workers=workers, envs_per_worker=envs_per_worker, team_size=6, rule_mode=rule_mode) as env:
+        roster = env.roster
+        n = len(roster)
+
+        rl_model = None
+        if checkpoint and Path(checkpoint).exists():
+            try:
+                loaded, ck_meta = load_checkpoint(checkpoint, device)
+                if (
+                    ck_meta.get("team_size") == 6
+                    and len(ck_meta.get("roster", [])) == n
+                    and loaded.config.get("fighter_dim") == env.dims["fighter"]
+                ):
+                    rl_model = loaded
+                    rl_model.eval()
+                    print(f"[evolve-builds] Using compatible 6v6 RL policy: {checkpoint}")
+            except Exception as exc:
+                print(f"[evolve-builds] Checkpoint incompatible ({exc}); using heuristic policy.")
+        if rl_model is None:
+            print("[evolve-builds] Using built-in heuristic 6v6 policy for build evaluation.")
+
+        suit_w = np.zeros(len(SUITS))
+        suit_c = np.zeros(len(SUITS))
+        title_w = np.zeros(len(TITLES))
+        title_c = np.zeros(len(TITLES))
+        res_w = np.zeros(len(CORE_RES))
+        res_c = np.zeros(len(CORE_RES))
+        mon_arch_w = np.zeros((n, len(ARCHETYPES)))
+        mon_arch_c = np.zeros((n, len(ARCHETYPES)))
+        mon_res_w = np.zeros((n, len(CORE_RES)))
+        mon_res_c = np.zeros((n, len(CORE_RES)))
+
+        t0 = time.perf_counter()
+        idx = 0
+        while idx < games:
+            active = min(env.num_envs, games - idx)
+            teams_batch = []
+            builds_batch = []
+            meta_batch = []
+            for k in range(env.num_envs):
+                ta = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode)
+                tb = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode)
+                rng.shuffle(ta)
+                rng.shuffle(tb)
+                sa, tla, ba = _make_random_team_build(rng, 6)
+                sb, tlb, bb = _make_random_team_build(rng, 6)
+                teams_batch.append([ta, tb])
+                builds_batch.append([ba, bb])
+                meta_batch.append((ta, tb, sa, tla, ba, sb, tlb, bb))
+
+            obs0, obs1 = env.reset(
+                teams=teams_batch,
+                builds=builds_batch,
+                seeds=[seed + idx + k for k in range(env.num_envs)],
+            )
+            done_mask = np.zeros(active, dtype=bool)
+            outcomes = ["draw"] * active
+            for _ in range(160):
+                if done_mask.all():
+                    break
+                if rl_model is not None:
+                    a0, _, _, _ = rl_model.act(obs0, device, deterministic=False)
+                    a1, _, _, _ = rl_model.act(obs1, device, deterministic=False)
+                    act0, act1 = a0.cpu().numpy(), a1.cpu().numpy()
+                else:
+                    act0 = np.array([_pick_curriculum_action(obs0, k, "heuristic") for k in range(env.num_envs)], dtype=np.int64)
+                    act1 = np.array([_pick_curriculum_action(obs1, k, "heuristic") for k in range(env.num_envs)], dtype=np.int64)
+                obs0, obs1, _, _, dones, out = env.step(act0, actions1=act1, shaping=0.0, auto_reset=False)
+                for k in range(active):
+                    if not done_mask[k] and dones[k]:
+                        done_mask[k] = True
+                        outcomes[k] = out[k] or "draw"
+
+            for k in range(active):
+                sc_a = 1.0 if outcomes[k] == "A" else (0.0 if outcomes[k] == "B" else 0.5)
+                sc_b = 1.0 - sc_a
+                ta, tb, sa, tla, ba, sb, tlb, bb = meta_batch[k]
+                for side_sc, t_idx, s_name, tl_name, b_list in [(sc_a, ta, sa, tla, ba), (sc_b, tb, sb, tlb, bb)]:
+                    si = SUITS.index(s_name)
+                    ti = TITLES.index(tl_name)
+                    suit_w[si] += side_sc
+                    suit_c[si] += 1
+                    title_w[ti] += side_sc
+                    title_c[ti] += 1
+                    for m_idx, sp in zip(t_idx, b_list):
+                        ai = ARCHETYPES.index(sp["archetype"])
+                        ri = CORE_RES.index(sp["primaryRes"])
+                        mon_arch_w[m_idx, ai] += side_sc
+                        mon_arch_c[m_idx, ai] += 1
+                        mon_res_w[m_idx, ri] += side_sc
+                        mon_res_c[m_idx, ri] += 1
+                        res_w[ri] += side_sc
+                        res_c[ri] += 1
+            idx += active
+
+        dt = time.perf_counter() - t0
+        suit_wr = (suit_w + 2.0) / (suit_c + 4.0)
+        title_wr = (title_w + 2.0) / (title_c + 4.0)
+        res_wr = (res_w + 4.0) / (res_c + 8.0)
+
+        print(f"\n=== 养成要素外层协同进化报告（{games} 局完整 6v6，耗时 {dt:.1f}s）===")
+        print("【套装胜率】")
+        for i, s in enumerate(SUITS):
+            print(f"  {SUIT_CN[s]:10s}: {suit_wr[i]*100:5.1f}% (n={int(suit_c[i])})")
+        print("【称号胜率】")
+        for i, t in enumerate(TITLES):
+            print(f"  {TITLE_CN[t]:10s}: {title_wr[i]*100:5.1f}% (n={int(title_c[i])})")
+        print("【全局 55% 主抗性胜率】")
+        for i, r in enumerate(CORE_RES):
+            print(f"  主抗 {r:4s}: {res_wr[i]*100:5.1f}% (n={int(res_c[i])})")
+
+        per_monster = {}
+        print("\n【各精灵最优刷法与主抗推荐】")
+        for m_idx, r in enumerate(roster):
+            awr = (mon_arch_w[m_idx] + 1.5) / (mon_arch_c[m_idx] + 3.0)
+            rwr = (mon_res_w[m_idx] + 1.5) / (mon_res_c[m_idx] + 3.0)
+            best_a = int(np.argmax(awr))
+            best_r = int(np.argmax(rwr))
+            per_monster[str(r["id"])] = {
+                "name": r["name"],
+                "bestArchetype": ARCHETYPES[best_a],
+                "bestPrimaryRes": CORE_RES[best_r],
+                "archetypeWeights": _softmax_weights(awr, temp=0.06, floor=0.12),
+                "primaryResWeights": _softmax_weights(rwr, temp=0.06, floor=0.15),
+            }
+            print(
+                f"  {r['name']:10s} | 推荐刷法: {ARCH_CN[ARCHETYPES[best_a]]} ({awr[best_a]*100:5.1f}%) "
+                f"| 推荐主抗: {CORE_RES[best_r]} ({rwr[best_r]*100:5.1f}%)"
+            )
+
+        profile = {
+            "rule_mode": rule_mode,
+            "games": games,
+            "suitWeights": _softmax_weights(suit_wr, temp=0.05, floor=0.15),
+            "titleWeights": _softmax_weights(title_wr, temp=0.05, floor=0.15),
+            "primaryResWeights": _softmax_weights(res_wr, temp=0.05, floor=0.15),
+            "perMonster": per_monster,
+        }
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n[evolve-builds] Saved co-evolution build profile -> {out_path}")
+        return profile
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Evolve Peak 6v6 suits, titles, EV/mintmark archetypes, and 55%/18% resistances")
+    p.add_argument("--games", type=int, default=256)
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--envs-per-worker", type=int, default=16)
+    p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
+    p.add_argument("--checkpoint", type=str, default="rl/checkpoints/best_6v6.pt")
+    p.add_argument("--out", type=str, default="rl/checkpoints/build_profile.json")
+    p.add_argument("--seed", type=int, default=20261207)
+    args = p.parse_args()
+    run_build_coevolution(
+        games=args.games,
+        workers=args.workers,
+        envs_per_worker=args.envs_per_worker,
+        rule_mode=args.rule_mode,
+        checkpoint=args.checkpoint,
+        out_path=Path(args.out),
+        seed=args.seed,
+    )
+
+
+if __name__ == "__main__":
+    main()
