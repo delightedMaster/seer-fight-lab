@@ -1,6 +1,7 @@
 // Shared mechanics for skill SideEffects and trait primitives.
 // Logging stays with the caller so skill text can stay byte-for-byte.
 import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
+import {hasSubjugated} from '../statuses.mjs';
 
 export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
 export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
@@ -47,10 +48,22 @@ export function damageAmount(self, target, spec, dealt = 0) {
 
 // direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
 export function applyChanneledDamage(ctx, target, amount, channel) {
-  const meta = {channel, source: ctx.self};
-  if (channel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount), meta);
-  if (channel === 'direct') return ctx.damage(target, amount, meta);
-  return ctx.damage(target, ctx.applyPink(target, amount), meta);
+  let effectiveChannel = channel;
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
+    ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
+    return 0;
+  }
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223) {
+    effectiveChannel = 'trueDamage';
+  }
+  const meta = {channel: effectiveChannel, source: ctx.self};
+  if (effectiveChannel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount), meta);
+  if (effectiveChannel === 'direct') return ctx.damage(target, amount, meta);
+  const dealt = ctx.damage(target, ctx.applyPink(target, amount), meta);
+  if (effectiveChannel === 'fixed' && dealt > 0 && ctx.state) {
+    ctx.state.roundFixedDmg = (ctx.state.roundFixedDmg ?? 0) + dealt;
+  }
+  return dealt;
 }
 
 // Drain removes HP directly and heals the attacker by the HP actually removed.

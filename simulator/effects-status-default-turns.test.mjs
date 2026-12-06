@@ -128,7 +128,7 @@ test('battle: 疲惫 and 冰封 without a duration are now supported and expire'
 });
 
 test('unmodelled statuses stay unsupported without a duration', () => {
-  const index = CLIENT_STATUS_NAMES.indexOf('臣服');
+  const index = CLIENT_STATUS_NAMES.indexOf('凝滞');
   assert.throws(() => parseEffects({SideEffect: [173], SideEffectArg: [100, index]}), /参数 1 无效/);
 });
 

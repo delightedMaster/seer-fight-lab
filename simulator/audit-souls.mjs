@@ -3,9 +3,10 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {loadSoulData, defaultDataRoot} from './data.mjs';
+import {isPlayableMonsterId} from './engine.mjs';
 
 export function soulCoverage(catalog) {
-  const inRange=catalog.definitions.filter(d=>d.monsterId>=1&&d.monsterId<=5000);
+  const inRange=catalog.definitions.filter(d=>isPlayableMonsterId(d.monsterId));
   const supported=inRange.filter(d=>d.support==='complete'),model=inRange.filter(d=>d.support==='model');
   const families={},reasons={};
   for(const d of supported)for(const family of d.families)families[family]=(families[family]??0)+1;

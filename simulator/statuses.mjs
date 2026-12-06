@@ -28,6 +28,9 @@ export const STATUS_DEFS = {
   23: {id:23, name:'致命诅咒', tab:3, control:false},
   24: {id:24, name:'虚弱诅咒', tab:3, control:false},
   25: {id:25, name:'沉默', tab:2, control:false, roundEndDot:true, blocksFifth:true},
+  26: {id:26, name:'超频', tab:3, control:false, onEnd:'overclock'},
+  27: {id:27, name:'魇昧', tab:2, control:false, restricted:true, maxTurns:5},
+  28: {id:28, name:'臣服', tab:2, control:false},
 };
 
 const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
@@ -82,6 +85,36 @@ export function hasStatusImmunity(fighter) {
   return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
 
+export function hasOverclock(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 26);
+}
+
+export function hasSubjugated(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 28);
+}
+
+function consumeStatusImmunityCharge(fighter, log, statusName) {
+  const fx = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0);
+  if (!fx) return false;
+  fx.spec.left -= 1;
+  if (fx.spec.left <= 0) fighter.effects = fighter.effects.filter((e) => e !== fx);
+  log?.(`${fighter.name} 免疫了本次异常状态，${statusName}未生效`);
+  return true;
+}
+
+function moonNightBlocks(source, target, statusId) {
+  if (!source || !target || STATUS_DEFS[statusId]?.restricted) return false;
+  return (source.effects || []).some(
+    (e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'moonNight' && e.spec.ownerId === target.monsterId
+  );
+}
+
+function recordInflictAttempt(source, statusId) {
+  if (!source || !Number.isInteger(statusId)) return;
+  if (!Array.isArray(source.roundInflictIds)) source.roundInflictIds = [];
+  if (!source.roundInflictIds.includes(statusId)) source.roundInflictIds.push(statusId);
+}
+
 /** Set by the trait 'statusTurnCap' (traits/primitives.mjs) at entry: statuses attached to this fighter last one round. */
 export function isStatusCapped(fighter) {
   return fighter.traitState?.['cap:status']?.a === 1;
@@ -116,9 +149,17 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+  if (!convert && !reflected && source && source !== fighter) recordInflictAttempt(source, statusId);
   // Conversions (转化, helper 4002/122 and 130) are not 附加: immunity and reflect do not respond to them.
+  if (!convert && moonNightBlocks(source, fighter, statusId)) {
+    log(`${fighter.name} 因没夜之月免疫非限制类异常，${def.name}未生效`);
+    return false;
+  }
   if (!convert && hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，${def.name}未生效`);
+    return false;
+  }
+  if (!convert && consumeStatusImmunityCharge(fighter, log, def.name)) {
     return false;
   }
   if (!convert && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
@@ -127,7 +168,8 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     return false;
   }
   // Batch 29 r2 (group B): a holder with the 'cap:status' trait mark gets one-round statuses and draws no default roll.
-  const duration = !convert && isStatusCapped(fighter) ? 1 : (turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random)));
+  let duration = !convert && isStatusCapped(fighter) ? 1 : (turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random)));
+  if (def.maxTurns != null && duration != null) duration = Math.min(def.maxTurns, duration);
   fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
   const entry = {id: statusId, turns: duration};
   fighter.statuses.push(entry);
@@ -136,8 +178,16 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
 }
 
 export function addWeaknessLayer(fighter, log, source, reflected) {
+  if (!reflected && source && source !== fighter) recordInflictAttempt(source, 11);
+  if (moonNightBlocks(source, fighter, 11)) {
+    log(`${fighter.name} 因没夜之月免疫非限制类异常，衰弱未生效`);
+    return false;
+  }
   if (hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，衰弱未生效`);
+    return false;
+  }
+  if (consumeStatusImmunityCharge(fighter, log, '衰弱')) {
     return false;
   }
   if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
@@ -156,7 +206,8 @@ export function addWeaknessLayer(fighter, log, source, reflected) {
 
 export function applyStatusResult(fighter, id, turns, log, source, random) {
   const existing=fighter.statuses?.find(s=>s.id===id);
-  const reflected=!hasStatusImmunity(fighter) && source && source!==fighter && reflectsIncomingStatus(fighter);
+  const hasChargeImmunity = (fighter.effects || []).some((e) => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0);
+  const reflected=!hasStatusImmunity(fighter) && !hasChargeImmunity && !moonNightBlocks(source, fighter, id) && source && source!==fighter && reflectsIncomingStatus(fighter);
   const applied=applyStatus(fighter,id,turns,log,source,false,random);
   if (reflected) return {processed:true, succeeded:false, reason:'reflected'};
   // A status that is present after the attempt counts as attached (helper.json 4002/127), refresh included.
@@ -328,7 +379,38 @@ function resolveStatusEnd(fighter, status, ctx) {
     const pick = [22, 23, 24][Math.floor(random() * 3)];
     log(`${fighter.name} 的诅咒结束，转化为${STATUS_DEFS[pick].name}`);
     applyStatus(fighter, pick, null, log, undefined, false, ctx.random, {convert: true});
+  } else if (kind === 'overclock') {
+    const turns = random() < 0.5 ? 1 : 2;
+    log(`${fighter.name} 的超频结束，转化为 ${turns} 回合瘫痪`);
+    applyStatus(fighter, 17, turns, log, undefined, false, ctx.random, {convert: true});
   }
+  // Effect 2577: when the watched status ends on the fighter, drop HP to targetHp (0).
+  const killAura = (fighter.effects || []).find(
+    (e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'statusExpireKill' && e.spec.statusId === status.id
+  );
+  if (killAura && fighter.hp > killAura.spec.targetHp) {
+    const drop = fighter.hp - killAura.spec.targetHp;
+    damage(fighter, drop);
+    log(`${fighter.name} 因${STATUS_DEFS[status.id]?.name || `异常${status.id}`}结束，体力值归 ${killAura.spec.targetHp}`);
+  }
+}
+
+export function reduceStatusTurns(fighter, amount, ctx) {
+  if (!fighter.statuses?.length || !(amount > 0)) return false;
+  const pending = [...fighter.statuses];
+  const remain = [];
+  const ended = [];
+  let reduced = false;
+  for (const status of pending) {
+    if (status.turns == null) { remain.push(status); continue; }
+    reduced = true;
+    const turns = status.turns - amount;
+    if (turns <= 0) ended.push(status);
+    else remain.push({...status, turns});
+  }
+  fighter.statuses = remain;
+  for (const status of ended) resolveStatusEnd(fighter, status, ctx);
+  return reduced;
 }
 
 export function tickStatusDurations(fighters, ctx) {

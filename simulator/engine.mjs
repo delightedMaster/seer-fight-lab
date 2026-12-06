@@ -3,7 +3,8 @@ import { buildPresetStats, speedBuildBonus } from './stat-presets.mjs';
 import {resolveEquipment, resolveGemEffects} from './equipment/index.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
-  isControlled, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart,
+  isControlled, hasPriorityBlock, blocksFifthSkill, hasOverclock, hasSubjugated, applyStatus, clearStatus,
+  tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
   blindCancelsAttack, shishenCancelsStatusMove,
@@ -28,14 +29,20 @@ import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs'
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
+import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage} from './traits/meta-ops.mjs';
+import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
 export const RULE_VERSION = 'base-lab-0.14';
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
-// Experimental mode covers every playable monster (1–MAX_MONSTER_ID); the bound is exclusive.
+export const EXTRA_PLAYABLE_MONSTER_IDS = new Set([13311]); // 圣光灵神SP 等可出战 SP 形态
+// Experimental mode covers every playable monster (1–MAX_MONSTER_ID) plus EXTRA_PLAYABLE_MONSTER_IDS.
 export const EXPERIMENTAL_MONSTER_LIMIT = MAX_MONSTER_ID + 1;
+export function isPlayableMonsterId(monsterId) {
+  return Number.isInteger(monsterId) && ((monsterId >= 1 && monsterId <= MAX_MONSTER_ID) || EXTRA_PLAYABLE_MONSTER_IDS.has(monsterId));
+}
 // Round-class / lasting effects + status inflict + guard / damage SideEffects.
 for (const [id, width] of ARGS) {
   const def = SKILL_EFFECTS.get(id);
@@ -58,7 +65,7 @@ const ROUND_EFFECT_LABEL = {
 const CAT4_ATK_TYPES = new Set([1, 2, 3]);
 
 export function cat4TargetAtkTypeAllowed(category, atkType) {
-  return category === 4 && CAT4_ATK_TYPES.has(atkType);
+  return [1, 2, 4].includes(category) && CAT4_ATK_TYPES.has(atkType);
 }
 
 export function support(move, data) {
@@ -104,7 +111,7 @@ export function experimentalPlan(move,data) {
   if(move.Power===0&&[1,2].includes(move.Category)&&warnings.length) warnings.push('零威力攻击的特殊伤害未实现时，本技能可能不造成伤害');
   return {effects,warnings};
 }
-export function canUseExperimental(monsterId,mode) {return mode==='experimental' && monsterId>=1 && monsterId<EXPERIMENTAL_MONSTER_LIMIT;}
+export function canUseExperimental(monsterId,mode) {return mode==='experimental' && isPlayableMonsterId(monsterId);}
 export function learnedIds(monster) {
   const pools=skillPools(monster);return [...pools.regular,...pools.fifth];
 }
@@ -187,8 +194,10 @@ export function tickRoundEffects(fighters, log) {
         const turns = effect.turns - 1;
         // Caster-held foe auras (spec.actsOn 'foe') are named after the foe they act on.
         const owner = effect.spec?.actsOn === 'foe' ? fighters.find(f => f !== fighter) : fighter;
-        if (turns <= 0) log(`${owner.name} 的${turnEffectLabel(effect.id)}结束`);
-        else next.push({...effect, turns});
+        if (turns <= 0) {
+          if (effect.spec?.op === 'moonNight') clearStatus(fighter, 27);
+          log(`${owner.name} 的${turnEffectLabel(effect.id)}结束`);
+        } else next.push({...effect, turns});
         continue;
       }
       if (effect.kind !== 'round' || effect.turns == null) { next.push(effect); continue; }
@@ -430,7 +439,7 @@ export function canApplyStageChange(fighter, delta) {
 }
 
 function fighter(config,data,mode) {
-  if(!Number.isInteger(config.monsterId)||config.monsterId<1||config.monsterId>MAX_MONSTER_ID) throw Error('仅支持序号 1–5000 的精灵（含圣灵谱尼）');
+  if(!isPlayableMonsterId(config.monsterId)) throw Error('仅支持序号 1–5000 的精灵（含圣灵谱尼与白名单 SP 形态）');
   const monster=data.monsters.find(m=>m.ID===config.monsterId);
   if(!monster) throw Error('精灵不存在');
   const experimental=canUseExperimental(monster.ID,mode);
@@ -589,20 +598,24 @@ export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultipl
 // Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2).
 export function actingSpeed(fighter, foe, state) {
   const bonus = traitSpeedBonus(fighter, foe, state);
-  if (!bonus) return stagedStat(fighter, 'spd');
-  return fighter.stats.spd * stageMultiplier(Math.max(-6, Math.min(6, fighter.stages.spd + bonus)));
+  const raw = Math.max(-6, Math.min(6, fighter.stages.spd + (bonus || 0)));
+  const eff = mirrorEffectiveStage(fighter, foe, 'spd', raw);
+  if (!bonus && eff === fighter.stages.spd) return stagedStat(fighter, 'spd');
+  return fighter.stats.spd * stageMultiplier(eff);
 }
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
 export function attackStat(fighter, key, foe) {
   const copied = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0);
   // Batch 5 (highAttack soul): atk and spAtk both use the higher panel value; stages stay per stat.
   const base = copied ? foe.stats[key] : fighter.highAtk && (key === 'atk' || key === 'spAtk') ? Math.max(fighter.stats.atk, fighter.stats.spAtk) : fighter.stats[key];
-  return base * stageMultiplier(fighter.stages[key]);
+  const stage = mirrorEffectiveStage(fighter, foe, key, fighter.stages[key]);
+  return base * stageMultiplier(stage);
 }
 /** Defender stat in the damage formula. `ignoreUp` (效果 195 / 494 / 486) counts its positive stages as 0. */
 export function defenseStat(fighter, key, ignoreUp, foe) {
   const base = foe && fighter.effects?.some(e => e.id === 45 && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
-  const stage = ignoreUp ? Math.min(0, fighter.stages[key]) : fighter.stages[key];
+  const baseStage = mirrorEffectiveStage(fighter, foe, key, fighter.stages[key]);
+  const stage = ignoreUp ? Math.min(0, baseStage) : baseStage;
   return base * stageMultiplier(stage);
 }
 /**
@@ -739,6 +752,12 @@ export function cloneBattleState(state) {
     if(f.gender!=null) fighters[i].gender=f.gender;
     if(f.isAdv!=null) fighters[i].isAdv=f.isAdv;
     if(f.nextPriority) fighters[i].nextPriority=f.nextPriority;
+    if(f.roundSkillDmg) fighters[i].roundSkillDmg={...f.roundSkillDmg};
+    if(f.roundInflictIds) fighters[i].roundInflictIds=[...f.roundInflictIds];
+    if(f.lastAttackTaken!=null) fighters[i].lastAttackTaken=f.lastAttackTaken;
+    if(f.baseType!=null) fighters[i].baseType=f.baseType;
+    if(f.teamAlive!=null) fighters[i].teamAlive=f.teamAlive;
+    if(f.teamDead!=null) fighters[i].teamDead=f.teamDead;
     if(f.moveStreak) fighters[i].moveStreak=copyUnknownFields(f.moveStreak, {id:f.moveStreak.id,n:f.moveStreak.n});
     if(f.roundDmg) fighters[i].roundDmg={r:f.roundDmg.r,n:f.roundDmg.n};
     if(f.roundAtkDealt) fighters[i].roundAtkDealt={r:f.roundAtkDealt.r,n:f.roundAtkDealt.n};
@@ -800,6 +819,8 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     targetHpBefore:extra.targetHpBefore,
     movedFirst:extra.movedFirst??false, power:extra.power??0,
     variablePower:extra.variablePower??false,
+    selectedMove:extra.selectedMove??null,
+    ignoredAttackImmune:extra.ignoredAttackImmune??false,
     outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:false, ignoreDamageCap:false,
     priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
@@ -833,7 +854,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
 const noopLog = () => {};
 // `clone` defaults to the fast copy. Pass structuredClone to reproduce the previous stepBattle byte-for-byte.
 export function stepBattle(previous,actions,data,clone=cloneBattleState,options=null) {
-  if(previous.fighters.some(f=>f.monsterId>MAX_MONSTER_ID)) throw Error('对局包含序号大于 5000 的精灵，请重新配置');
+  if(previous.fighters.some(f=>!isPlayableMonsterId(f.monsterId))) throw Error('对局包含不受支持的精灵序号，请重新配置');
   if(previous.result) throw Error('对局已经结束');
   if(previous.fighters.length!==2) throw Error('需要双方配置');
   const silent=options?.silent===true;
@@ -847,6 +868,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     f.shieldLostThisRound = 0;
     f.barrierLostLastRound = f.barrierLostThisRound ?? 0;
     f.barrierLostThisRound = 0;
+    f.roundInflictIds = [];
     f.turnsOnField = (f.turnsOnField ?? 0) + 1;
   }
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
@@ -858,6 +880,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   let rebirths=0;
   function noteKo(f){
     if(f.hp>0||fainted.has(f)||!f.traits?.length) return;
+    // Effect 2610 (圣光灵神 神诏之诀别): 受到致死伤害时获得 1 层神途之熠
+    if (f.moves?.some(sl => data.moves.find(m => m.ID === sl.id)?.SideEffect?.includes(2610))) {
+      gainShentuLayers(f, 1, log);
+    }
     fainted.add(f);
     emit('onKo', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     if(f.hp>0){fainted.delete(f);rebirths++;}
@@ -880,6 +906,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
       if(mod.damageCap!=null && amount>mod.damageCap) amount=Math.max(0,Math.floor(mod.damageCap));
     }
+    if (amount > 0 && activeActor >= 0 && f === fs[1 - activeActor] && meta?.source === fs[activeActor]) {
+      const prevSkill = f.roundSkillDmg?.r === state.round ? f.roundSkillDmg.n : 0;
+      f.roundSkillDmg = {r: state.round, n: prevSkill + Math.floor(amount)};
+    }
     return loseHp(f,amount);
   }
   function heal(f,n){return restoreWithTraits(state,f,n);}
@@ -893,10 +923,28 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     log(`${target.name} 受到致命伤害，魂印令其保留 ${keep} 点体力`);
     return Math.max(0, target.hp-keep);
   }
+  state.prevRoundFixedDmg = state.roundFixedDmg ?? 0;
+  state.roundFixedDmg = 0;
   beginTraitTurn(fs);
   const startSides=roundStartSides(state);
   const startOrder=startSides.map(s=>fs[s]);
-  for(const f of startOrder) if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+  for(const f of startOrder) {
+    // 神灵系（神途之熠）：每回合开始层数减半，归零则还原属性
+    if (f.type === 223 && f.traitState?.['counter:shentu']) {
+      const next = Math.floor((f.traitState['counter:shentu'].n ?? 0) / 2);
+      f.traitState['counter:shentu'].n = next;
+      if (next <= 0 && f.baseType != null) {
+        f.type = f.baseType;
+        log(`${f.name} 失去全部神途之熠，还原为原属性`);
+      }
+    }
+    const sideIdx = fs.indexOf(f);
+    if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-sideIdx], {selectedMove: selected[sideIdx]}), f.traits);
+  }
+  for(const f of startOrder) {
+    const moon = (f.effects || []).find(e => !e.delay && e.turns > 0 && e.spec?.op === 'moonNight');
+    if (moon && f.hp > 0) applyStatus(f, 27, moon.turns, log, undefined, false, () => battleRandom(state), {convert: true});
+  }
   beginRoundAuras(startOrder, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
   // 回合开始时类技能效果（如 39 降 PP）：在先后手判定之前、被挑战方先；被控的一方当回合无法出招，不生效（#34）。
   procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
@@ -905,6 +953,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   // 双方都不出手（都用药）：挑战方先（华尔兹、PVE 百科）。
   let order=[challengerOf(state),1-challengerOf(state)];
   const priority=selected.map((m,i)=>actionPriority(fs, i, m, state, data, damage, log, true));
+  for (let i = 0; i < 2; i++) {
+    if (selected[i]?.SideEffect?.includes(2504) && !fs[i].traitState?.['used:2504']?.a && Number.isFinite(priority[1 - i]) && priority[1 - i] > 0) {
+      priority[1 - i] = 0;
+    }
+    if (selected[i]?.SideEffect?.includes(2603) && fs[i].type === 223 && Number.isFinite(priority[1 - i])) {
+      priority[1 - i] = 0;
+    }
+  }
   const bothItems = selected.every(m => m?.item);
   if (!bothItems) {
     const spd0 = actingSpeed(fs[0], fs[1], state);
@@ -955,6 +1011,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       continue;
     }
     const slot = self.moves.find(s=>s.id===move.ID);
+    if (slot && hasOverclock(self)) {
+      slot.pp = move.MaxPP;
+      log(`${self.name} 处于超频，恢复「${move.Name}」全部 PP`);
+    }
     if (slot?.fifth && blocksFifthSkill(self)) {
       log(`${self.name} 处于沉默，第五技能无法使用`);
       continue;
@@ -967,6 +1027,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const cost = ppCost(target);
     if (ppSavedByGem) {
       log(`${self.name} 触发活力维持宝石，本次未消耗 PP`);
+    } else if (self.type === 223) {
+      log(`${self.name} 处于神灵系，使用技能不消耗 PP`);
     } else if (cost === 1) slot.pp--;
     else slot.pp = Math.max(0, slot.pp - cost);
     log(`${self.name} 使用「${move.Name}」`,{side:i,moveId:move.ID});
@@ -1087,16 +1149,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const striking = [1,2].includes(move.Category) && power>0;
     // 连击（「1 回合做 x~y 次攻击」）：官方说明 L99《关于暴击对连击的影响》——一次伤害公式 ×N，
     // 浮动与暴击各只判定一次，增减伤、保底、护盾等按整段结算一次（simulation-battle-system）。
-    const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state)) : 1;
+    const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state), Number.isFinite(priority[i]) ? priority[i] : 0) : 1;
+    let ignoredAttackImmune = false;
     if(striking) {
-      const factor=strikeEffectiveness(strike,move.Type,target.type,data);
-      const same=stabMultiplier(self.type,move.Type,data);
+      const effectiveMoveType = (self.type === 223 && (move.SideEffect?.includes(2603) || move.SideEffect?.includes(2468))) ? 223 : move.Type;
+      let factor=strikeEffectiveness(strike,effectiveMoveType,target.type,data);
+      if ((state.boss ?? 0) === 0 && traitHasPassive(target, self, state, 'inkalosTypeCapPassive') && factor > 2) factor = 2;
+      const same=stabMultiplier(self.type,effectiveMoveType,data);
       const atk=attackStat(self,move.Category===1?'atk':'spAtk',target);
       const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
       const rollDraw=battleRandom(state);
       const roll=meanRoll ? 236/255 : (217+Math.floor(rollDraw*39))/255;
       const calcBase=def=>factor===0 ? 0 : Math.max(1, Math.floor(attackRollRaw(self.level, power, atk, def, factor, same, roll, 1)));
-      let incoming = calcBase(defNow());
+      let incoming = hasSubjugated(self) ? 0 : calcBase(defNow());
+      if (hasSubjugated(self)) log(`${self.name} 处于臣服状态，无法造成攻击伤害`);
+      if (ignoreAttackImmune && incoming > 0 && (target.attackImmuneHits > 0 || target.attackImmuneTurns > 0)) {
+        ignoredAttackImmune = true;
+      }
       critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self);
       if (!critHit) {
         let chance = critChance(move, effects);
@@ -1112,8 +1181,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
       // Batch 29 r2 (group B): defender crit immunity zeroes this hit in BLOCK (and reflects in DETECT) unless damageSuppress is active.
-      const foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
+      let foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
       const critSuppressed = Boolean(strike.damageSuppress);
+      if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0 && hasGammaCritGuard(target)) {
+        foeCritImmune = {op: 'gammaCritGuard'};
+        if (!critSuppressed) consumeGammaCritGuard(target, log, () => battleRandom(state));
+      }
       // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
       const earlyBreak = variablePower && critHit && (!foeCritImmune || critSuppressed) && incoming > 0;
       if (earlyBreak) {
@@ -1140,6 +1213,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       strike.ignoreDamageCap = ignoreDamageCap;
       strike.foeCritImmune = foeCritImmune;
       strike.critReflectAmount = critReflectAmount;
+      const shieldBeforePipe = target.shield ?? 0;
       const pipe = runAttackDamagePipeline({
         baseAmount: incoming,
         self, target, move, effects, data, state, turn, side: i, order,
@@ -1147,13 +1221,21 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         strike,
         effectContext, emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage,
       });
+      if (shieldBeforePipe > 0 && (target.shield ?? 0) === 0 && target.hp > 0) {
+        procShieldBreakAuras(target, self, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
+      }
       if (pipe.amount > 0 && !strike.damageSuppress && convertAttackDamageActive(target)) {
         const healedHp = heal(target, pipe.amount);
         log(`${target.name} 将受到的 ${pipe.amount} 点攻击伤害转化为自身体力，恢复 ${healedHp} 点体力`);
       } else {
+        if (pipe.amount > 0) {
+          const prevSkill = target.roundSkillDmg?.r === state.round ? target.roundSkillDmg.n : 0;
+          target.roundSkillDmg = {r: state.round, n: prevSkill + pipe.amount};
+        }
         const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
         strikeDamage += piped;
         dealt = loseHp(target, piped);
+        if (dealt > 0) target.lastAttackTaken = dealt;
       }
       if (dealt > 0 && self.traits?.length) {
         const prev = self.roundAtkDealt?.r === state.round ? self.roundAtkDealt.n : 0;
@@ -1195,7 +1277,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       emit('afterHit',received,target.traits);
       if(dealt>0) emit('afterDamage',received,target.traits);
     }
-    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, strikeDamage, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit, slot, variablePower}, data);
+    const actx=effectContext(state, log, damage, self, target, {turnIndex:turn, move, side:i, dealt, strikeDamage, crit:critHit, hit:attackResolved, movedFirst:order[0]===i, targetHpBefore:hpBeforeHit, slot, variablePower, ignoredAttackImmune}, data);
     applySkillHook('afterAttack', effects, actx);
     if (self.effects?.length) procDealtAuras(self, actx);
     if(self.hp>0 && self.traits?.length) {
@@ -1286,6 +1368,7 @@ function actionPriority(fs, i, m, state, data, damage, log, consumeNext = false)
     emit('priority', ctx, fs[i].traits);
     value += ctx.priorityAdd;
   }
+  if (m && hasOverclock(fs[i])) value += 1;
   return value;
 }
 

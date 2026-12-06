@@ -221,8 +221,8 @@ export function runAttackDamagePipeline({
   amount = applyDefensePct(specs, amount, traitMul * halveMul * foeAuraMul);
   traces.REDUCE_PCT = amount;
 
-  // 7. FLOOR (保底伤害 447：在减伤之后、锁伤与挡伤之前)
-  const floorN = attackDamageFloor(effects);
+  // 7. FLOOR (保底伤害 447 / 871：在减伤之后、锁伤与挡伤之前)
+  const floorN = attackDamageFloor(effects, self);
   if (floorN > 0 && amount > 0) amount = Math.max(amount, floorN);
   traces.FLOOR = amount;
 

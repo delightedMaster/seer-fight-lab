@@ -24,7 +24,7 @@ export const STAGE_SHAPES = {
 };
 
 /** Effects that make the holder's strike ignore the defender's positive stages (read by engine.mjs). */
-export const IGNORE_FOE_UP_IDS = new Set([195, 494]);
+export const IGNORE_FOE_UP_IDS = new Set([195, 494, 2327]);
 
 const count = map => Object.keys(map).length;
 const positives = fighter => Object.fromEntries(STAT_KEYS.filter(k => fighter.stages[k] > 0).map(k => [k, fighter.stages[k]]));
