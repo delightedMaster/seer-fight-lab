@@ -229,7 +229,7 @@ export function installMetaPrimitives(PRIMITIVES) {
     qiaolienideTurnStart(_node, ctx) {
       if (ctx.approx) return false;
       const move = ctx.selectedMove;
-      if (!move || move.item) return false;
+      if (!move || move.item || move.switch != null) return false;
       const st = ensureState(ctx.self);
       const cat = Number(move.Category);
       const prevCat = st['qiao:lastCat']?.n ?? null;

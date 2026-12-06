@@ -1,7 +1,10 @@
 // Entity-Token Observation Encoder (Pokémon Metamon + AlphaDefect Engine-Computed Consequences).
-// Designed for 1v1 now and zero-rewrite scaling to 6v6 (expand fighter tokens 2 -> 12, action tokens 7 -> 12).
+// Supports 1v1 through 6v6 seamlessly:
+//   - Fighter tokens: 2 * teamSize ([self_0..K-1, foe_0..K-1])
+//   - Action tokens: 7 (1v1) or 7 + teamSize (team battle: moves[0..4], hp, pp, switch[0..K-1])
 import {
   attackStat, defenseStat, attackRollRaw, actingSpeed, effectiveness, stabMultiplier,
+  isTeamBattle, legalSwitchSlots,
 } from '../simulator/engine.mjs';
 import {
   blocksFifthSkill, hasOverclock, hasSubjugated, hasStatusImmunity,
@@ -11,12 +14,21 @@ import {shentuLayers, nimingLayers, huangguLayers} from '../simulator/effects/me
 import {hasGammaCritGuard} from '../simulator/traits/meta-ops.mjs';
 import {STAT_KEYS} from '../simulator/effects/ops.mjs';
 
-export const GLOBAL_DIM = 12;
+export const GLOBAL_DIM = 14;
 export const FIGHTER_DIM = 64;
-export const ACTION_DIM = 32;
-export const NUM_FIGHTERS = 2; // 1v1: [self, foe]; 6v6: [self_0..5, foe_0..5]
-export const NUM_ACTIONS = 7;  // [move0, move1, move2, move3, fifth, hp_potion, pp_potion]
+export const ACTION_DIM = 34;
 export const MAX_STATUS_ID = 28;
+
+// Default 1v1 constants kept for backward compatibility
+export const NUM_FIGHTERS = 2;
+export const NUM_ACTIONS = 7;
+
+export function numFightersForTeamSize(teamSize = 1) {
+  return 2 * Math.max(1, teamSize);
+}
+export function numActionsForTeamSize(teamSize = 1) {
+  return teamSize > 1 ? 7 + teamSize : 7;
+}
 
 // Semantic tag sets for move SideEffect IDs (helps generalization across unseen monsters/skills).
 const TAG_CLEAR_ROUND = new Set([33, 679, 781, 879, 901, 913, 928, 942, 945, 959, 1114, 1124, 1179, 1224, 1234, 1237, 1297, 1370, 1423, 1523, 1738, 1756, 1850, 1877, 2001, 2331, 2336, 2369, 2433]);
@@ -35,12 +47,13 @@ function hasActiveSpec(fighter, op) {
   return (fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === op);
 }
 
-function encodeFighter(f, foe, isSelf, state) {
+function encodeFighter(f, isSelf, isActive) {
   const vec = new Float32Array(FIGHTER_DIM);
+  if (!f) return vec;
   let p = 0;
   // Core identity & vitality (7)
   vec[p++] = isSelf ? 1 : 0;
-  vec[p++] = 1; // is_active (1 in 1v1; 0 for bench in 6v6)
+  vec[p++] = isActive ? 1 : 0;
   vec[p++] = f.hp > 0 ? 1 : 0;
   vec[p++] = clamp(f.hp / Math.max(1, f.maxHp), 0, 1);
   vec[p++] = clamp(f.maxHp / 1000, 0, 2);
@@ -72,7 +85,7 @@ function encodeFighter(f, foe, isSelf, state) {
   vec[p++] = hasActiveSpec(f, 'blockStatus') ? 1 : 0;
   vec[p++] = clamp((moonFx?.turns ?? 0) / 5, 0, 1);
 
-  // 28 abnormal statuses (28) -> normalized remaining turns (0 = absent, 0.2..1.0 = active)
+  // 28 abnormal statuses (28)
   const statusBase = p;
   for (const s of f.statuses || []) {
     if (s.id >= 1 && s.id <= MAX_STATUS_ID) {
@@ -81,7 +94,7 @@ function encodeFighter(f, foe, isSelf, state) {
   }
   p += MAX_STATUS_ID;
 
-  // Exclusive soul / field state (8) -> total 7+5+6+10+28+8 = 64!
+  // Exclusive soul / field state (8) -> total 7+5+6+10+28+8 = 64
   vec[p++] = clamp((f.turnsOnField ?? 0) / 10, 0, 1);
   vec[p++] = mirrorCount(f) / 4;
   vec[p++] = shentuLayers(f) / 7;
@@ -96,8 +109,8 @@ function encodeFighter(f, foe, isSelf, state) {
 
 /** Deterministic expected attack damage preview (AlphaDefect engine-computed consequence). */
 export function previewAttackDamage(self, target, move, data) {
-  if (!move || ![1, 2].includes(Number(move.Category))) return {dmg: 0, factor: 1, stab: 1};
-  if (hasSubjugated(self)) return {dmg: 0, factor: 1, stab: 1};
+  if (!move || ![1, 2].includes(Number(move.Category))) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
+  if (hasSubjugated(self)) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
   const effectiveMoveType = (self.type === 223 && (move.SideEffect?.includes(2603) || move.SideEffect?.includes(2468))) ? 223 : move.Type;
   const factor = effectiveness(effectiveMoveType, target.type, data);
   const stab = stabMultiplier(self.type, effectiveMoveType, data);
@@ -108,7 +121,7 @@ export function previewAttackDamage(self, target, move, data) {
     const powers = [90, 150, 0, 80, 150, 90, 160];
     for (let i = 0; i < Math.min(layers, powers.length); i++) power += powers[i] * 0.25;
   }
-  if (power <= 0 || factor === 0) return {dmg: 0, factor, stab};
+  if (power <= 0 || factor === 0) return {dmg: 0, afterShield: 0, factor, stab};
   const atk = attackStat(self, move.Category === 1 ? 'atk' : 'spAtk', target);
   const def = defenseStat(target, move.Category === 1 ? 'def' : 'spDef', false, self);
   const raw = Math.floor(attackRollRaw(self.level ?? 100, power, atk, def, factor, stab, 236 / 255, 1));
@@ -116,9 +129,57 @@ export function previewAttackDamage(self, target, move, data) {
   return {dmg: raw, afterShield, factor, stab};
 }
 
-export function getLegalActionMask(state, side) {
-  const mask = new Array(NUM_ACTIONS).fill(false);
-  if (state.result) return mask;
+/** Matchup summary for candidate fighter `cand` vs `foe` (used for switch-in token features & bot heuristics). */
+export function previewMatchup(cand, foe, data, moveById) {
+  let bestOffFactor = 1;
+  let bestCandDmg = 0;
+  for (const slot of cand.moves || []) {
+    if (slot.pp <= 0) continue;
+    const mv = moveById.get(slot.id);
+    if (!mv || ![1, 2].includes(Number(mv.Category))) continue;
+    const prev = previewAttackDamage(cand, foe, mv, data);
+    if (prev.factor > bestOffFactor) bestOffFactor = prev.factor;
+    if (prev.dmg > bestCandDmg) bestCandDmg = prev.dmg;
+  }
+  let worstDefFactor = 1;
+  let worstFoeDmg = 0;
+  for (const slot of foe.moves || []) {
+    if (slot.pp <= 0) continue;
+    const mv = moveById.get(slot.id);
+    if (!mv || ![1, 2].includes(Number(mv.Category))) continue;
+    const prev = previewAttackDamage(foe, cand, mv, data);
+    if (prev.factor > worstDefFactor) worstDefFactor = prev.factor;
+    if (prev.dmg > worstFoeDmg) worstFoeDmg = prev.dmg;
+  }
+  return {bestOffFactor, bestCandDmg, worstDefFactor, worstFoeDmg};
+}
+
+export function sideNeedsAction(state, side) {
+  if (state.result) return false;
+  if (state.phase === 'switch') return Boolean(state.pendingSwitch?.[side]);
+  return true;
+}
+
+export function getLegalActionMask(state, side, teamSize = null) {
+  const K = teamSize ?? (isTeamBattle(state) ? state.teams[side].length : 1);
+  const numActions = numActionsForTeamSize(K);
+  const mask = new Array(numActions).fill(false);
+  if (state.result) {
+    mask[5] = true; // dummy safe mask for terminal padded obs
+    return mask;
+  }
+  if (state.phase === 'switch') {
+    if (state.pendingSwitch?.[side]) {
+      for (const slot of legalSwitchSlots(state, side, {forced: true})) {
+        if (7 + slot < numActions) mask[7 + slot] = true;
+      }
+      if (!mask.some(Boolean)) mask[5] = true;
+    } else {
+      // Waiting side does not decide during opponent's forced replacement; dummy single legal bit prevents NaN.
+      mask[5] = true;
+    }
+    return mask;
+  }
   const f = state.fighters[side];
   const regSlots = f.moves.filter(m => !m.fifth);
   const fifthSlot = f.moves.find(m => m.fifth);
@@ -126,37 +187,64 @@ export function getLegalActionMask(state, side) {
     if (regSlots[i] && regSlots[i].pp > 0) mask[i] = true;
   }
   if (fifthSlot && fifthSlot.pp > 0 && !blocksFifthSkill(f)) mask[4] = true;
-  // HP potion & PP potion always legal (matching strategy.mjs legalActions)
   mask[5] = true;
   mask[6] = true;
+  if (K > 1 && isTeamBattle(state)) {
+    for (const slot of legalSwitchSlots(state, side, {forced: false})) {
+      if (7 + slot < numActions) mask[7 + slot] = true;
+    }
+  }
   return mask;
 }
 
 export function actionIndexToEngine(state, side, actionIdx) {
+  if (state.phase === 'switch') {
+    if (!state.pendingSwitch?.[side]) return null;
+    const forced = legalSwitchSlots(state, side, {forced: true});
+    const wanted = actionIdx - 7;
+    if (forced.includes(wanted)) return {type: 'switch', slot: wanted};
+    return forced.length ? {type: 'switch', slot: forced[0]} : null;
+  }
+  if (actionIdx >= 7 && isTeamBattle(state)) {
+    const slot = actionIdx - 7;
+    const legalSw = legalSwitchSlots(state, side, {forced: false});
+    if (legalSw.includes(slot)) return {type: 'switch', slot};
+  }
   if (actionIdx === 5) return {type: 'item', item: 'hp'};
   if (actionIdx === 6) return {type: 'item', item: 'pp'};
   const f = state.fighters[side];
   if (actionIdx === 4) {
     const fifth = f.moves.find(m => m.fifth);
     if (fifth && fifth.pp > 0 && !blocksFifthSkill(f)) return fifth.id;
-  } else {
+  } else if (actionIdx >= 0 && actionIdx < 4) {
     const reg = f.moves.filter(m => !m.fifth)[actionIdx];
     if (reg && reg.pp > 0) return reg.id;
   }
-  // Fallback if caller sent an unmasked 0-PP slot: pick first move with PP > 0, else PP potion.
   const firstUsable = f.moves.find(m => m.pp > 0 && (!m.fifth || !blocksFifthSkill(f)));
   return firstUsable ? firstUsable.id : {type: 'item', item: 'pp'};
 }
 
-export function encodeObservation(state, side, {data, monsterVocab, moveVocab, moveById}) {
+export function encodeObservation(state, side, {data, monsterVocab, moveVocab, moveById, teamSize = null}) {
   const self = state.fighters[side];
   const foe = state.fighters[1 - side];
-  const maxRounds = state.maxRounds ?? 10;
+  const hasTeams = isTeamBattle(state);
+  const K = teamSize ?? (hasTeams ? state.teams[side].length : 1);
+  const numActions = numActionsForTeamSize(K);
+  const selfTeam = hasTeams ? state.teams[side] : [self];
+  const foeTeam = hasTeams ? state.teams[1 - side] : [foe];
+  const selfAct = hasTeams ? state.active[side] : 0;
+  const foeAct = hasTeams ? state.active[1 - side] : 0;
+  const maxRounds = state.maxRounds ?? (K > 1 ? 60 : 10);
 
-  // 1. Global context [12]
+  // 1. Global context [14]
   const globalFeat = new Float32Array(GLOBAL_DIM);
   const selfSpd = actingSpeed(self, foe, state);
   const foeSpd = actingSpeed(foe, self, state);
+  const selfAlive = selfTeam.filter(f => f.hp > 0).length;
+  const foeAlive = foeTeam.filter(f => f.hp > 0).length;
+  const selfTeamHpAvg = selfTeam.reduce((s, f) => s + Math.max(0, f.hp) / Math.max(1, f.maxHp), 0) / Math.max(1, K);
+  const foeTeamHpAvg = foeTeam.reduce((s, f) => s + Math.max(0, f.hp) / Math.max(1, f.maxHp), 0) / Math.max(1, K);
+
   globalFeat[0] = clamp((state.round ?? 0) / maxRounds, 0, 1);
   globalFeat[1] = clamp((maxRounds - (state.round ?? 0)) / maxRounds, 0, 1);
   globalFeat[2] = (state.challenger ?? 0) === side ? 1 : 0;
@@ -164,25 +252,36 @@ export function encodeObservation(state, side, {data, monsterVocab, moveVocab, m
   globalFeat[4] = clamp(self.hp / Math.max(1, self.maxHp) - foe.hp / Math.max(1, foe.maxHp), -1, 1);
   globalFeat[5] = selfSpd > foeSpd ? 1 : selfSpd < foeSpd ? -1 : 0;
   globalFeat[6] = clamp(selfSpd / Math.max(1, foeSpd) - 1, -1, 1);
-  globalFeat[7] = (self.teamAlive ?? 1) / 6;
-  globalFeat[8] = (foe.teamAlive ?? 1) / 6;
-  globalFeat[9] = hasOverclock(self) ? 1 : 0;
-  globalFeat[10] = hasSubjugated(self) ? 1 : 0;
-  globalFeat[11] = hasSubjugated(foe) ? 1 : 0;
+  globalFeat[7] = selfAlive / Math.max(1, K);
+  globalFeat[8] = foeAlive / Math.max(1, K);
+  globalFeat[9] = selfTeamHpAvg;
+  globalFeat[10] = foeTeamHpAvg;
+  globalFeat[11] = state.phase === 'switch' ? 1 : 0;
+  globalFeat[12] = hasOverclock(self) ? 1 : 0;
+  globalFeat[13] = hasSubjugated(foe) ? 1 : 0;
 
-  // 2. Fighter tokens [2, 64] + fighter_ids [2]
-  const selfVec = encodeFighter(self, foe, true, state);
-  const foeVec = encodeFighter(foe, self, false, state);
-  const fighterIds = [monsterVocab.get(self.monsterId) ?? 0, monsterVocab.get(foe.monsterId) ?? 0];
+  // 2. Fighter tokens [2*K, 64] + fighter_ids [2*K]
+  const fighters = [];
+  const fighterIds = [];
+  for (let k = 0; k < K; k++) {
+    const f = selfTeam[k] ?? null;
+    fighters.push(Array.from(encodeFighter(f, true, k === selfAct)));
+    fighterIds.push(f ? (monsterVocab.get(f.monsterId) ?? 0) : 0);
+  }
+  for (let k = 0; k < K; k++) {
+    const f = foeTeam[k] ?? null;
+    fighters.push(Array.from(encodeFighter(f, false, k === foeAct)));
+    fighterIds.push(f ? (monsterVocab.get(f.monsterId) ?? 0) : 0);
+  }
 
-  // 3. Action candidate tokens [7, 32] + move_ids [7] + mask [7]
-  const mask = getLegalActionMask(state, side);
+  // 3. Action candidate tokens [numActions, 34] + move_ids [numActions] + mask [numActions]
+  const mask = getLegalActionMask(state, side, K);
   const regSlots = self.moves.filter(m => !m.fifth);
   const fifthSlot = self.moves.find(m => m.fifth);
   const actions = [];
-  const moveIds = new Array(NUM_ACTIONS).fill(0);
+  const moveIds = new Array(numActions).fill(0);
 
-  for (let a = 0; a < NUM_ACTIONS; a++) {
+  for (let a = 0; a < numActions; a++) {
     const vec = new Float32Array(ACTION_DIM);
     vec[0] = mask[a] ? 1 : 0;
     if (a < 5) {
@@ -191,12 +290,12 @@ export function encodeObservation(state, side, {data, monsterVocab, moveVocab, m
       if (slot && move) {
         moveIds[a] = moveVocab.get(move.ID) ?? 0;
         const cat = Number(move.Category);
-        vec[1] = cat === 1 ? 1 : 0; // physical
-        vec[2] = cat === 2 ? 1 : 0; // special
-        vec[3] = cat === 4 ? 1 : 0; // status
-        vec[4] = 0; // hp item
-        vec[5] = 0; // pp item
-        vec[6] = a === 4 ? 1 : 0; // is_fifth
+        vec[1] = cat === 1 ? 1 : 0;
+        vec[2] = cat === 2 ? 1 : 0;
+        vec[3] = cat === 4 ? 1 : 0;
+        vec[4] = 0;
+        vec[5] = 0;
+        vec[6] = a === 4 ? 1 : 0;
         vec[7] = clamp((move.Power ?? 0) / 160, 0, 1.5);
         vec[8] = clamp(((move.Priority ?? 0) + (hasOverclock(self) ? 1 : 0)) / 5, -1, 1);
         vec[9] = clamp((move.Accuracy ?? 100) / 100, 0, 1);
@@ -204,17 +303,15 @@ export function encodeObservation(state, side, {data, monsterVocab, moveVocab, m
         vec[11] = clamp(slot.pp / Math.max(1, move.MaxPP ?? 5), 0, 1);
         vec[12] = slot.pp <= 1 ? 1 : 0;
 
-        // Engine-computed deterministic consequences (AlphaDefect key insight!)
         const prev = previewAttackDamage(self, foe, move, data);
         vec[13] = clamp(prev.factor / 4, 0, 1);
         vec[14] = prev.stab > 1 ? 1 : 0;
         vec[15] = clamp(prev.dmg / Math.max(1, foe.hp), 0, 2);
         vec[16] = clamp(prev.dmg / Math.max(1, foe.maxHp), 0, 2);
         vec[17] = clamp((prev.afterShield ?? 0) / Math.max(1, foe.hp), 0, 2);
-        vec[18] = (prev.afterShield ?? 0) >= foe.hp && prev.dmg > 0 ? 1 : 0; // can OHKO!
+        vec[18] = (prev.afterShield ?? 0) >= foe.hp && prev.dmg > 0 ? 1 : 0;
         vec[19] = (move.Priority ?? 0) > 0 ? 1 : (selfSpd > foeSpd ? 0.5 : 0);
 
-        // Semantic tags from SideEffect IDs (9 dims: 20..28)
         const se = move.SideEffect || [];
         vec[20] = se.some(id => TAG_CLEAR_ROUND.has(id)) ? 1 : 0;
         vec[21] = se.some(id => TAG_CLEAR_OR_STEAL_UP.has(id)) ? 1 : 0;
@@ -225,34 +322,54 @@ export function encodeObservation(state, side, {data, monsterVocab, moveVocab, m
         vec[26] = se.some(id => TAG_BLOCK_STATUS.has(id)) ? 1 : 0;
         vec[27] = se.some(id => TAG_DEFENSE_OR_SHIELD.has(id)) ? 1 : 0;
         vec[28] = se.some(id => TAG_FIXED_OR_PINK.has(id)) ? 1 : 0;
-        // Synergy hints (3 dims: 29..31)
-        vec[29] = vec[20] > 0 && (foe.effects?.length ?? 0) > 0 ? 1 : 0; // clear round when foe has round effects
-        vec[30] = vec[21] > 0 && STAT_KEYS.some(k => foe.stages[k] > 0) ? 1 : 0; // clear/steal up when foe is buffed
-        vec[31] = vec[22] > 0 && !hasStatusImmunity(foe) ? 1 : 0; // control when foe isn't status-immune
+        vec[29] = vec[20] > 0 && (foe.effects?.length ?? 0) > 0 ? 1 : 0;
+        vec[30] = vec[21] > 0 && STAT_KEYS.some(k => foe.stages[k] > 0) ? 1 : 0;
+        vec[31] = vec[22] > 0 && !hasStatusImmunity(foe) ? 1 : 0;
       }
     } else if (a === 5) {
-      // HP potion (+250 HP)
       vec[4] = 1;
       const missing = Math.max(0, self.maxHp - self.hp);
       vec[15] = clamp(Math.min(250, missing) / Math.max(1, self.maxHp), 0, 1);
       vec[16] = self.hp < self.maxHp * 0.4 ? 1 : 0;
     } else if (a === 6) {
-      // PP potion (+20 PP all moves)
       vec[5] = 1;
       const zeroCount = self.moves.filter(m => m.pp === 0).length;
       const lowCount = self.moves.filter(m => m.pp <= 1).length;
       vec[15] = zeroCount / Math.max(1, self.moves.length);
       vec[16] = lowCount / Math.max(1, self.moves.length);
+    } else {
+      // Switch candidate action (slot k = a - 7)
+      const k = a - 7;
+      const cand = selfTeam[k];
+      vec[32] = 1;
+      vec[33] = state.phase === 'switch' ? 1 : 0;
+      if (cand && cand.hp > 0) {
+        const mu = previewMatchup(cand, foe, data, moveById);
+        const ppAvg = cand.moves.reduce((s, m) => s + m.pp / Math.max(1, moveById.get(m.id)?.MaxPP ?? 5), 0) / Math.max(1, cand.moves.length);
+        vec[7] = clamp(cand.hp / Math.max(1, cand.maxHp), 0, 1);
+        vec[8] = cand.stats.spd > foeSpd ? 1 : 0;
+        vec[9] = clamp(cand.stats.spd / Math.max(1, foeSpd) - 1, -1, 1);
+        vec[10] = k / Math.max(1, K - 1);
+        vec[11] = clamp(ppAvg, 0, 1);
+        vec[13] = clamp(mu.bestOffFactor / 4, 0, 1);
+        vec[14] = clamp(mu.worstDefFactor / 4, 0, 1);
+        vec[15] = clamp(mu.bestCandDmg / Math.max(1, foe.hp), 0, 2);
+        vec[16] = clamp(mu.worstFoeDmg / Math.max(1, cand.hp), 0, 2);
+        vec[17] = mu.bestCandDmg >= foe.hp && mu.bestCandDmg > 0 ? 1 : 0;
+        vec[18] = mu.worstFoeDmg < cand.hp * 0.5 ? 1 : 0;
+        vec[19] = STAT_KEYS.some(sk => foe.stages[sk] > 0) ? 1 : 0;
+      }
     }
     actions.push(Array.from(vec));
   }
 
   return {
     global: Array.from(globalFeat),
-    fighters: [Array.from(selfVec), Array.from(foeVec)],
+    fighters,
     fighter_ids: fighterIds,
     actions,
     move_ids: moveIds,
     mask,
+    need_action: sideNeedsAction(state, side),
   };
 }

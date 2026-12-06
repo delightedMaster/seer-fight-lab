@@ -18,9 +18,9 @@ from env import ObsBatch
 class SeerEntityTransformer(nn.Module):
     def __init__(
         self,
-        global_dim: int = 12,
+        global_dim: int = 14,
         fighter_dim: int = 64,
-        action_dim: int = 32,
+        action_dim: int = 34,
         monster_vocab_size: int = 32,
         move_vocab_size: int = 128,
         d_model: int = 128,
@@ -155,18 +155,20 @@ class SeerEntityTransformer(nn.Module):
         return dist.log_prob(actions), dist.entropy(), value
 
 
-def export_onnx(model: SeerEntityTransformer, out_path: Path) -> None:
+def export_onnx(model: SeerEntityTransformer, out_path: Path, team_size: int = 1) -> None:
     model_cpu = SeerEntityTransformer(**model.config)
     model_cpu.load_state_dict({k: v.detach().cpu() for k, v in model.state_dict().items()})
     model_cpu.eval()
     cfg = model.config
+    n_f = 2 * max(1, team_size)
+    n_a = 7 + team_size if team_size > 1 else 7
     dummy = (
         torch.zeros(1, cfg["global_dim"], dtype=torch.float32),
-        torch.zeros(1, 2, cfg["fighter_dim"], dtype=torch.float32),
-        torch.zeros(1, 2, dtype=torch.long),
-        torch.zeros(1, 7, cfg["action_dim"], dtype=torch.float32),
-        torch.zeros(1, 7, dtype=torch.long),
-        torch.ones(1, 7, dtype=torch.bool),
+        torch.zeros(1, n_f, cfg["fighter_dim"], dtype=torch.float32),
+        torch.zeros(1, n_f, dtype=torch.long),
+        torch.zeros(1, n_a, cfg["action_dim"], dtype=torch.float32),
+        torch.zeros(1, n_a, dtype=torch.long),
+        torch.ones(1, n_a, dtype=torch.bool),
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     torch.onnx.export(

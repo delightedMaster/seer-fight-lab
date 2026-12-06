@@ -34,7 +34,8 @@ import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 
-export const RULE_VERSION = 'base-lab-0.14';
+export const RULE_VERSION = 'base-lab-0.15';
+export const MAX_TEAM_SIZE = 6;
 export {STAT_NAMES};
 export const MAX_MONSTER_ID = 5000;
 export const EXTRA_PLAYABLE_MONSTER_IDS = new Set([13311]); // 圣光灵神SP 等可出战 SP 形态
@@ -522,30 +523,142 @@ function immutable(value) {
   }
   return value;
 }
+export function isTeamBattle(state) {
+  return Array.isArray(state?.teams);
+}
+export function isSwitchBlocked(fighter) {
+  if (!fighter) return false;
+  return (fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'switchBlock')
+    || (fighter.statuses || []).some(s => s.id === 216);
+}
+export function legalSwitchSlots(state, side, {forced = false} = {}) {
+  if (!Array.isArray(state?.teams?.[side])) return [];
+  const team = state.teams[side];
+  const act = state.active?.[side] ?? 0;
+  if (!forced && isSwitchBlocked(team[act])) return [];
+  const slots = [];
+  for (let k = 0; k < team.length; k++) {
+    if (k !== act && team[k].hp > 0) slots.push(k);
+  }
+  return slots;
+}
+export function syncTeamCounts(state) {
+  if (!Array.isArray(state?.teams)) return;
+  for (let side = 0; side < 2; side++) {
+    const team = state.teams[side];
+    let alive = 0;
+    for (const f of team) if (f.hp > 0) alive++;
+    const dead = team.length - alive;
+    for (const f of team) {
+      f.teamAlive = alive;
+      f.teamDead = dead;
+    }
+  }
+}
+function resetFighterOnSwitchOut(f) {
+  for (const k of STAT_KEYS) f.stages[k] = 0;
+  f.statuses = [];
+  f.effects = [];
+  f.shield = 0;
+  f.barrier = 0;
+  f.attackImmuneHits = 0;
+  f.attackImmuneTurns = 0;
+  f.attackDamageImmuneHits = 0;
+  f.attackDamageImmuneTurns = 0;
+  f.mustCritHits = 0;
+  f.mustCritTurns = 0;
+  f.turnsOnField = 0;
+  f.shieldLostLastRound = 0;
+  f.shieldLostThisRound = 0;
+  f.barrierLostLastRound = 0;
+  f.barrierLostThisRound = 0;
+  f.roundInflictIds = [];
+  delete f.nextPriority;
+  delete f.lastAttackTaken;
+  delete f.roundSkillDmg;
+  delete f.roundDmg;
+  delete f.roundAtkDealt;
+  delete f.lastDamageDealt;
+  if (f.traitState) {
+    delete f.traitState['qiao:clearRoundAtk'];
+    delete f.traitState['qiao:lastCat'];
+    delete f.traitState['mark:qiaoFirst'];
+    delete f.traitState['mark:qiaoSamePrio'];
+  }
+}
+function finalizeTeamPhase(state, log, checkRoundLimit = false) {
+  syncTeamCounts(state);
+  const alive0 = state.teams[0].some(f => f.hp > 0);
+  const alive1 = state.teams[1].some(f => f.hp > 0);
+  if (!alive0 && !alive1) {
+    state.result = 'draw';
+    state.phase = 'battle';
+    state.pendingSwitch = [false, false];
+  } else if (!alive0) {
+    state.result = 'B';
+    state.phase = 'battle';
+    state.pendingSwitch = [false, false];
+  } else if (!alive1) {
+    state.result = 'A';
+    state.phase = 'battle';
+    state.pendingSwitch = [false, false];
+  } else if (checkRoundLimit && state.round >= (state.maxRounds ?? 60)) {
+    state.result = 'draw';
+    state.phase = 'battle';
+    state.pendingSwitch = [false, false];
+  } else if (state.fighters[0].hp <= 0 || state.fighters[1].hp <= 0) {
+    state.phase = 'switch';
+    state.pendingSwitch = [state.fighters[0].hp <= 0, state.fighters[1].hp <= 0];
+    log?.('请阵亡方派出替补精灵', {pendingSwitch: [...state.pendingSwitch]});
+  } else {
+    state.phase = 'battle';
+    state.pendingSwitch = [false, false];
+  }
+}
 export function createBattle(config,data) {
-  if(!Array.isArray(config.fighters)||config.fighters.length!==2) throw Error('需要双方配置');
+  const useTeams=Array.isArray(config.teams);
+  if(useTeams){
+    if(config.teams.length!==2) throw Error('需要双方队伍配置');
+    for(let s=0;s<2;s++) if(!Array.isArray(config.teams[s])||config.teams[s].length<1||config.teams[s].length>MAX_TEAM_SIZE) throw Error(`每方队伍需配置 1–${MAX_TEAM_SIZE} 只精灵`);
+  } else {
+    if(!Array.isArray(config.fighters)||config.fighters.length!==2) throw Error('需要双方配置');
+  }
   if(!Number.isInteger(config.seed)||config.seed<0||config.seed>0xffffffff) throw Error('种子需为 0–4294967295 的整数');
   const mode=config.mode??'strict';if(!['strict','experimental'].includes(mode)) throw Error('模拟模式无效');
-  const fighters=config.fighters.map(c=>fighter(c,data,mode));
-  const limitations=fighters.flatMap((f,side)=>f.moves.flatMap(slot=>{const move=data.moves.find(m=>m.ID===slot.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
-  const maxRounds=config.maxRounds??10;
-  if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>99) throw Error('回合上限需为 1–99 的整数');
+  const teams=useTeams?config.teams.map(sideTeam=>sideTeam.map(c=>fighter(c,data,mode))):null;
+  const fighters=useTeams?[teams[0][0],teams[1][0]]:config.fighters.map(c=>fighter(c,data,mode));
+  const allEntries=useTeams
+    ? teams.flatMap((team,side)=>team.map((f,slot)=>({f,side,slot,cfg:config.teams[side][slot]})))
+    : fighters.map((f,side)=>({f,side,slot:null,cfg:config.fighters[side]}));
+  const limitations=allEntries.flatMap(({f,side,slot})=>f.moves.flatMap(ms=>{const move=data.moves.find(m=>m.ID===ms.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,...(slot!=null?{slot}:{}),name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
+  const isMulti=useTeams && teams.some(t=>t.length>1);
+  const maxRounds=config.maxRounds??(isMulti?60:10);
+  const maxRoundCap=useTeams?200:99;
+  if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>maxRoundCap) throw Error(`回合上限需为 1–${maxRoundCap} 的整数`);
   // 挑战方（#35）：被挑战方即房主。未指定时由种子奇偶决定，不消耗战斗随机数。
   const challenger=config.challenger ?? ((config.seed>>>0)&1);
   if(![0,1].includes(challenger)) throw Error('挑战方需为 0 或 1');
   const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[],challenger};
-  fighters.forEach((f,side)=>{
-    if(f.soul) limitations.push({side,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
+  if(useTeams){
+    battle.teams=teams;
+    battle.active=[0,0];
+    battle.phase='battle';
+    battle.pendingSwitch=[false,false];
+    syncTeamCounts(battle);
+  }
+  allEntries.forEach(({f,side,slot,cfg})=>{
+    const slotTag=slot!=null?{slot}:{};
+    if(f.soul) limitations.push({side,...slotTag,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
-      limitations.push({side,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
+      limitations.push({side,...slotTag,name:f.name,kind:'soul-input',warnings:['对手性别未设置，魂印中的性别条件不会触发。']});
     if(f.equipment){
       const parts=[];
       if(f.equipment.suit) parts.push(`套装 ${f.equipment.suit.name}`);
       if(f.equipment.goggles) parts.push(`目镜 ${f.equipment.goggles.name}`);
       const gemNames=Object.values(f.equipment.gems||{}).map(g=>g.name);
       if(gemNames.length) parts.push(`宝石 ${gemNames.join('、')}`);
-      const notes=resolveEquipment(config.fighters[side].equipment, data)?.assumptions??[];
-      limitations.push({side,name:f.name,kind:'equipment',warnings:[`${parts.join('，')}尚未实战校准。`,...notes]});
+      const notes=resolveEquipment(cfg.equipment, data)?.assumptions??[];
+      limitations.push({side,...slotTag,name:f.name,kind:'equipment',warnings:[`${parts.join('，')}尚未实战校准。`,...notes]});
     }
   });
   if(config.boss!=null){
@@ -555,9 +668,9 @@ export function createBattle(config,data) {
   if(fighters.some(f=>f.traits?.length)) runEntry(battle);
   return battle;
 }
-function runEntry(state) {
-  const events=[];
-  const log=(text,detail={})=>events.push({round:0,text,...detail});
+function runEntry(state, sides = [0, 1], roundNum = 0, outEvents = null) {
+  const events=outEvents ?? [];
+  const log=(text,detail={})=>events.push({round:roundNum,text,...detail});
   const seen=new Set();
   const note=(f)=>{
     if(f.hp>0||seen.has(f)) return;
@@ -567,9 +680,12 @@ function runEntry(state) {
     if(f.hp>0) seen.delete(f); // reborn
   };
   const damage=(f,n)=>{const actual=hurt(f,n); if(actual>0&&f.hp<=0) note(f); return actual;};
-  for(let i=0;i<2;i++) if(state.fighters[i].hp>0 && state.fighters[i].traits?.length) emit('onEntry', effectContext(state, log, damage, state.fighters[i], state.fighters[1-i], {}), state.fighters[i].traits);
-  if(state.fighters.some(f=>f.hp<=0)) state.result=state.fighters.every(f=>f.hp<=0)?'draw':state.fighters[0].hp<=0?'B':'A';
-  state.events.push(...events);
+  for(const i of sides) if(state.fighters[i].hp>0 && state.fighters[i].traits?.length) emit('onEntry', effectContext(state, log, damage, state.fighters[i], state.fighters[1-i], {}), state.fighters[i].traits);
+  if(outEvents==null){
+    if(state.teams) finalizeTeamPhase(state, log, false);
+    else if(state.fighters.some(f=>f.hp<=0)) state.result=state.fighters.every(f=>f.hp<=0)?'draw':state.fighters[0].hp<=0?'B':'A';
+    state.events.push(...events);
+  }
 }
 export function battleRandom(state) {state.rng=(state.rng+0x6D2B79F5)>>>0; let t=state.rng; t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;}
 /** Next draw the engine would take, without advancing `state.rng`. */
@@ -706,73 +822,86 @@ function copyUnknownFields(source, copy) {
 // Hand-written copy of the battle graph. structuredClone of this state was most of stepBattle.
 // Effects and statuses are flat records; events get a new array because the engine only appends.
 // Unknown fighter / effect / battle fields are copied too, so a new field cannot vanish on the next turn.
+function cloneFighter(f) {
+  const stats=f.stats,stages=f.stages,srcMoves=f.moves,srcEffects=f.effects||[],srcStatuses=f.statuses||[];
+  const moves=new Array(srcMoves.length),effects=new Array(srcEffects.length),statuses=new Array(srcStatuses.length);
+  for(let m=0;m<srcMoves.length;m++){
+    const mv=srcMoves[m];
+    moves[m]=copyUnknownFields(mv, {id:mv.id,pp:mv.pp,fifth:mv.fifth});
+  }
+  for(let e=0;e<srcEffects.length;e++){
+    const fx=srcEffects[e];
+    const copied={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
+    if(fx.bind) copied.bind=fx.bind;
+    if(fx.countBased) copied.countBased=true;
+    if(fx.origin) copied.origin=fx.origin;
+    if(fx.spec) copied.spec=copyEffectSpec(fx.spec);
+    if(fx.delay) copied.delay=fx.delay;
+    if(fx.gate) copied.gate=fx.gate;
+    if(fx.born!=null) copied.born=fx.born;
+    if(fx.reflectStatus) copied.reflectStatus=true;
+    effects[e]=copyUnknownFields(fx, copied);
+  }
+  for(let s=0;s<srcStatuses.length;s++){
+    const st=srcStatuses[s];
+    statuses[s]=copyUnknownFields(st, {id:st.id,turns:st.turns});
+  }
+  const statsCopy={hp:stats.hp,atk:stats.atk,def:stats.def,spAtk:stats.spAtk,spDef:stats.spDef,spd:stats.spd};
+  const stagesCopy={atk:stages.atk,def:stages.def,spAtk:stages.spAtk,spDef:stages.spDef,accuracy:stages.accuracy,spd:stages.spd};
+  const cloned={
+    monsterId:f.monsterId,name:f.name,type:f.type,experimental:f.experimental,level:f.level,
+    stats:copyUnknownFields(stats, statsCopy),
+    hp:f.hp,maxHp:f.maxHp,
+    stages:copyUnknownFields(stages, stagesCopy),
+    moves,effects,statuses,
+    shield:f.shield,barrier:f.barrier,
+    attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
+    attackDamageImmuneHits:f.attackDamageImmuneHits,attackDamageImmuneTurns:f.attackDamageImmuneTurns,
+    mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,critResist:f.critResist??0,
+  };
+  if(f.traits) cloned.traits=f.traits;
+  if(f.soul) cloned.soul=f.soul;
+  if(f.equipment) cloned.equipment=f.equipment;
+  if(f.traitState) cloned.traitState=cloneTraitState(f.traitState);
+  if(f.gender!=null) cloned.gender=f.gender;
+  if(f.isAdv!=null) cloned.isAdv=f.isAdv;
+  if(f.nextPriority) cloned.nextPriority=f.nextPriority;
+  if(f.roundSkillDmg) cloned.roundSkillDmg={...f.roundSkillDmg};
+  if(f.roundInflictIds) cloned.roundInflictIds=[...f.roundInflictIds];
+  if(f.lastAttackTaken!=null) cloned.lastAttackTaken=f.lastAttackTaken;
+  if(f.baseType!=null) cloned.baseType=f.baseType;
+  if(f.teamAlive!=null) cloned.teamAlive=f.teamAlive;
+  if(f.teamDead!=null) cloned.teamDead=f.teamDead;
+  if(f.moveStreak) cloned.moveStreak=copyUnknownFields(f.moveStreak, {id:f.moveStreak.id,n:f.moveStreak.n});
+  if(f.roundDmg) cloned.roundDmg={r:f.roundDmg.r,n:f.roundDmg.n};
+  if(f.roundAtkDealt) cloned.roundAtkDealt={r:f.roundAtkDealt.r,n:f.roundAtkDealt.n};
+  if(f.gloryLayers!==undefined) cloned.gloryLayers=f.gloryLayers;
+  if(f.hpLostRound!==undefined) cloned.hpLostRound=f.hpLostRound;
+  if(f.lastDamageDealt!==undefined) cloned.lastDamageDealt=f.lastDamageDealt;
+  if(f.statusFailedRound!==undefined) cloned.statusFailedRound=f.statusFailedRound;
+  if(f.shieldLostLastRound!==undefined) cloned.shieldLostLastRound=f.shieldLostLastRound;
+  if(f.shieldLostThisRound!==undefined) cloned.shieldLostThisRound=f.shieldLostThisRound;
+  if(f.barrierLostLastRound!==undefined) cloned.barrierLostLastRound=f.barrierLostLastRound;
+  if(f.barrierLostThisRound!==undefined) cloned.barrierLostThisRound=f.barrierLostThisRound;
+  if(f.turnsOnField!==undefined) cloned.turnsOnField=f.turnsOnField;
+  return copyUnknownFields(f, cloned);
+}
 export function cloneBattleState(state) {
-  const src=state.fighters,fighters=new Array(src.length);
-  for(let i=0;i<src.length;i++){
-    const f=src[i],stats=f.stats,stages=f.stages,srcMoves=f.moves,srcEffects=f.effects||[],srcStatuses=f.statuses||[];
-    const moves=new Array(srcMoves.length),effects=new Array(srcEffects.length),statuses=new Array(srcStatuses.length);
-    for(let m=0;m<srcMoves.length;m++){
-      const mv=srcMoves[m];
-      moves[m]=copyUnknownFields(mv, {id:mv.id,pp:mv.pp,fifth:mv.fifth});
-    }
-    for(let e=0;e<srcEffects.length;e++){
-      const fx=srcEffects[e];
-      const copied={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
-      if(fx.bind) copied.bind=fx.bind;
-      if(fx.countBased) copied.countBased=true;
-      if(fx.origin) copied.origin=fx.origin;
-      if(fx.spec) copied.spec=copyEffectSpec(fx.spec);
-      if(fx.delay) copied.delay=fx.delay;
-      if(fx.gate) copied.gate=fx.gate;
-      if(fx.born!=null) copied.born=fx.born;
-      if(fx.reflectStatus) copied.reflectStatus=true;
-      effects[e]=copyUnknownFields(fx, copied);
-    }
-    for(let s=0;s<srcStatuses.length;s++){
-      const st=srcStatuses[s];
-      statuses[s]=copyUnknownFields(st, {id:st.id,turns:st.turns});
-    }
-    const statsCopy={hp:stats.hp,atk:stats.atk,def:stats.def,spAtk:stats.spAtk,spDef:stats.spDef,spd:stats.spd};
-    const stagesCopy={atk:stages.atk,def:stages.def,spAtk:stages.spAtk,spDef:stages.spDef,accuracy:stages.accuracy,spd:stages.spd};
-    fighters[i]={
-      monsterId:f.monsterId,name:f.name,type:f.type,experimental:f.experimental,level:f.level,
-      stats:copyUnknownFields(stats, statsCopy),
-      hp:f.hp,maxHp:f.maxHp,
-      stages:copyUnknownFields(stages, stagesCopy),
-      moves,effects,statuses,
-      shield:f.shield,barrier:f.barrier,
-      attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
-      attackDamageImmuneHits:f.attackDamageImmuneHits,attackDamageImmuneTurns:f.attackDamageImmuneTurns,
-      mustCritHits:f.mustCritHits,mustCritTurns:f.mustCritTurns,critResist:f.critResist??0,
-    };
-    if(f.traits) fighters[i].traits=f.traits;
-    if(f.soul) fighters[i].soul=f.soul;
-    if(f.equipment) fighters[i].equipment=f.equipment;
-    if(f.traitState) fighters[i].traitState=cloneTraitState(f.traitState);
-    if(f.gender!=null) fighters[i].gender=f.gender;
-    if(f.isAdv!=null) fighters[i].isAdv=f.isAdv;
-    if(f.nextPriority) fighters[i].nextPriority=f.nextPriority;
-    if(f.roundSkillDmg) fighters[i].roundSkillDmg={...f.roundSkillDmg};
-    if(f.roundInflictIds) fighters[i].roundInflictIds=[...f.roundInflictIds];
-    if(f.lastAttackTaken!=null) fighters[i].lastAttackTaken=f.lastAttackTaken;
-    if(f.baseType!=null) fighters[i].baseType=f.baseType;
-    if(f.teamAlive!=null) fighters[i].teamAlive=f.teamAlive;
-    if(f.teamDead!=null) fighters[i].teamDead=f.teamDead;
-    if(f.moveStreak) fighters[i].moveStreak=copyUnknownFields(f.moveStreak, {id:f.moveStreak.id,n:f.moveStreak.n});
-    if(f.roundDmg) fighters[i].roundDmg={r:f.roundDmg.r,n:f.roundDmg.n};
-    if(f.roundAtkDealt) fighters[i].roundAtkDealt={r:f.roundAtkDealt.r,n:f.roundAtkDealt.n};
-    if(f.gloryLayers!==undefined) fighters[i].gloryLayers=f.gloryLayers;
-    if(f.hpLostRound!==undefined) fighters[i].hpLostRound=f.hpLostRound;
-    if(f.lastDamageDealt!==undefined) fighters[i].lastDamageDealt=f.lastDamageDealt;
-    if(f.statusFailedRound!==undefined) fighters[i].statusFailedRound=f.statusFailedRound;
-    if(f.shieldLostLastRound!==undefined) fighters[i].shieldLostLastRound=f.shieldLostLastRound;
-    if(f.shieldLostThisRound!==undefined) fighters[i].shieldLostThisRound=f.shieldLostThisRound;
-    if(f.barrierLostLastRound!==undefined) fighters[i].barrierLostLastRound=f.barrierLostLastRound;
-    if(f.barrierLostThisRound!==undefined) fighters[i].barrierLostThisRound=f.barrierLostThisRound;
-    if(f.turnsOnField!==undefined) fighters[i].turnsOnField=f.turnsOnField;
-    copyUnknownFields(f, fighters[i]);
+  let teams=null, active=null, fighters;
+  if(Array.isArray(state.teams)){
+    teams=[state.teams[0].map(cloneFighter), state.teams[1].map(cloneFighter)];
+    active=[state.active[0], state.active[1]];
+    fighters=[teams[0][active[0]], teams[1][active[1]]];
+  } else {
+    fighters=state.fighters.map(cloneFighter);
   }
   const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,maxRounds:state.maxRounds??10,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
+  if(teams){
+    copy.teams=teams;
+    copy.active=active;
+    copy.phase=state.phase??'battle';
+    copy.pendingSwitch=state.pendingSwitch?[...state.pendingSwitch]:[false,false];
+  }
   if(state.boss!=null) copy.boss=state.boss;
   if(state.challenger!==undefined) copy.challenger=state.challenger;
   return copyUnknownFields(state, copy);
@@ -854,12 +983,63 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
 const noopLog = () => {};
 // `clone` defaults to the fast copy. Pass structuredClone to reproduce the previous stepBattle byte-for-byte.
 export function stepBattle(previous,actions,data,clone=cloneBattleState,options=null) {
-  if(previous.fighters.some(f=>!isPlayableMonsterId(f.monsterId))) throw Error('对局包含不受支持的精灵序号，请重新配置');
+  const allFighters=Array.isArray(previous.teams)?previous.teams.flat():previous.fighters;
+  if(allFighters.some(f=>!isPlayableMonsterId(f.monsterId))) throw Error('对局包含不受支持的精灵序号，请重新配置');
   if(previous.result) throw Error('对局已经结束');
   if(previous.fighters.length!==2) throw Error('需要双方配置');
   const silent=options?.silent===true;
   const meanRoll=options?.meanRoll===true;
   const state=clone(previous),fs=state.fighters;
+  if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
+
+  // Forced replacement phase (阵亡切宠): does not advance state.round; resolves switch-in + onEntry.
+  if(state.phase==='switch') {
+    if(!Array.isArray(state.teams)) throw Error('非队伍模式无法进入切宠阶段');
+    const events=[];
+    const log=silent?noopLog:(text,detail={})=>events.push({round:state.round,text,...detail});
+    const entered=[];
+    for(const s of roundStartSides(state)) {
+      if(!state.pendingSwitch?.[s]) continue;
+      const act=actions[s];
+      if(!act || typeof act!=='object' || act.type!=='switch' || !Number.isInteger(act.slot)) throw Error('阵亡方必须选择存活替补精灵登场');
+      const team=state.teams[s];
+      if(act.slot<0 || act.slot>=team.length || act.slot===state.active[s] || team[act.slot].hp<=0) throw Error('替补精灵槽位无效或已阵亡');
+      state.active[s]=act.slot;
+      fs[s]=team[act.slot];
+      fs[s].turnsOnField=0;
+      ensureGuardFields(fs[s]);
+      log(`${fs[s].name} 替补登场`,{side:s,switchSlot:act.slot,forced:true});
+      entered.push(s);
+    }
+    syncTeamCounts(state);
+    if(entered.length) runEntry(state, entered, state.round, events);
+    finalizeTeamPhase(state, log, false);
+    if(state.result) log(state.result==='draw'?'对局结束：战平':`对局结束：${state.result} 方获胜`);
+    if(silent) state.events=[]; else state.events.push(...events);
+    return state;
+  }
+
+  const selected=resolveSubmittedActions(state,fs,actions,data);
+  state.round++; const events=[];const log=silent?noopLog:(text,detail={})=>events.push({round:state.round,text,...detail});
+  // Voluntary switch resolves before turnStart so incoming fighter receives onEntry & foe's attack.
+  const voluntaryEntered=[];
+  for(const s of roundStartSides(state)) {
+    const act=selected[s];
+    if(act?.switch==null) continue;
+    const outgoing=fs[s];
+    resetFighterOnSwitchOut(outgoing);
+    const incoming=state.teams[s][act.switch];
+    state.active[s]=act.switch;
+    fs[s]=incoming;
+    incoming.turnsOnField=0;
+    ensureGuardFields(incoming);
+    log(`${outgoing.name} 退场，${incoming.name} 登场`,{side:s,switchSlot:act.switch,forced:false});
+    voluntaryEntered.push(s);
+  }
+  if(voluntaryEntered.length) {
+    syncTeamCounts(state);
+    runEntry(state, voluntaryEntered, state.round, events);
+  }
   for (const f of fs) {
     if (!Array.isArray(f.effects)) f.effects = [];
     if (!Array.isArray(f.statuses)) f.statuses = [];
@@ -871,10 +1051,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     f.roundInflictIds = [];
     f.turnsOnField = (f.turnsOnField ?? 0) + 1;
   }
-  if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
-  const selected=resolveSubmittedActions(fs,actions,data);
   turnPlans.set(state,{moves:selected,order:null});
-  state.round++; const events=[];const log=silent?noopLog:(text,detail={})=>events.push({round:state.round,text,...detail});
   const fainted=new Set();
   // Batch 5: rebirth resolves inside onKo, right after the lethal damage; the fighter may fall again later.
   let rebirths=0;
@@ -939,7 +1116,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       }
     }
     const sideIdx = fs.indexOf(f);
-    if(f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-sideIdx], {selectedMove: selected[sideIdx]}), f.traits);
+    if(f.hp>0 && f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-sideIdx], {selectedMove: selected[sideIdx]}), f.traits);
   }
   for(const f of startOrder) {
     const moon = (f.effects || []).find(e => !e.delay && e.turns > 0 && e.spec?.op === 'moonNight');
@@ -961,7 +1138,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       priority[1 - i] = 0;
     }
   }
-  const bothItems = selected.every(m => m?.item);
+  const bothItems = selected.every(m => m?.item || m?.switch != null);
   if (!bothItems) {
     const spd0 = actingSpeed(fs[0], fs[1], state);
     const spd1 = actingSpeed(fs[1], fs[0], state);
@@ -1001,6 +1178,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     delete self.lastDamageDealt;
     activeActor=i;
     if(!move) {log(`${self.name} 的技能 PP 已耗尽，本回合等待`);continue;}
+    if(move.switch!=null) continue;
     if(move.item==='hp') {log(`${self.name} 使用体力药，恢复 ${heal(self,250)} HP（本回合不出招）`,{side:i,item:'hp'});continue;}
     if(move.item==='pp') {
       const restored=self.moves.map(slot=>{const max=data.moves.find(m=>m.ID===slot.id).MaxPP,amount=Math.min(20,max-slot.pp);slot.pp+=amount;return {moveId:slot.id,amount};});
@@ -1309,17 +1487,29 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
   }
   clearPendingEffects(fs);
-  if(fs[0].hp<=0 && fs[1].hp<=0) state.result='draw';
-  else if(fs[0].hp<=0) state.result='B'; else if(fs[1].hp<=0) state.result='A';
-  else if(state.round>= (state.maxRounds??10)) state.result='draw';
+  if(state.teams) {
+    finalizeTeamPhase(state, log, true);
+  } else {
+    if(fs[0].hp<=0 && fs[1].hp<=0) state.result='draw';
+    else if(fs[0].hp<=0) state.result='B'; else if(fs[1].hp<=0) state.result='A';
+    else if(state.round>= (state.maxRounds??10)) state.result='draw';
+  }
   if(state.result) log(state.result==='draw'?'对局结束：战平':`对局结束：${state.result} 方获胜`);
   if(silent) state.events=[]; else state.events.push(...events);
   return state;
 }
 
-function resolveSubmittedActions(fs, actions, data) {
+function resolveSubmittedActions(state, fs, actions, data) {
   return actions.map((id, i) => {
     if (id && typeof id === 'object') {
+      if (id.type === 'switch') {
+        if (!Array.isArray(state.teams?.[i])) throw Error('当前对局不是队伍模式，无法切换精灵');
+        if (!Number.isInteger(id.slot) || Object.keys(id).some((k) => !['type', 'slot'].includes(k))) throw Error('换宠行动无效');
+        const team = state.teams[i];
+        if (id.slot < 0 || id.slot >= team.length || id.slot === state.active[i] || team[id.slot].hp <= 0) throw Error('目标换宠槽位无效或已阵亡');
+        if (isSwitchBlocked(fs[i])) throw Error('当前无法主动切换精灵');
+        return { switch: id.slot };
+      }
       if (id.type !== 'item' || !['hp', 'pp'].includes(id.item) || Object.keys(id).some((k) => !['type', 'item'].includes(k))) throw Error('药品行动无效，吃药回合不能同时选择技能');
       return { item: id.item };
     }
@@ -1336,14 +1526,14 @@ function resolveSubmittedActions(fs, actions, data) {
 }
 
 function actionPriority(fs, i, m, state, data, damage, log, consumeNext = false) {
-  if (m?.item) return Infinity;
+  if (m?.item || m?.switch != null) return Infinity;
   if (m && hasPriorityBlock(fs[i])) return -999;
   let value = m?.Priority ?? -999;
   if (m && fs[i].nextPriority) {
     value += fs[i].nextPriority;
     if (consumeNext) delete fs[i].nextPriority;
   }
-  if (m && !m.item) {
+  if (m && !m.item && m.switch == null) {
     const bonus = auraPriority(fs[i], m, fs[1 - i]);
     if (bonus) value += bonus;
     // 必先：取持有的必先光环与本技能当回合必先（1251 等）中的最高等级，只加一次。
@@ -1377,7 +1567,7 @@ export function previewTurnOrder(state, actions, data) {
   const probe = cloneBattleState(state);
   const fs = probe.fighters;
   for (const f of fs) ensureGuardFields(f);
-  const selected = resolveSubmittedActions(fs, actions, data);
+  const selected = resolveSubmittedActions(probe, fs, actions, data);
   const log = () => {};
   function damage() {
     return 0;

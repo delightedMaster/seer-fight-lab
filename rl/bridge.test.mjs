@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 
-function startBridge(envs = 16) {
-  const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', String(envs)], {
+function startBridge(envs = 16, teamSize = 1) {
+  const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', String(envs), '--team-size', String(teamSize)], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const rl = readline.createInterface({input: proc.stdout});
@@ -20,22 +20,23 @@ function startBridge(envs = 16) {
   return {proc, send, close: () => { rl.close(); proc.kill(); }};
 }
 
-test('rl/bridge.mjs loads all 7 READY meta monsters, encodes finite tensors, and runs high-throughput batches', async () => {
-  const bridge = startBridge(16);
+test('rl/bridge.mjs (1v1) loads all 7 READY meta monsters, encodes finite tensors, and runs high-throughput batches', async () => {
+  const bridge = startBridge(16, 1);
   try {
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.ok, true);
+    assert.equal(info.team_size, 1);
     assert.equal(info.roster.length, 7);
-    assert.deepEqual(info.dims, {global: 12, fighter: 64, action: 32, num_fighters: 2, num_actions: 7});
+    assert.deepEqual(info.dims, {global: 14, fighter: 64, action: 34, num_fighters: 2, num_actions: 7});
 
     const reset = await bridge.send({cmd: 'reset_batch'});
     assert.equal(reset.ok, true);
     assert.equal(reset.obs0.length, 16);
-    assert.equal(reset.obs0[0].global.length, 12);
+    assert.equal(reset.obs0[0].global.length, 14);
     assert.equal(reset.obs0[0].fighters.length, 2);
     assert.equal(reset.obs0[0].fighters[0].length, 64);
     assert.equal(reset.obs0[0].actions.length, 7);
-    assert.equal(reset.obs0[0].actions[0].length, 32);
+    assert.equal(reset.obs0[0].actions[0].length, 34);
     assert.equal(reset.obs0[0].mask.length, 7);
     assert.ok(reset.obs0[0].global.every(Number.isFinite));
 
@@ -57,8 +58,51 @@ test('rl/bridge.mjs loads all 7 READY meta monsters, encodes finite tensors, and
     }
     const dt = (performance.now() - t0) / 1000;
     const sps = Math.round((steps * 16) / dt);
-    assert.ok(finished > 0, 'at least one battle should terminate within 40 steps');
-    console.log(`[rl/bridge] 1 worker x 16 envs: ${sps} env-steps/s (${finished} battles finished)`);
+    assert.ok(finished > 0, 'at least one 1v1 battle should terminate within 40 steps');
+    console.log(`[rl/bridge 1v1] 1 worker x 16 envs: ${sps} env-steps/s (${finished} battles finished)`);
+  } finally {
+    bridge.close();
+  }
+});
+
+test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching) and completes full 6v6 matches', async () => {
+  const bridge = startBridge(8, 6);
+  try {
+    const info = await bridge.send({cmd: 'info'});
+    assert.equal(info.ok, true);
+    assert.equal(info.team_size, 6);
+    assert.deepEqual(info.dims, {global: 14, fighter: 64, action: 34, num_fighters: 12, num_actions: 13});
+
+    const reset = await bridge.send({cmd: 'reset_batch'});
+    assert.equal(reset.ok, true);
+    assert.equal(reset.obs0[0].fighters.length, 12);
+    assert.equal(reset.obs0[0].actions.length, 13);
+    assert.equal(reset.obs0[0].mask.length, 13);
+    // Slot 0 is active (cannot switch to self), slots 1..5 are legal switches (indices 8..12)
+    assert.equal(reset.obs0[0].mask[7], false);
+    assert.equal(reset.obs0[0].mask[8], true);
+
+    let obs = reset.obs0;
+    let sawSwitchPhase = false;
+    let finished = 0;
+    for (let s = 0; s < 120; s++) {
+      const a0 = obs.map((o, i) => {
+        const legal = o.mask.map((ok, idx) => ok ? idx : -1).filter(idx => idx >= 0);
+        if (o.global[11] > 0.5) sawSwitchPhase = true;
+        // Pick attacking/switch actions deterministically so 6v6 matches finish quickly
+        const skillLegal = legal.filter(x => x < 5);
+        if (skillLegal.length) return skillLegal[(i + s) % skillLegal.length];
+        return legal[(i + s) % legal.length];
+      });
+      const res = await bridge.send({cmd: 'step_batch', actions0: a0, bot1: 'greedy'});
+      assert.equal(res.ok, true, res.error || '6v6 step_batch failed');
+      obs = res.obs0;
+      for (const d of res.dones) if (d) finished++;
+      assert.ok(res.rewards0.every(Number.isFinite));
+    }
+    assert.ok(sawSwitchPhase, '6v6 battles should enter forced replacement switch phase');
+    assert.ok(finished > 0, 'at least one 6v6 battle should finish within 120 steps');
+    console.log(`[rl/bridge 6v6] 1 worker x 8 envs: finished=${finished} battles in 120 steps`);
   } finally {
     bridge.close();
   }

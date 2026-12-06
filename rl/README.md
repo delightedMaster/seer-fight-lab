@@ -1,33 +1,38 @@
-# Seer Fight Lab — 1v1 强化学习原型管线（6v6 就绪）
+# Seer Fight Lab — RL Pipeline (1v1 through 6v6 + Team Recommender)
 
-参考 **Pokémon Showdown AI（`poke-env` + `Metamon`）** 与 **AlphaDefect（Entity Transformer + 引擎预计算特征 + MaskablePPO）** 设计的离线强化学习训练与推理框架。
+Reference architecture inspired by **Pokémon Showdown (`poke-env` + `Metamon`)**, **AlphaDefect** (engine-computed deterministic action consequences + Entity Token Transformer), and **AlphaStar / Shadowverse RL** (MaskablePPO + PFSP League Self-Play).
 
-## 架构概览
+## Architecture
 
-1. **多进程无头 Node 仿真桥接（[bridge.mjs](bridge.mjs) + [env.py](env.py)）**
-   - 每个 Node 进程同时维护 `N` 场战斗，Python 通过多进程并行管道一次性批量推进 `W × N` 局对局，避免逐局 HTTP 开销。
-   - 精灵池由 [roster.mjs](roster.mjs) 自动从 [meta-top20.json](../simulator/meta-top20.json) 中加载所有 `READY` 满配精灵（当前首批 7 只；后续补完第 2、3 批后自动扩容至 20/100 只，无需改训练代码）。
-2. **实体注意力编码（[encoder.mjs](encoder.mjs) + [model.py](model.py)）**
-   - **Global Token (`12` 维)** + **Fighter Entity Tokens (`2 × 64` 维，6v6 时扩为 `12 × 64`)** + **Action Candidate Tokens (`7 × 32` 维，6v6 时扩为 `12 × 32`)**。
-   - 每个动作 Token 注入引擎确定性预计算结果（属性克制、STAB、预计伤害占对手剩余血量比、能否斩杀、先手优势与技能语义标签）。
-   - **Entity Transformer**（4 层 Pre-Norm Transformer，`d_model=128`，4 头，约 90 万参数）+ 候选动作打分头（严格 Action Masking）+ 胜率 Value 头。
-3. **训练算法（[train.py](train.py)）**
-   - **MaskablePPO + GAE**。
-   - **PFSP 历史对手池自博弈（50% 对称自博弈 + 30% 历史快照池按胜率反比采样 + 20% 启发式课程对手）**，解决赛尔号同时行动博弈的策略循环问题。
-   - 自动导出 ONNX（`checkpoints/policy.onnx`），CPU 单步推理 `< 5 ms`。
+- **[roster.mjs](roster.mjs)** — Automatically loads every `READY` full-build monster from `simulator/meta-top20.json` and builds dense `monsterVocab` / `moveVocab` indices.
+- **[encoder.mjs](encoder.mjs)** — Entity-Token observation encoder supporting `teamSize = 1..6`:
+  - `global [14]`: round progress, remaining rounds, challenger flag, active HP diff, speed ratio, team alive ratios, team average HP, forced-switch phase flag, status flags.
+  - `fighters [2*K, 64]` + `fighter_ids [2*K]`: all self & foe team slots (`is_active`, HP, shields, panel stats, 6 stages, 10 guards/auras, 28 statuses, 8 soul/counter features).
+  - `actions [7 or 7+K, 34]` + `move_ids` + `mask`: 4 regular moves + fifth + HP/PP potions + (in team mode) `K` switch-to-slot candidates with pre-computed switch-in type matchup, OHKO, and defensive risk features.
+- **[bridge.mjs](bridge.mjs)** — High-throughput vectorized headless Node.js NDJSON stdio bridge (`--envs N --team-size K`).
+- **[env.py](env.py)** — Multi-process `SeerVecEnv` driving parallel Node workers.
+- **[model.py](model.py)** — 4-layer Pre-Norm `SeerEntityTransformer` with dynamic `num_fighters` and `num_actions` axes + Candidate Scoring Policy Head + Global Value Head + ONNX export.
+- **[train.py](train.py)** — MaskablePPO + GAE + PFSP League Pool (50% symmetric self-play + 30% PFSP snapshots + 20% curriculum bots; zero-gradient masking on forced-switch wait turns).
+- **[eval.py](eval.py)** — Evaluates checkpoints against `random`, `greedy`, `heuristic` (and 1v1 `strategy.mjs` Regret-Matching Nash solver).
+- **[advise.py](advise.py)** — Sub-5ms ONNX CPU real-time move & switch advisor (1v1 and 6v6).
+- **[recommend_team.py](recommend_team.py)** — 6v6 / 3v3 **Team, Lead, and Counter-Pick Recommender** powered by the trained RL policy & value network (exact enumeration for small pools like 7-pick-6 / 7-pick-3, automatic 2-stage evolutionary search for 20–100 monsters).
 
-## 快速上手
+## Quickstart
 
 ```powershell
 cd rl
 uv sync
 
-# 1. 启动 1v1 训练（自动使用 RTX CUDA GPU，也支持 --cpu）
-uv run python train.py --workers 4 --envs-per-worker 16 --updates 60
+# 1. Train 6v6 Entity Transformer (or --team-size 1 for 1v1)
+.\.venv\Scripts\python.exe train.py --team-size 6 --workers 8 --envs-per-worker 16 --updates 80
 
-# 2. 评估对抗 Random / Greedy / Heuristic / 现有纳什求解器 (strategy.mjs)
-uv run python eval.py --ckpt checkpoints/best.pt --episodes 196 --vs-strategy 14
+# 2. Evaluate trained 6v6 model
+.\.venv\Scripts\python.exe eval.py --ckpt checkpoints/best_6v6.pt --episodes 96
 
-# 3. 毫秒级 ONNX 出招建议
-uv run python advise.py --a 柯尔霍德 --b 伽玛星魂
+# 3. Real-time ONNX move/switch advice (6v6 or 1v1)
+.\.venv\Scripts\python.exe advise.py --onnx checkpoints/policy_6v6.onnx --a "柯尔霍德,艾夏拉,圣光灵神,伽玛星魂,乔列尼德,战之狂热·英卡洛斯" --b "圣光灵神,柯尔霍德,艾夏拉,圣甲·盖亚,伽玛星魂,乔列尼德"
+
+# 4. 6v6 / 3v3 Team & Lead Recommendation (and Counter-Pick BP mode)
+.\.venv\Scripts\python.exe recommend_team.py --ckpt checkpoints/best_6v6.pt --team-size 6 --games 28
+.\.venv\Scripts\python.exe recommend_team.py --ckpt checkpoints/best_6v6.pt --foe-team "柯尔霍德,圣光灵神,艾夏拉,伽玛星魂,乔列尼德,战之狂热·英卡洛斯"
 ```

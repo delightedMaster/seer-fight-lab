@@ -1,4 +1,4 @@
-"""Vectorized Python bridge to parallel Node.js Seer headless battle workers (poke-env style)."""
+"""Vectorized Python bridge to parallel Node.js Seer headless battle workers (1v1 through 6v6)."""
 from __future__ import annotations
 
 import json
@@ -16,12 +16,13 @@ BRIDGE_SCRIPT = REPO_ROOT / "rl" / "bridge.mjs"
 
 @dataclass
 class ObsBatch:
-    global_feat: np.ndarray  # [B, 12] float32
+    global_feat: np.ndarray  # [B, 14] float32
     fighters: np.ndarray     # [B, F, 64] float32
     fighter_ids: np.ndarray  # [B, F] int64
-    actions: np.ndarray      # [B, A, 32] float32
+    actions: np.ndarray      # [B, A, 34] float32
     move_ids: np.ndarray     # [B, A] int64
     mask: np.ndarray         # [B, A] bool
+    need_action: np.ndarray  # [B] bool
 
     @staticmethod
     def from_list(obs_list: list[dict[str, Any]]) -> "ObsBatch":
@@ -32,6 +33,7 @@ class ObsBatch:
             actions=np.asarray([o["actions"] for o in obs_list], dtype=np.float32),
             move_ids=np.asarray([o["move_ids"] for o in obs_list], dtype=np.int64),
             mask=np.asarray([o["mask"] for o in obs_list], dtype=np.bool_),
+            need_action=np.asarray([o.get("need_action", True) for o in obs_list], dtype=np.bool_),
         )
 
     def slice(self, start: int, end: int) -> "ObsBatch":
@@ -42,14 +44,16 @@ class ObsBatch:
             actions=self.actions[start:end],
             move_ids=self.move_ids[start:end],
             mask=self.mask[start:end],
+            need_action=self.need_action[start:end],
         )
 
 
 class _NodeWorker:
-    def __init__(self, envs_per_worker: int, node_bin: str = "node"):
+    def __init__(self, envs_per_worker: int, team_size: int = 1, node_bin: str = "node"):
         self.envs_per_worker = envs_per_worker
+        self.team_size = team_size
         self.proc = subprocess.Popen(
-            [node_bin, str(BRIDGE_SCRIPT), "--envs", str(envs_per_worker)],
+            [node_bin, str(BRIDGE_SCRIPT), "--envs", str(envs_per_worker), "--team-size", str(team_size)],
             cwd=str(REPO_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -85,13 +89,23 @@ class _NodeWorker:
 
 
 class SeerVecEnv:
-    """Multi-process vectorized Seer 1v1 (6v6-ready) environment."""
+    """Multi-process vectorized Seer environment (supports team_size=1..6)."""
 
-    def __init__(self, num_workers: int = 4, envs_per_worker: int = 16, node_bin: str = "node"):
+    def __init__(
+        self,
+        num_workers: int = 4,
+        envs_per_worker: int = 16,
+        team_size: int = 1,
+        node_bin: str = "node",
+    ):
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
+        self.team_size = team_size
         self.num_envs = num_workers * envs_per_worker
-        self.workers = [_NodeWorker(envs_per_worker, node_bin=node_bin) for _ in range(num_workers)]
+        self.workers = [
+            _NodeWorker(envs_per_worker, team_size=team_size, node_bin=node_bin)
+            for _ in range(num_workers)
+        ]
         self.pool = ThreadPoolExecutor(max_workers=num_workers)
         self.info = self.workers[0].call({"cmd": "info"})
         self.dims = self.info["dims"]
@@ -102,13 +116,16 @@ class SeerVecEnv:
     def reset(
         self,
         pairs: list[list[int]] | None = None,
+        teams: list[list[list[int]]] | None = None,
         seeds: list[int] | None = None,
     ) -> tuple[ObsBatch, ObsBatch]:
         def _run(w_idx: int) -> dict[str, Any]:
             s = w_idx * self.envs_per_worker
             e = s + self.envs_per_worker
             payload: dict[str, Any] = {"cmd": "reset_batch"}
-            if pairs is not None:
+            if teams is not None:
+                payload["teams"] = teams[s:e]
+            elif pairs is not None:
                 payload["pairs"] = pairs[s:e]
             if seeds is not None:
                 payload["seeds"] = seeds[s:e]
@@ -125,6 +142,7 @@ class SeerVecEnv:
         actions1: np.ndarray | list[int] | None = None,
         bot1: str | list[str] | None = None,
         shaping: float = 0.05,
+        ko_bonus: float | None = None,
         auto_reset: bool = True,
     ) -> tuple[ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, list[str | None]]:
         a0_list = [int(x) for x in actions0]
@@ -139,6 +157,8 @@ class SeerVecEnv:
                 "shaping": shaping,
                 "auto_reset": auto_reset,
             }
+            if ko_bonus is not None:
+                payload["ko_bonus"] = ko_bonus
             if a1_list is not None:
                 payload["actions1"] = a1_list[s:e]
             elif bot1 is not None:
@@ -154,7 +174,7 @@ class SeerVecEnv:
         outcomes = [x for r in results for x in r["outcomes"]]
         return obs0, obs1, r0, r1, dones, outcomes
 
-    def strategy_action(self, worker_idx: int = 0, env_idx: int = 0, side: int = 1, samples: int = 4) -> dict[str, Any]:
+    def strategy_action(self, worker_idx: int = 0, env_idx: int = 0, side: int = 1, samples: int = 1) -> dict[str, Any]:
         return self.workers[worker_idx].call({
             "cmd": "strategy_action",
             "env_idx": env_idx,
