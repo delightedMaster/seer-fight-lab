@@ -179,7 +179,7 @@ def train(args: argparse.Namespace) -> None:
 
     with (
         SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker, team_size=team_size) as env,
-        SeerVecEnv(num_workers=min(4, args.workers), envs_per_worker=16, team_size=team_size) as eval_env,
+        SeerVecEnv(num_workers=min(8, args.workers), envs_per_worker=8, team_size=team_size) as eval_env,
     ):
         print(f"[seer-rl] mode={team_size}v{team_size} | roster={len(env.roster)} pets: {[r['name'] for r in env.roster]}")
         print(f"[seer-rl] total_envs={env.num_envs} ({args.workers} workers x {args.envs_per_worker} envs) | dims={env.dims}")
@@ -380,8 +380,8 @@ def train(args: argparse.Namespace) -> None:
                     save_checkpoint(ckpt_dir / f"best{suffix}.pt", model, meta)
                     try:
                         export_onnx(model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
-                    except ImportError as exc:
-                        print(f"[seer-rl] Skipping ONNX export (missing package: {exc})", flush=True)
+                    except Exception as exc:
+                        print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
 
         print(f"[seer-rl] Done ({team_size}v{team_size})! Best composite score={best_score*100:.1f}%, saved to {ckpt_dir}")
 
