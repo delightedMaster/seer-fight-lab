@@ -15,6 +15,8 @@ import {ROUND_CLEAR_SHAPES, buildConditionalRoundClear} from './conditional-roun
 import {MISC_SHAPES, buildConditionalMisc} from './conditional-misc.mjs';
 import {META_BATCH1_SHAPES, buildMetaBatch1} from './meta-batch1.mjs';
 import {META_BATCH1B_SHAPES, buildMetaBatch1B} from './meta-batch1b.mjs';
+import {META_BATCH2A_SHAPES, buildMetaBatch2A} from './meta-batch2a.mjs';
+import {META_BATCH2B_SHAPES, buildMetaBatch2B} from './meta-batch2b.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
@@ -47,6 +49,8 @@ export const SHAPES = {
   ...MISC_SHAPES,
   ...META_BATCH1_SHAPES,
   ...META_BATCH1B_SHAPES,
+  ...META_BATCH2A_SHAPES,
+  ...META_BATCH2B_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -295,6 +299,8 @@ export function buildConditional(h) {
   for (const [id, def] of buildConditionalMisc(h)) defs.set(id, def);
   for (const [id, def] of buildMetaBatch1(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
   for (const [id, def] of buildMetaBatch1B(h, {clearedRound: batch6.conds.clearedRound})) defs.set(id, def);
+  for (const [id, def] of Object.entries(buildMetaBatch2A(h))) defs.set(Number(id), def);
+  for (const [id, def] of Object.entries(buildMetaBatch2B(h))) defs.set(Number(id), def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {
