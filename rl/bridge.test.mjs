@@ -26,7 +26,7 @@ test('rl/bridge.mjs (1v1) loads all 7 READY meta monsters, encodes finite tensor
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 1);
-    assert.equal(info.roster.length, 7);
+    assert.ok(info.roster.length >= 14, `expected >=14 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {global: 14, fighter: 64, action: 34, num_fighters: 2, num_actions: 7});
 
     const reset = await bridge.send({cmd: 'reset_batch'});
@@ -78,9 +78,10 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(reset.obs0[0].fighters.length, 12);
     assert.equal(reset.obs0[0].actions.length, 13);
     assert.equal(reset.obs0[0].mask.length, 13);
-    // Slot 0 is active (cannot switch to self), slots 1..5 are legal switches (indices 8..12)
-    assert.equal(reset.obs0[0].mask[7], false);
-    assert.equal(reset.obs0[0].mask[8], true);
+    // Active slot cannot switch to self (even if Hunyuan expelled lead on Turn 0!)
+    const actSlot = reset.obs0[0].fighters.slice(0, 6).findIndex(f => f[1] === 1);
+    assert.ok(actSlot >= 0 && actSlot < 6);
+    assert.equal(reset.obs0[0].mask[7 + actSlot], false);
 
     let obs = reset.obs0;
     let sawSwitchPhase = false;

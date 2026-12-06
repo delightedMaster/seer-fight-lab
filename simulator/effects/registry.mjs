@@ -6,14 +6,15 @@ import {
 } from './ops.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU} from '../equipment/gems.mjs';
 import {parseEffects} from './validation.mjs';
-import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus} from '../statuses.mjs';
+import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
-import {runHitSpec} from './conditional-status.mjs';
+import {runHitSpec, putStatus} from './conditional-status.mjs';
 import {EXECUTE_SPEC_OPS, runExecuteSpec} from './conditional-execute.mjs';
 import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
+import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -1309,12 +1310,14 @@ export function procDealtAuras(fighter, ctx) {
 }
 
 export function hasSkillAura(fighter) {
-  return (fighter.effects || []).some(effect => effect.gate === 'skill' && activeTurn(effect));
+  return (fighter.effects || []).some(effect => (effect.gate === 'skill' || effect.spec?.op === 'customSkillAura') && activeTurn(effect));
 }
 
 export function procSkillAuras(fighter, ctx) {
   for (const effect of fighter.effects || []) {
-    if (effect.gate === 'skill' && activeTurn(effect)) runSpec(effect.spec, ctx);
+    if (!activeTurn(effect)) continue;
+    if (effect.spec?.op === 'customSkillAura') runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
+    else if (effect.gate === 'skill') runSpec(effect.spec, ctx);
   }
 }
 
@@ -1442,6 +1445,9 @@ export function procTurnEndEffects(fighter, ctx) {
   if (!fighter?.effects?.length) return;
   for (const effect of [...fighter.effects]) {
     if (fighter.hp <= 0 || ctx.target.hp <= 0) break;
+    if (activeTurn(effect) && effect.spec?.op === 'turnEndStage') {
+      applyStageVector(ctx, fighter, effect.spec.vec);
+    }
     if (activeTurn(effect) && effect.spec?.op === 'turnEndReflectDown') {
       const vec = GAME_STAT_KEYS.map(k => (fighter.stages[k] < 0 ? fighter.stages[k] : 0));
       if (vec.some(v => v < 0)) {
@@ -1553,7 +1559,30 @@ export function convertAttackDamageActive(fighter) {
 export function procTriggers(holder, ctx, on) {
   for (const effect of [...(holder.effects || [])]) {
     if (holder.hp <= 0) break;
-    if (!activeTurn(effect) || effect.spec?.on !== on || !effect.spec?.id) continue;
+    if (!activeTurn(effect)) continue;
+    if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackBlockStatus') {
+      CONDITIONAL_HELPERS.delayedAura(ctx, 1165, effect.spec.blockTurns, {op: 'blockStatus', chance: 100}, ctx.target);
+      ctx.log(`${ctx.target.name} 下 ${effect.spec.blockTurns} 回合属性技能无效`);
+      continue;
+    }
+    if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackDrain') {
+      const {removed, gained} = CONDITIONAL_HELPERS.skillDrain(ctx, ctx.target, Math.floor(ctx.target.maxHp / effect.spec.frac));
+      CONDITIONAL_HELPERS.logDrain(ctx, removed, gained);
+      continue;
+    }
+    if (on === 'foeStatus' && effect.spec?.op === 'onFoeStatusBlockAtk') {
+      CONDITIONAL_HELPERS.delayedAura(ctx, 738, effect.spec.blockTurns, {op: 'blockAttack'}, ctx.target);
+      ctx.log(`${ctx.target.name} 下 ${effect.spec.blockTurns} 回合攻击技能无效`);
+      continue;
+    }
+    if (on === 'foeAttack' && effect.spec?.op === 'lowPowerStatusOrBlock') {
+      if ((ctx.move?.Power ?? 0) <= effect.spec.maxPower) {
+        const sid = engineStatusFromClient(effect.spec.statusIdx);
+        if (sid) putStatus(ctx, 'foe', sid, null);
+      }
+      continue;
+    }
+    if (effect.spec?.on !== on || !effect.spec?.id) continue;
     const def = SKILL_EFFECTS.get(effect.spec.id);
     const prev = ctx.hook;
     ctx.hook = 'trigger';

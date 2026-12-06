@@ -31,6 +31,8 @@ export const STATUS_DEFS = {
   26: {id:26, name:'超频', tab:3, control:false, onEnd:'overclock'},
   27: {id:27, name:'魇昧', tab:2, control:false, restricted:true, maxTurns:5},
   28: {id:28, name:'臣服', tab:2, control:false},
+  29: {id:29, name:'星赐', tab:3, control:false},
+  30: {id:30, name:'空定', tab:1, control:true, onEnd:'kongding'},
 };
 
 const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
@@ -91,6 +93,10 @@ export function hasOverclock(fighter) {
 
 export function hasSubjugated(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 28);
+}
+
+export function hasXingci(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 29);
 }
 
 function consumeStatusImmunityCharge(fighter, log, statusName) {
@@ -166,6 +172,14 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     log(`${fighter.name} 免疫并反弹${def.name}`);
     applyStatus(source, statusId, turns, log, fighter, true, random);
     return false;
+  }
+  // 蓓丽安特 星执/星执者: convert matching (or any) incoming status into 3-turn 星赐 (id 29)
+  if (!convert && statusId !== 29 && fighter._starConvertStatus) {
+    const conv = fighter._starConvertStatus;
+    if (conv === 'all' || conv === statusId) {
+      log(`${fighter.name} 触发星执转化，将${def.name}转化为 3 回合星赐`);
+      return applyStatus(fighter, 29, 3, log, undefined, false, random, {convert: true});
+    }
   }
   // Batch 29 r2 (group B): a holder with the 'cap:status' trait mark gets one-round statuses and draws no default roll.
   let duration = !convert && isStatusCapped(fighter) ? 1 : (turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random)));
@@ -317,6 +331,14 @@ export function tickStatusesOnRoundEnd(fighters, {damage, log}) {
   for (const fighter of fighters) {
     if (!fighter.statuses?.length || fighter.hp <= 0) continue;
     for (const status of [...fighter.statuses]) {
+      if (status.id === 29) {
+        for (const slot of fighter.moves || []) {
+          const cap = slot.maxPp ?? 20;
+          if (cap > 0 && slot.pp < cap) slot.pp = Math.min(cap, slot.pp + 2);
+        }
+        log(`${fighter.name} 因星赐在回合结束时全技能恢复 2 点 PP`);
+        continue;
+      }
       if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
       const name = STATUS_DEFS[status.id].name;
       const lost = damage(fighter, fighter.maxHp / 8);
@@ -383,6 +405,9 @@ function resolveStatusEnd(fighter, status, ctx) {
     const turns = random() < 0.5 ? 1 : 2;
     log(`${fighter.name} 的超频结束，转化为 ${turns} 回合瘫痪`);
     applyStatus(fighter, 17, turns, log, undefined, false, ctx.random, {convert: true});
+  } else if (kind === 'kongding') {
+    log(`${fighter.name} 的空定结束，转化为 2 回合沉默`);
+    applyStatus(fighter, 25, 2, log, undefined, false, ctx.random, {convert: true});
   }
   // Effect 2577: when the watched status ends on the fighter, drop HP to targetHp (0).
   const killAura = (fighter.effects || []).find(

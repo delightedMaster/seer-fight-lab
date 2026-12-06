@@ -4,7 +4,7 @@
 //   - Action tokens: 7 (1v1) or 7 + teamSize (team battle: moves[0..4], hp, pp, switch[0..K-1])
 import {
   attackStat, defenseStat, attackRollRaw, actingSpeed, effectiveness, stabMultiplier,
-  isTeamBattle, legalSwitchSlots,
+  isTeamBattle, legalSwitchSlots, canUseMoveSlot,
 } from '../simulator/engine.mjs';
 import {
   blocksFifthSkill, hasOverclock, hasSubjugated, hasStatusImmunity,
@@ -184,9 +184,9 @@ export function getLegalActionMask(state, side, teamSize = null) {
   const regSlots = f.moves.filter(m => !m.fifth);
   const fifthSlot = f.moves.find(m => m.fifth);
   for (let i = 0; i < 4; i++) {
-    if (regSlots[i] && regSlots[i].pp > 0) mask[i] = true;
+    if (regSlots[i] && canUseMoveSlot(f, regSlots[i])) mask[i] = true;
   }
-  if (fifthSlot && fifthSlot.pp > 0 && !blocksFifthSkill(f)) mask[4] = true;
+  if (fifthSlot && canUseMoveSlot(f, fifthSlot)) mask[4] = true;
   mask[5] = true;
   mask[6] = true;
   if (K > 1 && isTeamBattle(state)) {
@@ -215,12 +215,12 @@ export function actionIndexToEngine(state, side, actionIdx) {
   const f = state.fighters[side];
   if (actionIdx === 4) {
     const fifth = f.moves.find(m => m.fifth);
-    if (fifth && fifth.pp > 0 && !blocksFifthSkill(f)) return fifth.id;
+    if (fifth && canUseMoveSlot(f, fifth)) return fifth.id;
   } else if (actionIdx >= 0 && actionIdx < 4) {
     const reg = f.moves.filter(m => !m.fifth)[actionIdx];
-    if (reg && reg.pp > 0) return reg.id;
+    if (reg && canUseMoveSlot(f, reg)) return reg.id;
   }
-  const firstUsable = f.moves.find(m => m.pp > 0 && (!m.fifth || !blocksFifthSkill(f)));
+  const firstUsable = f.moves.find(m => canUseMoveSlot(f, m));
   return firstUsable ? firstUsable.id : {type: 'item', item: 'pp'};
 }
 
