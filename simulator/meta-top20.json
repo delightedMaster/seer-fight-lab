@@ -1,0 +1,29 @@
+{
+  "source": "https://seerinfo.yuyuqaq.cn/peak/pvprank/sports/monster?tab=all",
+  "capturedAt": "2026-12-06T17:22:00+08:00",
+  "seasonTag": "1020261113",
+  "samplePlayers": 74148,
+  "policy": "满配优先（有觉醒/强化魂印的精灵仅需实现满配版本）",
+  "monsters": [
+    { "rank": 1, "id": 4766, "name": "灭战神决·盖亚", "limit": "限3", "picks": 728021, "pickRate": 5.97, "winRate": 50.30, "soulId": "effectIcon:1967", "batch": 2 },
+    { "rank": 2, "id": 4950, "name": "帝皇之戎", "limit": null, "picks": 620601, "pickRate": 5.09, "winRate": 51.63, "soulId": "effectIcon:2149", "batch": 3 },
+    { "rank": 3, "id": 3788, "name": "混元天尊", "limit": null, "picks": 585563, "pickRate": 4.80, "winRate": 51.96, "soulId": "effectIcon:1061", "batch": 2 },
+    { "rank": 4, "id": 4946, "name": "万霆神律·雷伊", "limit": null, "picks": 557029, "pickRate": 4.57, "winRate": 49.72, "soulId": "effectIcon:2146", "batch": 3 },
+    { "rank": 5, "id": 3432, "name": "柯尔霍德", "limit": "限3", "picks": 530242, "pickRate": 4.35, "winRate": 48.89, "soulId": "effectIcon:2150", "batch": 1, "coreMoveIds": [29465, 38551, 38552, 38553, 25652, 25653] },
+    { "rank": 6, "id": 3586, "name": "战之狂热·英卡洛斯", "limit": null, "picks": 429387, "pickRate": 3.52, "winRate": 50.40, "soulId": "effectIcon:879", "batch": 1, "coreMoveIds": [31894, 26056, 26057, 31896, 31897, 31837, 31895] },
+    { "rank": 7, "id": 3673, "name": "艾夏拉", "limit": null, "picks": 354890, "pickRate": 2.91, "winRate": 48.61, "soulId": "effectIcon:959", "batch": 1, "coreMoveIds": [26274, 26275, 32340, 32341, 32339] },
+    { "rank": 8, "id": 3311, "name": "圣光灵神", "limit": null, "picks": 342200, "pickRate": 2.81, "winRate": 54.35, "soulId": "effectIcon:638", "batch": 1, "coreMoveIds": [38633, 29506, 29507, 38634, 38635, 30469] },
+    { "rank": 9, "id": 4500, "name": "武心婵", "limit": null, "picks": 248999, "pickRate": 2.04, "winRate": 46.81, "soulId": "effectIcon:1724", "batch": 2 },
+    { "rank": 10, "id": 4903, "name": "帝录天锋", "limit": "限3", "picks": 244596, "pickRate": 2.01, "winRate": 50.79, "soulId": "effectIcon:2090", "batch": 3 },
+    { "rank": 11, "id": 4676, "name": "神觉·米斯蒂克", "limit": null, "picks": 227521, "pickRate": 1.87, "winRate": 46.80, "soulId": "effectIcon:1878", "batch": 2 },
+    { "rank": 12, "id": 3056, "name": "圣甲·盖亚", "limit": "限3", "picks": 213501, "pickRate": 1.75, "winRate": 46.68, "soulId": "effectIcon:410", "batch": 1, "coreMoveIds": [19366, 24779, 24780, 19368, 19369] },
+    { "rank": 13, "id": 4930, "name": "帝皇铠甲", "limit": "限3", "picks": 199756, "pickRate": 1.64, "winRate": 51.45, "soulId": "effectIcon:2125", "batch": 3 },
+    { "rank": 14, "id": 3524, "name": "乔列尼德", "limit": null, "picks": 196589, "pickRate": 1.61, "winRate": 47.50, "soulId": "effectIcon:2005", "batch": 1, "coreMoveIds": [29142, 38074, 38075, 38076, 25893] },
+    { "rank": 15, "id": 3896, "name": "伽玛星魂", "limit": null, "picks": 183281, "pickRate": 1.50, "winRate": 49.66, "soulId": "effectIcon:1959", "batch": 1, "coreMoveIds": [26809, 26810, 33462, 33463, 33461] },
+    { "rank": 16, "id": 4000, "name": "薇尔诗", "limit": "限2", "picks": 181223, "pickRate": 1.49, "winRate": 54.49, "soulId": "effectIcon:2098", "batch": 3 },
+    { "rank": 17, "id": 4797, "name": "极渊DS-001", "limit": "限3", "picks": 176993, "pickRate": 1.45, "winRate": 45.08, "soulId": "effectIcon:1987", "batch": 2 },
+    { "rank": 18, "id": 13311, "name": "圣光灵神SP", "limit": null, "picks": 171031, "pickRate": 1.40, "winRate": 46.91, "soulId": "effectIcon:2162", "batch": 3 },
+    { "rank": 19, "id": 3711, "name": "圣光莫妮卡", "limit": "限3", "picks": 166884, "pickRate": 1.37, "winRate": 50.19, "soulId": "effectIcon:2072", "batch": 2 },
+    { "rank": 20, "id": 4643, "name": "蓓丽安特", "limit": null, "picks": 157398, "pickRate": 1.29, "winRate": 51.25, "soulId": "effectIcon:1844", "batch": 2 }
+  ]
+}

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {MAX_MONSTER_ID} from './engine.mjs';
+import {isPlayableMonsterId} from './engine.mjs';
 import path from 'node:path';
 import {buildSoulCatalog, SOUL_RULE_VERSION} from './souls/catalog.mjs';
 const local = fileURLToPath(new URL('../data/', import.meta.url));
@@ -20,7 +20,7 @@ export function loadData({dataRoot = defaultDataRoot()} = {}) {
   };
   const supplementalPath=path.join(dataRoot, 'mw-effects/supplemental-effects.json');
   const supplemental=fs.existsSync(supplementalPath)?JSON.parse(fs.readFileSync(supplementalPath,'utf8')):null;
-  return {monsters:read('monsters').Monsters.Monster.filter(m=>m.ID>=1 && m.ID<=MAX_MONSTER_ID), moves:read('moves').MovesTbl.Moves.Move,
+  return {monsters:read('monsters').Monsters.Monster.filter(m=>isPlayableMonsterId(m.ID)), moves:read('moves').MovesTbl.Moves.Move,
     types:read('skillTypes').root.item, relations:read('typesRelation').Root.Relation,
     effects:read('skill_effect').data, gems:readOptional('gems')?.Gems?.Gem ?? [], supplemental, soulCatalog:loadSoulData(dataRoot)};
 }

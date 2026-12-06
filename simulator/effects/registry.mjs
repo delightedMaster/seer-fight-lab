@@ -13,6 +13,7 @@ import {runHitSpec} from './conditional-status.mjs';
 import {EXECUTE_SPEC_OPS, runExecuteSpec} from './conditional-execute.mjs';
 import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
+import {procStatUpClearedAuras} from './meta-batch1.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -95,8 +96,11 @@ reg(30, {hooks: ['power'], apply(ctx) {
 }});
 
 reg(33, {hooks: ['afterAttack'], apply(ctx) {
+  const count = STAT_KEYS.filter(k => ctx.target.stages[k] > 0).length;
   const changed=clearStageSign(ctx.target, 'up');
-  ctx.log(`${ctx.target.name} 的能力提升被清除`); return changed;
+  ctx.log(`${ctx.target.name} 的能力提升被清除`);
+  if (changed && count > 0) procStatUpClearedAuras(ctx.target, ctx.self, count, ctx);
+  return changed;
 }});
 
 reg(40, {hooks: ['power'], apply(ctx) {
@@ -803,6 +807,10 @@ function runSpec(spec, ctx) {
   } else if (spec.op === 'fixed') {
     const n = hurt(ctx, ctx.target, {fixed: spec.a}, 'fixed');
     ctx.log(`${ctx.target.name} 受到 ${n} 点固定伤害`);
+  } else if (spec.op === 'hpAtkPctDamage') {
+    const raw = Math.floor(((ctx.self.maxHp + ctx.self.stats.atk) * spec.pct) / 100);
+    const n = applyChanneledDamage(ctx, ctx.target, raw, 'percent');
+    ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害`);
   } else if (spec.op === 'healFracLow') {
     let amount = ctx.self.maxHp / spec.a;
     if (ctx.self.hp < ctx.self.maxHp / spec.b) amount *= 2;
@@ -1432,6 +1440,17 @@ export function consumeOutgoingAuraCharges(fighter, move) {
 
 export function procTurnEndEffects(fighter, ctx) {
   if (!fighter?.effects?.length) return;
+  for (const effect of [...fighter.effects]) {
+    if (fighter.hp <= 0 || ctx.target.hp <= 0) break;
+    if (activeTurn(effect) && effect.spec?.op === 'turnEndReflectDown') {
+      const vec = GAME_STAT_KEYS.map(k => (fighter.stages[k] < 0 ? fighter.stages[k] : 0));
+      if (vec.some(v => v < 0)) {
+        clearStageSign(fighter, 'down');
+        applyStageVector(ctx, ctx.target, vec);
+        ctx.log(`${fighter.name} 回合结束解除并反馈了自身能力下降状态`);
+      }
+    }
+  }
   const due = fighter.effects.filter(effect => effect.kind === 'pending' && effect.spec?.op === 'turnEndCut');
   if (!due.length) return;
   fighter.effects = fighter.effects.filter(effect => effect.kind !== 'pending');
@@ -1498,16 +1517,25 @@ export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) 
   if (Number(move?.Category) !== 4) return false;
   for (const effect of foeActingAuras(foe, 'blockStatus')) {
     if (effect.spec.chance < 100 && random() * 100 >= effect.spec.chance) continue;
+    if (effect.spec.left != null) {
+      effect.spec.left -= 1;
+      if (effect.spec.left <= 0 && foe) foe.effects = foe.effects.filter(e => e !== effect);
+    }
     log(`${fighter.name} 因属性技能无效，「${move.Name}」未生效`);
     return true;
   }
   return false;
 }
 
-/** 效果 863：下 N 回合令对手使用的攻击技能无效（同样绑定在施放者身上，作用于对手攻击技能）。 */
+/** 效果 863 / 1128：下 N 回合 / 下 N 次令对手使用的攻击技能无效（绑定在施放者身上，作用于对手攻击技能）。 */
 export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
   if (![1, 2].includes(Number(move?.Category))) return false;
-  if (!foeActingAuras(foe, 'blockAttack').length) return false;
+  const hit = foeActingAuras(foe, 'blockAttack')[0];
+  if (!hit) return false;
+  if (hit.spec.left != null) {
+    hit.spec.left -= 1;
+    if (hit.spec.left <= 0 && foe) foe.effects = foe.effects.filter(e => e !== hit);
+  }
   log?.(`${fighter.name} 因攻击技能无效，「${move.Name}」未生效`);
   return true;
 }
@@ -1525,7 +1553,7 @@ export function convertAttackDamageActive(fighter) {
 export function procTriggers(holder, ctx, on) {
   for (const effect of [...(holder.effects || [])]) {
     if (holder.hp <= 0) break;
-    if (!activeTurn(effect) || effect.spec?.op !== 'trigger' || effect.spec.on !== on) continue;
+    if (!activeTurn(effect) || effect.spec?.on !== on || !effect.spec?.id) continue;
     const def = SKILL_EFFECTS.get(effect.spec.id);
     const prev = ctx.hook;
     ctx.hook = 'trigger';
@@ -1563,22 +1591,27 @@ export function effectsHaveHook(effects, hook) {
   return (effects || []).some(effect => SKILL_EFFECTS.get(effect.id)?.hooks?.includes(hook));
 }
 
-export function skillHitCount(move, effects, random) {
+export function skillHitCount(move, effects, random, effectivePrio = 0) {
   for (const effect of effects || []) {
     const read = SKILL_EFFECTS.get(effect.id)?.hitCount;
-    if (read) return Math.max(1, read(effect.args, random));
+    if (read) return Math.max(1, read(effect.args, random, effectivePrio));
   }
   const n = move?.AtkNum;
   if (Number.isInteger(n) && n > 1) return n;
   return 1;
 }
 
-export function attackDamageFloor(effects) {
+export function attackDamageFloor(effects, self = null) {
   let floor = 0;
   for (const effect of effects || []) {
     const read = SKILL_EFFECTS.get(effect.id)?.damageFloor;
     if (!read) continue;
     floor = Math.max(floor, read(effect.args));
+  }
+  for (const fx of self?.effects || []) {
+    if (activeTurn(fx) && fx.spec?.op === 'damageFloor' && fx.spec.floor > 0) {
+      floor = Math.max(floor, fx.spec.floor);
+    }
   }
   return floor;
 }

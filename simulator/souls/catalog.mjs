@@ -2,7 +2,7 @@
 import {compileSoulText, compatibleDescriptions, ruleRequirements} from './compile.mjs';
 import {SOUL_TEXT_OVERRIDES} from './text-overrides.mjs';
 export const SOUL_RULE_VERSION = 'soul-rules-11';
-export const SOUL_DATA_REVISION = 'c0bc740d7d0a6dec01330e73c60d1870f101ca26';
+export const SOUL_DATA_REVISION = '8bca83db9c17482f7653e0cafa1810d22556bb4b';
 
 export function plainText(text) {
   return String(text ?? '').replace(/<[^>]*>|\[\/?(?:color|b|sprite)[^\]]*\]/g, '').trim();

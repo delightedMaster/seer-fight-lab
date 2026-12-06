@@ -5,6 +5,7 @@ import {PRIMITIVES, knownPrimitive, validatePrimitive} from './primitives.mjs';
 import {parseEffects} from '../effects/validation.mjs';
 import {ENGINE_HOOKS, ENGINE_PASSIVE_OPS, tickTimedShields} from './engine-ops.mjs';
 import {STATEFUL_HOOKS} from './stateful-ops.mjs';
+import {META_PASSIVE_OPS, hasGammaCritGuard} from './meta-ops.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -37,7 +38,7 @@ function isConditional(node) {
 
 function isPassive(node) {
   if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
-  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op);
+  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op) || META_PASSIVE_OPS.has(node.op);
 }
 
 export function validateTraits(traits, prefix = '特性') {
@@ -376,6 +377,7 @@ function spendCharge(fighter, path) {
  */
 export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false} = {}) {
   if (!fighter?.traits?.length) return false;
+  if (kind === 'statDown' && !bossOnly && (battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)) return true;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;

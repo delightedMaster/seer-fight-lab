@@ -1,7 +1,8 @@
 // Batch 6: heal / drain / PP effects, skill-gated heal auras and 消除 conditions.
 // Registered through conditional.mjs (single registration path). Specs stored on fighters are plain data
 // ({op:'heal'|'drain'|...}) interpreted by `runHealSpec`, which registry.mjs calls from `runSpec`.
-import {hasStatUp, hasStatDown, clearStageSign, clearMoveSlotsPp} from './ops.mjs';
+import {STAT_KEYS, hasStatUp, hasStatDown, clearStageSign, clearMoveSlotsPp} from './ops.mjs';
+import {procStatUpClearedAuras} from './meta-batch1.mjs';
 
 /** Same argument-kind letters as conditional.mjs SHAPES. */
 export const HEAL_SHAPES = {
@@ -123,11 +124,13 @@ export function buildHealPp(h, k) {
     return !r.blocked && r.cleared > 0;
   };
   const clearedUp = c => {
+    const count = STAT_KEYS.filter(k => c.target.stages[k] > 0).length;
     if (!clearStageSign(c.target, 'up')) {
       c.log(`${c.target.name} 没有可消除的能力提升`);
       return false;
     }
     c.log(`${c.target.name} 的能力提升被清除`);
+    if (count > 0) procStatUpClearedAuras(c.target, c.self, count, c);
     return true;
   };
 
