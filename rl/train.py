@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 
 from env import ObsBatch, SeerVecEnv
-from model import SeerEntityTransformer, export_onnx, save_checkpoint
+from model import SeerEntityTransformer, export_onnx, load_checkpoint, save_checkpoint
 
 
 class LeaguePool:
@@ -216,6 +216,27 @@ def train(args: argparse.Namespace) -> None:
         n_params = sum(p.numel() for p in model.parameters())
         print(f"[seer-rl] Entity Transformer params: {n_params:,}")
 
+        start_update = 1
+        best_score = -1.0
+        total_steps = 0
+        if args.resume:
+            res_model, res_meta = load_checkpoint(args.resume, device)
+            model.load_state_dict(res_model.state_dict())
+            start_update = int(res_meta.get("update", 0)) + 1
+            total_steps = int(res_meta.get("total_steps", 0))
+            ev_prev = res_meta.get("eval", {})
+            if ev_prev:
+                best_score = (
+                    0.5 * ev_prev.get("heuristic", {}).get("score", 0.0)
+                    + 0.35 * ev_prev.get("greedy", {}).get("score", 0.0)
+                    + 0.15 * ev_prev.get("random", {}).get("score", 0.0)
+                )
+            print(
+                f"[seer-rl] Resumed from {args.resume} at update={start_update - 1} "
+                f"(steps={total_steps:,}, prev_best={best_score*100:.1f}%)",
+                flush=True,
+            )
+
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, eps=1e-5, weight_decay=1e-4)
         league = LeaguePool(max_size=16)
         league.add(model.state_dict())
@@ -230,11 +251,10 @@ def train(args: argparse.Namespace) -> None:
             for i in range(n_curr)
         ]
 
-        best_score = -1.0
-        total_steps = 0
         t_start = time.perf_counter()
+        session_steps = 0
 
-        for update in range(1, args.updates + 1):
+        for update in range(start_update, args.updates + 1):
             frac = 1.0 - (update - 1) / max(1, args.updates)
             lr_now = args.lr * (0.2 + 0.8 * frac)
             ent_coef = args.ent_coef * (0.3 + 0.7 * frac)
@@ -297,6 +317,7 @@ def train(args: argparse.Namespace) -> None:
                             pfsp_d += 1
 
             total_steps += T * B
+            session_steps += T * B
             league.update_wr(snap_idx, pfsp_w, pfsp_l, pfsp_d)
 
             next_obs = concat_obs([obs0, obs1.slice(0, n_sp)]) if n_sp > 0 else obs0
@@ -364,9 +385,9 @@ def train(args: argparse.Namespace) -> None:
             if update % args.snapshot_interval == 0:
                 league.add(model.state_dict())
 
-            if update % args.eval_interval == 0 or update == 1 or update == args.updates:
+            if update % args.eval_interval == 0 or update == start_update or update == args.updates:
                 elapsed = time.perf_counter() - t_start
-                sps = total_steps / max(1e-6, elapsed)
+                sps = session_steps / max(1e-6, elapsed)
                 ev_rand = evaluate_vs_bot(model, eval_env, device, "random", episodes=eval_episodes)
                 ev_greed = evaluate_vs_bot(model, eval_env, device, "greedy", episodes=eval_episodes)
                 ev_heur = evaluate_vs_bot(model, eval_env, device, "heuristic", episodes=eval_episodes)
@@ -423,6 +444,7 @@ def main() -> None:
     p.add_argument("--eval-interval", type=int, default=5)
     p.add_argument("--eval-episodes", type=int, default=0)
     p.add_argument("--save-dir", type=str, default="checkpoints")
+    p.add_argument("--resume", type=str, default=None, help="Path to checkpoint .pt to resume training from")
     p.add_argument("--cpu", action="store_true")
     train(p.parse_args())
 
