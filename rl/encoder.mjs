@@ -18,8 +18,8 @@ export const GLOBAL_DIM = 14;
 export const FIGHTER_DIM = 72;
 export const ACTION_DIM = 34;
 export const MAX_STATUS_ID = 28;
-// Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(13), 焚烬(15)
-const CORE_RES_IDS = [8, 7, 6, 5, 13, 15];
+// Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(16), 焚烬(20)
+const CORE_RES_IDS = [8, 7, 6, 5, 16, 20];
 
 // Default 1v1 constants kept for backward compatibility
 export const NUM_FIGHTERS = 2;

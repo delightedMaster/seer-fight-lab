@@ -1,0 +1,412 @@
+// Meta Top 30 Batch 4B skill SideEffects:
+// 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
+import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage} from './ops.mjs';
+import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
+import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
+import {grantImmuneStatusCharges} from './meta-batch1.mjs';
+
+export const META_BATCH4B_SHAPES = {
+  // 天启帝君 (3550)
+  1208: 'n',
+  1299: '',
+  1300: 'tpnn',
+  1302: 'dc',
+  1304: 'tp',
+  1305: 'nn',
+  1306: '',
+  1308: '',
+  // 星光·艾欧丽娅 (4911)
+  1099: 'n',
+  1515: 'npnnp',
+  2039: 'tcDn',
+  2142: '',
+  2176: 'cD',
+  2247: '',
+  2503: '',
+  2505: 'Dnnn',
+  // 星辰万象·天启星魂 (4677)
+  802: 't',
+  976: 'n',
+  1056: 't',
+  1060: 't',
+  1674: 'tfn',
+  2207: 'n',
+  2208: 'n',
+  2209: 'n',
+  2210: '',
+  2218: 'tDd',
+  // 镇世神岳·玄武 (4995)
+  165: 'td',
+  1119: 'tn',
+  1447: 'fcD',
+  1852: 'd',
+  1856: 'd',
+  2012: '',
+  2105: '',
+  2157: '',
+  2271: 'tcDn',
+  2422: '',
+  2592: 'nn',
+  2593: '',
+  // 湮灭之主·咤克斯 (4762)
+  698: 'cD',
+  803: 'cDftn',
+  2295: '',
+  2296: '',
+};
+
+const roll = (c, p) => c.random() * 100 < p;
+const eng = idx => engineStatusFromClient(idx);
+const CTRL_IDS = STATUS_LISTS[176].names
+  .map(name => eng(CLIENT_STATUS_NAMES.indexOf(name)))
+  .filter(id => id && STATUS_DEFS[id]?.control && !STATUS_DEFS[id]?.restricted);
+
+function ensureTs(f) {
+  if (!f.traitState) f.traitState = {};
+  return f.traitState;
+}
+function ensureSideState(state, side) {
+  if (!state.sideState) state.sideState = [{}, {}];
+  return state.sideState[side];
+}
+
+export function starDialTicks(f) {
+  return Math.max(0, Math.min(12, f?.traitState?.['counter:starDial']?.n ?? 0));
+}
+export function isStarDialReturning(f) {
+  return f?.traitState?.['star:returning']?.a === 1;
+}
+export function devilCurseLayers(f) {
+  return Math.max(0, f?.traitState?.['counter:devilCurse']?.n ?? 0);
+}
+export function addDevilCurse(f, delta, log) {
+  if (!(delta > 0)) return 0;
+  const st = ensureTs(f);
+  const rec = st['counter:devilCurse'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+  rec.n += delta;
+  st['counter:devilCurse'] = rec;
+  log?.(`${f.name} 获得 ${delta} 层「魔王咒怨」（当前 ${rec.n} 层）`);
+  return rec.n;
+}
+
+function statByClientCode(f, code) {
+  // Client stat index: 0=atk, 1=def, 2=spAtk, 3=spDef, 4=spd, 5=hp
+  const map = ['atk', 'def', 'spAtk', 'spDef', 'spd', 'hp'];
+  const k = map[code] ?? 'spd';
+  return k === 'hp' ? f.maxHp : (f.stats?.[k] ?? 300);
+}
+
+export function buildMetaBatch4B(h) {
+  const after = apply => ({hooks: ['afterAttack'], apply});
+  const out = apply => ({hooks: ['outgoing'], apply});
+  const prio = apply => ({hooks: ['priority'], apply});
+  const pow = apply => ({hooks: ['power'], apply});
+
+  return {
+    // =================== 天启帝君 (3550) ===================
+    1208: after((c, a) => {
+      const flipped = reverseSelfDown({...c, h});
+      if (Object.keys(flipped).length > 0) {
+        h.grantTurn(c.target, 1208, null, {hits: a[0], spec: {op: 'blockAttack'}});
+      }
+    }),
+    1299: after((c) => {
+      h.grantTurn(c.self, 1299, 3, {spec: {op: 'tianqiPrisonAura'}});
+    }),
+    1300: after((c, a) => {
+      h.grantTurn(c.self, 1300, a[0], {spec: {op: 'incoming', kind: 'attack', pct: a[1]}});
+      h.grantTurn(c.self, 1300, a[0], {spec: {op: 'onHighHitStatusOrClear', thresh: a[2], count: a[3]}});
+    }),
+    1302: after((c, a) => {
+      if (roll(c, a[1])) {
+        h.buffAll(c, a[0] * 2, c.self);
+      } else {
+        h.buffAll(c, a[0], c.self);
+        takeFoeUp({...c, h});
+      }
+    }),
+    1304: after((c, a) => {
+      h.delayedAura(c, 1304, a[0], {op: 'ignoreDefPct', pct: a[1]});
+    }),
+    1305: after((c, a) => {
+      const alive = c.self.teamAlive ?? 1;
+      const dead = c.self.teamDead ?? 0;
+      if (alive > 0) h.skillHeal(c, c.self, alive * a[0]);
+      if (dead > 0 && c.target.hp > 0) h.hurt(c, c.target, {fixed: dead * a[1]}, 'fixed');
+    }),
+    1306: after((c) => {
+      if ((c.dealt ?? 0) < 350 && c.state?.teams) {
+        const foeSide = c.state.fighters.indexOf(c.target);
+        if (foeSide >= 0) {
+          const act = c.state.active?.[foeSide];
+          for (let k = 0; k < c.state.teams[foeSide].length; k++) {
+            const m = c.state.teams[foeSide][k];
+            if (k !== act && m.hp > 1) m.hp = Math.max(1, m.hp - 100);
+          }
+        }
+      }
+    }),
+    1308: after((c) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
+        ensureTs(c.self)['tianqi:noDecay'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+      }
+    }),
+
+    // =================== 星光·艾欧丽娅 (4911) ===================
+    1099: after((c, a) => {
+      if (clearStageSign(c.target, 'up')) grantImmuneStatusCharges(h, c, c.self, 1099, a[0]);
+    }),
+    1515: {
+      hooks: ['outgoing', 'afterAttack'],
+      apply(c, a) {
+        if (c.hook === 'outgoing') {
+          if (c.target.maxHp > a[0]) applyOutgoingAmp(c, a[1], false);
+        } else if (c.hook === 'afterAttack') {
+          if (c.target.maxHp < a[2] && c.target.hp > 0) {
+            const val = statByClientCode(c.self, a[3]);
+            h.applyPink(c, c.target, Math.floor((val * a[4]) / 100));
+          }
+        }
+      },
+    },
+    2039: after((c, a) => {
+      h.grantTurn(c.self, 2039, a[0], {
+        spec: {op: 'onStatUpClearedStatusOrImmune', chance: a[1], statusId: eng(a[2]), hits: a[3]},
+      });
+    }),
+    2142: prio((c) => {
+      // 无视对手正先制等级 -> 近似将自身先制按对手正先制补齐
+      const foePrio = Math.max(0, c.foeMove?.Priority ?? 0);
+      if (foePrio > 0) c.priorityAdd += foePrio;
+    }),
+    2176: after((c, a) => {
+      const sid = eng(a[1]);
+      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      const best = (c.target.moves || []).filter(m => m.pp > 0).sort((x, y) => (y.power ?? 0) - (x.power ?? 0))[0];
+      if (best) {
+        best.pp = 0;
+        c.log(`${c.target.name} 威力最高的攻击技能 PP 归零`);
+      }
+    }),
+    2247: prio((c) => {
+      if ((c.self.teamAlive ?? 1) === 1) c.priorityAdd += 1;
+    }),
+    2503: out((c) => {
+      if (c.target.traitState?.['aiou:duel']?.a === 1) c.ignoreReduce = 100;
+    }),
+    2505: after((c, a) => {
+      const st = ensureTs(c.self);
+      const used = st['aiou:2505used']?.n ?? 0;
+      if (used >= Math.max(1, a[3])) return;
+      const val = statByClientCode(c.self, a[2]);
+      if (val >= Math.max(1, a[1])) {
+        const sid = eng(a[0]);
+        if (sid && putStatus(c, 'foe', sid, null)) {
+          st['aiou:2505used'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: used + 1};
+        }
+      }
+    }),
+
+    // =================== 星辰万象·天启星魂 (4677) ===================
+    802: after((c, a) => {
+      h.grantTurn(c.self, 802, a[0], {spec: {op: 'immuneControlStatus'}});
+    }),
+    976: after((c, a) => {
+      const res = c.clearRound(c.target);
+      if (!res.blocked && res.cleared > 0) {
+        h.grantTurn(c.target, 976, null, {hits: a[0], spec: {op: 'blockStatus', chance: 100}});
+      }
+    }),
+    1056: after((c, a) => {
+      const flipped = reverseSelfDown({...c, h});
+      if (Object.keys(flipped).length > 0) {
+        h.grantTurn(c.target, 1056, a[0], {spec: {op: 'blockStatus', chance: 100}});
+      }
+    }),
+    1060: after((c, a) => {
+      const took = takeFoeUp({...c, h});
+      if (Object.keys(took).length > 0) {
+        h.delayedAura(c, 1060, a[0], {op: 'blockAttack'}, c.target);
+      }
+    }),
+    1674: after((c, a) => {
+      h.grantTurn(c.self, 1674, a[0], {
+        spec: {op: 'customSkillAura', kind: 'drainOrTrue', frac: a[1], thresh: 1, trueDmg: a[2]},
+      });
+    }),
+    2207: after((c, a) => {
+      if (!c.self.statuses?.length) return;
+      let ended = false;
+      const next = [];
+      for (const s of c.self.statuses) {
+        if (s.turns != null) {
+          s.turns -= a[0];
+          if (s.turns <= 0) { ended = true; continue; }
+        }
+        next.push(s);
+      }
+      c.self.statuses = next;
+      if (ended) ensureTs(c.self)['star:statusEndedRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: c.state?.round ?? 0, e: 0};
+    }),
+    2208: pow((c, a) => {
+      const ticks = starDialTicks(c.self);
+      if (ticks > 0) c.power += ticks * a[0] * (isStarDialReturning(c.self) ? 2 : 1);
+    }),
+    2209: after((c, a) => {
+      const ticks = starDialTicks(c.self);
+      if (ticks > 0 && c.target.hp > 0) {
+        const amt = ticks * a[0];
+        if (isStarDialReturning(c.self)) {
+          const dealt = c.damage(c.target, amt, {channel: 'trueDamage', source: c.self});
+          if (dealt > 0) h.skillHeal(c, c.self, dealt);
+        } else {
+          const {removed, gained} = h.skillDrain(c, c.target, amt);
+          h.logDrain(c, removed, gained);
+        }
+      }
+    }),
+    2210: after((c) => {
+      // 魂·天忤太虚: 处于星赐/星哲时按天赋值造成额外强力伤害
+      const hasXingci = (c.self.statuses || []).some(s => s.id === 29);
+      const hasXingzhe = (c.self.statuses || []).some(s => s.id === 33);
+      if ((hasXingci || hasXingzhe) && c.target.hp > 0) {
+        const dmg = Math.floor((c.self.stats.atk + c.self.stats.spAtk) * 0.45);
+        const dealt = h.applyPink(c, c.target, dmg);
+        c.log(`${c.self.name} 星魂转化「天忤太虚」，造成 ${dealt} 点伤害`);
+      }
+    }),
+    2218: after((c, a) => {
+      const sid = eng(a[1]);
+      if (!sid) return;
+      if ((c.self.statuses || []).some(s => s.id === sid)) {
+        h.buffAll(c, a[2], c.self);
+      } else {
+        putStatus(c, 'self', sid, a[0], {convert: true});
+      }
+    }),
+
+    // =================== 镇世神岳·玄武 (4995) ===================
+    165: after((c, a) => {
+      h.grantTurn(c.self, 165, a[0], {spec: {op: 'turnEndDefBuff', delta: a[1]}});
+    }),
+    1119: after((c, a) => {
+      const c1 = clearStageSign(c.self, 'up');
+      const c2 = clearStageSign(c.target, 'up');
+      if (c1 || c2) h.delayedAura(c, 1119, a[0], {op: 'priority', a: a[1]});
+    }),
+    1447: after((c, a) => {
+      if (c.self.hp * a[0] > c.self.maxHp && roll(c, a[1])) {
+        const sid = eng(a[2]);
+        if (sid) putStatus(c, 'foe', sid, null);
+      }
+    }),
+    1852: after((c, a) => {
+      const hasUp = STAT_KEYS.some(k => (c.self.stages?.[k] ?? 0) > 0);
+      if (hasUp) clearStageSign(c.self, 'up');
+      else h.buffAll(c, a[0], c.self);
+    }),
+    1856: after((c, a) => {
+      const hadDown = STAT_KEYS.some(k => (c.self.stages?.[k] ?? 0) < 0);
+      if (hadDown) {
+        for (const k of STAT_KEYS) {
+          const v = c.self.stages[k] ?? 0;
+          if (v < 0) addStage(c.self, k, -v);
+        }
+      }
+      h.buffAll(c, a[0], c.self);
+    }),
+    2012: after((c) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
+        const foeSide = c.state.fighters.indexOf(c.target);
+        if (foeSide >= 0) ensureSideState(c.state, foeSide).nextFirstTurnBlockAtk = true;
+      }
+    }),
+    2105: after((c) => {
+      // 未击败对手则令对方场下阵亡的首位精灵消逝（记录消逝计数）
+      if (c.target.hp > 0 && c.state?.teams) {
+        const foeSide = c.state.fighters.indexOf(c.target);
+        if (foeSide >= 0) {
+          const deadMate = c.state.teams[foeSide].find(m => m.hp <= 0 && !m.vanished);
+          if (deadMate) deadMate.vanished = true;
+        }
+      }
+    }),
+    2157: out((c) => {
+      // 防御/特防强化视为攻击/特攻强化
+      const defUp = Math.max(0, c.self.stages?.def ?? 0);
+      const spDefUp = Math.max(0, c.self.stages?.spDef ?? 0);
+      const use = Number(c.move?.Category) === 2 ? spDefUp : defUp;
+      if (use > 0) c.outgoingMul *= (2 + use) / 2;
+    }),
+    2271: after((c, a) => {
+      h.grantTurn(c.self, 2271, a[0], {
+        spec: {op: 'onStatUpClearedStatusOrCrit', chance: a[1], statusId: eng(a[2]), hits: a[3]},
+      });
+    }),
+    2422: out((c) => {
+      const sh = c.self.shield ?? 0;
+      if (sh > 0) {
+        const baseAtk = Number(c.move?.Category) === 2 ? (c.self.stats.spAtk || 300) : (c.self.stats.atk || 300);
+        c.outgoingMul *= (baseAtk + sh) / Math.max(1, baseAtk);
+      }
+    }),
+    2592: after((c, a) => {
+      if ((c.dealt ?? 0) === 0 && c.target.hp > 0) {
+        const val = statByClientCode(c.self, a[1]);
+        h.hurt(c, c.target, {fixed: Math.floor(val * Math.max(1, a[0]) / 100)}, 'fixed');
+      }
+    }),
+    2593: {
+      hooks: ['voided'],
+      apply(c) {
+        c.clearRound(c.target);
+        putStatus(c, 'foe', 9, null); // 石化
+      },
+    },
+
+    // =================== 湮灭之主·咤克斯 (4762) ===================
+    698: after((c, a) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
+        const foeSide = c.state.fighters.indexOf(c.target);
+        if (foeSide >= 0) {
+          ensureSideState(c.state, foeSide).entryStatusChance = {chance: a[0], statusId: eng(a[1])};
+        }
+      }
+    }),
+    803: after((c, a) => {
+      const sid = eng(a[1]);
+      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      h.skillHeal(c, c.self, Math.floor(c.self.maxHp / Math.max(1, a[2])));
+      h.grantTurn(c.self, 803, a[3], {spec: {op: 'damageCap', max: a[4]}});
+    }),
+    2295: after((c) => {
+      // 绝灭·万物哀鸣: 废除此技能、回满对手血、耗尽全部PP转为魔王咒怨；层数>5直接秒杀对手!
+      const pp = (c.slot?.pp ?? 0) + 1; // include the 1 PP just spent
+      if (c.slot) { c.slot.pp = 0; c.slot.maxPp = 0; }
+      if (c.target.hp > 0) c.target.hp = c.target.maxHp;
+      const layers = addDevilCurse(c.self, pp, c.log);
+      if (layers > 5 && c.target.hp > 0) {
+        const kill = c.target.hp;
+        c.damage(c.target, kill, {channel: 'trueDamage', source: c.self});
+        c.log(`${c.self.name} 魔王咒怨（${layers} 层 > 5）触发绝灭秒杀！`);
+      }
+    }),
+    2296: after((c) => {
+      if (!c.state?.teams) return;
+      const foeSide = c.state.fighters.indexOf(c.target);
+      if (foeSide < 0) return;
+      const lowest = c.state.teams[foeSide].filter(m => m.hp > 0).sort((x, y) => x.maxHp - y.maxHp)[0];
+      if (lowest && lowest.maxHp < c.self.maxHp) {
+        const diff = c.self.maxHp - lowest.maxHp;
+        lowest.maxHp += diff;
+        lowest.hp += diff;
+        const cut = Math.min(50, diff);
+        for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) {
+          lowest.stats[k] = Math.max(1, lowest.stats[k] - cut);
+        }
+        c.log(`${c.self.name} 限界归无：${lowest.name} 体力上限同步 +${diff}，其余能力 -${cut}`);
+      }
+    }),
+  };
+}

@@ -28,7 +28,7 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 1);
     assert.equal(info.rule_mode, 'sports');
-    assert.ok(info.roster.length >= 20, `expected >=20 READY monsters, got ${info.roster.length}`);
+    assert.ok(info.roster.length >= 30, `expected >=30 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {global: 14, fighter: 72, action: 34, num_fighters: 2, num_actions: 7});
 
     const reset = await bridge.send({cmd: 'reset_batch'});

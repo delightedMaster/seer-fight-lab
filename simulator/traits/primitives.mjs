@@ -9,6 +9,8 @@ import {installMetaB2APrimitives} from './meta-ops-b2a.mjs';
 import {installMetaB2BPrimitives} from './meta-ops-b2b.mjs';
 import {installMetaB3APrimitives} from './meta-ops-b3a.mjs';
 import {installMetaB3BPrimitives} from './meta-ops-b3b.mjs';
+import {installMetaB4APrimitives} from './meta-ops-b4a.mjs';
+import {installMetaB4BPrimitives} from './meta-ops-b4b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -310,6 +312,8 @@ installMetaB2APrimitives(PRIMITIVES); // meta top 20 batch 2A souls
 installMetaB2BPrimitives(PRIMITIVES); // meta top 20 batch 2B souls
 installMetaB3APrimitives(PRIMITIVES); // meta BP batch 3A souls
 installMetaB3BPrimitives(PRIMITIVES); // meta BP batch 3B souls
+installMetaB4APrimitives(PRIMITIVES); // meta Top 30 batch 4A souls
+installMetaB4BPrimitives(PRIMITIVES); // meta Top 30 batch 4B souls
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

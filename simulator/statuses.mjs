@@ -35,6 +35,9 @@ export const STATUS_DEFS = {
   30: {id:30, name:'空定', tab:1, control:true, onEnd:'kongding'},
   31: {id:31, name:'砥砺', tab:3, control:false},
   32: {id:32, name:'雷解', tab:3, control:false},
+  33: {id:33, name:'星哲', tab:3, control:false},
+  34: {id:34, name:'神游', tab:2, control:false},
+  35: {id:35, name:'渐冻', tab:2, control:false},
 };
 
 const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
