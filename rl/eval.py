@@ -1,10 +1,9 @@
-"""Evaluate trained Seer 1v1 RL checkpoint across all 7x7 matchups vs Random, Greedy, Heuristic, and Nash Strategy."""
+"""Evaluate trained Seer 1v1-6v6 RL checkpoint vs Random, Greedy, Heuristic (and 1v1 Nash Strategy)."""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
-import numpy as np
 import torch
 
 from env import SeerVecEnv
@@ -14,8 +13,8 @@ from train import evaluate_vs_bot
 
 @torch.no_grad()
 def evaluate_vs_strategy(model, device: torch.device, games: int = 10, samples: int = 1) -> dict[str, float]:
-    """Play full matches against the repo's Regret-Matching Nash solver (simulator/strategy.mjs)."""
-    with SeerVecEnv(num_workers=1, envs_per_worker=1) as env:
+    """Play full 1v1 matches against the repo's Regret-Matching Nash solver (simulator/strategy.mjs)."""
+    with SeerVecEnv(num_workers=1, envs_per_worker=1, team_size=1) as env:
         n = len(env.roster)
         wins = losses = draws = 0
         for g in range(games):
@@ -43,17 +42,19 @@ def evaluate_vs_strategy(model, device: torch.device, games: int = 10, samples: 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--ckpt", type=str, default="checkpoints/best.pt")
-    p.add_argument("--episodes", type=int, default=196)
-    p.add_argument("--vs-strategy", type=int, default=14, help="Games vs Regret-Matching Nash solver (0 to skip)")
+    p.add_argument("--ckpt", type=str, default="checkpoints/best_6v6.pt")
+    p.add_argument("--team-size", type=int, default=0, help="Override team size (0 = read from checkpoint)")
+    p.add_argument("--episodes", type=int, default=96)
+    p.add_argument("--vs-strategy", type=int, default=0, help="1v1 games vs Regret-Matching Nash solver (0 to skip)")
     p.add_argument("--cpu", action="store_true")
     args = p.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
     model, meta = load_checkpoint(Path(args.ckpt), device)
-    print(f"[eval] Loaded {args.ckpt} (update={meta.get('update')}, steps={meta.get('total_steps')})")
+    team_size = args.team_size if args.team_size > 0 else int(meta.get("team_size", 1))
+    print(f"[eval] Loaded {args.ckpt} (mode={team_size}v{team_size}, update={meta.get('update')}, steps={meta.get('total_steps')})")
 
-    with SeerVecEnv(num_workers=2, envs_per_worker=16) as env:
+    with SeerVecEnv(num_workers=4, envs_per_worker=16, team_size=team_size) as env:
         for bot in ["random", "greedy", "heuristic"]:
             res = evaluate_vs_bot(model, env, device, bot, episodes=args.episodes)
             print(
@@ -61,7 +62,7 @@ def main() -> None:
                 f"(W {res['win_rate']*100:4.1f}% / D {res['draw_rate']*100:4.1f}% / L {res['loss_rate']*100:4.1f}%)"
             )
 
-    if args.vs_strategy > 0:
+    if args.vs_strategy > 0 and team_size == 1:
         res = evaluate_vs_strategy(model, device, games=args.vs_strategy)
         print(
             f"  vs strategy  ({args.vs_strategy:3d} games): score={res['score']*100:5.1f}% "

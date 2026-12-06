@@ -66,7 +66,7 @@ const count = o => Object.keys(o).length;
  * 攻击下回合无条件必先.
  */
 export function forcedFirst(fighter, move) {
-  if (!move || move.item) return 0;
+  if (!move || move.item || move.switch != null) return 0;
   let tier = 0;
   for (const e of fighter?.effects || []) {
     if (!liveTurn(e) || e.spec?.op !== 'forceFirst') continue;

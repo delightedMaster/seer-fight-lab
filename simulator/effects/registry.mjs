@@ -1384,7 +1384,7 @@ export function foeAuraForcesMiss(auraHolder, firstMoverIndex, auraHolderSide) {
 export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experimentalPlan, sides = [0, 1], blocked = () => false) {
   for (const side of sides) {
     const move = selected[side];
-    if (!move || move.item) continue;
+    if (!move || move.item || move.switch != null) continue;
     const self = fs[side];
     if (self.hp <= 0 || blocked(self)) continue;
     const target = fs[1 - side];
@@ -1565,7 +1565,7 @@ export function procTriggers(holder, ctx, on) {
 
 export function procStatOnOpponentStatus(holder, move, ctx) {
   if (!move || Number(move.Category) !== 4 || holder.hp <= 0) return;
-  if (move.item != null) return;
+  if (move.item != null || move.switch != null) return;
   for (const effect of holder.effects || []) {
     if (!activeTurn(effect) || effect.spec?.op !== 'statOnOppStatus') continue;
     if (effect.spec.chance < 100 && ctx.random() * 100 >= effect.spec.chance) continue;
