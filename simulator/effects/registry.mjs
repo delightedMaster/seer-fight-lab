@@ -1582,6 +1582,22 @@ export function procTriggers(holder, ctx, on) {
       }
       continue;
     }
+    if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatus') {
+      const sid = engineStatusFromClient(effect.spec.statusIdx);
+      if (sid && ctx.random() * 100 < effect.spec.chance) putStatus(ctx, 'foe', sid, null);
+      continue;
+    }
+    if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatusOrBlock') {
+      const sid = engineStatusFromClient(effect.spec.statusIdx);
+      if (!sid || !putStatus(ctx, 'foe', sid, null)) {
+        CONDITIONAL_HELPERS.delayedAura(ctx, 1077, effect.spec.blockTurns, {op: 'blockStatus', chance: 100}, ctx.target);
+      }
+      continue;
+    }
+    if (on === 'hit' && effect.spec?.op === 'onHitClearUp') {
+      clearStageSign(ctx.target, 'up');
+      continue;
+    }
     if (effect.spec?.on !== on || !effect.spec?.id) continue;
     const def = SKILL_EFFECTS.get(effect.spec.id);
     const prev = ctx.hook;

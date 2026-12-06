@@ -1,0 +1,438 @@
+// Meta BP Batch 3B skill SideEffects: 帝皇之戎 (4950), 薇尔诗 (4000), 万霆神律·雷伊 (4946).
+import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp} from './ops.mjs';
+import {STATUS_DEFS, engineStatusFromClient, applyStatus} from '../statuses.mjs';
+import {putStatus} from './conditional-status.mjs';
+import {takeFoeUp} from './conditional-stage.mjs';
+import {grantImmuneStatusCharges} from './meta-batch1.mjs';
+
+export const META_BATCH3B_SHAPES = {
+  // 帝皇之戎 (4950)
+  663: 'tcD',
+  1054: 'D',
+  1207: 'tn',
+  1343: 'n',
+  1616: '',
+  1647: 'tffn',
+  2533: 'cDn',
+  2580: 't',
+  2581: 'nn',
+  2582: '',
+  2583: '',
+  2584: '',
+  2585: 'tnn',
+  2586: 'np',
+  2587: 'nt',
+  2588: 'pnpp',
+  2589: '',
+  // 薇尔诗 (4000)
+  190: 't',
+  412: 'f',
+  1524: '',
+  1767: '',
+  1880: 'tptn',
+  1892: 'tnfn',
+  1922: 't',
+  2075: 't',
+  2351: 'dt',
+  2489: '',
+  2490: '',
+  2491: '',
+  2493: 'nnnnnnn',
+  2494: 'nnnn',
+  2495: 'p',
+  2497: '',
+  2500: '',
+  2501: '',
+  // 万霆神律·雷伊 (4946)
+  794: 't',
+  927: 'tff',
+  1683: 't',
+  1834: 'nnp',
+  1885: 'fcD',
+  2017: '',
+  2570: '',
+  2571: '',
+  2572: '',
+  2573: '',
+  2574: 't',
+  2591: 'np',
+};
+
+const roll = (c, p) => c.random() * 100 < p;
+const eng = idx => engineStatusFromClient(idx);
+
+function ensureTs(f) {
+  if (!f.traitState) f.traitState = {};
+  return f.traitState;
+}
+function ensureSideState(state, side) {
+  if (!state.sideState) state.sideState = [{}, {}];
+  return state.sideState[side];
+}
+
+// 帝皇之戎 主位：0 = 帝皇之钺 (攻击主位), 1 = 帝皇之御 (防御/速度主位)
+export function dihuangRole(f) {
+  return f?.traitState?.['dihuang:role']?.n === 1 ? 1 : 0;
+}
+export function hasTao(f) {
+  return (f?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'dihuangTao');
+}
+export function lianzhuLayers(f) {
+  return Math.max(0, f?.traitState?.['counter:lianzhu']?.n ?? 0);
+}
+
+// 万霆神律·雷伊 雷辰 (0..4) & 觉醒状态 (turns 0..3)
+export function leichenCount(f) {
+  return Math.max(0, Math.min(4, f?.traitState?.['counter:leichen']?.n ?? 0));
+}
+export function isLeiyiAwakened(f) {
+  return (f?.traitState?.['leiyi:awaken']?.l ?? 0) > 0;
+}
+
+function reverseSelfStatDown(c) {
+  let flipped = false;
+  for (const k of STAT_KEYS) {
+    if ((c.self.stages[k] ?? 0) < 0) {
+      c.self.stages[k] = -c.self.stages[k];
+      flipped = true;
+    }
+  }
+  if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
+  return flipped;
+}
+
+export function buildMetaBatch3B(h) {
+  const after = apply => ({hooks: ['afterAttack'], apply});
+  const out = apply => ({hooks: ['outgoing'], apply});
+  const prio = apply => ({hooks: ['priority'], apply});
+  const pow = apply => ({hooks: ['power'], apply});
+
+  return {
+    // =================== 帝皇之戎 (4950) ===================
+    663: after((c, a) => {
+      h.grantTurn(c.self, 663, a[0], {spec: {op: 'onFoeAttackStatus', chance: a[1], statusIdx: a[2]}});
+    }),
+    1054: after((c, a) => {
+      if (reverseSelfStatDown(c)) {
+        const sid = eng(a[0]);
+        if (sid) putStatus(c, 'foe', sid, null);
+      }
+    }),
+    1207: after((c, a) => {
+      const took = takeFoeUp({...c, h});
+      const keys = Object.keys(took);
+      if (keys.length > 0) {
+        // Double absorb: apply the stolen stages once more to self
+        const vec = [0, 0, 0, 0, 0, 0];
+        const idxMap = {atk: 0, def: 1, spAtk: 2, spDef: 3, spd: 4, acc: 5};
+        for (const k of keys) if (k in idxMap) vec[idxMap[k]] = took[k];
+        h.applyStageVector(c, c.self, vec);
+        h.delayedAura(c, 1207, a[0], {op: 'priority', a: -a[1], actsOn: 'foe'}, c.self);
+        c.log(`${c.self.name} 双倍吸取强化成功，${c.target.name} 下 ${a[0]} 回合先制-${a[1]}`);
+      }
+    }),
+    1343: after((c, a) => {
+      const res = c.clearRound(c.target);
+      if (!res.blocked && res.cleared > 0) {
+        h.grantTurn(c.self, 1343, null, {hits: a[0], spec: {op: 'convertAttackDamage'}});
+      }
+    }),
+    1616: out((c) => {
+      if ((c.rawFactor ?? 1) > 1) c.forceStab = true;
+    }),
+    1647: after((c, a) => {
+      h.grantTurn(c.self, 1647, a[0], {
+        spec: {op: 'customSkillAura', kind: 'drainOrTrue', frac: a[1], thresh: a[2], trueDmg: a[3]},
+      });
+    }),
+    2533: after((c, a) => {
+      const sid = eng(a[1]);
+      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      for (const sl of c.self.moves || []) if ((sl.maxPp ?? 0) > sl.pp) sl.pp = Math.min(sl.maxPp, sl.pp + a[2]);
+      c.log(`${c.self.name} 异常未触发，全技能恢复 ${a[2]} 点 PP`);
+    }),
+    2580: after((c, a) => {
+      let ok = false;
+      if (dihuangRole(c.self) === 0) {
+        if (c.self.statuses?.length) { c.self.statuses = []; ok = true; }
+      } else {
+        if (clearStageSign(c.target, 'up')) ok = true;
+      }
+      if (ok && c.target.hp > 0) {
+        h.grantTurn(c.target, 2580, a[0], {spec: {op: 'switchBlock'}});
+        c.log(`${c.self.name} 触发成功，${c.target.name} ${a[0]} 回合内无法主动切换精灵`);
+      }
+    }),
+    2581: after((c, a) => {
+      const st = ensureTs(c.self);
+      const nextRole = dihuangRole(c.self) === 0 ? 1 : 0;
+      st['dihuang:role'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: nextRole};
+      const altType = nextRole === 0 ? 61 : 88; // 圣灵战斗(61) / 战斗自然(近似用自然/圣灵自然)
+      const hits = nextRole === 0 ? a[0] : a[1];
+      h.grantTurn(c.self, 2581, null, {hits, spec: {op: 'bestAltType', types: [altType]}});
+      c.log(`${c.self.name} 切换主位为「${nextRole === 0 ? '帝皇之钺' : '帝皇之御'}」`);
+    }),
+    2582: after(() => {}), // handled by canUseMoveSlot (exempt from PP check)
+    2583: after((c) => {
+      const marked = hasTao(c.target) || lianzhuLayers(c.target) > 0;
+      if (dihuangRole(c.self) === 0) {
+        h.grantTurn(c.target, 2583, marked ? 2 : 1, {spec: {op: 'blockStatus', chance: 100}});
+      } else {
+        putStatus(c, 'foe', marked ? 17 : 6, 1); // 瘫痪(17) or 疲惫(6)
+      }
+    }),
+    2584: after((c) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
+        ensureTs(c.self)['dihuang:starEmperorJoined'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+        c.log(`${c.self.name} 击败对手，召唤「瀚宇星皇」支援己方`);
+      }
+    }),
+    2585: after((c, a) => {
+      if (hasTao(c.target)) c.grantAttackImmune(c.self, {turns: a[0]});
+      if (lianzhuLayers(c.target) > 0) {
+        c.grantAttackImmune(c.self, {hits: a[1]});
+        grantImmuneStatusCharges(h, c, c.self, 2585, a[2]);
+      }
+    }),
+    2586: after((c, a) => {
+      h.grantTurn(c.self, 2586, null, {hits: a[0], spec: {op: 'ignoreReduce', pct: a[1]}});
+    }),
+    2587: after((c, a) => {
+      const cnt = c.target.statuses?.length ?? 0;
+      if (cnt > 0) {
+        c.target.statuses = [];
+        const turns = Math.min(4, Math.floor(cnt / Math.max(1, a[0])) * a[1]);
+        if (turns > 0) putStatus(c, 'foe', 6, turns); // 无法行动 -> 疲惫
+      }
+    }),
+    2588: out((c, a) => {
+      if (c.movedFirst) {
+        const entries = Math.max(0, (c.self.traitState?.['dihuang:entries']?.n ?? 1) - 1);
+        const pct = Math.max(a[3], a[0] - Math.floor(entries / Math.max(1, a[1])) * a[2]);
+        applyOutgoingAmp(c, pct, false);
+      }
+    }),
+    2589: {
+      hooks: ['outgoing', 'afterAttack'],
+      apply(c) {
+        if (c.hook === 'outgoing') {
+          if (dihuangRole(c.self) === 1) c.computeLimitZero = true;
+        } else if (c.hook === 'afterAttack') {
+          if (dihuangRole(c.self) === 0 && c.dealt > 0 && c.self.hp > 0) {
+            const g = h.skillHeal(c, c.self, c.dealt);
+            if (g > 0) c.log(`${c.self.name}（帝皇之钺）将攻击伤害额外恢复 ${g} 点体力`);
+          }
+        }
+      },
+    },
+
+    // =================== 薇尔诗 (4000) ===================
+    190: after((c, a) => {
+      h.grantTurn(c.self, 190, a[0], {spec: {op: 'onHitClearUp'}});
+    }),
+    412: {
+      hooks: ['afterAttack'],
+      apply(c, a) {
+        if (c.slot && c.self.hp * a[0] < c.self.maxHp && (c.slot.maxPp ?? 0) > c.slot.pp) {
+          c.slot.pp += 1;
+        }
+      },
+    },
+    1524: after((c) => {
+      let any = false;
+      for (const k of STAT_KEYS) {
+        const v = c.self.stages[k] ?? 0;
+        if (v < 0) {
+          c.self.stages[k] = 0;
+          if (c.canStage?.(c.target, v) !== false) { addStage(c.target, k, v); any = true; }
+        }
+      }
+      if (any) {
+        const g = h.skillHeal(c, c.self, c.self.maxHp);
+        c.log(`${c.self.name} 反馈能力下降成功，恢复 ${g} 点体力`);
+      }
+    }),
+    1767: out((c) => { c.invertFoeUp = true; }),
+    1880: after((c, a) => {
+      const took = takeFoeUp({...c, h});
+      if (Object.keys(took).length > 0) {
+        h.delayedAura(c, 1880, a[0], {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true});
+      } else if (!hasStatUp(c.target)) {
+        h.delayedAura(c, 1880, a[2], {op: 'priority', a: a[3]});
+      }
+    }),
+    1892: after((c, a) => {
+      h.grantTurn(c.self, 1892, a[0], {
+        spec: {op: 'customSkillAura', kind: 'flatDrainOrTrue', amount: a[1], thresh: a[2], trueDmg: a[3]},
+      });
+    }),
+    1922: after((c, a) => {
+      const res = c.clearRound(c.target);
+      if (!res.blocked && res.cleared > 0) {
+        h.grantTurn(c.target, 1922, a[0], {spec: {op: 'blockStatus', chance: 100}});
+      }
+    }),
+    2075: after((c, a) => {
+      if (c.target.hp > 0) h.delayedAura(c, 2075, a[0], {op: 'lockStatDown'}, c.target);
+    }),
+    2351: after((c, a) => {
+      if (c.target.hp > 0) {
+        const ok = h.buffAll(c, -a[0], c.target);
+        if (!ok) h.grantTurn(c.target, 2351, a[1], {spec: {op: 'switchBlock'}});
+      }
+    }),
+    2489: {
+      hooks: ['priority', 'outgoing'],
+      apply(c) {
+        if ((c.target.statuses?.length ?? 0) > 0) {
+          if (c.hook === 'priority') c.priorityAdd += 3;
+          else { c.overrideMoveType = 223; c.forceStab = true; }
+        }
+      },
+    },
+    2490: {
+      hooks: ['priority', 'outgoing'],
+      apply(c) {
+        if ((c.rawFactor ?? 1) < 1) {
+          if (c.hook === 'priority') c.priorityAdd += 3;
+          else { c.overrideMoveType = 223; c.forceStab = true; }
+        }
+      },
+    },
+    2491: {
+      hooks: ['priority', 'outgoing'],
+      apply(c) {
+        if (c.self.traitState?.['mark:ppCleared']?.b === (c.state?.round ?? 0) - 1) {
+          if (c.hook === 'priority') c.priorityAdd += 3;
+          else { c.overrideMoveType = 223; c.forceStab = true; }
+        }
+      },
+    },
+    2493: after((c, a) => {
+      let restored = 0;
+      for (const sl of c.self.moves || []) {
+        const cap = sl.maxPp ?? 5;
+        const add = Math.min(a[0], Math.max(0, cap - sl.pp));
+        sl.pp += add;
+        restored += add;
+      }
+      if (restored > 0 && c.target.hp > 0) {
+        const prioLvl = Math.max(0, Math.min(5, Math.floor((c.move?.Priority ?? 0) + (c.priorityAdd ?? 0))));
+        const dmg = Math.min(1200, Math.floor(restored / Math.max(1, a[1])) * a[2] * (2 ** Math.min(3, prioLvl)));
+        const td = c.damage(c.target, dmg, {channel: 'trueDamage', source: c.self});
+        c.log(`${c.self.name} 恢复 ${restored} 点 PP，附加 ${td} 点真实伤害`);
+      }
+    }),
+    2494: after((c, a) => {
+      if ((c.self.lastAttackTaken ?? 0) > 0 && c.target.hp > 0) {
+        const mult = Math.min(4, 2 ** Math.floor((c.self.stats.spAtk ?? 300) / Math.max(1, a[2])));
+        const dmg = a[0] * mult;
+        const fd = h.hurt(c, c.target, {fixed: dmg}, 'fixed');
+        c.log(`${c.self.name} 附加 ${fd} 点电系固定伤害`);
+      }
+    }),
+    2495: after((c, a) => {
+      if (!(c.self.lastAttackTaken > 0)) {
+        const amt = Math.floor((c.self.maxHp * a[0]) / 100);
+        c.addShield(c.self, amt);
+        c.addBarrier(c.self, amt);
+      }
+    }),
+    2497: after((c) => {
+      if (c.self.statuses?.length) {
+        c.self.statuses = [];
+        c.log(`${c.self.name} 解除了自身全部异常状态`);
+      }
+    }),
+    2500: out((c) => {
+      // 自然(20)、光(16)、冰(9)、超能(12)、神灵(223) 最优系别
+      c.bestMoveTypes = [20, 16, 9, 12, 223];
+    }),
+    2501: {
+      hooks: ['voided'],
+      apply(c) {
+        if (c.target.hp > 0) {
+          const mult = Math.min(4, 2 ** Math.floor((c.self.stats.spAtk ?? 300) / 260));
+          const td = c.damage(c.target, 150 * mult, {channel: 'fixed', source: c.self});
+          c.log(`${c.self.name} 乐园之初诞失效反制，重新造成 ${td} 点伤害`);
+        }
+      },
+    },
+
+    // =================== 万霆神律·雷伊 (4946) ===================
+    794: after((c, a) => {
+      if (clearStageSign(c.target, 'up')) {
+        c.grantAttackDamageImmune(c.self, {turns: a[0]});
+      }
+    }),
+    927: after((c, a) => {
+      h.grantTurn(c.self, 927, a[0], {
+        spec: {op: 'customSkillAura', kind: 'lowHpHealAndPink', frac: a[1], thresh: a[2]},
+      });
+    }),
+    1683: after((c, a) => {
+      h.grantTurn(c.self, 1683, a[0], {spec: {op: 'lockStatUp'}});
+    }),
+    1834: after((c, a) => {
+      h.grantTurn(c.self, 1834, null, {hits: a[0], spec: {op: 'capAndReflectPink', cap: a[1], pct: a[2]}});
+    }),
+    1885: after((c, a) => {
+      const hpBefore = c.target.hp;
+      const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
+      h.logDrain(c, removed, gained);
+      if (c.target.hp >= hpBefore && roll(c, a[1])) {
+        const sid = eng(a[2]);
+        if (sid) putStatus(c, 'foe', sid, null);
+      }
+    }),
+    2017: after((c) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
+        const foeSide = c.state.fighters.indexOf(c.target);
+        if (foeSide >= 0) ensureSideState(c.state, foeSide).nextFirstTurnNoPrio = true;
+      }
+    }),
+    2570: {
+      hooks: ['voided'],
+      apply(c) {
+        c.clearRound(c.target);
+        const g = h.skillHeal(c, c.self, c.self.maxHp);
+        c.log(`${c.self.name} 技能失效反制，消除对手回合效果并恢复 ${g} 点体力`);
+      },
+    },
+    2571: after((c) => {
+      if (c.target.hp <= 0) return;
+      const st = ensureTs(c.self);
+      const cnt = leichenCount(c.self);
+      if (cnt > 0) {
+        st['counter:leichen'].n = cnt - 1;
+        st['leiyi:executeTarget'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: c.target.monsterId};
+        c.log(`${c.self.name} 消耗 1 颗雷辰，声明 ${c.target.name} 为秒杀对象！`);
+      }
+    }),
+    2572: after((c) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
+        applyStatus(c.self, 32, 3, c.log, c.self, false, c.random, {convert: true}); // 雷解 (id 32)
+        const st = ensureTs(c.self);
+        const cl = st['counter:chenlv'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+        cl.n = Math.min(4, cl.n + 1);
+        st['counter:chenlv'] = cl;
+        const lc = st['counter:leichen'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+        lc.n = Math.min(4, lc.n + 1);
+        st['counter:leichen'] = lc;
+        c.log(`${c.self.name} 击败对手，进入雷解并获得 1 点辰律（当前 ${cl.n}/4）`);
+      }
+    }),
+    2573: pow((c) => {
+      if (leichenCount(c.self) > 0) c.power += 160;
+    }),
+    2574: after((c, a) => {
+      h.grantTurn(c.self, 2574, a[0], {spec: {op: 'blockOffFieldTarget'}});
+    }),
+    2591: after((c, a) => {
+      if (c.target.hp > 0) {
+        for (const sl of c.self.moves || []) if ((sl.maxPp ?? 0) > sl.pp) sl.pp = Math.min(sl.maxPp, sl.pp + a[0]);
+        h.grantTurn(c.self, 2591, 1, {spec: {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true}});
+      }
+    }),
+  };
+}

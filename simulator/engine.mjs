@@ -3,7 +3,7 @@ import { buildPresetStats, speedBuildBonus } from './stat-presets.mjs';
 import {resolveEquipment, resolveGemEffects} from './equipment/index.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
-  isControlled, hasPriorityBlock, blocksFifthSkill, hasOverclock, hasSubjugated, hasXingci, applyStatus, clearStatus,
+  isControlled, hasPriorityBlock, blocksFifthSkill, hasOverclock, hasSubjugated, hasXingci, hasDili, hasLeijie, applyStatus, clearStatus,
   tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
@@ -535,8 +535,11 @@ export function canUseMoveSlot(fighter, slot) {
   if (slot.fifth && blocksFifthSkill(fighter)) return false;
   if (slot.fifth && fighter.traitState?.['wuxin:fifthLocked']?.a === 1) return false;
   if (slot.pp > 0) return true;
-  // 圣光莫妮卡 宁界之律：持有宁界之律时选择使用技能不受 PP 值限制
+  // 圣光莫妮卡 宁界之律 / 雷伊觉醒 / 2582 群辰·万煌戎行 / 无极圣武 2346/2347(英雄之耀>=3) 免 PP 选择
   if ((fighter.traitState?.['counter:ningjie']?.n ?? 0) > 0) return true;
+  if ((fighter.traitState?.['leiyi:awaken']?.l ?? 0) > 0) return true;
+  if (slot.id === 38568) return true;
+  if ([29149, 29150].includes(slot.id) && (fighter.traitState?.['counter:heroGlory']?.n ?? 0) >= 3) return true;
   return false;
 }
 export function forceExpelFoe(state, foeSide, log) {
@@ -587,6 +590,25 @@ function applySideEntryHandoffs(state, side, log) {
         log?.(`${f.name} 出战触发支援，恢复 ${ss.nextPpRestore} 点 PP`);
       }
       ss.nextPpRestore = 0;
+    }
+    if (ss.nextMaxHpCutPct > 0) {
+      const cut = Math.floor((f.maxHp * ss.nextMaxHpCutPct) / 100);
+      f.maxHp = Math.max(1, f.maxHp - cut);
+      f.hp = Math.min(f.hp, f.maxHp);
+      log?.(`${f.name} 最大体力被削减 ${ss.nextMaxHpCutPct}%（-${cut}）`);
+      ss.nextMaxHpCutPct = 0;
+    }
+    if (ss.entryDrainFrac > 0) {
+      const drain = Math.floor(f.maxHp / ss.entryDrainFrac);
+      const actual = hurt(f, drain);
+      const opp = state.fighters[1 - side];
+      if (opp && opp.hp > 0 && actual > 0) restore(opp, actual);
+      log?.(`${f.name} 登场被对手遗产吸取 ${actual} 点体力`);
+      ss.entryDrainFrac = 0;
+    }
+    if (ss.nextFirstTurnNoPrio) {
+      f.effects.push({id: 2017, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', spec: {op: 'priorityBlock'}});
+      ss.nextFirstTurnNoPrio = false;
     }
     if (ss.starKeeper?.active && ss.starKeeper.energy > 0) {
       f._starConvertStatus = 'all';
@@ -1308,7 +1330,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       log(`${self.name} 第五技能尚未解封，无法使用`);
       continue;
     }
-    const freeNingjie = (self.traitState?.['counter:ningjie']?.n ?? 0) > 0;
+    const freeNingjie = (self.traitState?.['counter:ningjie']?.n ?? 0) > 0
+      || (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0
+      || slot.id === 38568
+      || ([29149, 29150].includes(slot.id) && (self.traitState?.['counter:heroGlory']?.n ?? 0) >= 3);
     if (slot.pp <= 0 && !freeNingjie) { log(`${self.name} 的所选技能 PP 已耗尽，无法出招`); continue; }
     const gemEffects = resolveGemEffects(slot.gemId, data?.gems);
     const freePpRule = gemEffects.find(e => e.id === 1703);
@@ -1452,8 +1477,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state), Number.isFinite(priority[i]) ? priority[i] : 0) : 1;
     let ignoredAttackImmune = false;
     if(striking) {
-      const effectiveMoveType = (self.type === 223 && (move.SideEffect?.includes(2603) || move.SideEffect?.includes(2468))) ? 223 : move.Type;
+      const effectiveMoveType = strike.overrideMoveType ?? ((self.type === 223 && (move.SideEffect?.includes(2603) || move.SideEffect?.includes(2468))) ? 223 : move.Type);
       let factor=strikeEffectiveness(strike,effectiveMoveType,target.type,data);
+      // 薇尔诗 2500 (自然/光/冰/超能/神灵最优) 或 帝皇之戎 2581 (bestAltType)
+      const altTypes = [...(strike.bestMoveTypes ?? [])];
+      const altFx = (self.effects || []).find(e => !e.delay && e.spec?.op === 'bestAltType' && (e.hits == null || e.hits > 0));
+      if (altFx) {
+        altTypes.push(...(altFx.spec.types || []));
+        if (altFx.hits != null) { altFx.hits -= 1; if (altFx.hits <= 0) self.effects = self.effects.filter(e => e !== altFx); }
+      }
+      for (const altT of altTypes) {
+        const fAlt = strikeEffectiveness(strike, altT, target.type, data);
+        if (fAlt > factor) factor = fAlt;
+      }
       // 圣光莫妮卡 宁界之律：将对手与对方上只在场精灵的最优系别作为对手系别计算克制系数
       if (self.effects?.some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'ningjieOptimalType') || (self.traitState?.['counter:ningjie']?.n ?? 0) >= 5) {
         const lastSlot = state.sideState?.[1 - i]?.lastOutSlot;
@@ -1464,7 +1500,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
       if ((state.boss ?? 0) === 0 && traitHasPassive(target, self, state, 'inkalosTypeCapPassive') && factor > 2) factor = 2;
-      let same=stabMultiplier(self.type,effectiveMoveType,data);
+      let same=strike.forceStab ? 1.5 : stabMultiplier(self.type,effectiveMoveType,data);
       if (self.traitState?.['passive:dragonStab']?.a === 1 && effectiveMoveType === 15) same = 1.5;
       // Effect 886 next-attack defense ignore
       const defIgnFx = (self.effects || []).find(e => !e.delay && e.spec?.op === 'nextDefIgnore' && (e.hits == null || e.hits > 0));
@@ -1481,12 +1517,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       const blockedByComputeLimit = strike.computeLimitZero === true;
       let incoming = (hasSubjugated(self) || blockedByKillLock || blockedByComputeLimit) ? 0 : calcBase(defNow());
       if (hasXingci(self) && incoming > 0) incoming = Math.floor(incoming * 1.3);
+      if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie') && incoming > 0) {
+        incoming = Math.floor(incoming * 0.4); // 威怯：非真实伤害额外减少 60%
+      }
       if (hasSubjugated(self)) log(`${self.name} 处于臣服状态，无法造成攻击伤害`);
       if (blockedByKillLock) log(`${self.name} 受宁界之律制约，无法造成伤害`);
       if (ignoreAttackImmune && incoming > 0 && (target.attackImmuneHits > 0 || target.attackImmuneTurns > 0)) {
         ignoredAttackImmune = true;
       }
-      critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self) || (state.sideState?.[i]?.xinMarkTurns ?? 0) > 0;
+      critHit = strike.sureCrit === true || forcedCritAgainst(target) || takeMustCrit(self)
+        || (state.sideState?.[i]?.xinMarkTurns ?? 0) > 0
+        || (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0;
       if (!critHit) {
         let chance = critChance(move, effects);
         if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
@@ -1556,6 +1597,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         strikeDamage += piped;
         dealt = loseHp(target, piped);
         if (dealt > 0) target.lastAttackTaken = dealt;
+      }
+      if (dealt > 0 && self.hp > 0 && target.hp > 0 && hasLeijie(self)) {
+        const lj = damage(target, Math.floor(dealt * 0.6), {channel: 'trueDamage', source: self});
+        if (lj > 0) log(`${self.name} 处于雷解状态，附加 ${lj} 点真实伤害`);
       }
       if (dealt > 0 && self.traits?.length) {
         const prev = self.roundAtkDealt?.r === state.round ? self.roundAtkDealt.n : 0;

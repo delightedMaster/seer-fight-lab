@@ -455,6 +455,42 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     }
     return true;
   }
+  if (s.kind === 'fixedDmg') {
+    if (ctx.target.hp > 0) {
+      const fd = h.hurt(ctx, ctx.target, {fixed: s.amount}, 'fixed');
+      ctx.log(`${ctx.target.name} 受到 ${fd} 点固定伤害`);
+    }
+    return true;
+  }
+  if (s.kind === 'drainOrTrue') {
+    const hpBefore = ctx.target.hp;
+    const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
+    const {removed, gained} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac));
+    h.logDrain(ctx, removed, gained);
+    if (ctx.target.hp >= hpBefore && ctx.target.hp > 0) {
+      const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});
+      ctx.log(`${ctx.target.name} 免疫百分比伤害，额外受到 ${td} 点真实伤害`);
+    }
+    return true;
+  }
+  if (s.kind === 'flatDrainOrTrue') {
+    const hpBefore = ctx.target.hp;
+    const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
+    const {removed, gained} = h.skillDrain(ctx, ctx.target, s.amount * mult);
+    h.logDrain(ctx, removed, gained);
+    if (ctx.target.hp >= hpBefore && ctx.target.hp > 0) {
+      const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});
+      ctx.log(`${ctx.target.name} 未受固定吸取伤害，额外受到 ${td} 点真实伤害`);
+    }
+    return true;
+  }
+  if (s.kind === 'lowHpHealAndPink') {
+    const low = self.hp * s.thresh < self.maxHp;
+    const g = h.skillHeal(ctx, self, Math.floor(self.maxHp / s.frac));
+    ctx.log(`${self.name} 技能结束恢复 ${g} 点体力`);
+    if (low && g > 0 && ctx.target.hp > 0) h.applyPink(ctx, ctx.target, g);
+    return true;
+  }
   if (s.kind === 'fixedAndHeal') {
     if (ctx.target.hp > 0) {
       const fd = h.hurt(ctx, ctx.target, {fixed: s.amount}, 'fixed');

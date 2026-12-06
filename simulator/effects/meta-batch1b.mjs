@@ -107,13 +107,41 @@ export function gainHuangguLayers(target, delta, log) {
   return gained;
 }
 
-/** Fired when shield hits 0 from > 0 (effect 1751). */
+/** Fired when shield hits 0 from > 0 (effect 1751, 1752, and 混沌地王莱茵哈特 1985). */
 export function procShieldBreakAuras(fighter, foe, ctx) {
-  if (!fighter?.effects?.length || !foe || foe.hp <= 0) return false;
-  const matching = fighter.effects.filter(e => !e.delay && e.spec?.op === 'onShieldBreak');
-  if (!matching.length) return false;
-  fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'onShieldBreak');
+  if (!fighter) return false;
   let fired = false;
+  // 混沌地王莱茵哈特 (3516) 魂印：护盾被击破附 1/3 粉伤 + 下次受攻-50%
+  if (fighter.monsterId === 3516 && fighter.hp > 0 && (ctx.state?.boss ?? 0) === 0) {
+    const dealt = (foe && foe.hp > 0)
+      ? ctx.damage(foe, ctx.applyPink(foe, Math.floor(foe.maxHp / 3)), {channel: 'percent', source: fighter})
+      : 0;
+    fighter.effects.push({
+      id: 1985, kind: 'turn', turns: null, hits: 1, shield: null, bind: 'self', origin: 'soul',
+      spec: {op: 'incoming', kind: 'attack', pct: 50},
+    });
+    ctx.log?.(`${fighter.name} 护盾被击破，附加 ${dealt} 点百分比伤害且下次受攻减伤 50%`);
+    fired = true;
+  }
+  if (!foe || foe.hp <= 0 || !fighter.effects?.length) return fired;
+  const drainBreaks = fighter.effects.filter(e => !e.delay && e.spec?.op === 'onShieldBreakDrainPp');
+  if (drainBreaks.length) {
+    fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'onShieldBreakDrainPp');
+    for (const fx of drainBreaks) {
+      const lost = ctx.damage(foe, ctx.applyPink(foe, fx.spec.drain), {channel: 'percent', source: fighter});
+      if (lost > 0) ctx.heal?.(fighter, lost);
+      const avail = (foe.moves || []).filter(m => m.pp > 0);
+      for (let i = 0; i < fx.spec.ppZero && avail.length; i++) {
+        const j = Math.floor(ctx.random() * avail.length);
+        avail.splice(j, 1)[0].pp = 0;
+      }
+      ctx.log?.(`${fighter.name} 护盾消失，吸取 ${lost} 体力并令对手随机 ${fx.spec.ppZero} 技能 PP 归零`);
+      fired = true;
+    }
+  }
+  const matching = fighter.effects.filter(e => !e.delay && e.spec?.op === 'onShieldBreak');
+  if (!matching.length) return fired;
+  fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'onShieldBreak');
   for (const fx of matching) {
     const {fixed, chance, statusId} = fx.spec;
     if (fixed > 0) {

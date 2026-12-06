@@ -8,6 +8,8 @@ import {STATEFUL_HOOKS} from './stateful-ops.mjs';
 import {META_PASSIVE_OPS, hasGammaCritGuard} from './meta-ops.mjs';
 import {META_B2A_PASSIVE_OPS, metaBatch2ABlocks} from './meta-ops-b2a.mjs';
 import {metaBatch2BBlocks} from './meta-ops-b2b.mjs';
+import {META_B3A_PASSIVE_OPS} from './meta-ops-b3a.mjs';
+import {metaBatch3BBlocks} from './meta-ops-b3b.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -40,7 +42,7 @@ function isConditional(node) {
 
 function isPassive(node) {
   if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
-  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op) || META_PASSIVE_OPS.has(node.op) || META_B2A_PASSIVE_OPS.has(node.op);
+  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op) || META_PASSIVE_OPS.has(node.op) || META_B2A_PASSIVE_OPS.has(node.op) || META_B3A_PASSIVE_OPS.has(node.op);
 }
 
 export function validateTraits(traits, prefix = '特性') {
@@ -382,6 +384,7 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
   if (kind === 'statDown' && !bossOnly && (battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, kind)) return true;
   if (!bossOnly && metaBatch2BBlocks(fighter, kind, random)) return true;
+  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, kind)) return true;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;

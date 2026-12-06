@@ -42,20 +42,35 @@ class LeaguePool:
         self.win_rates[idx] = 0.7 * self.win_rates[idx] + 0.3 * score
 
 
-def _make_eval_specs(n_roster: int, team_size: int, episodes: int, seed: int = 2026) -> tuple[list | None, list | None]:
+def _sample_legal_team(rng: np.random.Generator, roster: list[dict], team_size: int, rule_mode: str = "sports") -> list[int]:
+    max_l2 = 2 if rule_mode == "sports" else 99
+    max_l3 = 3 if rule_mode == "sports" else 99
+    pool = list(range(len(roster)))
+    out: list[int] = []
+    c2 = c3 = 0
+    for _ in range(team_size):
+        elig = [i for i in pool if not (roster[i].get("limit") == "限2" and c2 >= max_l2) and not (roster[i].get("limit") == "限3" and c3 >= max_l3)]
+        src = elig if elig else pool
+        if not src:
+            pick = int(rng.integers(0, len(roster)))
+        else:
+            pick = int(src[int(rng.integers(0, len(src)))])
+            pool.remove(pick)
+        if roster[pick].get("limit") == "限2":
+            c2 += 1
+        elif roster[pick].get("limit") == "限3":
+            c3 += 1
+        out.append(pick)
+    return out
+
+
+def _make_eval_specs(roster: list[dict], team_size: int, episodes: int, rule_mode: str = "sports", seed: int = 2026) -> tuple[list | None, list | None]:
+    n_roster = len(roster)
     if team_size <= 1:
         pairs = [[i % n_roster, (i // n_roster) % n_roster] for i in range(episodes)]
         return pairs, None
     rng = np.random.default_rng(seed)
-    teams = []
-    for _ in range(episodes):
-        if n_roster >= team_size:
-            a = rng.choice(n_roster, size=team_size, replace=False).tolist()
-            b = rng.choice(n_roster, size=team_size, replace=False).tolist()
-        else:
-            a = rng.choice(n_roster, size=team_size, replace=True).tolist()
-            b = rng.choice(n_roster, size=team_size, replace=True).tolist()
-        teams.append([a, b])
+    teams = [[_sample_legal_team(rng, roster, team_size, rule_mode), _sample_legal_team(rng, roster, team_size, rule_mode)] for _ in range(episodes)]
     return None, teams
 
 
@@ -68,8 +83,7 @@ def evaluate_vs_bot(
     episodes: int = 64,
 ) -> dict[str, float]:
     model.eval()
-    n_roster = len(env.roster)
-    pairs, teams = _make_eval_specs(n_roster, env.team_size, episodes)
+    pairs, teams = _make_eval_specs(env.roster, env.team_size, episodes, rule_mode=env.rule_mode)
     max_steps = 12 if env.team_size <= 1 else env.team_size * 24 + 20
     wins = losses = draws = 0
     idx = 0
@@ -178,8 +192,8 @@ def train(args: argparse.Namespace) -> None:
     eval_episodes = args.eval_episodes if args.eval_episodes > 0 else (98 if team_size == 1 else 48)
 
     with (
-        SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker, team_size=team_size) as env,
-        SeerVecEnv(num_workers=min(8, args.workers), envs_per_worker=8, team_size=team_size) as eval_env,
+        SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker, team_size=team_size, rule_mode=args.rule_mode) as env,
+        SeerVecEnv(num_workers=min(8, args.workers), envs_per_worker=8, team_size=team_size, rule_mode=args.rule_mode) as eval_env,
     ):
         print(f"[seer-rl] mode={team_size}v{team_size} | roster={len(env.roster)} pets: {[r['name'] for r in env.roster]}")
         print(f"[seer-rl] total_envs={env.num_envs} ({args.workers} workers x {args.envs_per_worker} envs) | dims={env.dims}")
@@ -389,6 +403,7 @@ def train(args: argparse.Namespace) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description="Train Seer 1v1-6v6 RL Entity Transformer via MaskablePPO + PFSP")
     p.add_argument("--team-size", type=int, default=1, help="Monsters per team (1 for 1v1, 3 for 3v3, 6 for 6v6)")
+    p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"], help="sports (限2<=2, 限3<=3) or wild")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--envs-per-worker", type=int, default=16)
     p.add_argument("--rollout-steps", type=int, default=32)

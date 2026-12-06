@@ -33,6 +33,8 @@ export const STATUS_DEFS = {
   28: {id:28, name:'臣服', tab:2, control:false},
   29: {id:29, name:'星赐', tab:3, control:false},
   30: {id:30, name:'空定', tab:1, control:true, onEnd:'kongding'},
+  31: {id:31, name:'砥砺', tab:3, control:false},
+  32: {id:32, name:'雷解', tab:3, control:false},
 };
 
 const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
@@ -97,6 +99,14 @@ export function hasSubjugated(fighter) {
 
 export function hasXingci(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 29);
+}
+
+export function hasDili(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 31);
+}
+
+export function hasLeijie(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 32);
 }
 
 function consumeStatusImmunityCharge(fighter, log, statusName) {

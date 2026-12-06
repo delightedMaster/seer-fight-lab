@@ -7,8 +7,8 @@ import {traitApprox, traitsForIcons} from './traits/index.mjs';
 import {testPredicate} from './traits/predicates.mjs';
 
 const MIGRATED = [10, 11, 12, 14, 15, 16, 29, 33, 43, 94, 180, 570, 641, 831, 847, 1315, 1342];
-const ADDED = [102, 466, 471, 499, 505, 521, 583, 626, 691, 699, 749, 846, 870, 963, 977, 1005, 1145, 1148, 1254, 1925, 1938, 2181, 2183];
-const MISSING = [978, 1902, 1955, 2061, 2082, 2323, 2340];
+const ADDED = [102, 466, 471, 499, 505, 521, 583, 626, 691, 699, 749, 846, 870, 963, 977, 1005, 1145, 1148, 1254, 1925, 1938, 1955, 2181, 2183];
+const MISSING = [978, 1902, 2061, 2082, 2323, 2340];
 
 function lab(opts = {}) {
   const moves = [1, 2, 3, 4].map(ID => ({

@@ -7,6 +7,8 @@ import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-o
 import {installMetaPrimitives, validateMetaPrimitive} from './meta-ops.mjs';
 import {installMetaB2APrimitives} from './meta-ops-b2a.mjs';
 import {installMetaB2BPrimitives} from './meta-ops-b2b.mjs';
+import {installMetaB3APrimitives} from './meta-ops-b3a.mjs';
+import {installMetaB3BPrimitives} from './meta-ops-b3b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -265,6 +267,8 @@ installStatefulPrimitives(PRIMITIVES); // batch 29 round 2: counters and speed s
 installMetaPrimitives(PRIMITIVES); // meta top 20 souls (meta-ops.mjs)
 installMetaB2APrimitives(PRIMITIVES); // meta top 20 batch 2A souls
 installMetaB2BPrimitives(PRIMITIVES); // meta top 20 batch 2B souls
+installMetaB3APrimitives(PRIMITIVES); // meta BP batch 3A souls
+installMetaB3BPrimitives(PRIMITIVES); // meta BP batch 3B souls
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

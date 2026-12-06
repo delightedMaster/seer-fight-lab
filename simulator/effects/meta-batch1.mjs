@@ -74,10 +74,26 @@ export function grantMoonNight(h, c, target, owner, turns) {
 
 /** Called when an opponent removes `clearedCount` positive stages from `victim`. */
 export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
-  if (!(clearedCount > 0) || !victim?.effects?.length || !attacker || attacker.hp <= 0) return false;
+  if (!(clearedCount > 0) || !victim || !attacker || attacker.hp <= 0) return false;
   let fired = false;
-  for (const fx of [...victim.effects]) {
+  // 混沌地王莱茵哈特 (3516): 能力提升被消除/吸取时获 1 层封邪之嶂 + 400 护盾
+  if (victim.monsterId === 3516 && victim.hp > 0 && (ctx.state?.boss ?? 0) === 0) {
+    if (!victim.traitState) victim.traitState = {};
+    const fx = victim.traitState['counter:fengxie'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+    if (fx.n < 4) fx.n += 1;
+    victim.traitState['counter:fengxie'] = fx;
+    ctx.addShield?.(victim, 400);
+    ctx.log?.(`${victim.name} 能力提升被消除，获得 1 层封邪之嶂（${fx.n}/4）与 400 点护盾`);
+    fired = true;
+  }
+  for (const fx of [...(victim.effects || [])]) {
     if (fx.delay || (fx.turns != null && fx.turns <= 0)) continue;
+    if (fx.spec?.op === 'onStatUpClearedPink') {
+      const dealt = ctx.damage(attacker, ctx.applyPink(attacker, Math.floor(attacker.maxHp / fx.spec.frac)), {channel: 'percent', source: victim});
+      ctx.log(`${victim.name} 能力提升被消除，附加 ${dealt} 点百分比伤害`);
+      fired = true;
+      continue;
+    }
     if (fx.spec?.op !== 'onStatUpCleared') continue;
     const total = clearedCount * fx.spec.fixedPerStat;
     if (total > 0) {
