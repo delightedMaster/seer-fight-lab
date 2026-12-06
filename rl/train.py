@@ -378,7 +378,10 @@ def train(args: argparse.Namespace) -> None:
                 if combo > best_score:
                     best_score = combo
                     save_checkpoint(ckpt_dir / f"best{suffix}.pt", model, meta)
-                    export_onnx(model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
+                    try:
+                        export_onnx(model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
+                    except ImportError as exc:
+                        print(f"[seer-rl] Skipping ONNX export (missing package: {exc})", flush=True)
 
         print(f"[seer-rl] Done ({team_size}v{team_size})! Best composite score={best_score*100:.1f}%, saved to {ckpt_dir}")
 
