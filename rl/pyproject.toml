@@ -1,0 +1,20 @@
+[project]
+name = "seer-rl"
+version = "0.1.0"
+description = "Reinforcement Learning pipeline (Entity Transformer + MaskablePPO + PFSP) for Seer Fight Lab"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.7.0",
+    "numpy>=2.0.0",
+    "onnx>=1.17.0",
+    "onnxscript>=0.2.0",
+    "onnxruntime>=1.20.0",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }

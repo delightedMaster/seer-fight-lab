@@ -1,0 +1,364 @@
+"""MaskablePPO + PFSP League Self-Play trainer for Seer Fight Lab (1v1 prototype, 6v6-ready)."""
+from __future__ import annotations
+
+import argparse
+import copy
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from env import ObsBatch, SeerVecEnv
+from model import SeerEntityTransformer, export_onnx, save_checkpoint
+
+
+class LeaguePool:
+    """Prioritized Fictitious Self-Play (PFSP) pool of frozen historical policy snapshots."""
+
+    def __init__(self, max_size: int = 12):
+        self.max_size = max_size
+        self.snapshots: list[dict] = []
+        self.win_rates: list[float] = []
+
+    def add(self, state_dict: dict) -> None:
+        cpu_copy = {k: v.detach().cpu().clone() for k, v in state_dict.items()}
+        self.snapshots.append(cpu_copy)
+        self.win_rates.append(0.5)
+        if len(self.snapshots) > self.max_size:
+            self.snapshots.pop(0)
+            self.win_rates.pop(0)
+
+    def sample_index(self) -> int:
+        # Weight toward opponents that still beat us: (1 - wr)^2 + 0.05
+        weights = np.array([(1.0 - wr) ** 2 + 0.05 for wr in self.win_rates], dtype=np.float64)
+        weights /= weights.sum()
+        return int(np.random.choice(len(self.snapshots), p=weights))
+
+    def update_wr(self, idx: int, wins: int, losses: int, draws: int) -> None:
+        total = wins + losses + draws
+        if total <= 0 or idx >= len(self.win_rates):
+            return
+        score = (wins + 0.5 * draws) / total
+        self.win_rates[idx] = 0.7 * self.win_rates[idx] + 0.3 * score
+
+
+@torch.no_grad()
+def evaluate_vs_bot(
+    model: SeerEntityTransformer,
+    env: SeerVecEnv,
+    device: torch.device,
+    bot_name: str,
+    episodes: int = 98,
+) -> dict[str, float]:
+    model.eval()
+    n_roster = len(env.roster)
+    # Build balanced matchup pairs across the roster
+    pairs = [[i % n_roster, (i // n_roster) % n_roster] for i in range(episodes)]
+    wins = losses = draws = 0
+    idx = 0
+    while idx < episodes:
+        batch_pairs = pairs[idx : idx + env.num_envs]
+        active = len(batch_pairs)
+        while len(batch_pairs) < env.num_envs:
+            batch_pairs.append([0, 0])
+        seeds = [10000 + idx + k for k in range(env.num_envs)]
+        obs0, _ = env.reset(pairs=batch_pairs, seeds=seeds)
+        done_mask = np.zeros(active, dtype=bool)
+        for _ in range(12):
+            if done_mask.all():
+                break
+            act0, _, _, _ = model.act(obs0, device, deterministic=True)
+            obs0, _, _, _, dones, outcomes = env.step(
+                act0.cpu().numpy(), bot1=bot_name, shaping=0.0, auto_reset=False
+            )
+            for k in range(active):
+                if not done_mask[k] and dones[k]:
+                    done_mask[k] = True
+                    if outcomes[k] == "A":
+                        wins += 1
+                    elif outcomes[k] == "B":
+                        losses += 1
+                    else:
+                        draws += 1
+        idx += active
+    total = max(1, wins + losses + draws)
+    model.train()
+    return {
+        "win_rate": wins / total,
+        "loss_rate": losses / total,
+        "draw_rate": draws / total,
+        "score": (wins + 0.5 * draws) / total,
+        "games": total,
+    }
+
+
+def concat_obs(obs_list: list[ObsBatch]) -> ObsBatch:
+    return ObsBatch(
+        global_feat=np.concatenate([o.global_feat for o in obs_list], axis=0),
+        fighters=np.concatenate([o.fighters for o in obs_list], axis=0),
+        fighter_ids=np.concatenate([o.fighter_ids for o in obs_list], axis=0),
+        actions=np.concatenate([o.actions for o in obs_list], axis=0),
+        move_ids=np.concatenate([o.move_ids for o in obs_list], axis=0),
+        mask=np.concatenate([o.mask for o in obs_list], axis=0),
+    )
+
+
+def train(args: argparse.Namespace) -> None:
+    device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
+    print(f"[seer-rl] device={device}" + (f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else ""))
+
+    ckpt_dir = Path(args.save_dir)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    with (
+        SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker) as env,
+        SeerVecEnv(num_workers=2, envs_per_worker=16) as eval_env,
+    ):
+        print(f"[seer-rl] roster={len(env.roster)} pets: {[r['name'] for r in env.roster]}")
+        print(f"[seer-rl] total_envs={env.num_envs} ({args.workers} workers x {args.envs_per_worker} envs)")
+
+        dims = env.dims
+        model = SeerEntityTransformer(
+            global_dim=dims["global"],
+            fighter_dim=dims["fighter"],
+            action_dim=dims["action"],
+            monster_vocab_size=env.monster_vocab_size,
+            move_vocab_size=env.move_vocab_size,
+            d_model=args.d_model,
+            nhead=4,
+            num_layers=args.layers,
+            dim_feedforward=args.d_model * 2,
+        ).to(device)
+        opp_model = SeerEntityTransformer(**model.config).to(device)
+        opp_model.eval()
+
+        n_params = sum(p.numel() for p in model.parameters())
+        print(f"[seer-rl] Entity Transformer params: {n_params:,}")
+
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, eps=1e-5, weight_decay=1e-4)
+        league = LeaguePool(max_size=12)
+        league.add(model.state_dict())
+
+        obs0, obs1 = env.reset()
+        B = env.num_envs
+        # Partition environments:
+        #   [0 : n_sp)       -> symmetric self-play (both P0 and P1 learn!)
+        #   [n_sp : n_pfsp)  -> P0 vs PFSP historical snapshot
+        #   [n_pfsp : B)     -> P0 vs heuristic/greedy/random curriculum
+        n_sp = int(B * 0.50)
+        n_pfsp_end = int(B * 0.80)
+        n_curr = B - n_pfsp_end
+        curr_bots = [
+            "heuristic" if i % 3 == 0 else ("greedy" if i % 3 == 1 else "random")
+            for i in range(n_curr)
+        ]
+
+        best_score = -1.0
+        total_steps = 0
+        t_start = time.perf_counter()
+
+        for update in range(1, args.updates + 1):
+            frac = 1.0 - (update - 1) / max(1, args.updates)
+            lr_now = args.lr * (0.2 + 0.8 * frac)
+            ent_coef = args.ent_coef * (0.3 + 0.7 * frac)
+            for pg in optimizer.param_groups:
+                pg["lr"] = lr_now
+
+            # Pick a PFSP snapshot opponent for this rollout
+            snap_idx = league.sample_index()
+            opp_model.load_state_dict(league.snapshots[snap_idx])
+            pfsp_w = pfsp_l = pfsp_d = 0
+
+            # Rollout storage (side 0 for all B envs + side 1 for the n_sp symmetric self-play envs)
+            T = args.rollout_steps
+            buf_obs: list[ObsBatch] = []
+            buf_act = np.zeros((T, B + n_sp), dtype=np.int64)
+            buf_logp = np.zeros((T, B + n_sp), dtype=np.float32)
+            buf_val = np.zeros((T, B + n_sp), dtype=np.float32)
+            buf_rew = np.zeros((T, B + n_sp), dtype=np.float32)
+            buf_done = np.zeros((T, B + n_sp), dtype=np.float32)
+
+            model.eval()
+            for t in range(T):
+                # Store observations: all B of obs0 + first n_sp of obs1
+                step_obs = concat_obs([obs0, obs1.slice(0, n_sp)]) if n_sp > 0 else obs0
+                buf_obs.append(step_obs)
+
+                act_all, logp_all, val_all, _ = model.act(step_obs, device, deterministic=False)
+                act_np = act_all.cpu().numpy()
+                buf_act[t] = act_np
+                buf_logp[t] = logp_all.cpu().numpy()
+                buf_val[t] = val_all.cpu().numpy()
+
+                actions0 = act_np[:B]
+                actions1 = np.zeros(B, dtype=np.int64)
+                if n_sp > 0:
+                    actions1[:n_sp] = act_np[B:]
+                if n_pfsp_end > n_sp:
+                    pfsp_obs = obs1.slice(n_sp, n_pfsp_end)
+                    pfsp_act, _, _, _ = opp_model.act(pfsp_obs, device, deterministic=False)
+                    actions1[n_sp:n_pfsp_end] = pfsp_act.cpu().numpy()
+
+                # For curriculum envs [n_pfsp_end:B], run built-in JS bots by passing actions1 only for < n_pfsp_end?
+                # Simpler: step all with actions1 where curriculum slice uses a quick separate call OR pass bot1.
+                # Since bridge accepts actions1 OR bot1 per batch, let's keep actions1 for ALL envs by picking
+                # curriculum actions via a light heuristic in Python OR splitting workers cleanly.
+                # Even cleaner: assign whole workers to bot1 if needed, OR let greedy/heuristic run via opp_model!
+                # Wait: we can pass actions1 for [0:n_pfsp_end] and let curriculum envs use greedy from obs1!
+                if n_curr > 0:
+                    c_obs = obs1.slice(n_pfsp_end, B)
+                    for k, bname in enumerate(curr_bots):
+                        mask_k = c_obs.mask[k]
+                        legal = np.flatnonzero(mask_k)
+                        if bname == "random":
+                            skills = legal[legal < 5]
+                            pool = skills if len(skills) > 0 and np.random.rand() < 0.85 else legal
+                            actions1[n_pfsp_end + k] = int(np.random.choice(pool))
+                        else:
+                            # Greedy / Heuristic using AlphaDefect pre-computed damage features (actions[:, 15]=dmg/foeHP, 18=OHKO, 22=control, 20=clearRound)
+                            scores = np.full(mask_k.shape[0], -1e9, dtype=np.float32)
+                            for a_i in legal:
+                                f = c_obs.actions[k, a_i]
+                                if a_i < 5:
+                                    scores[a_i] = f[15] * 2.0 + f[18] * 3.0 + f[29] * 0.6 + f[30] * 0.6 + f[31] * 0.5 + f[25] * 0.3
+                                elif a_i == 5:
+                                    scores[a_i] = 0.8 if f[16] > 0.5 else -0.5
+                                else:
+                                    scores[a_i] = 0.9 if f[15] > 0.5 else -1.0
+                            actions1[n_pfsp_end + k] = int(np.argmax(scores))
+
+                obs0, obs1, r0, r1, dones, outcomes = env.step(actions0, actions1=actions1, shaping=args.shaping)
+                buf_rew[t, :B] = r0
+                buf_done[t, :B] = dones.astype(np.float32)
+                if n_sp > 0:
+                    buf_rew[t, B:] = r1[:n_sp]
+                    buf_done[t, B:] = dones[:n_sp].astype(np.float32)
+
+                for k in range(n_sp, n_pfsp_end):
+                    if dones[k]:
+                        if outcomes[k] == "A":
+                            pfsp_w += 1
+                        elif outcomes[k] == "B":
+                            pfsp_l += 1
+                        else:
+                            pfsp_d += 1
+
+            total_steps += T * B
+            league.update_wr(snap_idx, pfsp_w, pfsp_l, pfsp_d)
+
+            # Bootstrap final value for GAE
+            next_obs = concat_obs([obs0, obs1.slice(0, n_sp)]) if n_sp > 0 else obs0
+            with torch.no_grad():
+                _, _, next_val_t, _ = model.act(next_obs, device, deterministic=True)
+                next_val = next_val_t.cpu().numpy()
+
+            adv = np.zeros_like(buf_rew)
+            last_gae = np.zeros(B + n_sp, dtype=np.float32)
+            for t in reversed(range(T)):
+                non_term = 1.0 - buf_done[t]
+                nv = next_val if t == T - 1 else buf_val[t + 1]
+                delta = buf_rew[t] + args.gamma * nv * non_term - buf_val[t]
+                last_gae = delta + args.gamma * args.gae_lambda * non_term * last_gae
+                adv[t] = last_gae
+            returns = adv + buf_val
+
+            # Flatten [T, B+n_sp] -> [N]
+            flat_obs = concat_obs(buf_obs)
+            N = T * (B + n_sp)
+            flat_act = torch.as_tensor(buf_act.reshape(N), dtype=torch.long, device=device)
+            flat_logp = torch.as_tensor(buf_logp.reshape(N), dtype=torch.float32, device=device)
+            flat_adv = torch.as_tensor(adv.reshape(N), dtype=torch.float32, device=device)
+            flat_ret = torch.as_tensor(returns.reshape(N), dtype=torch.float32, device=device)
+            flat_adv = (flat_adv - flat_adv.mean()) / (flat_adv.std() + 1e-8)
+
+            all_tensors = model.obs_to_tensors(flat_obs, device)
+
+            model.train()
+            pg_losses = []
+            vf_losses = []
+            ent_vals = []
+            for _epoch in range(args.ppo_epochs):
+                perm = torch.randperm(N, device=device)
+                for start in range(0, N, args.minibatch):
+                    mb = perm[start : start + args.minibatch]
+                    mb_tensors = tuple(x[mb] for x in all_tensors)
+                    new_logp, entropy, new_val = model.evaluate_actions(mb_tensors, flat_act[mb])
+                    ratio = (new_logp - flat_logp[mb]).exp()
+                    mb_adv = flat_adv[mb]
+                    surr1 = ratio * mb_adv
+                    surr2 = ratio.clamp(1.0 - args.clip_eps, 1.0 + args.clip_eps) * mb_adv
+                    pg_loss = -torch.min(surr1, surr2).mean()
+                    vf_loss = 0.5 * ((new_val - flat_ret[mb]) ** 2).mean()
+                    ent = entropy.mean()
+                    loss = pg_loss + args.vf_coef * vf_loss - ent_coef * ent
+
+                    optimizer.zero_grad()
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(model.parameters(), 0.5)
+                    optimizer.step()
+                    pg_losses.append(pg_loss.item())
+                    vf_losses.append(vf_loss.item())
+                    ent_vals.append(ent.item())
+
+            if update % args.snapshot_interval == 0:
+                league.add(model.state_dict())
+
+            if update % args.eval_interval == 0 or update == 1 or update == args.updates:
+                elapsed = time.perf_counter() - t_start
+                sps = total_steps / max(1e-6, elapsed)
+                ev_rand = evaluate_vs_bot(model, eval_env, device, "random", episodes=98)
+                ev_greed = evaluate_vs_bot(model, eval_env, device, "greedy", episodes=98)
+                ev_heur = evaluate_vs_bot(model, eval_env, device, "heuristic", episodes=98)
+                combo = 0.5 * ev_heur["score"] + 0.35 * ev_greed["score"] + 0.15 * ev_rand["score"]
+                print(
+                    f"upd {update:3d}/{args.updates} | steps={total_steps:7d} ({sps:5.0f}/s) | "
+                    f"vsRand={ev_rand['score']*100:5.1f}% vsGreedy={ev_greed['score']*100:5.1f}% "
+                    f"vsHeur={ev_heur['score']*100:5.1f}% (W{ev_heur['win_rate']*100:.0f}/D{ev_heur['draw_rate']*100:.0f}/L{ev_heur['loss_rate']*100:.0f}) | "
+                    f"ent={np.mean(ent_vals):.2f} vf={np.mean(vf_losses):.3f}",
+                    flush=True,
+                )
+                meta = {
+                    "update": update,
+                    "total_steps": total_steps,
+                    "roster": env.roster,
+                    "monster_vocab": env.info["monster_vocab"],
+                    "move_vocab": env.info["move_vocab"],
+                    "eval": {"random": ev_rand, "greedy": ev_greed, "heuristic": ev_heur},
+                }
+                save_checkpoint(ckpt_dir / "latest.pt", model, meta)
+                if combo > best_score:
+                    best_score = combo
+                    save_checkpoint(ckpt_dir / "best.pt", model, meta)
+                    export_onnx(model, ckpt_dir / "policy.onnx")
+
+        print(f"[seer-rl] Done! Best composite score={best_score*100:.1f}%, saved to {ckpt_dir}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Train Seer 1v1 RL Entity Transformer via MaskablePPO + PFSP")
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--envs-per-worker", type=int, default=16)
+    p.add_argument("--rollout-steps", type=int, default=32)
+    p.add_argument("--updates", type=int, default=60)
+    p.add_argument("--ppo-epochs", type=int, default=4)
+    p.add_argument("--minibatch", type=int, default=256)
+    p.add_argument("--d-model", type=int, default=128)
+    p.add_argument("--layers", type=int, default=4)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--gamma", type=float, default=0.99)
+    p.add_argument("--gae-lambda", type=float, default=0.95)
+    p.add_argument("--clip-eps", type=float, default=0.2)
+    p.add_argument("--vf-coef", type=float, default=0.5)
+    p.add_argument("--ent-coef", type=float, default=0.015)
+    p.add_argument("--shaping", type=float, default=0.05)
+    p.add_argument("--snapshot-interval", type=int, default=8)
+    p.add_argument("--eval-interval", type=int, default=10)
+    p.add_argument("--save-dir", type=str, default="checkpoints")
+    p.add_argument("--cpu", action="store_true")
+    train(p.parse_args())
+
+
+if __name__ == "__main__":
+    main()
