@@ -10,6 +10,7 @@ import {META_B2A_PASSIVE_OPS, metaBatch2ABlocks} from './meta-ops-b2a.mjs';
 import {metaBatch2BBlocks} from './meta-ops-b2b.mjs';
 import {META_B3A_PASSIVE_OPS} from './meta-ops-b3a.mjs';
 import {metaBatch3BBlocks} from './meta-ops-b3b.mjs';
+import {metaBatch4BBlocks} from './meta-ops-b4b.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -385,6 +386,7 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, kind)) return true;
   if (!bossOnly && metaBatch2BBlocks(fighter, kind, random)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, kind)) return true;
+  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, kind, id)) return true;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;

@@ -462,6 +462,24 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     }
     return true;
   }
+  if (s.kind === 'noUpFixedDmg') {
+    const hasUp = ['atk', 'def', 'spAtk', 'spDef', 'spd', 'accuracy'].some(k => (self.stages?.[k] ?? 0) > 0);
+    if (!hasUp && ctx.target.hp > 0) {
+      const fd = h.hurt(ctx, ctx.target, {fixed: s.amount}, 'fixed');
+      ctx.log(`${ctx.target.name} 受到 ${fd} 点固定伤害`);
+    }
+    return true;
+  }
+  if (s.kind === 'selfHpPink') {
+    if (ctx.target.hp > 0 && self.hp > 1) {
+      const cost = Math.min(self.hp - 1, Math.floor(self.maxHp / Math.max(1, s.frac)));
+      if (cost > 0) {
+        self.hp -= cost;
+        h.applyPink(ctx, ctx.target, cost);
+      }
+    }
+    return true;
+  }
   if (s.kind === 'drainOrTrue') {
     const hpBefore = ctx.target.hp;
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
