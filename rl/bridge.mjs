@@ -6,6 +6,11 @@ import {evaluateStateValue} from '../simulator/strategy-search.mjs';
 import {analyzeStrategy} from '../simulator/strategy.mjs';
 import {loadReadyRoster, RULE_MODES} from './roster.mjs';
 import {
+  SUIT_POOL, TITLE_POOL, ARCHETYPE_IDS, CORE_RESIST_NAMES,
+  buildPeakFighterConfig, sampleTeamBuildConfigs,
+} from './builds.mjs';
+import fs from 'node:fs';
+import {
   GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM,
   numFightersForTeamSize, numActionsForTeamSize,
   encodeObservation, getLegalActionMask, actionIndexToEngine,
@@ -24,6 +29,11 @@ const getStrArg = (flag, fallback) => {
 const NUM_ENVS = Math.max(1, getArg('--envs', 16));
 const TEAM_SIZE = Math.min(6, Math.max(1, getArg('--team-size', 1)));
 const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--rule-mode', 'sports') : 'sports';
+const BUILD_MODE = getStrArg('--build-mode', 'fixed'); // 'fixed' or 'random' (co-evolution build sampling)
+const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
+const BUILD_PROFILE = BUILD_PROFILE_PATH && fs.existsSync(BUILD_PROFILE_PATH)
+  ? JSON.parse(fs.readFileSync(BUILD_PROFILE_PATH, 'utf8'))
+  : null;
 const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
@@ -194,7 +204,20 @@ function pickBuiltInAction(state, side, botType) {
   return legal[0];
 }
 
-function resetOne(idx, spec = null, seed = null) {
+function buildConfigsForIndices(indices, buildSpec = null) {
+  if (Array.isArray(buildSpec) && buildSpec.length === indices.length) {
+    return indices.map((i, k) => buildPeakFighterConfig(roster[i], roster[i].monster, buildSpec[k] || {}));
+  }
+  if (buildSpec && typeof buildSpec === 'object' && !Array.isArray(buildSpec)) {
+    return indices.map(i => buildPeakFighterConfig(roster[i], roster[i].monster, buildSpec));
+  }
+  if (BUILD_MODE === 'random') {
+    return sampleTeamBuildConfigs(roster, indices, nextRand, BUILD_PROFILE);
+  }
+  return indices.map(i => structuredClone(roster[i].config));
+}
+
+function resetOne(idx, spec = null, seed = null, buildPair = null) {
   const s = seed ?? (Math.floor(nextRand() * 0x7fffffff) + 1);
   if (TEAM_SIZE > 1) {
     let teamAIdx, teamBIdx;
@@ -209,8 +232,8 @@ function resetOne(idx, spec = null, seed = null) {
       seed: s,
       mode: 'experimental',
       teams: [
-        teamAIdx.map(i => structuredClone(roster[i].config)),
-        teamBIdx.map(i => structuredClone(roster[i].config)),
+        buildConfigsForIndices(teamAIdx, buildPair?.[0] ?? null),
+        buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null),
       ],
     }, data);
     envs[idx] = state;
@@ -224,10 +247,12 @@ function resetOne(idx, spec = null, seed = null) {
     aIdx = Math.floor(nextRand() * roster.length);
     bIdx = Math.floor(nextRand() * roster.length);
   }
+  const [cfgA] = buildConfigsForIndices([aIdx], buildPair?.[0] ? [buildPair[0]] : null);
+  const [cfgB] = buildConfigsForIndices([bIdx], buildPair?.[1] ? [buildPair[1]] : null);
   const state = createBattle({
     seed: s,
     mode: 'experimental',
-    fighters: [structuredClone(roster[aIdx].config), structuredClone(roster[bIdx].config)],
+    fighters: [cfgA, cfgB],
   }, data);
   envs[idx] = state;
   envMeta[idx] = {aIdx, bIdx, seed: s};
@@ -260,6 +285,8 @@ rl.on('line', async (line) => {
         num_envs: NUM_ENVS,
         team_size: TEAM_SIZE,
         rule_mode: RULE_MODE,
+        build_mode: BUILD_MODE,
+        build_spaces: {suits: SUIT_POOL, titles: TITLE_POOL, archetypes: ARCHETYPE_IDS, resistances: CORE_RESIST_NAMES},
         dims: {global: GLOBAL_DIM, fighter: FIGHTER_DIM, action: ACTION_DIM, num_fighters: NUM_FIGHTERS, num_actions: NUM_ACTIONS},
         monster_vocab_size: monsterVocab.size + 1,
         move_vocab_size: moveVocab.size + 1,
@@ -274,11 +301,12 @@ rl.on('line', async (line) => {
       const indices = req.indices ?? Array.from({length: NUM_ENVS}, (_, i) => i);
       const specs = req.teams ?? req.pairs ?? null;
       const seeds = req.seeds ?? null;
+      const builds = req.builds ?? null;
       const obs0 = [];
       const obs1 = [];
       for (let k = 0; k < indices.length; k++) {
         const idx = indices[k];
-        const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null);
+        const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
         const [o0, o1] = packObs(st);
         obs0.push(o0);
         obs1.push(o1);

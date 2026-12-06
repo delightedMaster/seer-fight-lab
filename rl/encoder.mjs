@@ -15,9 +15,11 @@ import {hasGammaCritGuard} from '../simulator/traits/meta-ops.mjs';
 import {STAT_KEYS} from '../simulator/effects/ops.mjs';
 
 export const GLOBAL_DIM = 14;
-export const FIGHTER_DIM = 64;
+export const FIGHTER_DIM = 72;
 export const ACTION_DIM = 34;
 export const MAX_STATUS_ID = 28;
+// Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(13), 焚烬(15)
+const CORE_RES_IDS = [8, 7, 6, 5, 13, 15];
 
 // Default 1v1 constants kept for backward compatibility
 export const NUM_FIGHTERS = 2;
@@ -94,7 +96,7 @@ function encodeFighter(f, isSelf, isActive) {
   }
   p += MAX_STATUS_ID;
 
-  // Exclusive soul / field state (8) -> total 7+5+6+10+28+8 = 64
+  // Exclusive soul / field state (8) -> 64
   vec[p++] = clamp((f.turnsOnField ?? 0) / 10, 0, 1);
   vec[p++] = mirrorCount(f) / 4;
   vec[p++] = shentuLayers(f) / 7;
@@ -103,6 +105,21 @@ function encodeFighter(f, isSelf, isActive) {
   vec[p++] = hasGammaCritGuard(f) ? 1 : 0;
   vec[p++] = f.type === 223 ? 1 : 0;
   vec[p++] = clamp((f.lastAttackTaken ?? 0) / 1000, 0, 2);
+
+  // Build-awareness features (8): 2 suit one-hot + 6 core resistance levels -> total 72
+  const suitId = f.equipment?.suit?.id ?? null;
+  vec[p++] = suitId === 'huangyu_shenlin' ? 1 : 0;
+  vec[p++] = suitId === 'yingyi_caijue' ? 1 : 0;
+  const res = f.resistance;
+  for (const sid of CORE_RES_IDS) {
+    let pct = 0;
+    if (res) {
+      if (res.primary === sid) pct = res.primaryPct ?? 55;
+      else if (res.secondary === sid) pct = res.secondaryPct ?? 18;
+      else pct = res.otherPct ?? 5;
+    }
+    vec[p++] = clamp(pct / 55, 0, 1);
+  }
 
   return vec;
 }

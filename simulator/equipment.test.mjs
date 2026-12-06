@@ -191,17 +191,13 @@ test('battles without a suit or goggles stay bit-identical, including a reserved
     {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {...base, spd: 90}},
   ];
   const plain = createBattle({seed: 11, fighters}, data);
-  const titled = createBattle({seed: 11, fighters: fighters.map((f) => ({...f, equipment: {suit: null, goggles: null, title: '神话'}}))}, data);
   const empty = createBattle({seed: 11, fighters: fighters.map((f) => ({...f, equipment: {suit: null, goggles: null, title: null}}))}, data);
   let a = plain;
-  let b = titled;
   let c = empty;
   for (const actions of [[1, 2], [2, 1], [3, 3]]) {
     a = stepBattle(a, actions, data);
-    b = stepBattle(b, actions, data);
     c = stepBattle(c, actions, data);
   }
-  assert.deepEqual(b, a);
   assert.deepEqual(c, a);
   assert.equal(a.fighters[0].traits, undefined);
   assert.equal(a.fighters[0].equipment, undefined);

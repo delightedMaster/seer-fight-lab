@@ -49,12 +49,30 @@ class ObsBatch:
 
 
 class _NodeWorker:
-    def __init__(self, envs_per_worker: int, team_size: int = 1, rule_mode: str = "sports", node_bin: str = "node"):
+    def __init__(
+        self,
+        envs_per_worker: int,
+        team_size: int = 1,
+        rule_mode: str = "sports",
+        build_mode: str = "fixed",
+        build_profile: str | None = None,
+        node_bin: str = "node",
+    ):
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
         self.rule_mode = rule_mode
+        cmd = [
+            node_bin,
+            str(BRIDGE_SCRIPT),
+            "--envs", str(envs_per_worker),
+            "--team-size", str(team_size),
+            "--rule-mode", str(rule_mode),
+            "--build-mode", str(build_mode),
+        ]
+        if build_profile:
+            cmd.extend(["--build-profile", str(build_profile)])
         self.proc = subprocess.Popen(
-            [node_bin, str(BRIDGE_SCRIPT), "--envs", str(envs_per_worker), "--team-size", str(team_size), "--rule-mode", str(rule_mode)],
+            cmd,
             cwd=str(REPO_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -98,15 +116,25 @@ class SeerVecEnv:
         envs_per_worker: int = 16,
         team_size: int = 1,
         rule_mode: str = "sports",
+        build_mode: str = "fixed",
+        build_profile: str | None = None,
         node_bin: str = "node",
     ):
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
         self.rule_mode = rule_mode
+        self.build_mode = build_mode
         self.num_envs = num_workers * envs_per_worker
         self.workers = [
-            _NodeWorker(envs_per_worker, team_size=team_size, rule_mode=rule_mode, node_bin=node_bin)
+            _NodeWorker(
+                envs_per_worker,
+                team_size=team_size,
+                rule_mode=rule_mode,
+                build_mode=build_mode,
+                build_profile=build_profile,
+                node_bin=node_bin,
+            )
             for _ in range(num_workers)
         ]
         self.pool = ThreadPoolExecutor(max_workers=num_workers)
@@ -121,6 +149,7 @@ class SeerVecEnv:
         pairs: list[list[int]] | None = None,
         teams: list[list[list[int]]] | None = None,
         seeds: list[int] | None = None,
+        builds: list[Any] | None = None,
     ) -> tuple[ObsBatch, ObsBatch]:
         def _run(w_idx: int) -> dict[str, Any]:
             s = w_idx * self.envs_per_worker
@@ -132,6 +161,8 @@ class SeerVecEnv:
                 payload["pairs"] = pairs[s:e]
             if seeds is not None:
                 payload["seeds"] = seeds[s:e]
+            if builds is not None:
+                payload["builds"] = builds[s:e]
             return self.workers[w_idx].call(payload)
 
         results = list(self.pool.map(_run, range(self.num_workers)))

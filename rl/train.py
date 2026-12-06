@@ -192,8 +192,22 @@ def train(args: argparse.Namespace) -> None:
     eval_episodes = args.eval_episodes if args.eval_episodes > 0 else (98 if team_size == 1 else 48)
 
     with (
-        SeerVecEnv(num_workers=args.workers, envs_per_worker=args.envs_per_worker, team_size=team_size, rule_mode=args.rule_mode) as env,
-        SeerVecEnv(num_workers=min(8, args.workers), envs_per_worker=8, team_size=team_size, rule_mode=args.rule_mode) as eval_env,
+        SeerVecEnv(
+            num_workers=args.workers,
+            envs_per_worker=args.envs_per_worker,
+            team_size=team_size,
+            rule_mode=args.rule_mode,
+            build_mode=args.build_mode,
+            build_profile=args.build_profile,
+        ) as env,
+        SeerVecEnv(
+            num_workers=min(8, args.workers),
+            envs_per_worker=8,
+            team_size=team_size,
+            rule_mode=args.rule_mode,
+            build_mode=args.build_mode,
+            build_profile=args.build_profile,
+        ) as eval_env,
     ):
         print(f"[seer-rl] mode={team_size}v{team_size} | roster={len(env.roster)} pets: {[r['name'] for r in env.roster]}")
         print(f"[seer-rl] total_envs={env.num_envs} ({args.workers} workers x {args.envs_per_worker} envs) | dims={env.dims}")
@@ -425,6 +439,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Train Seer 1v1-6v6 RL Entity Transformer via MaskablePPO + PFSP")
     p.add_argument("--team-size", type=int, default=1, help="Monsters per team (1 for 1v1, 3 for 3v3, 6 for 6v6)")
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"], help="sports (限2<=2, 限3<=3) or wild")
+    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"], help="fixed Peak preset or random/co-evolution build sampling")
+    p.add_argument("--build-profile", type=str, default=None, help="Optional JSON path with outer co-evolution build weights")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--envs-per-worker", type=int, default=16)
     p.add_argument("--rollout-steps", type=int, default=32)
