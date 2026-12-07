@@ -39,7 +39,7 @@ test('镇世·乔特鲁德 (4186 / 2028): 双龙入场护盾、金祖挡致命�
 
   assert.equal(b0.fighters[0].traitState?.['qiao:jinzu']?.a, 1);
   assert.equal(b0.fighters[0].traitState?.['qiao:xuanyuan']?.a, 1);
-  assert.ok(b0.fighters[0].shield >= 600, `expected >=600 entry shield, got ${b0.fighters[0].shield}`);
+  assert.equal(b0.fighters[0].shield, 300, `expected 300 entry shield in 1v1 (Qiao + Jinzu + Xuanyuan union), got ${b0.fighters[0].shield}`);
 
   // 1) Lethal hit triggers 金祖之龍 sacrifice -> survive at 20% maxHp + drains foe PP when no status
   const c1 = cloneBattleState(b0);

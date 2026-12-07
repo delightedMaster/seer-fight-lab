@@ -4,18 +4,23 @@
 //   - Action tokens: 7 (1v1) or 7 + teamSize (team battle: moves[0..4], hp, pp, switch[0..K-1])
 import {
   attackStat, defenseStat, attackRollRaw, actingSpeed, effectiveness, stabMultiplier,
-  isTeamBattle, legalSwitchSlots, canUseMoveSlot,
+  isTeamBattle, legalSwitchSlots, canUseMoveSlot, stageMultiplier,
 } from '../simulator/engine.mjs';
 import {
   blocksFifthSkill, hasOverclock, hasSubjugated, hasStatusImmunity,
 } from '../simulator/statuses.mjs';
 import {mirrorCount} from '../simulator/effects/meta-batch1.mjs';
 import {shentuLayers, nimingLayers, huangguLayers} from '../simulator/effects/meta-batch1b.mjs';
+import {getWudao, isXinAlive, isXinDead, getScales} from '../simulator/effects/meta-batch2a.mjs';
+import {ningjieLayers} from '../simulator/effects/meta-batch2b.mjs';
+import {heroGloryLayers, wuzhuTurns, weiqieTurns} from '../simulator/effects/meta-batch3a.mjs';
+import {starDialTicks, isStarDialReturning, devilCurseLayers} from '../simulator/effects/meta-batch4b.mjs';
 import {hasGammaCritGuard} from '../simulator/traits/meta-ops.mjs';
 import {STAT_KEYS} from '../simulator/effects/ops.mjs';
+import {getPublicNeutralStats} from './live-memory.mjs';
 
-export const GLOBAL_DIM = 14;
-export const FIGHTER_DIM = 72;
+export const GLOBAL_DIM = 34;
+export const FIGHTER_DIM = 112;
 export const ACTION_DIM = 34;
 export const MAX_STATUS_ID = 28;
 // Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(16), 焚烬(20)
@@ -37,81 +42,237 @@ const TAG_CLEAR_ROUND = new Set([33, 679, 781, 879, 901, 913, 928, 942, 945, 959
 const TAG_CLEAR_OR_STEAL_UP = new Set([33, 143, 485, 548, 805, 859, 872, 905, 970, 985, 995, 1061, 1232, 1361, 1471, 1974, 2612]);
 const TAG_INFLICT_CONTROL = new Set([10, 15, 16, 22, 94, 163, 176, 470, 603, 936, 1040, 1106, 1231, 1322, 1337, 1365, 1756, 1837, 2001, 2337, 2533, 2579, 2615, 2616]);
 const TAG_STATUS_IMMUNE = new Set([48, 191, 928, 1440, 1700]);
-const TAG_HEAL = new Set([1, 43, 450, 505, 532, 837, 894, 971, 1065, 1239, 1290, 2171, 2327, 2333, 2590, 2613]);
+const TAG_HEAL = new Set([1, 43, 57, 77, 89, 153, 417, 450, 505, 532, 597, 615, 651, 707, 717, 762, 791, 796, 801, 837, 894, 923, 971, 1039, 1065, 1067, 1239, 1290, 1396, 1842, 1875, 1924, 1927, 1983, 2171, 2327, 2333, 2590, 2613]);
 const TAG_BUFF = new Set([4, 433, 523, 585, 626, 749, 806, 843, 885, 946, 959, 1001, 1283, 2621]);
 const TAG_BLOCK_STATUS = new Set([478, 695, 781, 872, 936, 980, 985, 1019, 1756, 2369, 2433, 2616]);
 const TAG_DEFENSE_OR_SHIELD = new Set([44, 46, 49, 50, 52, 58, 77, 78, 125, 128, 408, 426, 432, 463, 491, 693, 811, 871, 1235, 1751, 2334, 2615]);
 const TAG_FIXED_OR_PINK = new Set([29, 60, 456, 683, 793, 859, 1017, 1214, 1231, 1336, 1474, 1751, 2330, 2590, 2612]);
 
+// Precomputed bitmask flags for move SideEffect semantic tags (eliminates 9x .some() per move per step)
+const TAG_BITS = [
+  TAG_CLEAR_ROUND,       // bit 0 -> vec[20]
+  TAG_CLEAR_OR_STEAL_UP, // bit 1 -> vec[21]
+  TAG_INFLICT_CONTROL,   // bit 2 -> vec[22]
+  TAG_STATUS_IMMUNE,     // bit 3 -> vec[23]
+  TAG_HEAL,              // bit 4 -> vec[24]
+  TAG_BUFF,              // bit 5 -> vec[25]
+  TAG_BLOCK_STATUS,      // bit 6 -> vec[26]
+  TAG_DEFENSE_OR_SHIELD, // bit 7 -> vec[27]
+  TAG_FIXED_OR_PINK,     // bit 8 -> vec[28]
+];
+const _moveTagCache = new WeakMap();
+function getMoveTagBits(move) {
+  let bits = _moveTagCache.get(move);
+  if (bits !== undefined) return bits;
+  bits = 0;
+  const se = move.SideEffect;
+  if (se && se.length) {
+    for (let i = 0; i < se.length; i++) {
+      const id = se[i];
+      for (let b = 0; b < 9; b++) {
+        if (TAG_BITS[b].has(id)) bits |= (1 << b);
+      }
+    }
+  }
+  _moveTagCache.set(move, bits);
+  return bits;
+}
+
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
+
+const TURN_HEAL_OPS = new Set(['heal', 'drain', 'healFrac', 'healFlat', 'healFracPink', 'drainFrac', 'healFracLow']);
+
+export function isLiveFx(e) {
+  if (!e) return false;
+  if (e.turns != null && e.turns <= 0) return false;
+  if (e.spec?.left != null && e.spec.left <= 0) return false;
+  return true;
+}
+
+export function isTurnHealAura(e) {
+  const op = e?.spec?.op;
+  if (TURN_HEAL_OPS.has(op)) return true;
+  if (op === 'customSkillAura' && typeof e.spec?.kind === 'string' && /heal|drain/i.test(e.spec.kind)) return true;
+  return false;
+}
 
 function hasActiveSpec(fighter, op) {
   return (fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === op);
 }
 
-function encodeFighter(f, isSelf, isActive) {
-  const vec = new Float32Array(FIGHTER_DIM);
-  if (!f) return vec;
-  let p = 0;
+function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = null) {
+  vec.fill(0, base, base + FIGHTER_DIM);
+  if (!f) return;
+  const liveMode = opts?.obsMode === 'live';
+  const revealed = isSelf || isActive || !liveMode || Boolean(opts?.revealed);
+
+  // Unseen opponent bench monster in live Fog-of-War mode:
+  // Identity, HP, stats, resistances, and buffs are hidden; only alive status + loading-screen suit are visible!
+  if (!isSelf && liveMode && !revealed) {
+    vec[base + 0] = 0; // isSelf
+    vec[base + 1] = 0; // isActive
+    vec[base + 2] = f.hp > 0 ? 1 : 0; // alive ball visible
+    vec[base + 3] = f.hp > 0 ? 1.0 : 0.0; // unknown HP defaults to full if alive
+    const suitId = f.equipment?.suit?.id ?? null;
+    vec[base + 64] = suitId === 'huangyu_shenlin' ? 1 : 0;
+    vec[base + 65] = suitId === 'yingyi_caijue' ? 1 : 0;
+    vec[base + 82] = 0; // isRevealed = 0
+    return;
+  }
+
+  let p = base;
   // Core identity & vitality (7)
+  // For a revealed opponent monster currently benched in live mode, use its remembered last-seen HP!
+  const hpVal = (!isSelf && liveMode && !isActive && opts?.lastSeenHp != null) ? opts.lastSeenHp : f.hp;
+  const maxHpVal = (!isSelf && liveMode && !isActive && opts?.lastSeenMaxHp != null) ? opts.lastSeenMaxHp : f.maxHp;
   vec[p++] = isSelf ? 1 : 0;
   vec[p++] = isActive ? 1 : 0;
   vec[p++] = f.hp > 0 ? 1 : 0;
-  vec[p++] = clamp(f.hp / Math.max(1, f.maxHp), 0, 1);
-  vec[p++] = clamp(f.maxHp / 1000, 0, 2);
-  vec[p++] = clamp((f.shield ?? 0) / 1000, 0, 2);
-  vec[p++] = clamp((f.barrier ?? 0) / 1000, 0, 2);
+  vec[p++] = clamp(hpVal / Math.max(1, maxHpVal), 0, 1);
+  vec[p++] = clamp(maxHpVal / 1000, 0, 2);
+  vec[p++] = (isSelf || isActive) ? clamp((f.shield ?? 0) / 1000, 0, 2) : 0;
+  vec[p++] = (isSelf || isActive) ? clamp((f.barrier ?? 0) / 1000, 0, 2) : 0;
 
-  // Panel stats (5)
-  vec[p++] = clamp(f.stats.atk / 500, 0, 2);
-  vec[p++] = clamp(f.stats.def / 500, 0, 2);
-  vec[p++] = clamp(f.stats.spAtk / 500, 0, 2);
-  vec[p++] = clamp(f.stats.spDef / 500, 0, 2);
-  vec[p++] = clamp(f.stats.spd / 500, 0, 2);
+  // Panel stats (5): in live mode, opponent's hidden EV/nature/title panel is NEVER leaked;
+  // use public neutral species baseline stats instead!
+  const panelStats = (!isSelf && liveMode)
+    ? getPublicNeutralStats(opts?.monsterById?.get(f.monsterId))
+    : f.stats;
+  vec[p++] = clamp(panelStats.atk / 500, 0, 2);
+  vec[p++] = clamp(panelStats.def / 500, 0, 2);
+  vec[p++] = clamp(panelStats.spAtk / 500, 0, 2);
+  vec[p++] = clamp(panelStats.spDef / 500, 0, 2);
+  vec[p++] = clamp(panelStats.spd / 500, 0, 2);
 
   // 6 Stat stages (6)
-  for (const k of STAT_KEYS) vec[p++] = clamp((f.stages?.[k] ?? 0) / 6, -1, 1);
+  const st = f.stages;
+  for (let i = 0; i < STAT_KEYS.length; i++) vec[p++] = (isSelf || isActive) ? clamp((st?.[STAT_KEYS[i]] ?? 0) / 6, -1, 1) : 0;
 
-  // Guard / Aura / Protection flags (10)
-  const fx = f.effects || [];
-  const chargeImm = fx.reduce((s, e) => s + (!e.delay && e.spec?.op === 'immuneStatusCharges' ? (e.spec.left ?? 0) : 0), 0);
-  const moonFx = fx.find(e => !e.delay && e.turns > 0 && e.spec?.op === 'moonNight');
-  vec[p++] = (f.attackImmuneHits > 0 || f.attackImmuneTurns > 0) ? 1 : 0;
-  vec[p++] = (f.attackDamageImmuneHits > 0 || f.attackDamageImmuneTurns > 0) ? 1 : 0;
-  vec[p++] = (f.mustCritHits > 0 || f.mustCritTurns > 0) ? 1 : 0;
-  vec[p++] = fx.some(e => e.id === 821 && (e.turns == null || e.turns > 0)) ? 1 : 0;
-  vec[p++] = hasStatusImmunity(f) ? 1 : 0;
+  // Guard / Aura / Protection flags (10) + precise remaining turn counters
+  const fx = (isSelf || isActive) ? (f.effects || []) : [];
+  let chargeImm = 0;
+  let moonTurns = 0;
+  let has821 = 0;
+  let hasReflectStatus = 0;
+  let hasEvade = 0;
+  let hasBlockStatus = 0;
+  let maxHealTurns = 0;
+  let hasHealDealt = 0;
+  let hasHealBlock = 0;
+  let hasBlockAtk = 0;
+  let hasDmgReflect = 0;
+  let outMul = 1;
+  let auraPrio = 0;
+  let hasTurnFixed = 0;
+  let hasTurnStage = 0;
+  let clearableCnt = 0;
+  // Precise Buff remaining turns (legally visible on hover/status bar in live Seer!)
+  let immStatusTurns = 0;
+  let reflectStatusTurns = 0;
+  let blockStatusTurns = 0;
+  let blockAtkTurns = 0;
+  let outMulTurns = 0;
+
+  for (let i = 0; i < fx.length; i++) {
+    const e = fx[i];
+    if (!e) continue;
+    const op = e.spec?.op;
+    const turnsOk = e.turns == null || e.turns > 0;
+    const remT = e.turns == null ? 4 : Math.max(0, e.turns);
+    if (!e.delay) {
+      if (op === 'immuneStatusCharges') chargeImm += (e.spec.left ?? 0);
+      if (e.turns > 0 && op === 'moonNight' && moonTurns === 0) moonTurns = e.turns;
+      if (turnsOk) {
+        if (e.id === 48 || e.id === 191 || op === 'immuneStatus' || e.immuneStatus) {
+          if (remT > immStatusTurns) immStatusTurns = remT;
+        }
+        if (e.reflectStatus) {
+          hasReflectStatus = 1;
+          if (remT > reflectStatusTurns) reflectStatusTurns = remT;
+        }
+        if (op === 'evade') hasEvade = 1;
+        else if (op === 'blockStatus') {
+          hasBlockStatus = 1;
+          if (remT > blockStatusTurns) blockStatusTurns = remT;
+        }
+      }
+    }
+    if (e.id === 821 && turnsOk) has821 = 1;
+
+    if (isLiveFx(e)) {
+      if (isTurnHealAura(e)) {
+        const rem = e.turns == null ? 4 : e.turns;
+        if (rem > maxHealTurns) maxHealTurns = rem;
+      }
+      if (op === 'healDealt') hasHealDealt = 1;
+      if (op === 'healBlock') hasHealBlock = 1;
+      if (op === 'blockAttack' && !e.spec?.actsOn) {
+        hasBlockAtk = 1;
+        if (remT > blockAtkTurns) blockAtkTurns = remT;
+      }
+      if (op === 'damageReflect') hasDmgReflect = 1;
+      if (op === 'outgoingMul' && !e.spec?.actsOn && Number.isFinite(e.spec?.a) && e.spec.a > 0) {
+        outMul *= e.spec.a;
+        if (remT > outMulTurns) outMulTurns = remT;
+      }
+      if (op === 'priority' && !e.spec?.actsOn && Number.isFinite(e.spec?.a)) auraPrio += e.spec.a;
+      if (
+        op === 'fixed' || op === 'fixedAura' || op === 'hpAtkPctDamage' ||
+        (op === 'customSkillAura' && typeof e.spec?.kind === 'string' && /fixed|true|pink/i.test(e.spec.kind))
+      ) hasTurnFixed = 1;
+      if ((op === 'stageVec' || op === 'stageOps' || op === 'turnEndStage' || op === 'turnEndReflectDown') && !e.spec?.foe) {
+        hasTurnStage = 1;
+      }
+      if ((e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin && e.id !== 821) clearableCnt++;
+    }
+  }
+
+  const atkImmRem = (isSelf || isActive)
+    ? Math.max(f.attackImmuneHits ?? 0, f.attackImmuneTurns ?? 0, f.attackDamageImmuneHits ?? 0, f.attackDamageImmuneTurns ?? 0)
+    : 0;
+  vec[p++] = (isSelf || isActive) && (f.attackImmuneHits > 0 || f.attackImmuneTurns > 0) ? 1 : 0;
+  vec[p++] = (isSelf || isActive) && (f.attackDamageImmuneHits > 0 || f.attackDamageImmuneTurns > 0) ? 1 : 0;
+  vec[p++] = (isSelf || isActive) && (f.mustCritHits > 0 || f.mustCritTurns > 0) ? 1 : 0;
+  vec[p++] = has821;
+  vec[p++] = (isSelf || isActive) && hasStatusImmunity(f) ? 1 : 0;
   vec[p++] = clamp(chargeImm / 3, 0, 1);
-  vec[p++] = fx.some(e => e.reflectStatus && !e.delay && (e.turns == null || e.turns > 0)) ? 1 : 0;
-  vec[p++] = hasActiveSpec(f, 'evade') ? 1 : 0;
-  vec[p++] = hasActiveSpec(f, 'blockStatus') ? 1 : 0;
-  vec[p++] = clamp((moonFx?.turns ?? 0) / 5, 0, 1);
+  vec[p++] = hasReflectStatus;
+  vec[p++] = hasEvade;
+  vec[p++] = hasBlockStatus;
+  vec[p++] = clamp(moonTurns / 5, 0, 1);
 
   // 28 abnormal statuses (28)
   const statusBase = p;
-  for (const s of f.statuses || []) {
-    if (s.id >= 1 && s.id <= MAX_STATUS_ID) {
-      vec[statusBase + s.id - 1] = s.turns == null ? 1 : clamp(s.turns / 4, 0.2, 1);
+  const statuses = (isSelf || isActive) ? f.statuses : null;
+  if (statuses && statuses.length) {
+    for (let i = 0; i < statuses.length; i++) {
+      const s = statuses[i];
+      if (s.id >= 1 && s.id <= MAX_STATUS_ID) {
+        vec[statusBase + s.id - 1] = s.turns == null ? 1 : clamp(s.turns / 4, 0.2, 1);
+      }
     }
   }
   p += MAX_STATUS_ID;
 
   // Exclusive soul / field state (8) -> 64
-  vec[p++] = clamp((f.turnsOnField ?? 0) / 10, 0, 1);
-  vec[p++] = mirrorCount(f) / 4;
-  vec[p++] = shentuLayers(f) / 7;
-  vec[p++] = nimingLayers(f) / 5;
-  vec[p++] = huangguLayers(f) / 5;
-  vec[p++] = hasGammaCritGuard(f) ? 1 : 0;
+  vec[p++] = (isSelf || isActive) ? clamp((f.turnsOnField ?? 0) / 10, 0, 1) : 0;
+  vec[p++] = (isSelf || isActive) ? mirrorCount(f) / 4 : 0;
+  vec[p++] = (isSelf || isActive) ? shentuLayers(f) / 7 : 0;
+  vec[p++] = (isSelf || isActive) ? nimingLayers(f) / 5 : 0;
+  vec[p++] = (isSelf || isActive) ? huangguLayers(f) / 5 : 0;
+  vec[p++] = (isSelf || isActive) && hasGammaCritGuard(f) ? 1 : 0;
   vec[p++] = f.type === 223 ? 1 : 0;
-  vec[p++] = clamp((f.lastAttackTaken ?? 0) / 1000, 0, 2);
+  vec[p++] = (isSelf || isActive) ? clamp((f.lastAttackTaken ?? 0) / 1000, 0, 2) : 0;
 
-  // Build-awareness features (8): 2 suit one-hot + 6 core resistance levels -> total 72
+  // Build-awareness features (8): 2 suit one-hot + 6 core resistance levels -> 72
+  // User-confirmed live Seer rules: opponent suit is visible on loading screen, and 6 core resistances
+  // are visible for revealed monsters!
   const suitId = f.equipment?.suit?.id ?? null;
   vec[p++] = suitId === 'huangyu_shenlin' ? 1 : 0;
   vec[p++] = suitId === 'yingyi_caijue' ? 1 : 0;
   const res = f.resistance;
-  for (const sid of CORE_RES_IDS) {
+  for (let i = 0; i < CORE_RES_IDS.length; i++) {
+    const sid = CORE_RES_IDS[i];
     let pct = 0;
     if (res) {
       if (res.primary === sid) pct = res.primaryPct ?? 55;
@@ -121,6 +282,90 @@ function encodeFighter(f, isSelf, isActive) {
     vec[p++] = clamp(pct / 55, 0, 1);
   }
 
+  // Round-class & turn-healing visibility features (10) -> 82
+  if (isActive && activeFoe && activeFoe.effects && activeFoe.effects.length) {
+    const foeFx = activeFoe.effects;
+    for (let i = 0; i < foeFx.length; i++) {
+      const e = foeFx[i];
+      if (!isLiveFx(e) || e.spec?.actsOn !== 'foe') continue;
+      const op = e.spec?.op;
+      const remT = e.turns == null ? 4 : Math.max(0, e.turns);
+      if (op === 'blockAttack') {
+        hasBlockAtk = 1;
+        if (remT > blockAtkTurns) blockAtkTurns = remT;
+      }
+      if (op === 'outgoingMul' && Number.isFinite(e.spec?.a) && e.spec.a > 0) {
+        outMul *= e.spec.a;
+        if (remT > outMulTurns) outMulTurns = remT;
+      }
+      if (op === 'priority' && Number.isFinite(e.spec?.a)) auraPrio += e.spec.a;
+    }
+  }
+
+  vec[p++] = clamp(maxHealTurns / 4, 0, 1);
+  vec[p++] = hasHealDealt;
+  vec[p++] = hasHealBlock;
+  vec[p++] = hasBlockAtk;
+  vec[p++] = hasDmgReflect;
+  vec[p++] = clamp(Math.log2(Math.max(0.125, outMul)) / 2, -1, 1);
+  vec[p++] = clamp(auraPrio / 3, -1, 1);
+  vec[p++] = hasTurnFixed;
+  vec[p++] = hasTurnStage;
+  vec[p++] = clamp(clearableCnt / 5, 0, 1);
+
+  // Live visibility & precise Buff remaining-turn counts (8) -> 90
+  vec[p++] = 1; // isRevealed = 1
+  vec[p++] = clamp(immStatusTurns / 5, 0, 1);
+  vec[p++] = clamp(reflectStatusTurns / 5, 0, 1);
+  vec[p++] = clamp(blockStatusTurns / 4, 0, 1);
+  vec[p++] = clamp(blockAtkTurns / 4, 0, 1);
+  vec[p++] = clamp(atkImmRem / 3, 0, 1);
+  vec[p++] = clamp(outMulTurns / 4, 0, 1);
+  vec[p++] = (!isSelf && isActive) ? (opts?.observedSpeedRel ?? 0) : 0;
+
+  // Batch 2/3/4 & new status visibility features (22) -> total 112
+  const activeOrSelf = isSelf || isActive;
+  let xingciTurns = 0, diliTurns = 0, xingzheTurns = 0;
+  if (statuses && statuses.length) {
+    for (let i = 0; i < statuses.length; i++) {
+      const s = statuses[i];
+      if (s.id === 29) xingciTurns = s.turns == null ? 2 : s.turns;
+      else if (s.id === 31) diliTurns = s.turns == null ? 1 : s.turns;
+      else if (s.id === 33) xingzheTurns = s.turns == null ? 2 : s.turns;
+    }
+  }
+  const liangjieFx = activeOrSelf ? fx.find(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'liangjie') : null;
+  vec[p++] = clamp(xingciTurns / 4, 0, 1);                                                          // 90: 星赐(29)
+  vec[p++] = clamp(diliTurns / 2, 0, 1);                                                            // 91: 砥砺(31)
+  vec[p++] = clamp(xingzheTurns / 4, 0, 1);                                                         // 92: 星哲(33)
+  vec[p++] = clamp((liangjieFx?.turns ?? 0) / 3, 0, 1);                                             // 93: 亮节
+  vec[p++] = starDialTicks(f) / 12;                                                                 // 94: 星盘刻数(下场保留)
+  vec[p++] = activeOrSelf && (f.traitState?.['star:dialGuard']?.l ?? 0) > 0 ? 1 : 0;                // 95: 星盘99%减伤
+  vec[p++] = isStarDialReturning(f) ? 1 : 0;                                                        // 96: 星盘回返期
+  vec[p++] = heroGloryLayers(f) / 5;                                                                // 97: 无极英雄之耀
+  vec[p++] = activeOrSelf ? clamp(wuzhuTurns(f) / 5, 0, 1) : 0;                                     // 98: 武诛剩余回合
+  vec[p++] = activeOrSelf ? clamp(weiqieTurns(f) / 3, 0, 1) : 0;                                    // 99: 威怯剩余回合
+  vec[p++] = clamp((f.traitState?.['counter:fengxie']?.n ?? 0) / 4, 0, 1);                          // 100: 封邪之嶂(下场保留)
+  vec[p++] = clamp((f.traitState?.['counter:liuhunGu']?.n ?? 0) / 4, 0, 1);                         // 101: 留魂之蛊(下场保留)
+  vec[p++] = clamp(devilCurseLayers(f) / 10, 0, 1);                                                 // 102: 魔王咒怨(下场保留)
+  vec[p++] = f.traitState?.['qiao:jinzu']?.a === 1 ? 1 : 0;                                         // 103: 金祖之龍存活
+  vec[p++] = f.traitState?.['qiao:xuanyuan']?.a === 1 ? 1 : 0;                                      // 104: 玄源之㡣存活
+  vec[p++] = clamp(ningjieLayers(f) / 5, 0, 1);                                                     // 105: 宁界之律层数
+  const wd = activeOrSelf ? getWudao(f) : null;
+  vec[p++] = wd ? (wd.path + 1) / 3 : 0;                                                            // 106: 武道(血0.33/邪0.67/天1.0)
+  vec[p++] = wd?.reversed ? 1 : 0;                                                                  // 107: 武道逆转
+  const sc = getScales(f);
+  vec[p++] = sc.countTri / 3;                                                                       // 108: 三色龙鳞(下场保留)
+  vec[p++] = activeOrSelf && sc.white ? 1 : 0;                                                      // 109: 白色龙鳞
+  const xinRec = f.traitState?.['xin:hp'];
+  vec[p++] = isXinAlive(f) ? clamp((xinRec.n ?? 0) / Math.max(1, xinRec.p ?? f.maxHp), 0, 1)
+    : (isXinDead(f) ? -1 : 0);                                                                      // 110: 混元「辛」血量/荒神融合(-1)
+  vec[p++] = activeOrSelf ? clamp((f.traitState?.['leiyi:awaken']?.l ?? 0) / 3, 0, 1) : 0;          // 111: 雷伊觉醒剩余回合
+}
+
+function encodeFighter(f, isSelf, isActive, activeFoe = null) {
+  const vec = new Float32Array(FIGHTER_DIM);
+  encodeFighterInto(f, isSelf, isActive, activeFoe, vec, 0);
   return vec;
 }
 
@@ -141,7 +386,13 @@ export function previewAttackDamage(self, target, move, data) {
   if (power <= 0 || factor === 0) return {dmg: 0, afterShield: 0, factor, stab};
   const atk = attackStat(self, move.Category === 1 ? 'atk' : 'spAtk', target);
   const def = defenseStat(target, move.Category === 1 ? 'def' : 'spDef', false, self);
-  const raw = Math.floor(attackRollRaw(self.level ?? 100, power, atk, def, factor, stab, 236 / 255, 1));
+  let mult = 1;
+  if ((self.statuses || []).some(s => s.id === 29)) mult *= 1.3; // 星赐 +30%
+  if (weiqieTurns(self) > 0) mult *= 0.4; // 威怯 -60%
+  if (wuzhuTurns(self) > 0 && self.hp * 2 < self.maxHp) mult *= 0.5; // 武诛低半血 -50%
+  if (wuzhuTurns(target) > 0 && target.hp * 2 > target.maxHp) mult *= 1.5; // 武诛高半血 +50%
+  if ((target.traitState?.['star:dialGuard']?.l ?? 0) > 0 && !move.SideEffect?.includes(2503)) mult *= 0.01; // 天启星魂99%减伤
+  const raw = Math.floor(attackRollRaw(self.level ?? 100, power, atk, def, factor, stab, 236 / 255, mult));
   const afterShield = Math.max(0, raw - (target.shield ?? 0));
   return {dmg: raw, afterShield, factor, stab};
 }
@@ -241,152 +492,332 @@ export function actionIndexToEngine(state, side, actionIdx) {
   return firstUsable ? firstUsable.id : {type: 'item', item: 'pp'};
 }
 
-export function encodeObservation(state, side, {data, monsterVocab, moveVocab, moveById, teamSize = null}) {
+export function encodeObservationInto(
+  state,
+  side,
+  {data, monsterVocab, moveVocab, moveById, monsterById = null, publicMoveIdsByMonster = null, teamSize = null, obsMode = 'live'},
+  views,
+  envIdx,
+  liveView = null,
+) {
   const self = state.fighters[side];
   const foe = state.fighters[1 - side];
   const hasTeams = isTeamBattle(state);
   const K = teamSize ?? (hasTeams ? state.teams[side].length : 1);
+  const numFighters = 2 * K;
   const numActions = numActionsForTeamSize(K);
   const selfTeam = hasTeams ? state.teams[side] : [self];
   const foeTeam = hasTeams ? state.teams[1 - side] : [foe];
   const selfAct = hasTeams ? state.active[side] : 0;
   const foeAct = hasTeams ? state.active[1 - side] : 0;
-  const maxRounds = state.maxRounds ?? (K > 1 ? 60 : 10);
+  const maxRounds = state.maxRounds ?? (K > 1 ? 50 : 10);
+  const isLive = obsMode === 'live';
 
-  // 1. Global context [14]
-  const globalFeat = new Float32Array(GLOBAL_DIM);
+  // Resolve monster lookup lazily if caller didn't pre-build monsterById
+  let monMap = monsterById;
+  if (!monMap && isLive && data?.monsters) {
+    if (!data._monsterByIdCache) {
+      data._monsterByIdCache = new Map(data.monsters.map(m => [m.ID, m]));
+    }
+    monMap = data._monsterByIdCache;
+  }
+
+  // Build a zero-leak public proxy of active `foe` in live mode (public neutral stats + public/revealed moves)
+  let previewFoe = foe;
+  let foeSpdRef;
   const selfSpd = actingSpeed(self, foe, state);
-  const foeSpd = actingSpeed(foe, self, state);
-  const selfAlive = selfTeam.filter(f => f.hp > 0).length;
-  const foeAlive = foeTeam.filter(f => f.hp > 0).length;
-  const selfTeamHpAvg = selfTeam.reduce((s, f) => s + Math.max(0, f.hp) / Math.max(1, f.maxHp), 0) / Math.max(1, K);
-  const foeTeamHpAvg = foeTeam.reduce((s, f) => s + Math.max(0, f.hp) / Math.max(1, f.maxHp), 0) / Math.max(1, K);
+  let obsSpeedRel = 0;
+  if (isLive) {
+    const foeMon = monMap?.get(foe.monsterId);
+    const pubStats = getPublicNeutralStats(foeMon);
+    const foeSpdStage = foe.stages?.spd ?? 0;
+    foeSpdRef = Math.max(1, Math.floor(pubStats.spd * stageMultiplier(foeSpdStage)));
+    const pubMoveIds = publicMoveIdsByMonster?.get(foe.monsterId) ?? null;
+    const revSet = liveView?.revealedMoves?.[foeAct];
+    let proxyMoves;
+    if (pubMoveIds && pubMoveIds.length) {
+      const merged = new Set(pubMoveIds);
+      if (revSet) for (const id of revSet) merged.add(id);
+      proxyMoves = Array.from(merged, id => ({id, pp: 5}));
+    } else if (revSet && revSet.size) {
+      proxyMoves = Array.from(revSet, id => ({id, pp: 5}));
+    } else {
+      proxyMoves = (foe.moves || []).map(m => ({id: m.id, pp: 5}));
+    }
+    previewFoe = {
+      ...foe,
+      stats: pubStats,
+      moves: proxyMoves,
+    };
+    const key = `${selfAct}:${foeAct}`;
+    const rawRel = liveView?.speedRel?.get(key) ?? 0;
+    const mySpdSt = self.stages?.spd ?? 0;
+    if (rawRel > 0 && mySpdSt >= foeSpdStage) obsSpeedRel = 1;
+    else if (rawRel < 0 && mySpdSt <= foeSpdStage) obsSpeedRel = -1;
+    else if (mySpdSt - foeSpdStage >= 2) obsSpeedRel = 1;
+    else if (foeSpdStage - mySpdSt >= 2) obsSpeedRel = -1;
+  } else {
+    foeSpdRef = actingSpeed(foe, self, state);
+    obsSpeedRel = selfSpd > foeSpdRef ? 1 : selfSpd < foeSpdRef ? -1 : 0;
+  }
 
-  globalFeat[0] = clamp((state.round ?? 0) / maxRounds, 0, 1);
-  globalFeat[1] = clamp((maxRounds - (state.round ?? 0)) / maxRounds, 0, 1);
-  globalFeat[2] = (state.challenger ?? 0) === side ? 1 : 0;
-  globalFeat[3] = clamp((state.prevRoundFixedDmg ?? 0) / 1000, 0, 2);
-  globalFeat[4] = clamp(self.hp / Math.max(1, self.maxHp) - foe.hp / Math.max(1, foe.maxHp), -1, 1);
-  globalFeat[5] = selfSpd > foeSpd ? 1 : selfSpd < foeSpd ? -1 : 0;
-  globalFeat[6] = clamp(selfSpd / Math.max(1, foeSpd) - 1, -1, 1);
-  globalFeat[7] = selfAlive / Math.max(1, K);
-  globalFeat[8] = foeAlive / Math.max(1, K);
-  globalFeat[9] = selfTeamHpAvg;
-  globalFeat[10] = foeTeamHpAvg;
-  globalFeat[11] = state.phase === 'switch' ? 1 : 0;
-  globalFeat[12] = hasOverclock(self) ? 1 : 0;
-  globalFeat[13] = hasSubjugated(foe) ? 1 : 0;
+  // 1. Global context [24]
+  const gOut = views.global;
+  const gBase = envIdx * GLOBAL_DIM;
+  let selfAlive = 0, foeAlive = 0, selfHpSum = 0, foeHpSum = 0;
+  for (let k = 0; k < selfTeam.length; k++) {
+    const f = selfTeam[k];
+    if (f.hp > 0) selfAlive++;
+    selfHpSum += Math.max(0, f.hp) / Math.max(1, f.maxHp);
+  }
+  for (let k = 0; k < foeTeam.length; k++) {
+    const f = foeTeam[k];
+    if (f.hp > 0) foeAlive++;
+    if (!isLive || k === foeAct) {
+      foeHpSum += Math.max(0, f.hp) / Math.max(1, f.maxHp);
+    } else if (f.hp <= 0) {
+      foeHpSum += 0;
+    } else if (liveView?.revealed?.[k]) {
+      foeHpSum += Math.max(0, liveView.lastSeenHp[k]) / Math.max(1, liveView.lastSeenMaxHp[k]);
+    } else {
+      foeHpSum += 1.0; // unseen living bench pet assumed full HP
+    }
+  }
+  const invK = 1 / Math.max(1, K);
 
-  // 2. Fighter tokens [2*K, 64] + fighter_ids [2*K]
-  const fighters = [];
-  const fighterIds = [];
+  gOut[gBase + 0] = clamp((state.round ?? 0) / maxRounds, 0, 1);
+  gOut[gBase + 1] = clamp((maxRounds - (state.round ?? 0)) / maxRounds, 0, 1);
+  gOut[gBase + 2] = (state.challenger ?? 0) === side ? 1 : 0;
+  gOut[gBase + 3] = clamp((state.prevRoundFixedDmg ?? 0) / 1000, 0, 2);
+  gOut[gBase + 4] = clamp(self.hp / Math.max(1, self.maxHp) - foe.hp / Math.max(1, foe.maxHp), -1, 1);
+  gOut[gBase + 5] = obsSpeedRel;
+  gOut[gBase + 6] = clamp(selfSpd / Math.max(1, foeSpdRef) - 1, -1, 1);
+  gOut[gBase + 7] = selfAlive * invK;
+  gOut[gBase + 8] = foeAlive * invK;
+  gOut[gBase + 9] = selfHpSum * invK;
+  gOut[gBase + 10] = foeHpSum * invK;
+  gOut[gBase + 11] = state.phase === 'switch' ? 1 : 0;
+  gOut[gBase + 12] = hasOverclock(self) ? 1 : 0;
+  gOut[gBase + 13] = hasSubjugated(foe) ? 1 : 0;
+
+  // Previous-turn public combat log features [14..23] (legally observable in live Seer!)
+  const lt = liveView?.lastTurn;
+  gOut[gBase + 14] = lt?.hasPrev ?? 0;
+  gOut[gBase + 15] = lt?.selfWentFirst ?? 0;
+  gOut[gBase + 16] = lt?.equalPrioRace ?? 0;
+  gOut[gBase + 17] = lt?.foePhys ?? 0;
+  gOut[gBase + 18] = lt?.foeSpec ?? 0;
+  gOut[gBase + 19] = lt?.foeStatus ?? 0;
+  gOut[gBase + 20] = lt?.foeSwitchOrItem ?? 0;
+  gOut[gBase + 21] = clamp(lt?.foeMovePrio ?? 0, -1, 1);
+  gOut[gBase + 22] = clamp(lt?.foeDmgDealtRatio ?? 0, 0, 2);
+  gOut[gBase + 23] = clamp(lt?.selfDmgDealtRatio ?? 0, 0, 2);
+
+  // Team-level public sideState features [24..33] (10) -> total 34
+  const selfSs = state.sideState?.[side];
+  const foeSs = state.sideState?.[1 - side];
+  gOut[gBase + 24] = (selfSs?.huangyuBoostPct ?? 0) > 0 ? 1 : 0;
+  gOut[gBase + 25] = (foeSs?.huangyuBoostPct ?? 0) > 0 ? 1 : 0;
+  gOut[gBase + 26] = selfSs?.goldenWanxiang ? 1 : 0;
+  gOut[gBase + 27] = foeSs?.goldenWanxiang ? 1 : 0;
+  gOut[gBase + 28] = clamp((selfSs?.xinMarkTurns ?? 0) / 3, 0, 1);
+  gOut[gBase + 29] = clamp((foeSs?.xinMarkTurns ?? 0) / 3, 0, 1);
+  gOut[gBase + 30] = selfSs?.starKeeper?.active ? clamp((selfSs.starKeeper.energy ?? 0) / 1000, 0, 2) : 0;
+  gOut[gBase + 31] = foeSs?.starKeeper?.active ? clamp((foeSs.starKeeper.energy ?? 0) / 1000, 0, 2) : 0;
+  gOut[gBase + 32] = selfTeam.some(m => m?.monsterId === 4800) ? 1 : 0;
+  const foeWujiKnown = !isLive
+    ? foeTeam.some(m => m?.monsterId === 4800)
+    : (foeTeam.some((m, k) => (k === foeAct || liveView?.revealed?.[k]) && m?.monsterId === 4800)
+      || (self.statuses || []).some(s => s.id === 31));
+  gOut[gBase + 33] = foeWujiKnown ? 1 : 0;
+
+  // 2. Fighter tokens [2*K, FIGHTER_DIM] + fighter_ids [2*K]
+  const fOut = views.fighters;
+  const fIdOut = views.fighterIds;
+  const fBase = envIdx * numFighters * FIGHTER_DIM;
+  const fIdBase = envIdx * numFighters;
+  const selfOpts = {obsMode, monsterById: monMap};
   for (let k = 0; k < K; k++) {
     const f = selfTeam[k] ?? null;
-    fighters.push(Array.from(encodeFighter(f, true, k === selfAct)));
-    fighterIds.push(f ? (monsterVocab.get(f.monsterId) ?? 0) : 0);
+    encodeFighterInto(f, true, k === selfAct, foe, fOut, fBase + k * FIGHTER_DIM, selfOpts);
+    fIdOut[fIdBase + k] = f ? (monsterVocab.get(f.monsterId) ?? 0) : 0;
   }
   for (let k = 0; k < K; k++) {
     const f = foeTeam[k] ?? null;
-    fighters.push(Array.from(encodeFighter(f, false, k === foeAct)));
-    fighterIds.push(f ? (monsterVocab.get(f.monsterId) ?? 0) : 0);
+    const isAct = k === foeAct;
+    const isRev = !isLive || isAct || Boolean(liveView?.revealed?.[k]);
+    const foeOpts = {
+      obsMode,
+      monsterById: monMap,
+      revealed: isRev,
+      lastSeenHp: liveView?.lastSeenHp?.[k],
+      lastSeenMaxHp: liveView?.lastSeenMaxHp?.[k],
+      observedSpeedRel: isAct ? obsSpeedRel : 0,
+    };
+    encodeFighterInto(f, false, isAct, self, fOut, fBase + (K + k) * FIGHTER_DIM, foeOpts);
+    fIdOut[fIdBase + K + k] = (f && isRev) ? (monsterVocab.get(f.monsterId) ?? 0) : 0;
   }
 
   // 3. Action candidate tokens [numActions, 34] + move_ids [numActions] + mask [numActions]
   const mask = getLegalActionMask(state, side, K);
-  const regSlots = self.moves.filter(m => !m.fifth);
-  const fifthSlot = self.moves.find(m => m.fifth);
-  const actions = [];
-  const moveIds = new Array(numActions).fill(0);
+  const mOut = views.mask;
+  const mBase = envIdx * numActions;
+  const aOut = views.actions;
+  const aEnvBase = envIdx * numActions * ACTION_DIM;
+  const mvIdOut = views.moveIds;
+  const mvIdBase = envIdx * numActions;
+
+  // Avoid allocating regSlots array per call
+  const regSlots = [null, null, null, null];
+  let regCount = 0;
+  let fifthSlot = null;
+  for (let i = 0; i < self.moves.length; i++) {
+    const m = self.moves[i];
+    if (m.fifth) { if (!fifthSlot) fifthSlot = m; }
+    else if (regCount < 4) regSlots[regCount++] = m;
+  }
+
+  const foeHasEffects = (foe.effects?.length ?? 0) > 0;
+  let foeHasPosStage = false;
+  if (foe.stages) {
+    for (let i = 0; i < STAT_KEYS.length; i++) {
+      if (foe.stages[STAT_KEYS[i]] > 0) { foeHasPosStage = true; break; }
+    }
+  }
+  const foeStatusImm = hasStatusImmunity(foe);
+  const selfOverclock = hasOverclock(self);
 
   for (let a = 0; a < numActions; a++) {
-    const vec = new Float32Array(ACTION_DIM);
-    vec[0] = mask[a] ? 1 : 0;
+    const aBase = aEnvBase + a * ACTION_DIM;
+    aOut.fill(0, aBase, aBase + ACTION_DIM);
+    const isLegal = mask[a] ? 1 : 0;
+    mOut[mBase + a] = isLegal;
+    mvIdOut[mvIdBase + a] = 0;
+    aOut[aBase + 0] = isLegal;
+
     if (a < 5) {
       const slot = a < 4 ? regSlots[a] : fifthSlot;
       const move = slot ? moveById.get(slot.id) : null;
       if (slot && move) {
-        moveIds[a] = moveVocab.get(move.ID) ?? 0;
+        mvIdOut[mvIdBase + a] = moveVocab.get(move.ID) ?? 0;
         const cat = Number(move.Category);
-        vec[1] = cat === 1 ? 1 : 0;
-        vec[2] = cat === 2 ? 1 : 0;
-        vec[3] = cat === 4 ? 1 : 0;
-        vec[4] = 0;
-        vec[5] = 0;
-        vec[6] = a === 4 ? 1 : 0;
-        vec[7] = clamp((move.Power ?? 0) / 160, 0, 1.5);
-        vec[8] = clamp(((move.Priority ?? 0) + (hasOverclock(self) ? 1 : 0)) / 5, -1, 1);
-        vec[9] = clamp((move.Accuracy ?? 100) / 100, 0, 1);
-        vec[10] = move.MustHit ? 1 : 0;
-        vec[11] = clamp(slot.pp / Math.max(1, move.MaxPP ?? 5), 0, 1);
-        vec[12] = slot.pp <= 1 ? 1 : 0;
+        aOut[aBase + 1] = cat === 1 ? 1 : 0;
+        aOut[aBase + 2] = cat === 2 ? 1 : 0;
+        aOut[aBase + 3] = cat === 4 ? 1 : 0;
+        aOut[aBase + 6] = a === 4 ? 1 : 0;
+        aOut[aBase + 7] = clamp((move.Power ?? 0) / 160, 0, 1.5);
+        aOut[aBase + 8] = clamp(((move.Priority ?? 0) + (selfOverclock ? 1 : 0)) / 5, -1, 1);
+        aOut[aBase + 9] = clamp((move.Accuracy ?? 100) / 100, 0, 1);
+        aOut[aBase + 10] = move.MustHit ? 1 : 0;
+        aOut[aBase + 11] = clamp(slot.pp / Math.max(1, move.MaxPP ?? 5), 0, 1);
+        aOut[aBase + 12] = slot.pp <= 1 ? 1 : 0;
 
-        const prev = previewAttackDamage(self, foe, move, data);
-        vec[13] = clamp(prev.factor / 4, 0, 1);
-        vec[14] = prev.stab > 1 ? 1 : 0;
-        vec[15] = clamp(prev.dmg / Math.max(1, foe.hp), 0, 2);
-        vec[16] = clamp(prev.dmg / Math.max(1, foe.maxHp), 0, 2);
-        vec[17] = clamp((prev.afterShield ?? 0) / Math.max(1, foe.hp), 0, 2);
-        vec[18] = (prev.afterShield ?? 0) >= foe.hp && prev.dmg > 0 ? 1 : 0;
-        vec[19] = (move.Priority ?? 0) > 0 ? 1 : (selfSpd > foeSpd ? 0.5 : 0);
+        const prev = previewAttackDamage(self, previewFoe, move, data);
+        aOut[aBase + 13] = clamp(prev.factor / 4, 0, 1);
+        aOut[aBase + 14] = prev.stab > 1 ? 1 : 0;
+        aOut[aBase + 15] = clamp(prev.dmg / Math.max(1, foe.hp), 0, 2);
+        aOut[aBase + 16] = clamp(prev.dmg / Math.max(1, foe.maxHp), 0, 2);
+        aOut[aBase + 17] = clamp((prev.afterShield ?? 0) / Math.max(1, foe.hp), 0, 2);
+        aOut[aBase + 18] = (prev.afterShield ?? 0) >= foe.hp && prev.dmg > 0 ? 1 : 0;
+        aOut[aBase + 19] = (move.Priority ?? 0) > 0 ? 1 : (obsSpeedRel > 0 ? 0.5 : (selfSpd > foeSpdRef ? 0.25 : 0));
 
-        const se = move.SideEffect || [];
-        vec[20] = se.some(id => TAG_CLEAR_ROUND.has(id)) ? 1 : 0;
-        vec[21] = se.some(id => TAG_CLEAR_OR_STEAL_UP.has(id)) ? 1 : 0;
-        vec[22] = se.some(id => TAG_INFLICT_CONTROL.has(id)) ? 1 : 0;
-        vec[23] = se.some(id => TAG_STATUS_IMMUNE.has(id)) ? 1 : 0;
-        vec[24] = se.some(id => TAG_HEAL.has(id)) ? 1 : 0;
-        vec[25] = se.some(id => TAG_BUFF.has(id)) ? 1 : 0;
-        vec[26] = se.some(id => TAG_BLOCK_STATUS.has(id)) ? 1 : 0;
-        vec[27] = se.some(id => TAG_DEFENSE_OR_SHIELD.has(id)) ? 1 : 0;
-        vec[28] = se.some(id => TAG_FIXED_OR_PINK.has(id)) ? 1 : 0;
-        vec[29] = vec[20] > 0 && (foe.effects?.length ?? 0) > 0 ? 1 : 0;
-        vec[30] = vec[21] > 0 && STAT_KEYS.some(k => foe.stages[k] > 0) ? 1 : 0;
-        vec[31] = vec[22] > 0 && !hasStatusImmunity(foe) ? 1 : 0;
+        const bits = getMoveTagBits(move);
+        const b0 = (bits & 1) ? 1 : 0;
+        const b1 = (bits & 2) ? 1 : 0;
+        const b2 = (bits & 4) ? 1 : 0;
+        aOut[aBase + 20] = b0;
+        aOut[aBase + 21] = b1;
+        aOut[aBase + 22] = b2;
+        aOut[aBase + 23] = (bits & 8) ? 1 : 0;
+        aOut[aBase + 24] = (bits & 16) ? 1 : 0;
+        aOut[aBase + 25] = (bits & 32) ? 1 : 0;
+        aOut[aBase + 26] = (bits & 64) ? 1 : 0;
+        aOut[aBase + 27] = (bits & 128) ? 1 : 0;
+        aOut[aBase + 28] = (bits & 256) ? 1 : 0;
+        aOut[aBase + 29] = b0 && foeHasEffects ? 1 : 0;
+        aOut[aBase + 30] = b1 && foeHasPosStage ? 1 : 0;
+        aOut[aBase + 31] = b2 && !foeStatusImm ? 1 : 0;
       }
     } else if (a === 5) {
-      vec[4] = 1;
+      aOut[aBase + 4] = 1;
       const missing = Math.max(0, self.maxHp - self.hp);
-      vec[15] = clamp(Math.min(250, missing) / Math.max(1, self.maxHp), 0, 1);
-      vec[16] = self.hp < self.maxHp * 0.4 ? 1 : 0;
+      aOut[aBase + 15] = clamp(Math.min(250, missing) / Math.max(1, self.maxHp), 0, 1);
+      aOut[aBase + 16] = self.hp < self.maxHp * 0.4 ? 1 : 0;
     } else if (a === 6) {
-      vec[5] = 1;
-      const zeroCount = self.moves.filter(m => m.pp === 0).length;
-      const lowCount = self.moves.filter(m => m.pp <= 1).length;
-      vec[15] = zeroCount / Math.max(1, self.moves.length);
-      vec[16] = lowCount / Math.max(1, self.moves.length);
+      aOut[aBase + 5] = 1;
+      let zeroCount = 0, lowCount = 0;
+      const mlen = self.moves.length;
+      for (let i = 0; i < mlen; i++) {
+        const pp = self.moves[i].pp;
+        if (pp === 0) zeroCount++;
+        if (pp <= 1) lowCount++;
+      }
+      aOut[aBase + 15] = zeroCount / Math.max(1, mlen);
+      aOut[aBase + 16] = lowCount / Math.max(1, mlen);
     } else {
-      // Switch candidate action (slot k = a - 7)
       const k = a - 7;
       const cand = selfTeam[k];
-      vec[32] = 1;
-      vec[33] = state.phase === 'switch' ? 1 : 0;
+      aOut[aBase + 32] = 1;
+      aOut[aBase + 33] = state.phase === 'switch' ? 1 : 0;
       if (cand && cand.hp > 0) {
-        const mu = previewMatchup(cand, foe, data, moveById);
-        const ppAvg = cand.moves.reduce((s, m) => s + m.pp / Math.max(1, moveById.get(m.id)?.MaxPP ?? 5), 0) / Math.max(1, cand.moves.length);
-        vec[7] = clamp(cand.hp / Math.max(1, cand.maxHp), 0, 1);
-        vec[8] = cand.stats.spd > foeSpd ? 1 : 0;
-        vec[9] = clamp(cand.stats.spd / Math.max(1, foeSpd) - 1, -1, 1);
-        vec[10] = k / Math.max(1, K - 1);
-        vec[11] = clamp(ppAvg, 0, 1);
-        vec[13] = clamp(mu.bestOffFactor / 4, 0, 1);
-        vec[14] = clamp(mu.worstDefFactor / 4, 0, 1);
-        vec[15] = clamp(mu.bestCandDmg / Math.max(1, foe.hp), 0, 2);
-        vec[16] = clamp(mu.worstFoeDmg / Math.max(1, cand.hp), 0, 2);
-        vec[17] = mu.bestCandDmg >= foe.hp && mu.bestCandDmg > 0 ? 1 : 0;
-        vec[18] = mu.worstFoeDmg < cand.hp * 0.5 ? 1 : 0;
-        vec[19] = STAT_KEYS.some(sk => foe.stages[sk] > 0) ? 1 : 0;
+        const mu = previewMatchup(cand, previewFoe, data, moveById);
+        let ppSum = 0;
+        const cMoves = cand.moves;
+        for (let i = 0; i < cMoves.length; i++) {
+          ppSum += cMoves[i].pp / Math.max(1, moveById.get(cMoves[i].id)?.MaxPP ?? 5);
+        }
+        const ppAvg = ppSum / Math.max(1, cMoves.length);
+        aOut[aBase + 7] = clamp(cand.hp / Math.max(1, cand.maxHp), 0, 1);
+        aOut[aBase + 8] = cand.stats.spd > foeSpdRef ? 1 : 0;
+        aOut[aBase + 9] = clamp(cand.stats.spd / Math.max(1, foeSpdRef) - 1, -1, 1);
+        aOut[aBase + 10] = k / Math.max(1, K - 1);
+        aOut[aBase + 11] = clamp(ppAvg, 0, 1);
+        aOut[aBase + 13] = clamp(mu.bestOffFactor / 4, 0, 1);
+        aOut[aBase + 14] = clamp(mu.worstDefFactor / 4, 0, 1);
+        aOut[aBase + 15] = clamp(mu.bestCandDmg / Math.max(1, foe.hp), 0, 2);
+        aOut[aBase + 16] = clamp(mu.worstFoeDmg / Math.max(1, cand.hp), 0, 2);
+        aOut[aBase + 17] = mu.bestCandDmg >= foe.hp && mu.bestCandDmg > 0 ? 1 : 0;
+        aOut[aBase + 18] = mu.worstFoeDmg < cand.hp * 0.5 ? 1 : 0;
+        aOut[aBase + 19] = foeHasPosStage ? 1 : 0;
       }
     }
-    actions.push(Array.from(vec));
   }
 
+  views.needAction[envIdx] = sideNeedsAction(state, side) ? 1 : 0;
+}
+
+export function encodeObservation(state, side, ctx, liveView = null) {
+  const hasTeams = isTeamBattle(state);
+  const K = ctx.teamSize ?? (hasTeams ? state.teams[side].length : 1);
+  const numFighters = 2 * K;
+  const numActions = numActionsForTeamSize(K);
+  const views = {
+    global: new Float32Array(GLOBAL_DIM),
+    fighters: new Float32Array(numFighters * FIGHTER_DIM),
+    fighterIds: new Int32Array(numFighters),
+    actions: new Float32Array(numActions * ACTION_DIM),
+    moveIds: new Int32Array(numActions),
+    mask: new Uint8Array(numActions),
+    needAction: new Uint8Array(1),
+  };
+  encodeObservationInto(state, side, ctx, views, 0, liveView);
+  const fighters = new Array(numFighters);
+  for (let i = 0; i < numFighters; i++) {
+    fighters[i] = Array.from(views.fighters.subarray(i * FIGHTER_DIM, (i + 1) * FIGHTER_DIM));
+  }
+  const actions = new Array(numActions);
+  for (let i = 0; i < numActions; i++) {
+    actions[i] = Array.from(views.actions.subarray(i * ACTION_DIM, (i + 1) * ACTION_DIM));
+  }
+  const mask = new Array(numActions);
+  for (let i = 0; i < numActions; i++) mask[i] = Boolean(views.mask[i]);
   return {
-    global: Array.from(globalFeat),
+    global: Array.from(views.global),
     fighters,
-    fighter_ids: fighterIds,
+    fighter_ids: Array.from(views.fighterIds),
     actions,
-    move_ids: moveIds,
+    move_ids: Array.from(views.moveIds),
     mask,
-    need_action: sideNeedsAction(state, side),
+    need_action: Boolean(views.needAction[0]),
   };
 }

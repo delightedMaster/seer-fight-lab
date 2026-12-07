@@ -53,29 +53,26 @@ function huangyuRules() {
     {
       hook: 'afterDamage',
       if: [{op: 'strikeDamage', compare: 'gte', value: HUANGYU_RETALIATION}],
-      then: [{
-        hook: 'afterDamage',
-        duration: {kind: 'nTimes', n: 1, rearm: true},
-        actions: [{
-          hook: 'modifyOutgoing',
-          if: [{op: 'damagingAttack'}],
-          then: [{op: 'mulOutgoing', pct: HUANGYU_BOOST_PCT}],
-        }],
-      }],
+      then: [{op: 'huangyuArmBoost', pct: HUANGYU_BOOST_PCT}],
     },
     {
-      hook: 'turnEnd',
+      hook: 'modifyOutgoing',
+      if: [{op: 'damagingAttack'}],
+      then: [{op: 'huangyuConsumeBoost'}],
+    },
+    {
+      hook: 'battlePhaseEnd',
       if: [
-        {op: 'roundIs', n: HUANGYU_FIRST_ROUND},
+        {op: 'turnsOnFieldIs', n: HUANGYU_FIRST_ROUND},
         {op: 'marked', key: STRUCK, present: true},
       ],
       then: [{op: 'heal', fraction: HUANGYU_OPENING_HEAL_FRACTION}],
     },
     {
-      hook: 'turnEnd',
+      hook: 'battlePhaseEnd',
       if: [{op: 'marked', key: STRUCK, present: false}],
       then: [{
-        hook: 'turnEnd',
+        hook: 'battlePhaseEnd',
         duration: {kind: 'nextTurn', refresh: true},
         actions: [{
           hook: 'afterAttack',
@@ -95,7 +92,7 @@ function yingyiRules() {
     {hook: 'onEntry', op: 'yingyiEntry'},
     {hook: 'turnStart', op: 'yingyiTurnStart'},
     {hook: 'modifyOutgoing', if: [{op: 'damagingAttack'}], then: [{op: 'yingyiOutgoing'}]},
-    {hook: 'turnEnd', op: 'yingyiFirstTurnEnd'},
+    {hook: 'unbeatenEnd', op: 'yingyiFirstTurnEnd'},
   ];
 }
 

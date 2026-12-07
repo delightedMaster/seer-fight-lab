@@ -1,6 +1,6 @@
 // Meta Top 20 Batch 2B soul primitives: 神觉·米斯蒂克 (1878), 极渊DS-001 (1987), 圣光莫妮卡 (2072), 蓓丽安特 (1844).
 import {applyChanneledDamage, addStage, STAT_KEYS} from '../effects/ops.mjs';
-import {applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
 import {addChiyongLock, ningjieLayers} from '../effects/meta-batch2b.mjs';
 
 function ensureSideState(state, side) {
@@ -139,8 +139,8 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
     ds001TurnEnd(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const st = ensureTs(ctx.self);
-      const turb = st['ds:turbulence']?.b === (ctx.state?.round ?? 0);
-      const chance = turb ? 100 : 20;
+      // 算力乱流仅影响特性，不影响回合末 5 项 20% 魂印收益
+      const chance = 20;
       let anyHit = false;
       if (ctx.random() * 100 < chance) {
         if (ctx.self.statuses?.length) { ctx.self.statuses = []; anyHit = true; }
@@ -163,7 +163,7 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
         anyHit = true;
       }
       if (anyHit) {
-        ctx.log(`${ctx.self.name} 回合结束触发算力五重收益（${turb ? '算力乱流 100%' : '20%'}）`);
+        ctx.log(`${ctx.self.name} 回合结束触发算力五重收益（20%）`);
       } else {
         const comp = st['ds:compute'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
         comp.n += 20;
@@ -244,14 +244,20 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
     // =================== 蓓丽安特 (1844) ===================
     belianteEntry(_node, ctx) {
       if (ctx.approx || !ctx.state) return false;
-      const side = ctx.state.fighters.indexOf(ctx.self);
+      const side = ctx.side ?? ctx.state.fighters.indexOf(ctx.self);
       if (side < 0) return false;
       const ss = ensureSideState(ctx.state, side);
       if (!ss.starKeeper) {
-        // 默认记录睡眠 (id 8, 控制类) 作为最高异常抗性项
-        ss.starKeeper = {active: false, recordedStatusId: 8, energy: 0};
-        ctx.self._starConvertStatus = 8;
-        ctx.log(`${ctx.self.name} 开启「星执」（记录控制类异常：睡眠）`);
+        // 战斗开始记录自身最高控制类异常抗性项（读取 resistance.primary，默认睡眠 id 8）
+        let recId = 8;
+        const primName = ctx.self.resistance?.primary;
+        if (primName) {
+          const found = Object.entries(STATUS_DEFS).find(([, def]) => def?.name === primName);
+          if (found) recId = Number(found[0]);
+        }
+        ss.starKeeper = {active: false, recordedStatusId: recId, energy: 0};
+        ctx.self._starConvertStatus = recId;
+        ctx.log(`${ctx.self.name} 战斗开始开启「星执」（记录控制类异常：${STATUS_DEFS[recId]?.name ?? '睡眠'}）`);
       }
       return true;
     },

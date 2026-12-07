@@ -221,7 +221,7 @@ flowchart TD
 
 ### 多回合前向搜索规划器 (Multi-turn Search Planner)
 
-不仅局限于当回合贪心，默认启用的多回合搜索规划器（[`docs/strategy-global-design.md`](docs/strategy-global-design.md)）实现了更远见的前向决策：
+不仅局限于当回合贪心，默认启用的多回合搜索规划器（[`docs/design/strategy-global-design.md`](docs/design/strategy-global-design.md)）实现了更远见的前向决策：
 - **期望状态转移**：基于期望伤害与能力变化闭式模型，避免组合爆炸。
 - **深度受限博弈树**：在有限时间/节点预算下，修剪次优分支，生成整局行动主线。
 
@@ -253,12 +253,15 @@ flowchart TD
 
 深入了解项目各模块的机制细节与技术依据，请参阅：
 
-- [基础战斗实验室说明 (docs/simulator.md)](docs/simulator.md) — 规则边界、药品限制与效果覆盖总清单
-- [策略模拟器设计说明 (docs/strategy-simulator.md)](docs/strategy-simulator.md) — 收益矩阵、博弈均衡求解与一键模拟机制
-- [多回合全局搜索规划器设计 (docs/strategy-global-design.md)](docs/strategy-global-design.md) — 期望转移与剪枝架构
-- [魂印与专属特性实现指南 (docs/traits.md)](docs/traits.md) — 特性 AST 原语、谓词与编译管线
-- [Unity 与 MW 战斗机制逆向核对 (docs/battle-mechanism-findings.md)](docs/battle-mechanism-findings.md) — 协议字段、伤害证据与客户端源码对应
-- [2026-10 架构与规则代码审查记录 (docs/code-review-2026-10.md)](docs/code-review-2026-10.md) — 历史审查与修复备忘
+- [文档总目录索引 (docs/README.md)](docs/README.md) — 全仓库文档分类导航
+- [赛尔号战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md) — 时点一览、术语一览（11篇）、套装与 15 只核心精灵时点详解（由思维导图转录）
+- [基础战斗实验室说明 (docs/design/simulator.md)](docs/design/simulator.md) — 规则边界、药品限制与效果覆盖总清单
+- [策略模拟器设计说明 (docs/design/strategy-simulator.md)](docs/design/strategy-simulator.md) — 收益矩阵、博弈均衡求解与一键模拟机制
+- [多回合全局搜索规划器设计 (docs/design/strategy-global-design.md)](docs/design/strategy-global-design.md) — 期望转移与剪枝架构
+- [魂印与专属特性实现指南 (docs/design/traits.md)](docs/design/traits.md) — 特性 AST 原语、谓词与编译管线
+- [Unity 与 MW 战斗机制逆向核对 (docs/research/battle-mechanism-findings.md)](docs/research/battle-mechanism-findings.md) — 协议字段、伤害证据与客户端源码对应
+- [2026-10 架构与规则代码审查记录 (docs/research/code-review-2026-10.md)](docs/research/code-review-2026-10.md) — 历史审查与修复备忘
+- [魂印批次实现记录 (docs/soul-batches/)](docs/soul-batches/) — 历次魂印扩展与默认规则说明
 - [技能覆盖审计统计 (docs/skill-coverage.json)](docs/skill-coverage.json) 与 [限制清单 (docs/skill-limitations.json)](docs/skill-limitations.json)
 - [配套静态数据中心 (data/README.md)](data/README.md) — 客户端解码字典与特性挖掘工具链说明
 

@@ -237,17 +237,12 @@ export function buildMetaBatch4B(h) {
     }),
     2207: after((c, a) => {
       if (!c.self.statuses?.length) return;
-      let ended = false;
-      const next = [];
       for (const s of c.self.statuses) {
-        if (s.turns != null) {
-          s.turns -= a[0];
-          if (s.turns <= 0) { ended = true; continue; }
+        if (s.turns != null && s.turns > 1) {
+          // 宙始星刻：使自身所处异常状态剩余回合数-1（最多减少至 1）
+          s.turns = Math.max(1, s.turns - a[0]);
         }
-        next.push(s);
       }
-      c.self.statuses = next;
-      if (ended) ensureTs(c.self)['star:statusEndedRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: c.state?.round ?? 0, e: 0};
     }),
     2208: pow((c, a) => {
       const ticks = starDialTicks(c.self);
@@ -261,7 +256,7 @@ export function buildMetaBatch4B(h) {
           const dealt = c.damage(c.target, amt, {channel: 'trueDamage', source: c.self});
           if (dealt > 0) h.skillHeal(c, c.self, dealt);
         } else {
-          const {removed, gained} = h.skillDrain(c, c.target, amt);
+          const {removed, gained} = h.skillDrain(c, c.target, amt, 'fixed');
           h.logDrain(c, removed, gained);
         }
       }

@@ -120,11 +120,17 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       if (ctx.approx || !ctx.state) return false;
       const side = ctx.state.fighters.indexOf(ctx.self);
       if (side < 0) return false;
-      // 登场默认检视并触发场上五行印记联动（若尚无印记则开启初始火土印记）
-      if (wuxingMarkCount(ctx.state) === 0) {
-        grantWuxingMark(ctx.state, side, '金之肃革', 5, ctx.log);
+      const allMarks = ['金之肃革', '木之伸曲', '水之润下', '火之炎上', '土之稼穑'];
+      const before = wuxingMarkCount(ctx.state);
+      let added = 0;
+      for (const name of allMarks) {
+        if (wuxingMarkCount(ctx.state) >= 4) break;
+        if (!(ctx.state.sideState?.[side]?.wuxing?.[name] > 0)) {
+          grantWuxingMark(ctx.state, side, name, 5, ctx.log);
+          added++;
+        }
       }
-      const marks = Math.min(3, wuxingMarkCount(ctx.state));
+      const marks = Math.min(3, before > 0 ? Math.max(1, added || before) : Math.min(3, wuxingMarkCount(ctx.state)));
       const statusPool = [5, 13, 16, 20, 9]; // 麻痹/感染/冰封/焚烬/石化
       for (let i = 0; i < marks; i++) {
         let cleared = false;
@@ -261,10 +267,14 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       const st = ensureTs(ctx.self);
       if (st['once:molingEntry']) return false;
       st['once:molingEntry'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      ctx.grantAttackImmune?.(ctx.self, {hits: 1});
+      // 首次出战登场：无效对手下次攻击技能（不可穿盔，走 blockAttack actsOn:'foe'）
+      ctx.self.effects.push({
+        id: 847, kind: 'turn', turns: null, hits: 1, shield: null, bind: 'self', origin: 'soul',
+        spec: {op: 'blockAttack', actsOn: 'foe', left: 1},
+      });
       const cleared = ctx.foe ? (ctx.clearRound?.(ctx.foe)?.cleared ?? 0) > 0 : false;
-      if (cleared && ctx.foe?.hp > 0) {
-        applyStatusResult(ctx.foe, 7, null, ctx.log, ctx.self, ctx.random); // 害怕
+      if (cleared) {
+        st['moling:entryFear'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
       }
       return true;
     },
@@ -273,6 +283,10 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const st = ensureTs(ctx.self);
       const round = ctx.state?.round ?? 0;
+      if (st['moling:entryFear']?.a === 1) {
+        st['moling:entryFear'].a = 0;
+        if (ctx.foe?.hp > 0) applyStatusResult(ctx.foe, 7, null, ctx.log, ctx.self, ctx.random); // 害怕
+      }
       if (ctx.self.hp * 2 > ctx.self.maxHp) {
         ctx.self.effects.push({
           id: 847, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul',

@@ -15,7 +15,7 @@ export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'turnEnd', 'onKo', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
+export const HOOKS = ['onBattleStart', 'onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'battlePhaseEnd', 'turnEnd', 'unbeatenEnd', 'onKo', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
 
 // nextTurns (batch 29 round 2): the next N full rounds, armed by the trigger. Re-arming while active extends the window.
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nextTurns: 'nexts', nTurns: 'turns', nTimes: 'times'};
@@ -104,7 +104,7 @@ function startDuration(node, ctx, path) {
     state[path].l = Math.max(state[path].l, duration.n + 1);
     return state[path];
   }
-  const record = {k: kind, a: 1, p: 0, l: duration.n ?? 1, b: ctx.state?.round ?? 0, e: ctx.hook === 'turnEnd' ? 1 : 0};
+  const record = {k: kind, a: 1, p: 0, l: duration.n ?? 1, b: ctx.state?.round ?? 0, e: (ctx.hook === 'turnEnd' || ctx.hook === 'battlePhaseEnd') ? 1 : 0};
   if (kind === 'next' || kind === 'nexts') {
     record.a = 0;
     record.p = 1;

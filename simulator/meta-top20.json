@@ -16,7 +16,7 @@
     { "rank": 9,  "id": 3788, "name": "混元天尊",         "limit": null,  "bp": 135024, "winRate": 51.96, "soulId": "effectIcon:1061", "batch": 2, "coreMoveIds": [26541, 32909, 26542, 32910, 26543, 32911, 32912] },
     { "rank": 10, "id": 3586, "name": "战之狂热·英卡洛斯", "limit": null,  "bp": 108125, "winRate": 50.43, "soulId": "effectIcon:879",  "batch": 1, "coreMoveIds": [31894, 26056, 26057, 31896, 31897, 31837, 31895] },
     { "rank": 11, "id": 3673, "name": "艾夏拉",           "limit": null,  "bp": 89485,  "winRate": 48.62, "soulId": "effectIcon:959",  "batch": 1, "coreMoveIds": [26274, 26275, 32340, 32341, 32339] },
-    { "rank": 12, "id": 3516, "name": "混沌地王莱茵哈特",   "limit": "限2", "bp": 79521,  "winRate": 52.99, "soulId": "effectIcon:1985", "batch": 3, "coreMoveIds": [25872, 25873, 31528, 31527, 38010, 31526, 31529] },
+    { "rank": 12, "id": 3516, "name": "混沌地王莱茵哈特",   "limit": "限2", "bp": 79521,  "winRate": 52.99, "soulId": "effectIcon:1985", "batch": 3, "coreMoveIds": [31524, 25872, 25873, 31528, 38010, 31526, 31529] },
     { "rank": 13, "id": 3056, "name": "圣甲·盖亚",        "limit": "限3", "bp": 75375,  "winRate": 46.84, "soulId": "effectIcon:410",  "batch": 1, "coreMoveIds": [19366, 24779, 24780, 19368, 19369] },
     { "rank": 14, "id": 4903, "name": "帝录天锋",         "limit": "限3", "bp": 68195,  "winRate": 51.21, "soulId": "effectIcon:2090", "batch": 4, "coreMoveIds": [38391, 29351, 29352, 38392, 38393] },
     { "rank": 15, "id": 4930, "name": "帝皇铠甲",         "limit": "限3", "bp": 68514,  "winRate": 50.59, "soulId": "effectIcon:2125", "batch": 4, "coreMoveIds": [38483, 29419, 29420, 38484, 38485] },

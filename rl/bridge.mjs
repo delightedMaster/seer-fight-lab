@@ -2,6 +2,7 @@
 // Supports 1v1 (--team-size 1) through 6v6 (--team-size 6) team battles with voluntary & forced switching.
 import readline from 'node:readline';
 import {createBattle, stepBattle, isTeamBattle} from '../simulator/engine.mjs';
+import {isControlled, hasStatusImmunity} from '../simulator/statuses.mjs';
 import {evaluateStateValue} from '../simulator/strategy-search.mjs';
 import {analyzeStrategy} from '../simulator/strategy.mjs';
 import {loadReadyRoster, RULE_MODES} from './roster.mjs';
@@ -13,9 +14,22 @@ import fs from 'node:fs';
 import {
   GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM,
   numFightersForTeamSize, numActionsForTeamSize,
-  encodeObservation, getLegalActionMask, actionIndexToEngine,
+  encodeObservation, encodeObservationInto, getLegalActionMask, actionIndexToEngine,
   previewAttackDamage, previewMatchup, sideNeedsAction,
+  isLiveFx, isTurnHealAura,
 } from './encoder.mjs';
+import {pickTeacherAction, getTeacherPolicy} from './teacher.mjs';
+import {
+  createLiveMemory,
+  capturePreStepSnapshot,
+  commitPostStepMemory,
+} from './live-memory.mjs';
+import {
+  loadPeakScriptBot,
+  createPeakScriptMemory,
+  pickPeakScriptAction,
+  DEFAULT_OPEN_SOURCE_PEAK_DIR,
+} from './peak-script-bot.mjs';
 
 const args = process.argv.slice(2);
 const getArg = (flag, fallback) => {
@@ -28,18 +42,37 @@ const getStrArg = (flag, fallback) => {
 };
 const NUM_ENVS = Math.max(1, getArg('--envs', 16));
 const TEAM_SIZE = Math.min(6, Math.max(1, getArg('--team-size', 1)));
+const BINARY_MODE = args.includes('--binary');
 const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--rule-mode', 'sports') : 'sports';
 const BUILD_MODE = getStrArg('--build-mode', 'fixed'); // 'fixed' or 'random' (co-evolution build sampling)
+const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
+const PEAK_SCRIPT_DIR = getStrArg('--peak-script-dir', DEFAULT_OPEN_SOURCE_PEAK_DIR);
 const BUILD_PROFILE = BUILD_PROFILE_PATH && fs.existsSync(BUILD_PROFILE_PATH)
   ? JSON.parse(fs.readFileSync(BUILD_PROFILE_PATH, 'utf8'))
   : null;
+let peakScriptCfg = null;
+function getPeakScriptCfg() {
+  if (!peakScriptCfg) peakScriptCfg = loadPeakScriptBot(data, PEAK_SCRIPT_DIR);
+  return peakScriptCfg;
+}
 const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
 const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
-const encCtx = {data, monsterVocab, moveVocab, moveById, teamSize: TEAM_SIZE};
+const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
+const encCtx = {
+  data,
+  monsterVocab,
+  moveVocab,
+  moveById,
+  monsterById,
+  publicMoveIdsByMonster,
+  teamSize: TEAM_SIZE,
+  obsMode: OBS_MODE,
+};
 
 let rngState = (Date.now() ^ (process.pid * 2654435761)) >>> 0;
 function nextRand() {
@@ -52,6 +85,8 @@ function nextRand() {
 
 const envs = new Array(NUM_ENVS).fill(null);
 const envMeta = new Array(NUM_ENVS).fill(null);
+const liveMemories = new Array(NUM_ENVS).fill(null);
+const peakMemories = Array.from({length: NUM_ENVS}, () => createPeakScriptMemory());
 
 function sampleTeamIndices(k) {
   const lim = RULE_MODES[RULE_MODE] ?? RULE_MODES.sports;
@@ -96,6 +131,61 @@ function teamAliveCount(state, side) {
   return c;
 }
 
+function activeTacticalPotential(self, foe) {
+  if (!self || !foe || self.hp <= 0 || foe.hp <= 0) return 0;
+  let score = 0;
+  // Effective stat stages (bounded by tanh)
+  const offKey = (self.stats?.atk ?? 0) >= (self.stats?.spAtk ?? 0) ? 'atk' : 'spAtk';
+  const st = self.stages || {};
+  const effStage = (st[offKey] ?? 0) + 0.35 * ((st.def ?? 0) + (st.spDef ?? 0) + (st.spd ?? 0));
+  score += 0.36 * Math.tanh(effStage / 4);
+
+  const selfFx = (self.effects || []).filter(isLiveFx);
+  const foeFx = (foe.effects || []).filter(isLiveFx);
+
+  // Control & status immunity / reflection
+  if (isControlled(foe)) score += 0.16;
+  if (hasStatusImmunity(self)) score += 0.08;
+  if (selfFx.some(e => e.reflectStatus)) score += 0.04;
+
+  // Shields & damage/hit immunity
+  const buffer = (self.shield ?? 0) + 0.5 * (self.barrier ?? 0);
+  if (buffer > 0 && self.maxHp > 0) score += 0.10 * Math.min(1, buffer / self.maxHp);
+  if (
+    (self.attackImmuneHits ?? 0) > 0 || (self.attackImmuneTurns ?? 0) > 0 ||
+    (self.attackDamageImmuneHits ?? 0) > 0 || (self.attackDamageImmuneTurns ?? 0) > 0
+  ) {
+    score += 0.10;
+  }
+
+  // Round sustain, reflect, round-protect, and lockdown auras
+  if (selfFx.some(e => isTurnHealAura(e) || e.spec?.op === 'healDealt')) score += 0.06;
+  const foeLocked = foeFx.some(e => ['healBlock', 'blockAttack', 'blockStatus'].includes(e.spec?.op) && !e.spec?.actsOn)
+    || selfFx.some(e => e.spec?.actsOn === 'foe' && ['blockAttack', 'blockStatus'].includes(e.spec?.op));
+  if (foeLocked) score += 0.05;
+  if (selfFx.some(e => e.spec?.op === 'damageReflect' || e.id === 821)) score += 0.05;
+
+  return score;
+}
+
+/**
+ * Strictly zero-sum potential Φ_A(s) ∈ [-1, 1] for PBRS: r_shape = w * (γ Φ(s') - Φ(s)).
+ * Terminal states have Φ(s_term) = 0 so total shaping telescopes cleanly with policy invariance.
+ */
+function computePotentialA(state) {
+  if (!state || state.result) return 0;
+  const k = isTeamBattle(state) ? Math.max(1, state.teams[0].length) : 1;
+  const hpDiff = (teamHpSum(state, 0) - teamHpSum(state, 1)) / k;
+  const f0 = state.fighters[0];
+  const f1 = state.fighters[1];
+  const tacticalDiff = Math.max(-1, Math.min(1, activeTacticalPotential(f0, f1) - activeTacticalPotential(f1, f0)));
+  if (k <= 1) {
+    return Math.max(-1, Math.min(1, 0.60 * hpDiff + 0.40 * tacticalDiff));
+  }
+  const aliveDiff = (teamAliveCount(state, 0) - teamAliveCount(state, 1)) / k;
+  return Math.max(-1, Math.min(1, 0.50 * aliveDiff + 0.25 * hpDiff + 0.25 * tacticalDiff));
+}
+
 function evaluateTeamValueA(state) {
   if (state.result === 'A') return 1;
   if (state.result === 'B') return 0;
@@ -128,7 +218,16 @@ function pickBestSwitchAction(state, side, legal) {
   return bestAct;
 }
 
-function pickBuiltInAction(state, side, botType) {
+function pickBuiltInAction(state, side, botType, envIdx = 0) {
+  if (botType === 'teacher') {
+    return pickTeacherAction(state, side, data, moveById, {depth2: true});
+  }
+  if (botType === 'teacher_d1') {
+    return pickTeacherAction(state, side, data, moveById, {depth2: false});
+  }
+  if (botType === 'peak_script') {
+    return pickPeakScriptAction(state, side, getPeakScriptCfg(), peakMemories[envIdx], data, moveById);
+  }
   const mask = getLegalActionMask(state, side, TEAM_SIZE);
   const legal = [];
   for (let i = 0; i < NUM_ACTIONS; i++) if (mask[i]) legal.push(i);
@@ -214,10 +313,13 @@ function buildConfigsForIndices(indices, buildSpec = null) {
   if (BUILD_MODE === 'random') {
     return sampleTeamBuildConfigs(roster, indices, nextRand, BUILD_PROFILE);
   }
-  return indices.map(i => structuredClone(roster[i].config));
+  return indices.map(i => roster[i].config);
 }
 
+const inPlaceClone = (s) => s;
+
 function resetOne(idx, spec = null, seed = null, buildPair = null) {
+  peakMemories[idx] = createPeakScriptMemory();
   const s = seed ?? (Math.floor(nextRand() * 0x7fffffff) + 1);
   if (TEAM_SIZE > 1) {
     let teamAIdx, teamBIdx;
@@ -231,6 +333,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
     const state = createBattle({
       seed: s,
       mode: 'experimental',
+      skipLimitations: true,
       teams: [
         buildConfigsForIndices(teamAIdx, buildPair?.[0] ?? null),
         buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null),
@@ -238,6 +341,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
     }, data);
     envs[idx] = state;
     envMeta[idx] = {teamAIdx, teamBIdx, seed: s};
+    liveMemories[idx] = createLiveMemory(state);
     return state;
   }
   let aIdx, bIdx;
@@ -252,18 +356,131 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
   const state = createBattle({
     seed: s,
     mode: 'experimental',
+    skipLimitations: true,
     fighters: [cfgA, cfgB],
   }, data);
   envs[idx] = state;
   envMeta[idx] = {aIdx, bIdx, seed: s};
+  liveMemories[idx] = createLiveMemory(state);
   return state;
 }
 
-function packObs(state) {
+function packObs(state, idx) {
+  const mem = liveMemories[idx];
   return [
-    encodeObservation(state, 0, encCtx),
-    encodeObservation(state, 1, encCtx),
+    encodeObservation(state, 0, encCtx, mem?.[0] ?? null),
+    encodeObservation(state, 1, encCtx, mem?.[1] ?? null),
   ];
+}
+
+const align4 = (n) => (n + 3) & ~3;
+
+function obsBlockByteSize(n) {
+  let off = 0;
+  off += n * GLOBAL_DIM * 4;
+  off += n * NUM_FIGHTERS * FIGHTER_DIM * 4;
+  off += n * NUM_FIGHTERS * 4;
+  off += n * NUM_ACTIONS * ACTION_DIM * 4;
+  off += n * NUM_ACTIONS * 4;
+  off += align4(n * NUM_ACTIONS);
+  off += align4(n);
+  return off;
+}
+
+function bindObsBlock(ab, byteOff, n) {
+  let off = byteOff;
+  const global = new Float32Array(ab, off, n * GLOBAL_DIM);
+  off += n * GLOBAL_DIM * 4;
+  const fighters = new Float32Array(ab, off, n * NUM_FIGHTERS * FIGHTER_DIM);
+  off += n * NUM_FIGHTERS * FIGHTER_DIM * 4;
+  const fighterIds = new Int32Array(ab, off, n * NUM_FIGHTERS);
+  off += n * NUM_FIGHTERS * 4;
+  const actions = new Float32Array(ab, off, n * NUM_ACTIONS * ACTION_DIM);
+  off += n * NUM_ACTIONS * ACTION_DIM * 4;
+  const moveIds = new Int32Array(ab, off, n * NUM_ACTIONS);
+  off += n * NUM_ACTIONS * 4;
+  const mask = new Uint8Array(ab, off, n * NUM_ACTIONS);
+  off += align4(n * NUM_ACTIONS);
+  const needAction = new Uint8Array(ab, off, n);
+  off += align4(n);
+  return {views: {global, fighters, fighterIds, actions, moveIds, mask, needAction}, nextOff: off};
+}
+
+let cachedResetBuf = null;
+function getResetBinBuf(n) {
+  if (cachedResetBuf && cachedResetBuf.n === n) return cachedResetBuf;
+  const totalBytes = obsBlockByteSize(n) * 2;
+  const ab = new ArrayBuffer(totalBytes);
+  const b0 = bindObsBlock(ab, 0, n);
+  const b1 = bindObsBlock(ab, b0.nextOff, n);
+  cachedResetBuf = {n, buf: Buffer.from(ab), obs0: b0.views, obs1: b1.views, totalBytes};
+  return cachedResetBuf;
+}
+
+let cachedStepBuf = null;
+function getStepBinBuf(n, returnPolicies) {
+  if (cachedStepBuf && cachedStepBuf.n === n && cachedStepBuf.returnPolicies === returnPolicies) {
+    return cachedStepBuf;
+  }
+  let totalBytes = obsBlockByteSize(n) * 2
+    + n * 4 // rewards0
+    + n * 4 // rewards1
+    + align4(n) // dones
+    + align4(n); // outcomes
+  if (returnPolicies) {
+    totalBytes += n * NUM_ACTIONS * 4 // pol0
+      + n * NUM_ACTIONS * 4 // pol1
+      + n * 4 // val0
+      + n * 4 // val1
+      + n * 4 // act0
+      + n * 4 // act1
+      + align4(n) // hasPol0
+      + align4(n); // hasPol1
+  }
+  const ab = new ArrayBuffer(totalBytes);
+  const b0 = bindObsBlock(ab, 0, n);
+  const b1 = bindObsBlock(ab, b0.nextOff, n);
+  let off = b1.nextOff;
+  const rewards0 = new Float32Array(ab, off, n); off += n * 4;
+  const rewards1 = new Float32Array(ab, off, n); off += n * 4;
+  const dones = new Uint8Array(ab, off, n); off += align4(n);
+  const outcomes = new Uint8Array(ab, off, n); off += align4(n);
+  const rec = {n, returnPolicies, buf: Buffer.from(ab), obs0: b0.views, obs1: b1.views, rewards0, rewards1, dones, outcomes, totalBytes};
+  if (returnPolicies) {
+    rec.pol0 = new Float32Array(ab, off, n * NUM_ACTIONS); off += n * NUM_ACTIONS * 4;
+    rec.pol1 = new Float32Array(ab, off, n * NUM_ACTIONS); off += n * NUM_ACTIONS * 4;
+    rec.val0 = new Float32Array(ab, off, n); off += n * 4;
+    rec.val1 = new Float32Array(ab, off, n); off += n * 4;
+    rec.act0 = new Int32Array(ab, off, n); off += n * 4;
+    rec.act1 = new Int32Array(ab, off, n); off += n * 4;
+    rec.hasPol0 = new Uint8Array(ab, off, n); off += align4(n);
+    rec.hasPol1 = new Uint8Array(ab, off, n); off += align4(n);
+  }
+  cachedStepBuf = rec;
+  return rec;
+}
+
+function encodeOutcomeCode(outcome) {
+  if (outcome === 'A') return 1;
+  if (outcome === 'B') return 2;
+  if (outcome === 'draw') return 3;
+  return 0;
+}
+
+function sendResponse(obj, binBuf = null) {
+  if (!BINARY_MODE) {
+    process.stdout.write(JSON.stringify(obj) + '\n');
+    return;
+  }
+  if (binBuf) obj.bin = binBuf.byteLength;
+  const hdr = Buffer.from(JSON.stringify(obj), 'utf8');
+  const lenBuf = Buffer.allocUnsafe(4);
+  lenBuf.writeUInt32LE(hdr.byteLength, 0);
+  process.stdout.cork();
+  process.stdout.write(lenBuf);
+  process.stdout.write(hdr);
+  if (binBuf && binBuf.byteLength > 0) process.stdout.write(binBuf);
+  process.stdout.uncork();
 }
 
 const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});
@@ -274,18 +491,20 @@ rl.on('line', async (line) => {
   try {
     req = JSON.parse(line);
   } catch (e) {
-    process.stdout.write(JSON.stringify({error: String(e)}) + '\n');
+    sendResponse({ok: false, error: String(e)});
     return;
   }
 
   try {
     if (req.cmd === 'info') {
-      process.stdout.write(JSON.stringify({
+      sendResponse({
         ok: true,
+        binary: BINARY_MODE,
         num_envs: NUM_ENVS,
         team_size: TEAM_SIZE,
         rule_mode: RULE_MODE,
         build_mode: BUILD_MODE,
+        obs_mode: OBS_MODE,
         build_spaces: {suits: SUIT_POOL, titles: TITLE_POOL, archetypes: ARCHETYPE_IDS, resistances: CORE_RESIST_NAMES},
         dims: {global: GLOBAL_DIM, fighter: FIGHTER_DIM, action: ACTION_DIM, num_fighters: NUM_FIGHTERS, num_actions: NUM_ACTIONS},
         monster_vocab_size: monsterVocab.size + 1,
@@ -293,7 +512,7 @@ rl.on('line', async (line) => {
         roster: roster.map((r, i) => ({idx: i, id: r.id, name: r.name, limit: r.limit ?? null, soulId: r.soulId, moveIds: r.moveIds})),
         monster_vocab: Object.fromEntries(monsterVocab),
         move_vocab: Object.fromEntries(moveVocab),
-      }) + '\n');
+      });
       return;
     }
 
@@ -302,62 +521,191 @@ rl.on('line', async (line) => {
       const specs = req.teams ?? req.pairs ?? null;
       const seeds = req.seeds ?? null;
       const builds = req.builds ?? null;
+      if (BINARY_MODE) {
+        const bin = getResetBinBuf(indices.length);
+        for (let k = 0; k < indices.length; k++) {
+          const idx = indices[k];
+          const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
+          encodeObservationInto(st, 0, encCtx, bin.obs0, k, liveMemories[idx]?.[0] ?? null);
+          encodeObservationInto(st, 1, encCtx, bin.obs1, k, liveMemories[idx]?.[1] ?? null);
+        }
+        sendResponse({ok: true, n: indices.length}, bin.buf);
+        return;
+      }
       const obs0 = [];
       const obs1 = [];
       for (let k = 0; k < indices.length; k++) {
         const idx = indices[k];
         const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
-        const [o0, o1] = packObs(st);
+        const [o0, o1] = packObs(st, idx);
         obs0.push(o0);
         obs1.push(o1);
       }
-      process.stdout.write(JSON.stringify({ok: true, obs0, obs1}) + '\n');
+      sendResponse({ok: true, obs0, obs1});
       return;
     }
 
     if (req.cmd === 'step_batch') {
-      const actions0 = req.actions0;
+      const actions0 = req.actions0 ?? null;
+      const bot0 = req.bot0 ?? null;
       const actions1 = req.actions1 ?? null;
       const bot1 = req.bot1 ?? null;
-      const shaping = req.shaping ?? (TEAM_SIZE > 1 ? 0.08 : 0.05);
-      const koBonus = req.ko_bonus ?? (TEAM_SIZE > 1 ? 0.12 : 0.0);
+      const labelTeacher0 = req.label_teacher0 ?? false;
+      const labelTeacher1 = req.label_teacher1 ?? false;
+      const daggerBeta = Number(req.dagger_beta ?? 0);
+      const returnPolicies = Boolean(req.return_policies || labelTeacher0 || labelTeacher1);
+      const sampleTeacherProb = Number(req.sample_teacher_prob ?? 0);
+      const shaping = req.shaping ?? (TEAM_SIZE > 1 ? 0.6 : 0.3);
+      const gamma = req.gamma ?? (TEAM_SIZE > 1 ? 0.995 : 0.99);
       const autoReset = req.auto_reset !== false;
 
-      const obs0 = [];
-      const obs1 = [];
-      const rewards0 = [];
-      const rewards1 = [];
-      const dones = [];
-      const outcomes = [];
+      const bin = BINARY_MODE ? getStepBinBuf(NUM_ENVS, returnPolicies) : null;
+      const obs0 = BINARY_MODE ? null : [];
+      const obs1 = BINARY_MODE ? null : [];
+      const rewards0 = BINARY_MODE ? null : [];
+      const rewards1 = BINARY_MODE ? null : [];
+      const dones = BINARY_MODE ? null : [];
+      const outcomes = BINARY_MODE ? null : [];
+      const pol0Out = (!BINARY_MODE && returnPolicies) ? [] : null;
+      const pol1Out = (!BINARY_MODE && returnPolicies) ? [] : null;
+      const val0Out = (!BINARY_MODE && returnPolicies) ? [] : null;
+      const val1Out = (!BINARY_MODE && returnPolicies) ? [] : null;
+      const act0Out = (!BINARY_MODE && returnPolicies) ? [] : null;
+      const act1Out = (!BINARY_MODE && returnPolicies) ? [] : null;
+
+      const computeTeacherDense = (st, side, depth2 = true) => {
+        const res = getTeacherPolicy(st, side, data, moveById, {depth2});
+        const dense = new Array(NUM_ACTIONS).fill(0);
+        for (let k = 0; k < res.candidates.length; k++) {
+          const c = res.candidates[k];
+          if (c >= 0 && c < NUM_ACTIONS) dense[c] = res.probs[k] ?? 0;
+        }
+        const sum = dense.reduce((a, b) => a + b, 0);
+        if (sum > 0) for (let k = 0; k < NUM_ACTIONS; k++) dense[k] /= sum;
+        else dense[res.action] = 1;
+        return {res, dense, val: 2 * (res.value ?? 0.5) - 1};
+      };
+
+      const resolveWithPolicy = (st, side, fixedAct, botName, envIdx, forceLabel) => {
+        if (fixedAct != null) {
+          if (forceLabel && sideNeedsAction(st, side)) {
+            const {res, dense, val} = computeTeacherDense(st, side, true);
+            const execAct = (daggerBeta > 0 && nextRand() < daggerBeta) ? res.action : fixedAct;
+            return {act: execAct, pol: dense, val};
+          }
+          return {act: fixedAct, pol: null, val: 0};
+        }
+        if ((returnPolicies || forceLabel) && (botName === 'teacher' || botName === 'teacher_d1')) {
+          const {res, dense, val} = computeTeacherDense(st, side, botName === 'teacher');
+          let chosen = res.action;
+          if (sampleTeacherProb > 0 && nextRand() < sampleTeacherProb && res.candidates.length > 1) {
+            let r = nextRand();
+            for (let k = 0; k < res.candidates.length; k++) {
+              r -= res.probs[k] ?? 0;
+              if (r <= 0) { chosen = res.candidates[k]; break; }
+            }
+          }
+          return {act: chosen, pol: dense, val};
+        }
+        const act = pickBuiltInAction(st, side, botName ?? 'random', envIdx);
+        if (forceLabel && sideNeedsAction(st, side)) {
+          const {res, dense, val} = computeTeacherDense(st, side, true);
+          const execAct = (daggerBeta > 0 && nextRand() < daggerBeta) ? res.action : act;
+          return {act: execAct, pol: dense, val};
+        }
+        return {act, pol: null, val: 0};
+      };
 
       for (let i = 0; i < NUM_ENVS; i++) {
         let st = envs[i];
-        if (!st || st.result) st = resetOne(i);
-        const a0 = actions0[i];
-        const a1 = actions1 ? actions1[i] : pickBuiltInAction(st, 1, Array.isArray(bot1) ? bot1[i] : (bot1 ?? 'random'));
+        if (!st || (st.result && autoReset)) st = resetOne(i);
+        if (st.result && !autoReset) {
+          if (BINARY_MODE) {
+            encodeObservationInto(st, 0, encCtx, bin.obs0, i, liveMemories[i]?.[0] ?? null);
+            encodeObservationInto(st, 1, encCtx, bin.obs1, i, liveMemories[i]?.[1] ?? null);
+            bin.rewards0[i] = 0;
+            bin.rewards1[i] = 0;
+            bin.dones[i] = 1;
+            bin.outcomes[i] = encodeOutcomeCode(st.result);
+            if (returnPolicies) {
+              bin.hasPol0[i] = 0;
+              bin.hasPol1[i] = 0;
+              bin.val0[i] = 0;
+              bin.val1[i] = 0;
+              bin.act0[i] = 5;
+              bin.act1[i] = 5;
+            }
+          } else {
+            const [o0, o1] = packObs(st, i);
+            obs0.push(o0);
+            obs1.push(o1);
+            rewards0.push(0);
+            rewards1.push(0);
+            dones.push(true);
+            outcomes.push(st.result);
+            if (returnPolicies) {
+              pol0Out.push(null);
+              pol1Out.push(null);
+              val0Out.push(0);
+              val1Out.push(0);
+              act0Out.push(5);
+              act1Out.push(5);
+            }
+          }
+          continue;
+        }
+        const b0 = Array.isArray(bot0) ? bot0[i] : (bot0 ?? 'random');
+        const b1 = Array.isArray(bot1) ? bot1[i] : (bot1 ?? 'random');
+        const lbl0 = Array.isArray(labelTeacher0) ? Boolean(labelTeacher0[i]) : Boolean(labelTeacher0);
+        const lbl1 = Array.isArray(labelTeacher1) ? Boolean(labelTeacher1[i]) : Boolean(labelTeacher1);
+        const r0Dec = resolveWithPolicy(st, 0, actions0 ? actions0[i] : null, b0, i, lbl0);
+        const r1Dec = resolveWithPolicy(st, 1, actions1 ? actions1[i] : null, b1, i, lbl1);
+        const a0 = r0Dec.act;
+        const a1 = r1Dec.act;
+        if (returnPolicies) {
+          if (BINARY_MODE) {
+            const pBase = i * NUM_ACTIONS;
+            if (r0Dec.pol) {
+              bin.hasPol0[i] = 1;
+              for (let k = 0; k < NUM_ACTIONS; k++) bin.pol0[pBase + k] = r0Dec.pol[k];
+            } else {
+              bin.hasPol0[i] = 0;
+            }
+            if (r1Dec.pol) {
+              bin.hasPol1[i] = 1;
+              for (let k = 0; k < NUM_ACTIONS; k++) bin.pol1[pBase + k] = r1Dec.pol[k];
+            } else {
+              bin.hasPol1[i] = 0;
+            }
+            bin.val0[i] = r0Dec.val;
+            bin.val1[i] = r1Dec.val;
+            bin.act0[i] = a0;
+            bin.act1[i] = a1;
+          } else {
+            pol0Out.push(r0Dec.pol);
+            pol1Out.push(r1Dec.pol);
+            val0Out.push(r0Dec.val);
+            val1Out.push(r1Dec.val);
+            act0Out.push(a0);
+            act1Out.push(a1);
+          }
+        }
 
-        const hp0Before = teamHpSum(st, 0) / TEAM_SIZE;
-        const hp1Before = teamHpSum(st, 1) / TEAM_SIZE;
-        const alive0Before = teamAliveCount(st, 0);
-        const alive1Before = teamAliveCount(st, 1);
+        const phiBefore = shaping !== 0 ? computePotentialA(st) : 0;
 
         const eng0 = actionIndexToEngine(st, 0, a0);
         const eng1 = actionIndexToEngine(st, 1, a1);
-        const next = stepBattle(st, [eng0, eng1], data, undefined, {silent: true});
+        const preSnap = capturePreStepSnapshot(st, [eng0, eng1], data, moveById);
+        const next = stepBattle(st, [eng0, eng1], data, inPlaceClone, {silent: true});
 
-        const hp0After = teamHpSum(next, 0) / TEAM_SIZE;
-        const hp1After = teamHpSum(next, 1) / TEAM_SIZE;
-        const alive0After = teamAliveCount(next, 0);
-        const alive1After = teamAliveCount(next, 1);
-
-        const koDelta = (alive1Before - alive1After) - (alive0Before - alive0After);
-        let r0 = shaping * ((hp1Before - hp1After) - (hp0Before - hp0After))
-          + (koBonus / TEAM_SIZE) * koDelta;
         const done = Boolean(next.result);
         const outcome = next.result ?? null;
+        const phiAfter = (shaping !== 0 && !done) ? computePotentialA(next) : 0;
+        let r0 = shaping !== 0 ? shaping * (gamma * phiAfter - phiBefore) : 0;
         if (done) {
           if (outcome === 'A') r0 += 1.0;
           else if (outcome === 'B') r0 -= 1.0;
+          // outcome === 'draw' (including 50-round timeout): strictly 0.0 terminal reward
         }
         const r1 = -r0;
 
@@ -366,17 +714,40 @@ rl.on('line', async (line) => {
           finalState = resetOne(i);
         } else {
           envs[i] = next;
+          if (preSnap && liveMemories[i]) commitPostStepMemory(liveMemories[i], preSnap, next);
         }
-        const [o0, o1] = packObs(finalState);
-        obs0.push(o0);
-        obs1.push(o1);
-        rewards0.push(r0);
-        rewards1.push(r1);
-        dones.push(done);
-        outcomes.push(outcome);
+        if (BINARY_MODE) {
+          encodeObservationInto(finalState, 0, encCtx, bin.obs0, i, liveMemories[i]?.[0] ?? null);
+          encodeObservationInto(finalState, 1, encCtx, bin.obs1, i, liveMemories[i]?.[1] ?? null);
+          bin.rewards0[i] = r0;
+          bin.rewards1[i] = r1;
+          bin.dones[i] = done ? 1 : 0;
+          bin.outcomes[i] = encodeOutcomeCode(outcome);
+        } else {
+          const [o0, o1] = packObs(finalState, i);
+          obs0.push(o0);
+          obs1.push(o1);
+          rewards0.push(r0);
+          rewards1.push(r1);
+          dones.push(done);
+          outcomes.push(outcome);
+        }
       }
 
-      process.stdout.write(JSON.stringify({ok: true, obs0, obs1, rewards0, rewards1, dones, outcomes}) + '\n');
+      if (BINARY_MODE) {
+        sendResponse({ok: true, n: NUM_ENVS, has_pol: returnPolicies}, bin.buf);
+        return;
+      }
+      const resp = {ok: true, obs0, obs1, rewards0, rewards1, dones, outcomes};
+      if (returnPolicies) {
+        resp.pol0 = pol0Out;
+        resp.pol1 = pol1Out;
+        resp.val0 = val0Out;
+        resp.val1 = val1Out;
+        resp.act0 = act0Out;
+        resp.act1 = act1Out;
+      }
+      sendResponse(resp);
       return;
     }
 
@@ -385,11 +756,11 @@ rl.on('line', async (line) => {
       const side = req.side ?? 1;
       const st = envs[idx];
       if (!st || st.result) {
-        process.stdout.write(JSON.stringify({ok: true, action: 5}) + '\n');
+        sendResponse({ok: true, action: 5});
         return;
       }
       if (st.phase === 'switch') {
-        process.stdout.write(JSON.stringify({ok: true, action: pickBuiltInAction(st, side, 'greedy')}) + '\n');
+        sendResponse({ok: true, action: pickBuiltInAction(st, side, 'greedy')});
         return;
       }
       const res = await analyzeStrategy(st, data, {
@@ -416,7 +787,7 @@ rl.on('line', async (line) => {
         const pos = regSlots.findIndex(m => m.id === act);
         if (pos >= 0) actionIdx = pos;
       }
-      process.stdout.write(JSON.stringify({ok: true, action: actionIdx}) + '\n');
+      sendResponse({ok: true, action: actionIdx});
       return;
     }
 
@@ -424,7 +795,7 @@ rl.on('line', async (line) => {
       const idx = req.env_idx ?? 0;
       const st = envs[idx];
       if (!st) {
-        process.stdout.write(JSON.stringify({ok: false, error: 'env not initialized'}) + '\n');
+        sendResponse({ok: false, error: 'env not initialized'});
         return;
       }
       const describeFighter = (f, team = null, act = 0) => {
@@ -445,7 +816,7 @@ rl.on('line', async (line) => {
           actionLabels: labels,
         };
       };
-      process.stdout.write(JSON.stringify({
+      sendResponse({
         ok: true,
         round: st.round,
         phase: st.phase ?? 'battle',
@@ -455,12 +826,12 @@ rl.on('line', async (line) => {
           describeFighter(st.fighters[0], st.teams?.[0] ?? null, st.active?.[0] ?? 0),
           describeFighter(st.fighters[1], st.teams?.[1] ?? null, st.active?.[1] ?? 0),
         ],
-      }) + '\n');
+      });
       return;
     }
 
-    process.stdout.write(JSON.stringify({ok: false, error: `unknown cmd: ${req.cmd}`}) + '\n');
+    sendResponse({ok: false, error: `unknown cmd: ${req.cmd}`});
   } catch (e) {
-    process.stdout.write(JSON.stringify({ok: false, error: String(e?.stack || e)}) + '\n');
+    sendResponse({ok: false, error: String(e?.stack || e)});
   }
 });

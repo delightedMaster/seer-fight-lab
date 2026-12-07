@@ -14,7 +14,7 @@ function compileDilu2090(text) {
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluPrio'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'diluPower'}]},
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluAfterAttack'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluTurnEnd'}]},
+      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluTurnEnd'}]},
     ],
   };
 }
@@ -74,7 +74,7 @@ function compileMoling847(text) {
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingTurnStart'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingPrio'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingTurnEnd'}]},
+      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingTurnEnd'}]},
     ],
   };
 }
@@ -124,7 +124,7 @@ function compileStarSoul1879(text) {
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulPrio'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'starSoulOutgoing'}]},
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulAfterAttack'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulTurnEnd'}]},
+      {hook: 'unbeatenEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulTurnEnd'}]},
     ],
   };
 }
@@ -150,9 +150,11 @@ function compileZhakesi1973(text) {
     families: ['meta-zhakesi-1973'],
     assumptions: ['湮灭之主·咤克斯（1973）：受击满血消对手回合与强化，残血获已损血 50% 护盾护罩且回合末回等量血；击败全能力+35 并获 2 层魔王咒怨；阵亡削对手 35% 体力上限。'],
     rules: [
-      {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiAfterHit'}]},
+      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'zhakesiOutgoing'}]},
+      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiIncoming'}]},
+      {hook: 'beforeFoeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiAfterHit'}]},
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiAfterAttack'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiTurnEnd'}]},
+      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiTurnEnd'}]},
       {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiOnKo'}]},
     ],
   };

@@ -39,9 +39,11 @@ function healed(ctx, fighter, spec) {
   return skillHeal(ctx, fighter, healAmount(fighter, spec, ctx.dealt));
 }
 
-function skillDrain(ctx, target, amount) {
-  const removed = applyChanneledDamage(ctx, target, amount, 'direct');
-  const gained = skillHeal(ctx, ctx.self, removed);
+function skillDrain(ctx, target, amount, channel = 'percent') {
+  const effectiveChannel = channel === 'fixed' || channel === 'percent' || channel === 'direct' ? channel : 'percent';
+  const removed = applyChanneledDamage(ctx, target, amount, effectiveChannel);
+  // 《术语一览·一》吸血：恢复量与造成粉伤单独结算，不因对手免粉、护罩、减粉或抗性而削减恢复量
+  const gained = skillHeal(ctx, ctx.self, Math.max(0, Math.floor(amount)));
   return {removed, gained};
 }
 
@@ -457,7 +459,7 @@ reg(846, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(870, {hooks: ['afterAttack'], apply(ctx, args) {
-  const {removed, gained} = skillDrain(ctx, ctx.target, args[0]);
+  const {removed, gained} = skillDrain(ctx, ctx.target, args[0], 'fixed');
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
@@ -497,7 +499,7 @@ reg(1145, {hooks: ['afterAttack'], apply(ctx, args) {
 
 reg(1148, {hooks: ['afterAttack'], apply(ctx, args) {
   const amount = args[0] + Math.floor(ctx.random() * (args[1] - args[0] + 1));
-  const {removed, gained} = skillDrain(ctx, ctx.target, amount);
+  const {removed, gained} = skillDrain(ctx, ctx.target, amount, 'fixed');
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
@@ -1533,14 +1535,22 @@ export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) 
   return false;
 }
 
-/** 效果 863 / 1128：下 N 回合 / 下 N 次令对手使用的攻击技能无效（绑定在施放者身上，作用于对手攻击技能）。 */
+/** 效果 863 / 1128 / 不可穿盔攻击技能无效：检查自身被挂的 blockAttack 与对手持有的 actsOn='foe' blockAttack。 */
 export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
   if (![1, 2].includes(Number(move?.Category))) return false;
-  const hit = foeActingAuras(foe, 'blockAttack')[0];
+  const selfHit = (fighter?.effects || []).find(
+    e => activeTurn(e) && e.spec?.op === 'blockAttack' && !e.spec.actsOn
+  );
+  const foeHit = !selfHit ? foeActingAuras(foe, 'blockAttack')[0] : null;
+  const hit = selfHit || foeHit;
   if (!hit) return false;
+  const holder = selfHit ? fighter : foe;
   if (hit.spec.left != null) {
     hit.spec.left -= 1;
-    if (hit.spec.left <= 0 && foe) foe.effects = foe.effects.filter(e => e !== hit);
+    if (hit.spec.left <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
+  } else if (hit.hits != null) {
+    hit.hits -= 1;
+    if (hit.hits <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
   }
   log?.(`${fighter.name} 因攻击技能无效，「${move.Name}」未生效`);
   return true;

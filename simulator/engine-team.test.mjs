@@ -25,7 +25,7 @@ test('createBattle supports 6v6 teams, preserves active fighter reference identi
   assert.deepEqual(battle.active, [0, 0]);
   assert.equal(battle.phase, 'battle');
   assert.deepEqual(battle.pendingSwitch, [false, false]);
-  assert.equal(battle.maxRounds, 60);
+  assert.equal(battle.maxRounds, 50);
 
   // Reference identity invariant: fighters[s] === teams[s][active[s]]
   assert.equal(battle.fighters[0], battle.teams[0][0]);

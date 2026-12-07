@@ -387,7 +387,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     for (const k of STAT_KEYS) if (c.self.stages[k] < 0) downLevels += -c.self.stages[k];
     if (!downLevels) return false;
     const mult = hasStatUp(c.target) ? 2 : 1;
-    const {removed, gained} = h.skillDrain(c, c.target, downLevels * a[0] * mult);
+    const {removed, gained} = h.skillDrain(c, c.target, downLevels * a[0] * mult, 'fixed');
     h.logDrain(c, removed, gained);
     return removed > 0 || gained > 0;
   });

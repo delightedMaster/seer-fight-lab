@@ -1,4 +1,4 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom, isVariablePower} from './engine.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom, isVariablePower, getMoveById} from './engine.mjs';
 import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers, modifyOutgoingPowerForStatus} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier, attackMoveBlockedByAura, convertAttackDamageActive} from './effects/registry.mjs';
@@ -86,7 +86,7 @@ function continuation(state,data,random,clone){
   const strategy=solveMatrix(matrix,160);
   return [a[sample(strategy.a,random)],b[sample(strategy.b,random)]];
 }
-function moveById(data,id){return data.moves.find(m=>m.ID===id);}
+function moveById(data,id){return getMoveById(data,id);}
 function knownEffects(move){try{return parseEffects(move);}catch{return [];}}
 /** Expected base power before burn/status halving; accounts for zero-power random/variable attacks (61/70/118/604). */
 export function effectiveMovePower(move, self = null) {

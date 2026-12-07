@@ -57,8 +57,8 @@ export function applyDefenseFlat(specs, amount, extraFlat = 0) {
   return value;
 }
 
-export function applyDefensePct(specs, amount, extraMul = 1) {
-  let addPct = 0;
+export function applyDefensePct(specs, amount, extraMul = 1, extraAddPct = 0) {
+  let addPct = extraAddPct;
   for (const e of specs) if (e.spec.pct != null) addPct += e.spec.pct;
   const clampedPct = Math.max(-100, Math.min(100, addPct));
   const addFactor = 1 - clampedPct / 100;

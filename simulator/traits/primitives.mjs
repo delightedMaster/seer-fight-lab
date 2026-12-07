@@ -1,5 +1,5 @@
 // Generic trait actions. Skill effects with the same math call effects/ops.mjs too.
-import {healAmount, damageAmount, applyChanneledDamage, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
+import {healAmount, damageAmount, applyChanneledDamage, applyOutgoingAmp, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
 import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
@@ -51,6 +51,12 @@ export const PRIMITIVES = {
     return true;
   },
   mulIncoming(node, ctx) {
+    if (node.additive) {
+      const cut = -(node.pct ?? 0);
+      ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + cut;
+      if (cut !== 0 && !ctx.approx) ctx.log?.(`特性：受到的伤害通用减免 ${cut}%`);
+      return cut !== 0;
+    }
     const factor = 1 + node.pct / 100;
     ctx.incomingMul *= factor;
     if (factor !== 1 && !ctx.approx) ctx.log?.(`特性：受到的伤害 ×${factor}`);
@@ -261,6 +267,28 @@ export const PRIMITIVES = {
     ctx.self.traitState[`mark:${node.key}`] = {k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0};
     return true;
   },
+  // 皇御神临战甲：受击≥300 预约己方下次攻击增伤 40%（加算，切换延续至下只精灵）
+  huangyuArmBoost(node, ctx) {
+    if (ctx.approx || !ctx.state) return false;
+    const side = ctx.side ?? ctx.state.fighters?.indexOf(ctx.self);
+    if (side < 0) return false;
+    if (!ctx.state.sideState) ctx.state.sideState = [{}, {}];
+    ctx.state.sideState[side].huangyuBoostPct = node.pct ?? 40;
+    return true;
+  },
+  huangyuConsumeBoost(_node, ctx) {
+    if (!ctx.state) return false;
+    const side = ctx.side ?? ctx.state.fighters?.indexOf(ctx.self);
+    if (side < 0) return false;
+    const pct = ctx.state.sideState?.[side]?.huangyuBoostPct ?? 0;
+    if (!(pct > 0)) return false;
+    applyOutgoingAmp(ctx, pct, {extra: false});
+    if (!ctx.approx) {
+      ctx.state.sideState[side].huangyuBoostPct = 0;
+      ctx.log?.(`${ctx.self.name} 皇御神临战甲触发：本次攻击通用增伤 +${pct}%（×${(100 + pct) / 100}）`);
+    }
+    return true;
+  },
   // 影翼裁决套装 (SuitID=462): 仅限赛尔间对战 (boss === 0)
   yingyiEntry(_node, ctx) {
     if (ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
@@ -285,7 +313,8 @@ export const PRIMITIVES = {
   yingyiOutgoing(_node, ctx) {
     if ((ctx.state?.boss ?? 0) !== 0) return false;
     const extra = Math.min(40, Math.max(0, ctx.self.traitState?.['yingyi:boost']?.n ?? 0));
-    ctx.outgoingMul *= (140 + extra) / 100;
+    // 《套装_影翼裁决》导图：常驻 40% + 首回合护罩增伤最高 40% 均为通用加算增伤（合计最高 80%）
+    applyOutgoingAmp(ctx, 40 + extra, {extra: false});
     return true;
   },
   yingyiFirstTurnEnd(_node, ctx) {

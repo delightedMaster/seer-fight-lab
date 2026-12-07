@@ -130,7 +130,7 @@
    ```
    - 参数可选 `--mode 0`（竞技）/ `--season-mode 1`（月榜）/ `--tier 0`（全段位，`5` 为圣皇）。
 2. **方式 B：更新 JSON 快照**
-   - 更新 [docs/meta-bp-7d.json](meta-bp-7d.json) 中的 `monsters` 与日期元信息后直接运行：
+   - 更新 [docs/meta-bp-7d.json](../meta-bp-7d.json) 中的 `monsters` 与日期元信息后直接运行：
    ```powershell
    node simulator/build-meta-bp-report.mjs
    ```

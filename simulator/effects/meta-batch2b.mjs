@@ -494,7 +494,7 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   if (s.kind === 'flatDrainOrTrue') {
     const hpBefore = ctx.target.hp;
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
-    const {removed, gained} = h.skillDrain(ctx, ctx.target, s.amount * mult);
+    const {removed, gained} = h.skillDrain(ctx, ctx.target, s.amount * mult, 'fixed');
     h.logDrain(ctx, removed, gained);
     if (ctx.target.hp >= hpBefore && ctx.target.hp > 0) {
       const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});

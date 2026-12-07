@@ -137,7 +137,7 @@ export function buildMetaBatch3A(h) {
     }),
     1672: after((c, a) => {
       if (c.self.hp < c.self.maxHp && c.target.hp > 0) {
-        const {removed, gained} = h.skillDrain(c, c.target, a[0]);
+        const {removed, gained} = h.skillDrain(c, c.target, a[0], 'fixed');
         h.logDrain(c, removed, gained);
       }
     }),
@@ -178,7 +178,7 @@ export function buildMetaBatch3A(h) {
         if (cap > slot.pp) { restored += cap - slot.pp; slot.pp = cap; }
       }
       if (restored > 0 && c.target.hp > 0) {
-        const {removed, gained} = h.skillDrain(c, c.target, restored * a[0]);
+        const {removed, gained} = h.skillDrain(c, c.target, restored * a[0], 'fixed');
         c.log(`${c.self.name} 恢复全部 ${restored} 点 PP，吸取 ${removed} 体力（恢复 ${gained}）`);
       }
     }),
@@ -199,6 +199,7 @@ export function buildMetaBatch3A(h) {
             for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) mate.stats[k] += 65;
             mate.maxHp += 65;
             mate.hp += 65;
+            if (mate.resistance) mate.resistance.primaryPct = 100;
           }
         }
         c.log(`${c.self.name} 耀武辉遗消逝，为己方队友附加「英雄之诫」（全能力+65）`);
