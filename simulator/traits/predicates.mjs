@@ -80,6 +80,10 @@ export const PREDICATES = {
   roundIs(node, ctx) {
     return (ctx.state?.round ?? ctx.round ?? 0) === node.n;
   },
+  turnsOnFieldIs(node, ctx) {
+    const tof = ctx.self?.turnsOnField ?? (ctx.state?.round ?? ctx.round ?? 0);
+    return tof === node.n;
+  },
   strikeDamage(node, ctx) {
     return compare(relation(node), ctx.strikeDamage ?? 0, node.value);
   },
@@ -132,7 +136,7 @@ export function validatePredicate(node) {
     if(node.stat!=null&&!STAT_KEYS.includes(node.stat))throw Error('魂印能力条件无效');
     if(node.present!=null&&typeof node.present!=='boolean')throw Error('魂印状态条件无效');
   }
-  if(node.op==='roundIs'&&(!Number.isInteger(node.n)||node.n<0))throw Error('回合条件无效');
+  if((node.op==='roundIs'||node.op==='turnsOnFieldIs')&&(!Number.isInteger(node.n)||node.n<0))throw Error('回合条件无效');
   if(node.op==='strikeDamage') {
     if(!['lt','gt','eq','lte','gte'].includes(relation(node)))throw Error('伤害比较符无效');
     if(!Number.isFinite(node.value))throw Error('伤害阈值无效');

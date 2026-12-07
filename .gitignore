@@ -15,4 +15,6 @@ __pycache__/
 .env.*
 !.env.example
 /rl/checkpoints/
+/rl/checkpoints_*/
 /rl/runs/
+/docs/mindmaps/

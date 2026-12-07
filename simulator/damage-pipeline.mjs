@@ -168,6 +168,7 @@ export function runAttackDamagePipeline({
 
   // 1. GUARD_DETECT (犀牛类受高伤检测，读取增伤前红伤)
   let traitMul = 1;
+  let traitAddReducePct = 0;
   let traitFlat = 0;
   let traitCap = null;
   if (target.traits?.length) {
@@ -175,15 +176,17 @@ export function runAttackDamagePipeline({
     guardCtx.incoming = baseAmount;
     emit('modifyIncoming', guardCtx, target.traits);
     traitMul = guardCtx.incomingMul;
+    traitAddReducePct = guardCtx.reduceAddPct ?? 0;
     traitFlat = guardCtx.incomingFlat ?? 0;
     traitCap = guardCtx.damageCap ?? null;
   }
   traces.GUARD_DETECT = baseAmount;
 
-  // 2. AMP (通用增伤：加算求和)
+  // 2. AMP (通用增伤：加算求和；星赐 id 29 附加 +30% 通用增伤)
   const auraEntries = auraOutgoingEntries(self, move, target);
+  const xingciAddPct = (self.statuses || []).some(s => s.id === 29) ? 30 : 0;
   let amount = computeAmpPhase(baseAmount, {
-    ampAddPct: strike.ampAddPct ?? 0,
+    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct,
     variablePower: Boolean(strike.variablePower),
     auraEntries,
     traitOutgoingMul: strike.traitOutgoingMul ?? 1,
@@ -191,13 +194,17 @@ export function runAttackDamagePipeline({
   }).amount;
   traces.AMP = amount;
 
-  // 3. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 异常 11 & 23，对变威力保持有效)
+  // 3. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 异常 11 & 23 / 武诛高半血 +50%，对变威力保持有效)
   const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side});
   incomingCtx.incoming = amount;
   applySkillHook('incoming', effects, incomingCtx);
   const statusMuls = incomingStatusAmpMultipliers(target, move.Category);
+  const extraMuls = [...(strike.ampExtraMuls ?? [])];
+  // 武诛：自身体力高于 1/2 时受到的攻击伤害额外提升 50%（非通用乘算）
+  const targetHasWuzhu = (target.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu');
+  if (targetHasWuzhu && target.hp * 2 > target.maxHp) extraMuls.push(1.5);
   amount = computeAmpExtraPhase(amount, {
-    ampExtraMuls: strike.ampExtraMuls ?? [],
+    ampExtraMuls: extraMuls,
     auraEntries,
     statusMuls,
     incomingHookMul: incomingCtx.incomingMul,
@@ -215,14 +222,28 @@ export function runAttackDamagePipeline({
   amount = applyDefenseFlat(specs, amount, traitFlat);
   traces.REDUCE_FLAT = amount;
 
-  // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/魂印连乘)
+  // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/额外减伤魂印/威怯/武诛低半血连乘)
   const halveMul = amount > 0 ? halvingMultiplier(target, move.Category, move.Type, data?.types, log) : 1;
   const foeAuraMul = foeReductionAuraMul(auraEntries);
-  amount = applyDefensePct(specs, amount, traitMul * halveMul * foeAuraMul);
+  let extraPenaltyMul = 1;
+  // 威怯：自身造成的非真实伤害额外减少 60%（乘算）
+  if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
+    extraPenaltyMul *= 0.4;
+  }
+  // 武诛：自身体力低于 1/2 时造成的攻击伤害额外减少 50%（乘算）
+  if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') && self.hp * 2 < self.maxHp) {
+    extraPenaltyMul *= 0.5;
+  }
+  // 天启星魂星盘转动当回合/下回合 99% 额外减伤（可被无视减伤 100% 穿透）
+  const dialGuard = target.traitState?.['star:dialGuard'];
+  if (dialGuard?.a === 1 && dialGuard.l > 0 && !(strike.ignoreReduce >= 100)) {
+    extraPenaltyMul *= 0.01;
+  }
+  amount = applyDefensePct(specs, amount, traitMul * halveMul * foeAuraMul * extraPenaltyMul, traitAddReducePct);
   traces.REDUCE_PCT = amount;
 
-  // 7. FLOOR (保底伤害 447 / 871：在减伤之后、锁伤与挡伤之前)
-  const floorN = attackDamageFloor(effects, self);
+  // 7. FLOOR (保底伤害 447 / 871 / 魔王咒怨 3%/层：在减伤之后、锁伤与挡伤之前)
+  const floorN = Math.max(attackDamageFloor(effects, self), strike.damageFloor ?? 0);
   if (floorN > 0 && amount > 0) amount = Math.max(amount, floorN);
   traces.FLOOR = amount;
 

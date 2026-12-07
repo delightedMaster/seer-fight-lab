@@ -116,6 +116,7 @@ export function applyOutgoingAmp(ctx, pct, {extra = false} = {}) {
   const factor = 1 + pct / 100;
   if (factor <= 0) return false;
   ctx.outgoingMul *= factor;
+  ctx._trackedOutMul = (ctx._trackedOutMul ?? 1) * factor;
   if (extra) {
     if (!ctx.ampExtraMuls) ctx.ampExtraMuls = [];
     ctx.ampExtraMuls.push(factor);

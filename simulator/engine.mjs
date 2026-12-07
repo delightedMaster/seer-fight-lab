@@ -4,7 +4,7 @@ import {resolveEquipment, resolveGemEffects, GEM_MI_ZHOU} from './equipment/inde
 import {normalizeResistance, applyDamageResistance} from './resistance.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
-  isControlled, hasPriorityBlock, blocksFifthSkill, hasOverclock, hasSubjugated, hasXingci, hasDili, hasLeijie, applyStatus, clearStatus,
+  isControlled, hasPriorityBlock, blocksFifthSkill, hasOverclock, hasSubjugated, hasXingci, hasXingzhe, hasDili, hasLeijie, applyStatus, applyStatusResult, clearStatus,
   tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
@@ -66,6 +66,106 @@ const ROUND_EFFECT_LABEL = {
 };
 const CAT4_ATK_TYPES = new Set([1, 2, 3]);
 
+// O(1) WeakMap indexes keyed by `data` object (auto-rebuilds if array reference or length changes).
+const _dataIndexCache = new WeakMap();
+function getDataIndexes(data) {
+  let idx = _dataIndexCache.get(data);
+  if (idx) return idx;
+  idx = {
+    movesRef: null, movesLen: -1, moveById: new Map(),
+    monstersRef: null, monstersLen: -1, monsterById: new Map(),
+    typesRef: null, typesLen: -1, typeById: new Map(),
+    effectsRef: null, effectsLen: -1, effectById: new Map(),
+    suppRef: null, suppLen: -1, suppById: new Map(),
+    relsRef: null, relsLen: -1, rel0Len: -1, relMap: new Map(),
+    effCache: new Map(), stabCache: new Map(),
+  };
+  _dataIndexCache.set(data, idx);
+  return idx;
+}
+export function getMoveById(data, id) {
+  const arr = data?.moves;
+  if (!arr) return undefined;
+  if (arr.length <= 32) return arr.find(m => m.ID === id);
+  const idx = getDataIndexes(data);
+  if (idx.movesRef !== arr || idx.movesLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) map.set(arr[i].ID, arr[i]);
+    idx.movesRef = arr; idx.movesLen = arr.length; idx.moveById = map;
+  }
+  return idx.moveById.get(id);
+}
+export function getMonsterById(data, id) {
+  const arr = data?.monsters;
+  if (!arr) return undefined;
+  if (arr.length <= 32) return arr.find(m => m.ID === id);
+  const idx = getDataIndexes(data);
+  if (idx.monstersRef !== arr || idx.monstersLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) map.set(arr[i].ID, arr[i]);
+    idx.monstersRef = arr; idx.monstersLen = arr.length; idx.monsterById = map;
+  }
+  return idx.monsterById.get(id);
+}
+function getTypeById(data, id) {
+  const arr = data?.types;
+  if (!arr) return undefined;
+  if (arr.length <= 16) return arr.find(t => t.id === id);
+  const idx = getDataIndexes(data);
+  if (idx.typesRef !== arr || idx.typesLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) map.set(arr[i].id, arr[i]);
+    idx.typesRef = arr; idx.typesLen = arr.length; idx.typeById = map;
+    idx.effCache.clear(); idx.stabCache.clear();
+  }
+  return idx.typeById.get(id);
+}
+function getEffectById(data, id) {
+  const arr = data?.effects;
+  if (!arr) return undefined;
+  if (arr.length <= 32) return arr.find(e => e.id === id);
+  const idx = getDataIndexes(data);
+  if (idx.effectsRef !== arr || idx.effectsLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) map.set(arr[i].id, arr[i]);
+    idx.effectsRef = arr; idx.effectsLen = arr.length; idx.effectById = map;
+  }
+  return idx.effectById.get(id);
+}
+function getSuppEffectById(data, id) {
+  const arr = data?.supplemental?.supplementalEffects;
+  if (!arr) return undefined;
+  if (arr.length <= 32) return arr.find(e => e.effectId === id);
+  const idx = getDataIndexes(data);
+  if (idx.suppRef !== arr || idx.suppLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) map.set(arr[i].effectId, arr[i]);
+    idx.suppRef = arr; idx.suppLen = arr.length; idx.suppById = map;
+  }
+  return idx.suppById.get(id);
+}
+function getRelationMap(data) {
+  const arr = data?.relations;
+  const idx = getDataIndexes(data);
+  const len = arr?.length ?? 0;
+  const r0Len = arr?.[0]?.Opponent?.length ?? 0;
+  if (idx.relsRef !== arr || idx.relsLen !== len || idx.rel0Len !== r0Len) {
+    const map = new Map();
+    if (arr) {
+      for (let i = 0; i < arr.length; i++) {
+        const r = arr[i];
+        const inner = new Map();
+        const opp = r.Opponent || [];
+        for (let j = 0; j < opp.length; j++) inner.set(opp[j].type, opp[j].multiple);
+        map.set(r.type, inner);
+      }
+    }
+    idx.relsRef = arr; idx.relsLen = len; idx.rel0Len = r0Len; idx.relMap = map;
+    idx.effCache.clear();
+  }
+  return idx.relMap;
+}
+
 export function cat4TargetAtkTypeAllowed(category, atkType) {
   return [1, 2, 4].includes(category) && CAT4_ATK_TYPES.has(atkType);
 }
@@ -73,7 +173,7 @@ export function cat4TargetAtkTypeAllowed(category, atkType) {
 export function support(move, data) {
   try {
     if(![1,2,4].includes(move.Category)) throw Error(`未支持技能分类 ${move.Category}`);
-    if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
+    if(!getTypeById(data, move.Type)) throw Error('技能属性未知');
     for(const key of ['FriendSideEffect','FriendSideEffectArg']) if(move[key]?.length) throw Error('队友效果尚未实现');
     const atkType=move.AtkType??0;
     if(atkType && !cat4TargetAtkTypeAllowed(move.Category, atkType)) throw Error('技能目标选择尚未实现');
@@ -89,7 +189,7 @@ export function experimentalPlan(move,data) {
   if(!move) throw Error('技能数据缺失');
   const warnings=[],effects=[];
   if(![1,2,4].includes(move.Category)) warnings.push('未知技能类别：不计算基础伤害');
-  if(!data.types.find(t=>t.id===move.Type)) throw Error('技能属性未知');
+  if(!getTypeById(data, move.Type)) throw Error('技能属性未知');
   const atkType=move.AtkType??0;
   if(atkType && !cat4TargetAtkTypeAllowed(move.Category, atkType)) warnings.push('特殊目标选择：仅按效果文字中的自身/对手处理');
   const ordinary=move.ordinary??0;
@@ -97,8 +197,8 @@ export function experimentalPlan(move,data) {
   if(move.FriendSideEffect?.length||move.FriendSideEffectArg?.length) warnings.push('队友效果：未结算');
   const args=move.SideEffectArg||[];let offset=0,positionKnown=true;
   for(const id of move.SideEffect||[]) {
-    const definition=data.effects.find(e=>e.id===id);
-    const description=definition?.info||data.supplemental?.supplementalEffects.find(e=>e.effectId===id)?.description||'说明缺失';
+    const definition=getEffectById(data, id);
+    const description=definition?.info||getSuppEffectById(data, id)?.description||'说明缺失';
     const count=ARGS.get(id)??definition?.argsNum;
     if(!positionKnown||!Number.isInteger(count)||count<0) {
       positionKnown=false;warnings.push(`效果 ${id} 未结算（参数位置未确认）：${description}`);continue;
@@ -114,17 +214,37 @@ export function experimentalPlan(move,data) {
   return {effects,warnings};
 }
 export function canUseExperimental(monsterId,mode) {return mode==='experimental' && isPlayableMonsterId(monsterId);}
-export function learnedIds(monster) {
-  const pools=skillPools(monster);return [...pools.regular,...pools.fifth];
-}
-export function skillPools(monster) {
-  if(Array.isArray(monster.regularMoveIds) && Array.isArray(monster.fifthMoveIds)) return {regular:[...monster.regularMoveIds],fifth:[...monster.fifthMoveIds]};
+const _skillPoolCache = new WeakMap();
+function getSkillPoolsCached(monster) {
+  if (Array.isArray(monster.regularMoveIds) && Array.isArray(monster.fifthMoveIds)) {
+    let c = _skillPoolCache.get(monster);
+    if (c && c.regRef === monster.regularMoveIds && c.fifthRef === monster.fifthMoveIds) return c;
+    const regularSet = new Set(monster.regularMoveIds);
+    const fifthSet = new Set(monster.fifthMoveIds);
+    const learnedSet = new Set([...monster.regularMoveIds, ...monster.fifthMoveIds]);
+    c = {regRef: monster.regularMoveIds, fifthRef: monster.fifthMoveIds, regular: monster.regularMoveIds, fifth: monster.fifthMoveIds, regularSet, fifthSet, learnedSet};
+    _skillPoolCache.set(monster, c);
+    return c;
+  }
+  let c = _skillPoolCache.get(monster);
+  if (c && c.regRef === null) return c;
   const collect=(sources)=>{const ids = new Set();
   const walk = x=>{if(Array.isArray(x)) x.forEach(walk); else if(x && typeof x==='object') {if(Number.isInteger(x.ID)) ids.add(x.ID); Object.values(x).filter(v=>v && typeof v==='object').forEach(walk);}};
   sources.forEach(walk);return [...ids];};
   const fifth=collect([monster.ExtraMoves,monster.SpExtraMoves]);
-  const regular=collect([monster.LearnableMoves,monster.Move]).filter(id=>!fifth.includes(id));
-  return {regular,fifth};
+  const fifthSet = new Set(fifth);
+  const regular=collect([monster.LearnableMoves,monster.Move]).filter(id=>!fifthSet.has(id));
+  const regularSet = new Set(regular);
+  const learnedSet = new Set([...regular, ...fifth]);
+  c = {regRef: null, fifthRef: null, regular, fifth, regularSet, fifthSet, learnedSet};
+  _skillPoolCache.set(monster, c);
+  return c;
+}
+export function learnedIds(monster) {
+  const pools=getSkillPoolsCached(monster);return [...pools.regular,...pools.fifth];
+}
+export function skillPools(monster) {
+  const pools=getSkillPoolsCached(monster);return {regular:[...pools.regular],fifth:[...pools.fifth]};
 }
 export function defaultStats(monster, options = {}) {
   if (monster.stats && !options.equipment) return { ...monster.stats };
@@ -406,7 +526,29 @@ export function applyShieldGuards(target, amount, log, options = {}) {
     log(`${target.name} 的伤害护盾吸收 ${absorbed} 点（剩余 ${pointGuard.shield}）`);
     if (pointGuard.shield <= 0) target.effects = target.effects.filter(e => e !== pointGuard);
   }
-  if (!options.ignoreShield) dealt = absorbResource(target, 'shield', dealt, '护盾', log);
+  const fengxie = options.fengxieLayers ?? 0;
+  if (options.ignoreShield) {
+    if (fengxie > 0 && target.shield > 0 && target.hp > 0) {
+      const bonusHeal = Math.floor(target.shield * 0.4 * fengxie);
+      if (bonusHeal > 0) {
+        const g = restore(target, bonusHeal);
+        log(`${target.name} 护盾被无视，封邪之嶂（${fengxie} 层）恢复 ${g} 点体力`);
+      }
+    }
+    return dealt;
+  }
+  if (fengxie > 0 && target.shield > 0 && dealt > 0) {
+    // 封邪之嶂：己方其他精灵护盾提升 10%×层数 承伤量
+    const effShield = Math.floor(target.shield * (1 + 0.1 * fengxie));
+    const absorbedEff = Math.min(effShield, dealt);
+    const shieldSpent = Math.min(target.shield, Math.ceil(absorbedEff / (1 + 0.1 * fengxie)));
+    target.shield -= shieldSpent;
+    target.shieldLostThisRound = (target.shieldLostThisRound ?? 0) + shieldSpent;
+    dealt -= absorbedEff;
+    log(`${target.name} 的护盾（封邪之嶂增幅）吸收 ${absorbedEff} 点伤害（剩余护盾 ${target.shield}）`);
+    return dealt;
+  }
+  dealt = absorbResource(target, 'shield', dealt, '护盾', log);
   return dealt;
 }
 
@@ -442,10 +584,10 @@ export function canApplyStageChange(fighter, delta) {
 
 function fighter(config,data,mode) {
   if(!isPlayableMonsterId(config.monsterId)) throw Error('仅支持序号 1–5000 的精灵（含圣灵谱尼与白名单 SP 形态）');
-  const monster=data.monsters.find(m=>m.ID===config.monsterId);
+  const monster=getMonsterById(data, config.monsterId);
   if(!monster) throw Error('精灵不存在');
   const experimental=canUseExperimental(monster.ID,mode);
-  if(!data.types.find(t=>t.id===monster.Type)) throw Error('精灵属性未知');
+  if(!getTypeById(data, monster.Type)) throw Error('精灵属性未知');
   const equipped=resolveEquipment(config.equipment, data);
   const stats=config.stats || defaultStats(monster, equipped ? {equipment: config.equipment} : {});
   for(const key of ['hp','atk','def','spAtk','spDef','spd']) if(!Number.isInteger(stats[key]) || stats[key]<1 || stats[key]>100000) throw Error(`面板 ${key} 需为 1–100000 的整数`);
@@ -455,48 +597,59 @@ function fighter(config,data,mode) {
   const critResist=config.critResist ?? resistance?.critPct ?? 0;
   if(!Number.isInteger(critResist)||critResist<0||critResist>100) throw Error('暴击抗性需为 0–100');
   if(!Array.isArray(config.moveIds)||![4,5].includes(config.moveIds.length)||new Set(config.moveIds).size!==config.moveIds.length) throw Error('每方需携带四个不同普通技能，可另加一个第五技能');
-  const pools=skillPools(monster);
-  if(config.moveIds.filter(id=>pools.regular.includes(id)).length!==4 || config.moveIds.filter(id=>pools.fifth.includes(id)).length!==config.moveIds.length-4) throw Error('需选四个普通技能；第五槽只能携带该精灵的第五技能');
+  const pools=getSkillPoolsCached(monster);
+  let regCnt = 0, fifthCnt = 0;
+  for (let i = 0; i < config.moveIds.length; i++) {
+    const id = config.moveIds[i];
+    if (pools.regularSet.has(id)) regCnt++;
+    if (pools.fifthSet.has(id)) fifthCnt++;
+  }
+  if(regCnt!==4 || fifthCnt!==config.moveIds.length-4) throw Error('需选四个普通技能；第五槽只能携带该精灵的第五技能');
   if(equipped?.gems){
     for(const moveIdStr of Object.keys(equipped.gems)){
       const moveId=Number(moveIdStr);
       if(!config.moveIds.includes(moveId)) throw Error(`宝石只能绑定到已携带的普通技能 (${moveId})`);
-      if(pools.fifth.includes(moveId)) throw Error(`第五技能不能装备刻印宝石 (${moveId})`);
+      if(pools.fifthSet.has(moveId)) throw Error(`第五技能不能装备刻印宝石 (${moveId})`);
     }
   }
-  const learned=new Set(learnedIds(monster));
+  const learned=pools.learnedSet;
   const moves=config.moveIds.map(id=>{
     if(!learned.has(id)) throw Error(`${monster.DefName} 未列出技能 ${id}`);
-    const move=data.moves.find(m=>m.ID===id);
+    const move=getMoveById(data, id);
     if(!move) throw Error(`技能 ${id} 不存在`);
-    const check=support(move,data); if(!experimental&&!check.ok) throw Error(`${move.Name}：${check.reasons.join('；')}`);
+    if(!experimental){const check=support(move,data); if(!check.ok) throw Error(`${move.Name}：${check.reasons.join('；')}`);}
     if(!Number.isInteger(move.MaxPP)||move.MaxPP<0) throw Error('技能 PP 无效');
     const gem=equipped?.gems?.[id];
-    return {id,pp:move.MaxPP,maxPp:move.MaxPP,fifth:pools.fifth.includes(id),...(gem?{gemId:gem.id}:{})};
+    return {id,pp:move.MaxPP,maxPp:move.MaxPP,fifth:pools.fifthSet.has(id),...(gem?{gemId:gem.id}:{})};
   });
   const fighterState={
     monsterId:monster.ID,name:monster.DefName,type:monster.Type,experimental,level,stats:{...stats},
-    hp:stats.hp,maxHp:stats.hp,stages:Object.fromEntries(STAT_KEYS.map(k=>[k,0])),moves,effects:[],statuses:[],
+    hp:stats.hp,maxHp:stats.hp,stages:{atk:0,def:0,spAtk:0,spDef:0,accuracy:0,spd:0},moves,effects:[],statuses:[],
     shield:0,barrier:0,
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
     mustCritHits:0,mustCritTurns:0,critResist,
     ...(resistance ? {resistance} : {}),
   };
   let traits=null;
+  let traitsFrozen=false;
   const soul=resolveSoul(config,data);
   if(soul){
     const {rules,...metadata}=soul;
     fighterState.soul=immutable(metadata);
-    if(rules) traits=rules;
+    if(rules){traits=rules; traitsFrozen=Object.isFrozen(rules);}
   }
-  if(Array.isArray(config.traits)&&config.traits.length) traits=structuredClone(config.traits);
+  if(Array.isArray(config.traits)&&config.traits.length){traits=structuredClone(config.traits);traitsFrozen=false;}
   else if(config.effectIconIds?.length){
     if(!data.traitEffectMap) throw Error('特性映射缺失');
     const nodes=traitsForIcons(data.traitEffectMap,config.effectIconIds);
-    if(nodes.length) traits=nodes;
+    if(nodes.length){traits=nodes;traitsFrozen=false;}
   }
-  if(equipped?.rules?.length) traits=[...(traits??[]), ...equipped.rules];
-  if(traits){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));if(traits.some(n=>n.op==='highAttack'))fighterState.highAtk=true;}
+  if(equipped?.rules?.length){traits=[...(traits??[]), ...equipped.rules];traitsFrozen=false;}
+  if(traits){
+    if(!traitsFrozen){validateTraits(traits);fighterState.traits=immutable(structuredClone(traits));}
+    else{fighterState.traits=traits;}
+    if(fighterState.traits.some(n=>n.op==='highAttack'))fighterState.highAtk=true;
+  }
   let panelStats=stats;
   if(traits?.some(n=>n.op==='speedBuildToHp')){
     const mintmarkId=config.mintmarkId!==undefined?config.mintmarkId:config.mintmarkOverride==='auto'||config.mintmarkOverride===undefined?undefined:config.mintmarkOverride==='none'?null:config.mintmarkOverride;
@@ -613,6 +766,16 @@ function applySideEntryHandoffs(state, side, log) {
       f.effects.push({id: 2017, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', spec: {op: 'priorityBlock'}});
       ss.nextFirstTurnNoPrio = false;
     }
+    if (ss.goldenWanxiang && f.hp > 0) {
+      ss.goldenWanxiang = false;
+      const opp = state.fighters[1 - side];
+      if (opp && opp.hp > 0) {
+        clearRoundEffects(opp);
+        for (const k of STAT_KEYS) if (opp.stages[k] > 0) opp.stages[k] = 0;
+      }
+      f.effects.push({id: 48, kind: 'round', turns: 1, hits: null, shield: null, bind: 'self'});
+      log?.(`${f.name} 消耗「黄金万象」，消除对手回合类效果与强化并获得 1 回合免控`);
+    }
     if (ss.starKeeper?.active && ss.starKeeper.energy > 0) {
       f._starConvertStatus = 'all';
     } else if (ss.starKeeper?.recordedStatusId) {
@@ -682,6 +845,13 @@ function resetFighterOnSwitchOut(f) {
     delete f.traitState['qiao:lastCat'];
     delete f.traitState['mark:qiaoFirst'];
     delete f.traitState['mark:qiaoSamePrio'];
+    delete f.traitState['star:dialGuard'];
+    delete f.traitState['star:nextStarQiRound'];
+    // 武心婵：三色龙鳞下场保留，白色龙鳞(bit 8)下场不保留
+    if (f.traitState['wuxin:scales']) {
+      f.traitState['wuxin:scales'].n &= ~8;
+      f.traitState['wuxin:scales'].l = 0;
+    }
   }
 }
 function finalizeTeamPhase(state, log, checkRoundLimit = false) {
@@ -700,7 +870,7 @@ function finalizeTeamPhase(state, log, checkRoundLimit = false) {
     state.result = 'A';
     state.phase = 'battle';
     state.pendingSwitch = [false, false];
-  } else if (checkRoundLimit && state.round >= (state.maxRounds ?? 60)) {
+  } else if (checkRoundLimit && state.round >= (state.maxRounds ?? 50)) {
     state.result = 'draw';
     state.phase = 'battle';
     state.pendingSwitch = [false, false];
@@ -725,12 +895,13 @@ export function createBattle(config,data) {
   const mode=config.mode??'strict';if(!['strict','experimental'].includes(mode)) throw Error('模拟模式无效');
   const teams=useTeams?config.teams.map(sideTeam=>sideTeam.map(c=>fighter(c,data,mode))):null;
   const fighters=useTeams?[teams[0][0],teams[1][0]]:config.fighters.map(c=>fighter(c,data,mode));
-  const allEntries=useTeams
+  const skipLimitations=config.skipLimitations===true;
+  const allEntries=skipLimitations?null:(useTeams
     ? teams.flatMap((team,side)=>team.map((f,slot)=>({f,side,slot,cfg:config.teams[side][slot]})))
-    : fighters.map((f,side)=>({f,side,slot:null,cfg:config.fighters[side]}));
-  const limitations=allEntries.flatMap(({f,side,slot})=>f.moves.flatMap(ms=>{const move=data.moves.find(m=>m.ID===ms.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,...(slot!=null?{slot}:{}),name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
+    : fighters.map((f,side)=>({f,side,slot:null,cfg:config.fighters[side]})));
+  const limitations=skipLimitations?[]:allEntries.flatMap(({f,side,slot})=>f.moves.flatMap(ms=>{const move=getMoveById(data, ms.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,...(slot!=null?{slot}:{}),name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
   const isMulti=useTeams && teams.some(t=>t.length>1);
-  const maxRounds=config.maxRounds??(isMulti?60:10);
+  const maxRounds=config.maxRounds??(isMulti?50:10);
   const maxRoundCap=useTeams?200:99;
   if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>maxRoundCap) throw Error(`回合上限需为 1–${maxRoundCap} 的整数`);
   // 挑战方（#35）：被挑战方即房主。未指定时由种子奇偶决定，不消耗战斗随机数。
@@ -744,7 +915,7 @@ export function createBattle(config,data) {
     battle.pendingSwitch=[false,false];
     syncTeamCounts(battle);
   }
-  allEntries.forEach(({f,side,slot,cfg})=>{
+  if(!skipLimitations) allEntries.forEach(({f,side,slot,cfg})=>{
     const slotTag=slot!=null?{slot}:{};
     if(f.soul) limitations.push({side,...slotTag,name:f.name,kind:'soul',warnings:f.soul.mode==='off'?['本局关闭魂印']:[`${f.soul.mode==='model'?'实验魂印（含待核对约定）':'魂印已按说明实现'}，尚未实战校准：${f.soul.description}`,...(f.soul.assumptions??[])]});
     if(f.soul?.requirements?.includes('foe.gender') && !fighters[1-side].gender)
@@ -763,8 +934,43 @@ export function createBattle(config,data) {
     if(![0,1,2].includes(config.boss)) throw Error('affectedBoss 无效');
     battle.boss=config.boss;
   }
-  if(fighters.some(f=>f.traits?.length)) runEntry(battle);
+  runBattleStart(battle, data);
+  if(fighters.some(f=>f.traits?.length) || hasWujiInBag(battle) || hasBagMonster(battle, 0, 3550) || hasBagMonster(battle, 1, 3550)) runEntry(battle);
   return battle;
+}
+function hasLiveWeiershi(state) {
+  const all = Array.isArray(state?.teams) ? [...state.teams[0], ...state.teams[1]] : state.fighters;
+  return all.some(f => f && f.monsterId === 4000 && f.hp > 0);
+}
+function hasBagMonster(state, side, monsterId) {
+  if (Array.isArray(state?.teams?.[side])) return state.teams[side].some(f => f && f.monsterId === monsterId);
+  return state.fighters?.[side]?.monsterId === monsterId;
+}
+function hasWujiInBag(state) {
+  return hasBagMonster(state, 0, 4800) || hasBagMonster(state, 1, 4800);
+}
+function isWujiOnField(state) {
+  return state.fighters?.[0]?.monsterId === 4800 || state.fighters?.[1]?.monsterId === 4800;
+}
+function runBattleStart(state, data = null) {
+  if ((state.boss ?? 0) !== 0) return;
+  const events = [];
+  const log = (text, detail = {}) => events.push({round: 0, text, ...detail});
+  for (const side of roundStartSides(state)) {
+    const team = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters[side]];
+    for (const f of team) {
+      if (!f || !f.traits?.length) continue;
+      emit('onBattleStart', effectContext(state, log, hurt, f, state.fighters[1 - side], {side}, data), f.traits);
+    }
+  }
+  // Sync 蓓丽安特 星执 initial status conversion onto starting fighters
+  for (let s = 0; s < 2; s++) {
+    const sk = state.sideState?.[s]?.starKeeper;
+    if (sk?.recordedStatusId && state.fighters[s]) {
+      state.fighters[s]._starConvertStatus = sk.recordedStatusId;
+    }
+  }
+  if (events.length) state.events.push(...events);
 }
 function runEntry(state, sides = [0, 1], roundNum = 0, outEvents = null) {
   const events=outEvents ?? [];
@@ -778,7 +984,33 @@ function runEntry(state, sides = [0, 1], roundNum = 0, outEvents = null) {
     if(f.hp>0) seen.delete(f); // reborn
   };
   const damage=(f,n)=>{const actual=hurt(f,n); if(actual>0&&f.hp<=0) note(f); return actual;};
-  for(const i of sides) if(state.fighters[i].hp>0 && state.fighters[i].traits?.length) emit('onEntry', effectContext(state, log, damage, state.fighters[i], state.fighters[1-i], {}), state.fighters[i].traits);
+  const wujiActive = (state.boss ?? 0) === 0 && hasWujiInBag(state) && (isWujiOnField(state) || !hasLiveWeiershi(state));
+  for (const i of sides) {
+    const f = state.fighters[i];
+    const foe = state.fighters[1 - i];
+    if (!f || f.hp <= 0) continue;
+    // 天启帝君 帝君之援：位于出战背包时，己方满血精灵登场当回合全技能先制+1
+    if ((state.boss ?? 0) === 0 && hasBagMonster(state, i, 3550) && f.hp >= f.maxHp) {
+      f.effects.push({id: 849, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'priority', a: 1}});
+      log(`${f.name} 触发帝君之援，当回合全技能先制+1`);
+    }
+    // 无极圣武 背包常驻：双方精灵登场时受到 1 回合「砥砺」（成功获 3 回合亮节，未触发获 3 回合威怯）
+    if (wujiActive) {
+      const res = applyStatusResult(f, 31, 1, log, foe, () => battleRandom(state));
+      if (res.succeeded) {
+        f.effects.push({id: 2009, kind: 'turn', turns: 3, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'liangjie'}});
+        log(`${f.name} 触发砥砺成功，获得 3 回合「亮节」`);
+      } else {
+        const ex = (f.effects || []).find(e => e.spec?.op === 'weiqie');
+        if (ex) ex.turns = Math.max(ex.turns ?? 0, 3);
+        else f.effects.push({id: 2009, kind: 'turn', turns: 3, hits: null, shield: null, bind: 'target', origin: 'soul', spec: {op: 'weiqie'}});
+        log(`${f.name} 砥砺未触发，被附加 3 回合「威怯」（非真实伤害额外减少 60%）`);
+      }
+    }
+    if (f.hp > 0 && f.traits?.length) {
+      emit('onEntry', effectContext(state, log, damage, f, foe, {side: i, round: roundNum}), f.traits);
+    }
+  }
   if(outEvents==null){
     if(state.teams) finalizeTeamPhase(state, log, false);
     else if(state.fighters.some(f=>f.hp<=0)) state.result=state.fighters.every(f=>f.hp<=0)?'draw':state.fighters[0].hp<=0?'B':'A';
@@ -818,18 +1050,19 @@ export function actingSpeed(fighter, foe, state) {
   return fighter.stats.spd * stageMultiplier(eff);
 }
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
-export function attackStat(fighter, key, foe) {
+export function attackStat(fighter, key, foe, invertSelfDown = false) {
   const copied = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0);
   // Batch 5 (highAttack soul): atk and spAtk both use the higher panel value; stages stay per stat.
   const base = copied ? foe.stats[key] : fighter.highAtk && (key === 'atk' || key === 'spAtk') ? Math.max(fighter.stats.atk, fighter.stats.spAtk) : fighter.stats[key];
-  const stage = mirrorEffectiveStage(fighter, foe, key, fighter.stages[key]);
+  let stage = mirrorEffectiveStage(fighter, foe, key, fighter.stages[key]);
+  if (invertSelfDown && stage < 0) stage = -stage;
   return base * stageMultiplier(stage);
 }
 /** Defender stat in the damage formula. `ignoreUp` (效果 195 / 494 / 486) counts its positive stages as 0. */
-export function defenseStat(fighter, key, ignoreUp, foe) {
+export function defenseStat(fighter, key, ignoreUp, foe, invertFoeUp = false) {
   const base = foe && fighter.effects?.some(e => e.id === 45 && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
   const baseStage = mirrorEffectiveStage(fighter, foe, key, fighter.stages[key]);
-  const stage = ignoreUp ? Math.min(0, baseStage) : baseStage;
+  const stage = invertFoeUp && baseStage > 0 ? -baseStage : (ignoreUp ? Math.min(0, baseStage) : baseStage);
   return base * stageMultiplier(stage);
 }
 /**
@@ -880,14 +1113,32 @@ export function combineRelation(x,y) {
   return (x+y)/2;
 }
 export function effectiveness(attackType,defendType,data) {
-  const a=data.types.find(t=>t.id===attackType),b=data.types.find(t=>t.id===defendType);
+  const cacheable = (data?.types?.length ?? 0) > 16 && (data?.relations?.length ?? 0) > 10;
+  const idx = cacheable ? getDataIndexes(data) : null;
+  const r0Len = cacheable ? (data.relations[0]?.Opponent?.length ?? 0) : 0;
+  const key = (attackType << 16) | defendType;
+  if (cacheable) {
+    const cached = idx.effCache.get(key);
+    if (cached !== undefined && idx.typesRef === data.types && idx.relsRef === data.relations && idx.rel0Len === r0Len) return cached;
+  }
+  const a=getTypeById(data, attackType),b=getTypeById(data, defendType);
   if(!a||!b||![1,2].includes(a.en.length)||![1,2].includes(b.en.length)) throw Error('属性数据缺失或无效');
-  const relation=(x,y)=>{const factor=data.relations.find(r=>r.type===x)?.Opponent.find(o=>o.type===y)?.multiple;
-    if(!Number.isFinite(factor)) throw Error('克制关系缺失');return factor;};
-  if(a.en.length===1&&b.en.length===1) return relation(a.en[0],b.en[0]);
-  if(a.en.length===1) return combineRelation(relation(a.en[0],b.en[0]),relation(a.en[0],b.en[1]));
-  const against=y=>combineRelation(relation(a.en[0],y),relation(a.en[1],y));
-  return b.en.length===1?against(b.en[0]):(against(b.en[0])+against(b.en[1]))/2;
+  const relMap = cacheable ? getRelationMap(data) : null;
+  const relation=(x,y)=>{
+    const factor = cacheable
+      ? relMap.get(x)?.get(y)
+      : data.relations.find(r=>r.type===x)?.Opponent.find(o=>o.type===y)?.multiple;
+    if(!Number.isFinite(factor)) throw Error('克制关系缺失');return factor;
+  };
+  let res;
+  if(a.en.length===1&&b.en.length===1) res = relation(a.en[0],b.en[0]);
+  else if(a.en.length===1) res = combineRelation(relation(a.en[0],b.en[0]),relation(a.en[0],b.en[1]));
+  else {
+    const against=y=>combineRelation(relation(a.en[0],y),relation(a.en[1],y));
+    res = b.en.length===1?against(b.en[0]):(against(b.en[0])+against(b.en[1]))/2;
+  }
+  if (cacheable) idx.effCache.set(key, res);
+  return res;
 }
 /** 760 (no 微弱): a strike flagged `noWeak` treats a relation with 0 < factor < 1 as 1; immunity (0) is kept. */
 export function strikeEffectiveness(strike,attackType,defendType,data) {
@@ -897,11 +1148,20 @@ export function strikeEffectiveness(strike,attackType,defendType,data) {
 // 1.5 when the move is the pet's own type, or a dual pet uses either component single type.
 // A single-type pet does not get STAB from a dual move that merely contains its type.
 export function stabMultiplier(attackerType,moveType,data) {
-  const pet=data.types.find(t=>t.id===attackerType),move=data.types.find(t=>t.id===moveType);
+  const cacheable = (data?.types?.length ?? 0) > 16;
+  const idx = cacheable ? getDataIndexes(data) : null;
+  const key = (attackerType << 16) | moveType;
+  if (cacheable) {
+    const cached = idx.stabCache.get(key);
+    if (cached !== undefined && idx.typesRef === data.types) return cached;
+  }
+  const pet=getTypeById(data, attackerType),move=getTypeById(data, moveType);
   if(!pet||!move||![1,2].includes(pet.en.length)||![1,2].includes(move.en.length)) throw Error('属性数据缺失或无效');
-  if(attackerType===moveType) return 1.5;
-  if(pet.en.length===2&&move.en.length===1&&pet.en.includes(move.en[0])) return 1.5;
-  return 1;
+  let res = 1;
+  if(attackerType===moveType) res = 1.5;
+  else if(pet.en.length===2&&move.en.length===1&&pet.en.includes(move.en[0])) res = 1.5;
+  if (cacheable) idx.stabCache.set(key, res);
+  return res;
 }
 function cloneData(value) {
   if (value == null || typeof value !== 'object') return value;
@@ -1024,12 +1284,28 @@ function restoreWithTraits(state, f, n) {
     const mul = traitHealMultiplier(f, foe, state);
     if (mul !== 1) amount = Math.floor(amount * mul);
   }
-  return restore(f, amount);
+  const actual = restore(f, amount);
+  // 混沌地王莱茵哈特 留魂之蛊：每有 1 只每回合可触发 1 次，对手回血后汲取 40 点体力（在场混地回血 40）
+  if (actual > 0 && state && f.hp > 0) {
+    const gu = f.traitState?.['counter:liuhunGu']?.n ?? 0;
+    if (gu > 0) {
+      const used = f.traitState['lai:guProcs'];
+      const curRound = state.round ?? 0;
+      const count = used?.b === curRound ? (used.n ?? 0) : 0;
+      if (count < gu) {
+        f.traitState['lai:guProcs'] = {k: 'counter', a: 1, p: 0, l: 0, b: curRound, e: 0, n: count + 1};
+        const drained = hurt(f, 40);
+        const foe = state.fighters?.find(other => other !== f);
+        if (drained > 0 && foe?.monsterId === 3516 && foe.hp > 0) restore(foe, drained);
+      }
+    }
+  }
+  return actual;
 }
 function effectContext(state, log, damage, self, target, extra, data = null) {
   const peerOf = f => (f === self ? target : self);
   const ctx = {
-    state, self, foe:target, target,
+    state, data, self, foe:target, target,
     // The action the foe chose this round (null: item / wait / no plan yet). Read by 1630.
     get foeMove() { return turnInfoFor(state, self)?.move ?? null; },
     get foeCounters() { return data ? effectiveness(target.type, self.type, data) > 1 : false; },
@@ -1074,6 +1350,16 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       const vIdx = state.fighters.indexOf(victim);
       if (vIdx >= 0 && (state.sideState?.[vIdx]?.xinMarkTurns ?? 0) > 0) return true;
       if (vIdx >= 0 && (state.sideState?.[vIdx]?.foeNoDmgStatusTurns ?? 0) > 0) return true;
+      // 镇世·乔特鲁德 金祖之龍/玄源之㡣：受到臣服(28)/疲惫(6)的回合免控
+      if (vIdx >= 0 && (id === 28 || id === 6)) {
+        const ss = state.sideState?.[vIdx];
+        const jinzuBlock = id === 28 && (ss?.jinzuAlive === true || (victim.monsterId === 4186 && victim.traitState?.['qiao:jinzu']?.a === 0));
+        const xuanyuanBlock = id === 6 && (ss?.xuanyuanAlive === true || (victim.monsterId === 4186 && victim.traitState?.['qiao:xuanyuan']?.a === 0));
+        if (jinzuBlock || xuanyuanBlock) {
+          victim.effects.push({id: 48, kind: 'round', turns: 1, hits: null, shield: null, bind: 'self'});
+          return true;
+        }
+      }
       return traitBlocks(victim, peerOf(victim), state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts);
     },
     blocksStatDown:victim=>traitBlocks(victim, peerOf(victim), state, 'statDown', undefined, null, turnInfoFor(state,victim)),
@@ -1182,7 +1468,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     if(!f.traits?.length) return;
     // Effect 2610 (圣光灵神 神诏之诀别): 受到致死伤害时获得 1 层神途之熠
-    if (f.moves?.some(sl => data.moves.find(m => m.ID === sl.id)?.SideEffect?.includes(2610))) {
+    if (f.moves?.some(sl => getMoveById(data, sl.id)?.SideEffect?.includes(2610))) {
       gainShentuLayers(f, 1, log);
     }
     fainted.add(f);
@@ -1205,10 +1491,20 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       return 0;
     }
     if (amount > 0 && ['fixed', 'percent'].includes(meta?.channel)) {
+      if (meta?.source && hasXingzhe(meta.source)) {
+        amount = Math.floor(amount * 1.3); // 星哲：增粉 30%（乘算）
+      }
+      if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
+        amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
+      }
       amount = applyDamageResistance(f, amount, meta.channel);
       const yyRed = f.traitState?.['yingyi:pinkReduce'];
       if (yyRed?.a === 1 && yyRed.b === state.round && yyRed.n > 0) {
         amount = Math.floor((amount * (100 - yyRed.n)) / 100);
+      }
+      const dialGuard = f.traitState?.['star:dialGuard'];
+      if (dialGuard?.a === 1 && dialGuard.l > 0) {
+        amount = Math.floor(amount * 0.01); // 天启星魂星盘转动：固/粉伤额外减少 99%
       }
     }
     if(f.traits?.length&&n>0){
@@ -1226,13 +1522,25 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       const prevSkill = f.roundSkillDmg?.r === state.round ? f.roundSkillDmg.n : 0;
       f.roundSkillDmg = {r: state.round, n: prevSkill + Math.floor(amount)};
     }
-    return loseHp(f,amount);
+    const finalAmt = (f.monsterId === 4186 && amount >= f.hp && f.hp > 0)
+      ? soulSurvive(f, meta?.source ?? fs[1 - Math.max(0, fSide)], amount, 0, null, Math.max(0, 1 - fSide), amount)
+      : amount;
+    const dealt = loseHp(f, finalAmt);
+    // 砥砺 (id 31)：受到真实伤害后若本回合未执行过附加异常状态的效果则增加此伤害值 80% 的体力（不受减疗/封回血）
+    if (dealt > 0 && f.hp > 0 && meta?.channel === 'trueDamage' && hasDili(f) && !(f.roundInflictIds?.length)) {
+      const addHp = Math.floor(dealt * 0.8);
+      if (addHp > 0) {
+        const g = restore(f, addHp);
+        if (g > 0) log(`${f.name} 触发砥砺，增加 ${g} 点体力`);
+      }
+    }
+    return dealt;
   }
   function heal(f,n){return restoreWithTraits(state,f,n);}
   // Batch 5: a lethal red hit may leave a soul-granted HP remainder. Runs after shields and skill endure (68/506...).
-  function soulSurvive(target, attacker, amount, turn, move, i) {
+  function soulSurvive(target, attacker, amount, turn, move, i, totalHitAmount = amount) {
     if (!target.traits?.length || target.hp <= 0 || !(amount >= target.hp)) return amount;
-    const ctx=effectContext(state, log, damage, target, attacker, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i});
+    const ctx=effectContext(state, log, damage, target, attacker, {turnIndex:turn, move, side:1-i, movedFirst:order[0]===1-i, damageAmount:totalHitAmount});
     emit('surviveLethal', ctx, target.traits);
     if (!ctx.surviveKeep) return amount;
     const keep=Math.min(ctx.surviveKeep, target.hp);
@@ -1320,7 +1628,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if(move.switch!=null) continue;
     if(move.item==='hp') {log(`${self.name} 使用体力药，恢复 ${heal(self,250)} HP（本回合不出招）`,{side:i,item:'hp'});continue;}
     if(move.item==='pp') {
-      const restored=self.moves.map(slot=>{const max=data.moves.find(m=>m.ID===slot.id).MaxPP,amount=Math.min(20,max-slot.pp);slot.pp+=amount;return {moveId:slot.id,amount};});
+      const restored=self.moves.map(slot=>{const max=getMoveById(data, slot.id).MaxPP,amount=Math.min(20,max-slot.pp);slot.pp+=amount;return {moveId:slot.id,amount};});
       log(`${self.name} 使用 PP 药，全部携带技能各恢复最多 20 PP（本回合不出招）`,{side:i,item:'pp',restored});continue;
     }
     if (isControlled(self)) {
@@ -1457,13 +1765,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     let traitOutgoingMul = 1;
     if(self.traits?.length) {
       const beforeOut = strike.outgoingMul;
+      const beforeTracked = strike._trackedOutMul ?? 1;
+      const beforeAdd = strike.ampAddPct ?? 0;
       const beforePow = strike.power;
       emit('modifyOutgoing', strike, self.traits);
       if (variablePower) {
         strike.power = beforePow;
         strike.outgoingMul = beforeOut;
+        strike.ampAddPct = beforeAdd;
       } else if (strike.outgoingMul !== beforeOut && beforeOut > 0) {
-        traitOutgoingMul = strike.outgoingMul / beforeOut;
+        const deltaTracked = (strike._trackedOutMul ?? 1) / beforeTracked;
+        const legacyMul = (strike.outgoingMul / beforeOut) / (deltaTracked > 0 ? deltaTracked : 1);
+        if (Math.abs(legacyMul - 1) > 1e-9) traitOutgoingMul = legacyMul;
       }
     }
     if(target.traits?.length) {
@@ -1519,18 +1832,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         strike.defIgnorePct = Math.min(100, (strike.defIgnorePct ?? 0) + (defIgnFx.spec.pct ?? 0));
         self.effects = self.effects.filter(e => e !== defIgnFx);
       }
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target);
-      const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self)*(1-(strike.defIgnorePct??0)/100);
+      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target,Boolean(strike.invertSelfDown));
+      const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self,Boolean(strike.invertFoeUp))*(1-(strike.defIgnorePct??0)/100);
       const rollDraw=battleRandom(state);
       const roll=meanRoll ? 236/255 : (217+Math.floor(rollDraw*39))/255;
       const calcBase=def=>factor===0 ? 0 : Math.max(1, Math.floor(attackRollRaw(self.level, power, atk, def, factor, same, roll, 1)));
       const blockedByKillLock = (state.sideState?.[1 - i]?.foeNoDmgStatusTurns ?? 0) > 0;
       const blockedByComputeLimit = strike.computeLimitZero === true;
       let incoming = (hasSubjugated(self) || blockedByKillLock || blockedByComputeLimit) ? 0 : calcBase(defNow());
-      if (hasXingci(self) && incoming > 0) incoming = Math.floor(incoming * 1.3);
-      if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie') && incoming > 0) {
-        incoming = Math.floor(incoming * 0.4); // 威怯：非真实伤害额外减少 60%
-      }
       if (hasSubjugated(self)) log(`${self.name} 处于臣服状态，无法造成攻击伤害`);
       if (blockedByKillLock) log(`${self.name} 受宁界之律制约，无法造成伤害`);
       if (ignoreAttackImmune && incoming > 0 && (target.attackImmuneHits > 0 || target.attackImmuneTurns > 0)) {
@@ -1586,12 +1895,17 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       strike.foeCritImmune = foeCritImmune;
       strike.critReflectAmount = critReflectAmount;
       const shieldBeforePipe = target.shield ?? 0;
+      const targetSide = 1 - i;
+      const teamLai = Array.isArray(state.teams?.[targetSide]) ? state.teams[targetSide].find(m => m.monsterId === 3516) : null;
+      const fengxieLayers = (teamLai && target.monsterId !== 3516) ? (teamLai.traitState?.['counter:fengxie']?.n ?? 0) : 0;
       const pipe = runAttackDamagePipeline({
         baseAmount: incoming,
         self, target, move, effects, data, state, turn, side: i, order,
         random: () => battleRandom(state), log,
         strike,
-        effectContext, emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage,
+        effectContext, emit, applySkillHook, applyBlockGuards,
+        applyShieldGuards: (t, amt, lg, opts) => applyShieldGuards(t, amt, lg, {...opts, fengxieLayers}),
+        damage,
       });
       if (shieldBeforePipe > 0 && (target.shield ?? 0) === 0 && target.hp > 0) {
         procShieldBreakAuras(target, self, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
@@ -1604,7 +1918,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           const prevSkill = target.roundSkillDmg?.r === state.round ? target.roundSkillDmg.n : 0;
           target.roundSkillDmg = {r: state.round, n: prevSkill + pipe.amount};
         }
-        const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i);
+        const totalHitAmount = pipe.amount + Math.max(0, shieldBeforePipe - (target.shield ?? 0));
+        const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, log}), turn, move, i, totalHitAmount);
         strikeDamage += piped;
         dealt = loseHp(target, piped);
         if (dealt > 0) target.lastAttackTaken = dealt;
@@ -1675,12 +1990,43 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (sk.energy <= 0) { sk.active = false; log('星执者能量耗尽消失'); }
     }
     } finally { activeSkillHealTracker.delete(state); }
+    if (turn === 0 && (fs[0].hp <= 0 || fs[1].hp <= 0)) state._firstActorKilled = true;
   }
   activeActor=-1;
+  const firstActorKilled = state._firstActorKilled === true;
+  delete state._firstActorKilled;
+  const endOrder=order.map(s=>fs[s]);
+  // 战阶结束时（先手方先判）：若先手方已造成击杀则跳过常规战阶结束；艾夏拉常之惩在自身阵亡战阶末结算
+  if (!firstActorKilled) {
+    for (const f of endOrder) {
+      if (f.hp > 0 && f.traits?.length) {
+        emit('battlePhaseEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+      } else if (f.hp <= 0 && f.monsterId === 3673 && f.traits?.length) {
+        emit('battlePhaseEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+      }
+      // 天启星魂星盘转动当回合战阶结束：对手随机 1 项技能 PP 归零
+      const dg = f.traitState?.['star:dialGuard'];
+      if (f.hp > 0 && dg?.a === 1 && dg.l > 0) {
+        const foe = fs[1 - fs.indexOf(f)];
+        const avail = (foe?.moves || []).filter(m => m.pp > 0);
+        if (avail.length) {
+          const pick = avail[Math.floor(battleRandom(state) * avail.length)];
+          pick.pp = 0;
+          log(`${f.name} 星盘转动触发，令 ${foe.name}「${pick.name || pick.id}」PP 归零`);
+        }
+      }
+    }
+  } else {
+    // 艾夏拉若在先手阶段阵亡，仍确保其常之惩可在战斗结束前触发
+    for (const f of endOrder) {
+      if (f.hp <= 0 && f.monsterId === 3673 && f.traits?.length) {
+        emit('battlePhaseEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+      }
+    }
+  }
   if (fs.every(f => f.hp > 0)) {
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=-1;}
     // 回合结束时的同时点：先手方先结算（#34，用户确认）。
-    const endOrder=order.map(s=>fs[s]);
     for(const f of endOrder) {
       if(f.hp<=0) continue;
       if(f.effects?.length) procTurnEndEffects(f, effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}));
@@ -1688,7 +2034,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     endTraitTurn(fs, state.round);
     if (fs.every(f => f.hp > 0)) {
-      // 蓓丽安特 星执者回合末回血 + 辛之印记/宁界惩罚回合递减 + 蚩庸之锁场下递减
+      // 蓓丽安特 星执者回合末回血 + 辛之印记/宁界惩罚回合递减 + 蚩庸之锁场下递减 + 亮节回 PP
       for (const s of order) {
         const ss = state.sideState?.[s];
         if (ss?.starKeeper?.active && ss.starKeeper.energy > 0 && fs[s].hp > 0) {
@@ -1700,6 +2046,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
         if (ss?.xinMarkTurns > 0) ss.xinMarkTurns -= 1;
         if (ss?.foeNoDmgStatusTurns > 0) ss.foeNoDmgStatusTurns -= 1;
+        // 亮节：回合结束时为对手 PP 值为 0 的技能恢复 5 点 PP
+        if ((fs[s].effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'liangjie')) {
+          const opp = fs[1 - s];
+          for (const sl of opp?.moves || []) {
+            if (sl.pp === 0 && (sl.maxPp ?? 0) > 0) sl.pp = Math.min(sl.maxPp, 5);
+          }
+        }
         // 蚩庸之锁：米斯蒂克不在场时每回合减少 1 层
         const chiyong = fs[s].traitState?.['counter:chiyong'];
         if (chiyong?.n > 0 && fs[1 - s].monsterId !== 4676) {
@@ -1707,14 +2060,28 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           log(`${fs[s].name} 的蚩庸之锁减少 1 层（剩余 ${chiyong.n} 层）`);
         }
       }
-      tickStatusesOnRoundEnd(endOrder, {damage, log});
+      tickStatusesOnRoundEnd(endOrder, {damage, heal, log});
       tickRoundEffects(endOrder, log);
       tickGuardTimers(endOrder, log);
-      tickStatusDurations(endOrder, {damage, heal, random: () => battleRandom(state), log,
+      tickStatusDurations(endOrder, {damage, heal, round: state.round, random: () => battleRandom(state), log,
         canStage:(f,delta)=>canApplyStageChange(f,delta)
           && (delta>=0 || !traitBlocks(f,fs[1-fs.indexOf(f)],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f)))
           && (delta<=0 || !traitBlocksFoeStatUp(fs[1-fs.indexOf(f)],f,state)),
         blocksStatus:(f,id)=>traitBlocks(f,fs[1-fs.indexOf(f)],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f))});
+      // 星盘 1 回合 99% 减伤护盾到期递减（在未击败/星盘新转盘前先扣减旧的）
+      for (const f of endOrder) {
+        const dg = f.traitState?.['star:dialGuard'];
+        if (dg?.a === 1 && dg.l > 0) {
+          dg.l -= 1;
+          if (dg.l <= 0) dg.a = 0;
+        }
+      }
+      // 新版未击败时点（晚于回合结束与扣减点）：影翼首回合护罩增伤、天启星魂异常结束转星盘与再星启闭环
+      for (const f of endOrder) {
+        if (f.hp > 0 && f.traits?.length) {
+          emit('unbeatenEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+        }
+      }
     }
   }
   clearPendingEffects(fs);
@@ -1750,7 +2117,7 @@ function resolveSubmittedActions(state, fs, actions, data) {
     }
     const slot = fs[i].moves.find((m) => m.id === id);
     if (!slot || !canUseMoveSlot(fs[i], slot)) throw Error('技能未携带或 PP 不足');
-    const move = data.moves.find((m) => m.ID === id);
+    const move = getMoveById(data, id);
     if (!fs[i].experimental && !support(move, data).ok) throw Error('技能规则尚未支持');
     return move;
   });
@@ -1790,6 +2157,10 @@ function actionPriority(fs, i, m, state, data, damage, log, consumeNext = false)
     value += ctx.priorityAdd;
   }
   if (m && hasOverclock(fs[i])) value += 1;
+  // 武诛：对手为无极圣武时自身所有技能先制 -2
+  if (m && fs[1 - i]?.monsterId === 4800 && (fs[i].effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu')) {
+    value -= 2;
+  }
   return value;
 }
 

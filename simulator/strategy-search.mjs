@@ -1,7 +1,7 @@
 /**
  * Multi-turn simultaneous-move search for planning (not used in stepBattle).
  */
-import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, attackRollRaw, challengerOf } from './engine.mjs';
+import { cloneBattleState, stepBattle, parseEffects, previewTurnOrder, stageMultiplier, attackRollRaw, challengerOf, getMoveById } from './engine.mjs';
 import {
   legalActions,
   solveMatrix,
@@ -41,7 +41,7 @@ function bestDamagingMove(fighter, data) {
   let score = -1;
   for (const slot of fighter.moves) {
     if (slot.pp <= 0) continue;
-    const move = data.moves.find((m) => m.ID === slot.id);
+    const move = getMoveById(data, slot.id);
     if (!move || ![1, 2].includes(move.Category)) continue;
     const power = effectiveMovePower(move, fighter);
     if (!(power > 0)) continue;
@@ -120,7 +120,7 @@ export function evaluateStateValue(state, data) {
 }
 
 function moveById(data, id) {
-  return data.moves.find((m) => m.ID === id);
+  return getMoveById(data, id);
 }
 
 /** Self stage changes from effect 4 and effect 585 (six-stat vector, game stat order). */
@@ -155,7 +155,7 @@ function uselessPotionFixed(fighter, action, data) {
   if (action.item === 'hp') return fighter.hp >= fighter.maxHp;
   if (action.item === 'pp') {
     return fighter.moves.every((slot) => {
-      const move = data.moves.find((m) => m.ID === slot.id);
+      const move = getMoveById(data, slot.id);
       return !move || slot.pp >= move.MaxPP;
     });
   }

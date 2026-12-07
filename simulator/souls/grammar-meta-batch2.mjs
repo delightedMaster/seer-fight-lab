@@ -12,10 +12,11 @@ function compileGaia1967(text) {
   if (!text.includes('武道') || !text.includes('血之道') || !text.includes('邪之道')) return null;
   const rules = [
     {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967Entry'}]},
+    {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967TurnStart'}]},
     {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967Outgoing'}]},
     {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967Incoming'}]},
-    {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967AfterSkill'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967TurnEnd'}]},
+    {hook: 'beforeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967AfterSkill'}]},
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967TurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-gaia-1967'], assumptions: [GAIA_1967_ASSUMPTION]};
 }
@@ -42,7 +43,7 @@ function compileWuxin1724(text) {
     {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wuxinEntry'}]},
     {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wuxinDamageBlock'}]},
     {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wuxinDamageBlock'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wuxinTurnEnd'}]},
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wuxinTurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-wuxin-1724'], assumptions: [WUXIN_1724_ASSUMPTION]};
 }
@@ -65,7 +66,7 @@ function compileDs0011987(text) {
   const rules = [
     {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001Entry'}]},
     {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001TurnStart'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001TurnEnd'}]},
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001TurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-ds001-1987'], assumptions: [DS001_1987_ASSUMPTION]};
 }
@@ -84,7 +85,7 @@ function compileMonica2072(text) {
 function compileBeliante1844(text) {
   if (!text.includes('星执者') || !text.includes('解放星执')) return null;
   const rules = [
-    {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'belianteEntry'}]},
+    {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'belianteEntry'}]},
     {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'belianteOnKo'}]},
   ];
   return {supported: true, rules, families: ['meta-beliante-1844'], assumptions: [BELIANTE_1844_ASSUMPTION]};

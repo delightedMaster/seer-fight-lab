@@ -54,8 +54,38 @@ export function buildSoulCatalog(effectIcons, petEffects) {
   return {version: SOUL_RULE_VERSION, reviewedAgainst: SOUL_DATA_REVISION, available: true, definitions};
 }
 
+const _soulIndexCache = new WeakMap();
+function getSoulIndexes(catalog) {
+  let idx = _soulIndexCache.get(catalog);
+  if (idx && idx.defs === catalog.definitions && idx.len === catalog.definitions.length) return idx;
+  const byMonster = new Map();
+  const byMonsterAndId = new Map();
+  const defs = catalog.definitions ?? [];
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i];
+    let list = byMonster.get(d.monsterId);
+    if (!list) { list = []; byMonster.set(d.monsterId, list); }
+    list.push(d);
+    byMonsterAndId.set(`${d.monsterId}:${d.id}`, d);
+  }
+  idx = {defs, len: defs.length, byMonster, byMonsterAndId, resolved: new Map()};
+  _soulIndexCache.set(catalog, idx);
+  return idx;
+}
+
+function deepFreeze(v) {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) {
+    for (const child of Object.values(v)) deepFreeze(child);
+    Object.freeze(v);
+  }
+  return v;
+}
+
 export function soulOptions(data, monsterId) {
-  return (data.soulCatalog?.definitions ?? []).filter(d => d.monsterId === monsterId);
+  const catalog = data.soulCatalog;
+  if (!catalog?.definitions?.length) return [];
+  const list = getSoulIndexes(catalog).byMonster.get(monsterId);
+  return list ? list.slice() : [];
 }
 
 export function resolveSoul(config, data) {
@@ -68,11 +98,21 @@ export function resolveSoul(config, data) {
     return {mode: 'off', rulesVersion: SOUL_RULE_VERSION};
   }
   if (!data.soulCatalog?.available) throw Error('魂印数据缺失，请连接 seer-data-lab');
-  const entry = soulOptions(data, config.monsterId).find(d => d.id === selected.id);
+  const idx = getSoulIndexes(data.soulCatalog);
+  const key = `${config.monsterId}:${selected.id}`;
+  const entry = idx.byMonsterAndId.get(key);
   if (!entry) throw Error('该精灵没有所选魂印版本');
   if (!['complete','model'].includes(entry.support)) throw Error(entry.reason || '魂印尚未完整支持');
   if(selected.mode!==entry.support)throw Error('所选魂印需使用其对应模式；含待核对约定的版本须显式选择 model');
-  return {mode: selected.mode, id: entry.id, rulesVersion: data.soulCatalog.version,
-    description: entry.description, assumptions:structuredClone(entry.assumptions??[]), requirements:entry.requirements??[], sources: structuredClone(entry.sources), calibrated: entry.calibrated,
-    rules: structuredClone(entry.rules)};
+  let cached = idx.resolved.get(key);
+  if (!cached) {
+    cached = deepFreeze({
+      mode: selected.mode, id: entry.id, rulesVersion: data.soulCatalog.version,
+      description: entry.description, assumptions: structuredClone(entry.assumptions ?? []),
+      requirements: entry.requirements ?? [], sources: structuredClone(entry.sources),
+      calibrated: entry.calibrated, rules: structuredClone(entry.rules),
+    });
+    idx.resolved.set(key, cached);
+  }
+  return cached;
 }

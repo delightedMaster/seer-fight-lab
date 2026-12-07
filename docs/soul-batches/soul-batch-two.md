@@ -4,7 +4,7 @@
 
 ## 来源及证据边界
 
-本批直接使用数据仓库版本 `c0bc740d7d0a6dec01330e73c60d1870f101ca26` 的 `client-decoded/effectIcon.json` 与 `petEffectIcon.json`。每个版本保留原文和来源 ID；两张文件的 SHA-256 见 [覆盖报告](soul-coverage.json)。
+本批直接使用数据仓库版本 `c0bc740d7d0a6dec01330e73c60d1870f101ca26` 的 `client-decoded/effectIcon.json` 与 `petEffectIcon.json`。每个版本保留原文和来源 ID；两张文件的 SHA-256 见 [覆盖报告](../soul-coverage.json)。
 
 悲鸣神护的短说明仅规定伤害回血比例，未区分伤害渠道；神威灵兽规定先后手分支与数值，但未列出命中、属性技能、吃药和具体结算窗口。这两个版本没有关联长说明补充这些信息。公开图鉴也只重复这些简短说明，不能代替战斗记录：
 

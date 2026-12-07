@@ -38,7 +38,7 @@ test('Batch 4A smoke: 帝录天锋(4903) entry tiers & 魔灵王(3541) entry att
 
   assert.equal(b0.fighters[0].traitState?.['dilu:entries']?.n, 1, '帝录天锋 should track 1st entry');
   assert.ok(b0.fighters[0].effects.some(e => e.id === 2090 && e.spec?.op === 'damageCap'), '1st entry grants 25% damage cap');
-  assert.ok(b0.fighters[1].attackImmuneHits >= 1, '魔灵王首次登场应获得免疫下次攻击');
+  assert.ok(b0.fighters[1].effects.some(e => e.id === 847 && e.spec?.op === 'blockAttack' && e.spec?.actsOn === 'foe' && e.spec?.left >= 1), '魔灵王首次登场应获得不可穿盔的免疫下次攻击');
 
   const b1 = stepBattle(b0, [38391, 31661], data);
   assert.ok(b1.round === 1 && !Number.isNaN(b1.fighters[0].hp));

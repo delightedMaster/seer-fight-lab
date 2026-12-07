@@ -70,7 +70,8 @@ export function doDrain(h, c, o) {
     : am.pct != null ? c.target.maxHp * am.pct / 100
       : am.cur != null ? c.target.hp / am.cur : am.flat;
   if (low && o.onLow === 'x2') amount *= 2;
-  const {removed, gained} = h.skillDrain(c, c.target, amount);
+  const channel = am.flat != null ? 'fixed' : 'percent';
+  const {removed, gained} = h.skillDrain(c, c.target, amount, channel);
   c.log(`${c.self.name} 吸取 ${removed} 点体力，恢复 ${gained}`);
   return removed > 0 || gained > 0;
 }

@@ -104,6 +104,10 @@ export function hasXingci(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 29);
 }
 
+export function hasXingzhe(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 33);
+}
+
 export function hasDili(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 31);
 }
@@ -368,7 +372,7 @@ export function tickStatusesOnOpponentActionStart(holder, opponent, {damage, hea
   }
 }
 
-export function tickStatusesOnRoundEnd(fighters, {damage, log}) {
+export function tickStatusesOnRoundEnd(fighters, {damage, heal, log}) {
   for (const fighter of fighters) {
     if (!fighter.statuses?.length || fighter.hp <= 0) continue;
     for (const status of [...fighter.statuses]) {
@@ -378,6 +382,11 @@ export function tickStatusesOnRoundEnd(fighters, {damage, log}) {
           if (cap > 0 && slot.pp < cap) slot.pp = Math.min(cap, slot.pp + 2);
         }
         log(`${fighter.name} 因星赐在回合结束时全技能恢复 2 点 PP`);
+        continue;
+      }
+      if (status.id === 33 && heal) {
+        const g = heal(fighter, Math.floor(fighter.maxHp / 4));
+        if (g > 0) log(`${fighter.name} 因星哲在回合结束时恢复 ${g} 点体力`);
         continue;
       }
       if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
@@ -417,6 +426,10 @@ function dropStage(fighter, key, log, ctx) {
 
 function resolveStatusEnd(fighter, status, ctx) {
   const {damage, random, log} = ctx;
+  if (fighter.monsterId === 4677 && ctx.round != null) {
+    if (!fighter.traitState) fighter.traitState = {};
+    fighter.traitState['star:statusEndedRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.round, e: 0};
+  }
   const kind = STATUS_DEFS[status.id]?.onEnd;
   if (!kind) {
     log(`${fighter.name} 的${STATUS_DEFS[status.id]?.name || `异常${status.id}`}结束`);

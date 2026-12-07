@@ -168,7 +168,10 @@ export function installMetaPrimitives(PRIMITIVES) {
       if (st['once:lingshenRebirth']?.a === 1) return false;
       st['once:lingshenRebirth'] = {k: 'mark', a: 1, p: 0, l: 1, b: ctx.state?.round ?? 0, e: 0};
       ctx.self.hp = ctx.self.maxHp;
-      ctx.log(`${ctx.self.name} 首次死亡复活，恢复全部体力（${ctx.self.hp}）`);
+      for (const sl of ctx.self.moves || []) {
+        if (sl.maxPp != null) sl.pp = sl.maxPp;
+      }
+      ctx.log(`${ctx.self.name} 首次死亡复活，恢复全部体力（${ctx.self.hp}）与全部技能 PP`);
       let cleared = false;
       if (ctx.foe && ctx.foe.hp > 0) {
         const up = clearStageSign(ctx.foe, 'up');
@@ -319,9 +322,13 @@ export function installMetaPrimitives(PRIMITIVES) {
       return true;
     },
 
-    // 艾夏拉 (959) 常之惩：死亡时消除对手回合类效果和能力提升，消除任一项成功则令对手睡眠
+    // 艾夏拉 (959) 常之惩：死亡回合战斗阶段末消除对手回合类效果和能力提升，消除任一项成功则令对手睡眠
     aishalaDeathPunish(_node, ctx) {
-      if (ctx.approx) return false;
+      if (ctx.approx || ctx.self.hp > 0) return false;
+      const st = ensureState(ctx.self);
+      const roundNum = ctx.state?.round ?? ctx.round ?? 0;
+      if (st['aishala:deathPunished']?.b === roundNum) return false;
+      st['aishala:deathPunished'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
       const foe = ctx.foe;
       if (!foe || foe.hp <= 0) return false;
       const r = ctx.clearRound ? ctx.clearRound(foe) : {cleared: 0, blocked: false};

@@ -1,5 +1,5 @@
 // Meta BP Batch 3B soul primitives: 帝皇之戎 (2149), 薇尔诗 (2098), 万霆神律·雷伊 (2146).
-import {applyChanneledDamage, clearStageSign, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, STAT_KEYS} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {dihuangRole, hasTao, leichenCount, isLeiyiAwakened} from '../effects/meta-batch3b.mjs';
@@ -142,15 +142,32 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     },
 
     weiershiOutgoing(_node, ctx) {
-      // 首位存活：己方每损失 1% 体力，自身攻击伤害提升 1%
+      // 首位存活：己方全队每损失 1% 体力，自身攻击伤害提升 1%（常规增伤）
       if (ctx.self.traitState?.['wei:firstDead']?.a !== 1) {
-        const lostPct = Math.floor(((ctx.self.maxHp - ctx.self.hp) * 100) / Math.max(1, ctx.self.maxHp));
+        const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
+        const team = (side >= 0 && ctx.state?.teams?.[side]) ? ctx.state.teams[side] : [ctx.self];
+        let totalMax = 0, totalLost = 0;
+        for (const m of team) {
+          totalMax += Math.max(1, m.maxHp ?? 1);
+          totalLost += Math.max(0, (m.maxHp ?? 0) - Math.max(0, m.hp ?? 0));
+        }
+        const lostPct = Math.floor((totalLost * 100) / Math.max(1, totalMax));
         if (lostPct > 0) {
-          ctx.outgoingMul *= (100 + lostPct) / 100;
+          applyOutgoingAmp(ctx, lostPct, {extra: false});
           return true;
         }
       }
       return false;
+    },
+
+    weiershiOnKo(_node, ctx) {
+      if (ctx.approx || !ctx.state) return false;
+      const side = ctx.side ?? ctx.state.fighters?.indexOf(ctx.self);
+      if (side < 0) return false;
+      if (!ctx.state.sideState) ctx.state.sideState = [{}, {}];
+      ctx.state.sideState[side].goldenWanxiang = true;
+      ctx.log(`${ctx.self.name} 阵亡留下「黄金万象」，己方下只登场精灵将消除对手回合与强化并获得 1 回合免控`);
+      return true;
     },
 
     weiershiDamageBlock(_node, ctx) {

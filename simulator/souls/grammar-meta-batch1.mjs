@@ -29,7 +29,7 @@ function compileAishala959(text) {
       {op: 'mulOutgoing', pct: 50},
     ]},
     {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}, {op: 'movedFirst', value: false}], then: [
-      {op: 'mulIncoming', pct: -50},
+      {op: 'mulIncoming', pct: -50, additive: true},
     ]},
     {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}, {op: 'hasStatus', who: 'foe', kind: 'statUp'}], then: [
       {op: 'clearEffect', target: 'foe', what: 'statUp'},
@@ -39,7 +39,7 @@ function compileAishala959(text) {
         {duration: 'thisTurn', actions: [{hook: 'priority', op: 'addPriority', n: 1}]},
       ]},
     ]},
-    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [
       {op: 'aishalaDeathPunish'},
     ]},
   ];

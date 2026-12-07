@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+import struct
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,17 +13,52 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BRIDGE_SCRIPT = REPO_ROOT / "rl" / "bridge.mjs"
+_OUTCOME_LUT = (None, "A", "B", "draw")
+_U32_STRUCT = struct.Struct("<I")
+
+
+def _align4(n: int) -> int:
+    return (n + 3) & ~3
+
+
+def _read_exact(stream: Any, n: int) -> bytearray:
+    buf = bytearray(n)
+    mv = memoryview(buf)
+    pos = 0
+    while pos < n:
+        got = stream.readinto(mv[pos:])
+        if not got:
+            raise EOFError(f"Unexpected EOF from Node RL bridge ({pos}/{n} bytes)")
+        pos += got
+    return buf
 
 
 @dataclass
 class ObsBatch:
-    global_feat: np.ndarray  # [B, 14] float32
-    fighters: np.ndarray     # [B, F, 64] float32
+    global_feat: np.ndarray  # [B, 24] float32
+    fighters: np.ndarray     # [B, F, 90] float32
     fighter_ids: np.ndarray  # [B, F] int64
     actions: np.ndarray      # [B, A, 34] float32
     move_ids: np.ndarray     # [B, A] int64
     mask: np.ndarray         # [B, A] bool
     need_action: np.ndarray  # [B] bool
+
+    @staticmethod
+    def empty(batch_size: int, dims: dict[str, int]) -> "ObsBatch":
+        g = dims["global"]
+        f = dims["num_fighters"]
+        fd = dims["fighter"]
+        a = dims["num_actions"]
+        ad = dims["action"]
+        return ObsBatch(
+            global_feat=np.empty((batch_size, g), dtype=np.float32),
+            fighters=np.empty((batch_size, f, fd), dtype=np.float32),
+            fighter_ids=np.empty((batch_size, f), dtype=np.int64),
+            actions=np.empty((batch_size, a, ad), dtype=np.float32),
+            move_ids=np.empty((batch_size, a), dtype=np.int64),
+            mask=np.empty((batch_size, a), dtype=np.bool_),
+            need_action=np.empty((batch_size,), dtype=np.bool_),
+        )
 
     @staticmethod
     def from_list(obs_list: list[dict[str, Any]]) -> "ObsBatch":
@@ -47,6 +83,61 @@ class ObsBatch:
             need_action=self.need_action[start:end],
         )
 
+    def select(self, indices: np.ndarray | list[int]) -> "ObsBatch":
+        idx = np.asarray(indices, dtype=np.intp)
+        return ObsBatch(
+            global_feat=self.global_feat[idx],
+            fighters=self.fighters[idx],
+            fighter_ids=self.fighter_ids[idx],
+            actions=self.actions[idx],
+            move_ids=self.move_ids[idx],
+            mask=self.mask[idx],
+            need_action=self.need_action[idx],
+        )
+
+
+def _unpack_obs_block_into(
+    buf: memoryview,
+    off: int,
+    n: int,
+    dims: dict[str, int],
+    dst: ObsBatch,
+    dst_start: int,
+) -> int:
+    g = dims["global"]
+    f = dims["num_fighters"]
+    fd = dims["fighter"]
+    a = dims["num_actions"]
+    ad = dims["action"]
+    s, e = dst_start, dst_start + n
+
+    sz = n * g * 4
+    dst.global_feat[s:e] = np.frombuffer(buf, dtype="<f4", count=n * g, offset=off).reshape(n, g)
+    off += sz
+
+    sz = n * f * fd * 4
+    dst.fighters[s:e] = np.frombuffer(buf, dtype="<f4", count=n * f * fd, offset=off).reshape(n, f, fd)
+    off += sz
+
+    sz = n * f * 4
+    dst.fighter_ids[s:e] = np.frombuffer(buf, dtype="<i4", count=n * f, offset=off).reshape(n, f)
+    off += sz
+
+    sz = n * a * ad * 4
+    dst.actions[s:e] = np.frombuffer(buf, dtype="<f4", count=n * a * ad, offset=off).reshape(n, a, ad)
+    off += sz
+
+    sz = n * a * 4
+    dst.move_ids[s:e] = np.frombuffer(buf, dtype="<i4", count=n * a, offset=off).reshape(n, a)
+    off += sz
+
+    dst.mask[s:e] = np.frombuffer(buf, dtype=np.bool_, count=n * a, offset=off).reshape(n, a)
+    off += _align4(n * a)
+
+    dst.need_action[s:e] = np.frombuffer(buf, dtype=np.bool_, count=n, offset=off)
+    off += _align4(n)
+    return off
+
 
 class _NodeWorker:
     def __init__(
@@ -56,11 +147,15 @@ class _NodeWorker:
         rule_mode: str = "sports",
         build_mode: str = "fixed",
         build_profile: str | None = None,
+        obs_mode: str = "live",
         node_bin: str = "node",
+        binary: bool = True,
     ):
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
         self.rule_mode = rule_mode
+        self.obs_mode = obs_mode
+        self.binary = binary
         cmd = [
             node_bin,
             str(BRIDGE_SCRIPT),
@@ -68,22 +163,38 @@ class _NodeWorker:
             "--team-size", str(team_size),
             "--rule-mode", str(rule_mode),
             "--build-mode", str(build_mode),
+            "--obs-mode", str(obs_mode),
         ]
+        if binary:
+            cmd.append("--binary")
         if build_profile:
             cmd.extend(["--build-profile", str(build_profile)])
-        self.proc = subprocess.Popen(
-            cmd,
-            cwd=str(REPO_ROOT),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-        )
+        if binary:
+            self.proc = subprocess.Popen(
+                cmd,
+                cwd=str(REPO_ROOT),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=262144,
+            )
+        else:
+            self.proc = subprocess.Popen(
+                cmd,
+                cwd=str(REPO_ROOT),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+            )
         assert self.proc.stdin is not None and self.proc.stdout is not None
 
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.binary:
+            hdr, _ = self.call_bin(payload)
+            return hdr
         assert self.proc.stdin is not None and self.proc.stdout is not None
         self.proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
         self.proc.stdin.flush()
@@ -95,6 +206,25 @@ class _NodeWorker:
         if not data.get("ok"):
             raise RuntimeError(f"Node RL bridge error: {data.get('error')}")
         return data
+
+    def call_bin(self, payload: dict[str, Any]) -> tuple[dict[str, Any], bytearray | None]:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        req = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        self.proc.stdin.write(req)
+        self.proc.stdin.flush()
+        try:
+            len_buf = _read_exact(self.proc.stdout, 4)
+            (hdr_len,) = _U32_STRUCT.unpack_from(len_buf, 0)
+            hdr_bytes = _read_exact(self.proc.stdout, hdr_len)
+            hdr = json.loads(hdr_bytes)
+            bin_len = int(hdr.get("bin", 0))
+            bin_buf = _read_exact(self.proc.stdout, bin_len) if bin_len > 0 else None
+        except EOFError as exc:
+            err = self.proc.stderr.read().decode("utf-8", errors="replace") if self.proc.stderr else ""
+            raise RuntimeError(f"Node RL bridge exited unexpectedly ({exc}):\n{err}") from exc
+        if not hdr.get("ok"):
+            raise RuntimeError(f"Node RL bridge error: {hdr.get('error')}")
+        return hdr, bin_buf
 
     def close(self) -> None:
         if self.proc.poll() is None:
@@ -118,13 +248,17 @@ class SeerVecEnv:
         rule_mode: str = "sports",
         build_mode: str = "fixed",
         build_profile: str | None = None,
+        obs_mode: str = "live",
         node_bin: str = "node",
+        binary: bool = True,
     ):
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
         self.rule_mode = rule_mode
         self.build_mode = build_mode
+        self.obs_mode = obs_mode
+        self.binary = binary
         self.num_envs = num_workers * envs_per_worker
         self.workers = [
             _NodeWorker(
@@ -133,7 +267,9 @@ class SeerVecEnv:
                 rule_mode=rule_mode,
                 build_mode=build_mode,
                 build_profile=build_profile,
+                obs_mode=obs_mode,
                 node_bin=node_bin,
+                binary=binary,
             )
             for _ in range(num_workers)
         ]
@@ -151,7 +287,30 @@ class SeerVecEnv:
         seeds: list[int] | None = None,
         builds: list[Any] | None = None,
     ) -> tuple[ObsBatch, ObsBatch]:
-        def _run(w_idx: int) -> dict[str, Any]:
+        if not self.binary:
+            def _run_json(w_idx: int) -> dict[str, Any]:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                payload: dict[str, Any] = {"cmd": "reset_batch"}
+                if teams is not None:
+                    payload["teams"] = teams[s:e]
+                elif pairs is not None:
+                    payload["pairs"] = pairs[s:e]
+                if seeds is not None:
+                    payload["seeds"] = seeds[s:e]
+                if builds is not None:
+                    payload["builds"] = builds[s:e]
+                return self.workers[w_idx].call(payload)
+
+            results = list(self.pool.map(_run_json, range(self.num_workers)))
+            obs0 = [o for r in results for o in r["obs0"]]
+            obs1 = [o for r in results for o in r["obs1"]]
+            return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+
+        def _run_bin(w_idx: int) -> None:
             s = w_idx * self.envs_per_worker
             e = s + self.envs_per_worker
             payload: dict[str, Any] = {"cmd": "reset_batch"}
@@ -163,39 +322,133 @@ class SeerVecEnv:
                 payload["seeds"] = seeds[s:e]
             if builds is not None:
                 payload["builds"] = builds[s:e]
-            return self.workers[w_idx].call(payload)
+            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
 
-        results = list(self.pool.map(_run, range(self.num_workers)))
-        obs0 = [o for r in results for o in r["obs0"]]
-        obs1 = [o for r in results for o in r["obs1"]]
-        return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
+        list(self.pool.map(_run_bin, range(self.num_workers)))
+        return obs0, obs1
+
+    def step_async(
+        self,
+        actions0: np.ndarray | list[int] | None = None,
+        actions1: np.ndarray | list[int] | None = None,
+        bot0: str | list[str] | None = None,
+        bot1: str | list[str] | None = None,
+        shaping: float = 0.0,
+        gamma: float | None = None,
+        ko_bonus: float | None = None,
+        auto_reset: bool = True,
+    ) -> tuple[list[Future], ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Dispatch parallel worker steps immediately and return handle for `step_wait`."""
+        assert self.binary, "step_async requires binary=True"
+        a0_list = actions0.tolist() if isinstance(actions0, np.ndarray) else ([None if x is None else int(x) for x in actions0] if actions0 is not None else None)
+        a1_list = actions1.tolist() if isinstance(actions1, np.ndarray) else ([None if x is None else int(x) for x in actions1] if actions1 is not None else None)
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        r0 = np.empty((self.num_envs,), dtype=np.float32)
+        r1 = np.empty((self.num_envs,), dtype=np.float32)
+        dones = np.empty((self.num_envs,), dtype=np.bool_)
+        outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
+
+        def _run_bin(w_idx: int) -> None:
+            s = w_idx * self.envs_per_worker
+            e = s + self.envs_per_worker
+            payload: dict[str, Any] = {
+                "cmd": "step_batch",
+                "shaping": shaping,
+                "auto_reset": auto_reset,
+            }
+            if gamma is not None:
+                payload["gamma"] = gamma
+            if a0_list is not None:
+                payload["actions0"] = a0_list[s:e]
+            if bot0 is not None:
+                payload["bot0"] = bot0[s:e] if isinstance(bot0, list) else bot0
+            if ko_bonus is not None:
+                payload["ko_bonus"] = ko_bonus
+            if a1_list is not None:
+                payload["actions1"] = a1_list[s:e]
+            if bot1 is not None:
+                payload["bot1"] = bot1[s:e] if isinstance(bot1, list) else bot1
+            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            r0[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
+            off += n * 4
+            r1[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
+            off += n * 4
+            dones[s:e] = np.frombuffer(mv, dtype=np.bool_, count=n, offset=off)
+            off += _align4(n)
+            outcome_codes[s:e] = np.frombuffer(mv, dtype=np.uint8, count=n, offset=off)
+
+        futs = [self.pool.submit(_run_bin, w_idx) for w_idx in range(self.num_workers)]
+        return futs, obs0, obs1, r0, r1, dones, outcome_codes
+
+    @staticmethod
+    def step_wait(
+        handle: tuple[list[Future], ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    ) -> tuple[ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, list[str | None]]:
+        futs, obs0, obs1, r0, r1, dones, outcome_codes = handle
+        for f in futs:
+            f.result()
+        outcomes = [_OUTCOME_LUT[c] for c in outcome_codes.tolist()]
+        return obs0, obs1, r0, r1, dones, outcomes
 
     def step(
         self,
-        actions0: np.ndarray | list[int],
+        actions0: np.ndarray | list[int] | None = None,
         actions1: np.ndarray | list[int] | None = None,
+        bot0: str | list[str] | None = None,
         bot1: str | list[str] | None = None,
-        shaping: float = 0.05,
+        shaping: float = 0.0,
+        gamma: float | None = None,
         ko_bonus: float | None = None,
         auto_reset: bool = True,
     ) -> tuple[ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, list[str | None]]:
-        a0_list = [int(x) for x in actions0]
-        a1_list = [int(x) for x in actions1] if actions1 is not None else None
+        if self.binary:
+            return self.step_wait(
+                self.step_async(
+                    actions0=actions0,
+                    actions1=actions1,
+                    bot0=bot0,
+                    bot1=bot1,
+                    shaping=shaping,
+                    gamma=gamma,
+                    ko_bonus=ko_bonus,
+                    auto_reset=auto_reset,
+                )
+            )
+
+        a0_list = [None if x is None else int(x) for x in actions0] if actions0 is not None else None
+        a1_list = [None if x is None else int(x) for x in actions1] if actions1 is not None else None
 
         def _run(w_idx: int) -> dict[str, Any]:
             s = w_idx * self.envs_per_worker
             e = s + self.envs_per_worker
             payload: dict[str, Any] = {
                 "cmd": "step_batch",
-                "actions0": a0_list[s:e],
                 "shaping": shaping,
                 "auto_reset": auto_reset,
             }
+            if gamma is not None:
+                payload["gamma"] = gamma
+            if a0_list is not None:
+                payload["actions0"] = a0_list[s:e]
+            if bot0 is not None:
+                payload["bot0"] = bot0[s:e] if isinstance(bot0, list) else bot0
             if ko_bonus is not None:
                 payload["ko_bonus"] = ko_bonus
             if a1_list is not None:
                 payload["actions1"] = a1_list[s:e]
-            elif bot1 is not None:
+            if bot1 is not None:
                 payload["bot1"] = bot1[s:e] if isinstance(bot1, list) else bot1
             return self.workers[w_idx].call(payload)
 
@@ -207,6 +460,123 @@ class SeerVecEnv:
         dones = np.asarray([x for r in results for x in r["dones"]], dtype=np.bool_)
         outcomes = [x for r in results for x in r["outcomes"]]
         return obs0, obs1, r0, r1, dones, outcomes
+
+    def step_collect(
+        self,
+        bot0: str | list[str] | None = None,
+        bot1: str | list[str] | None = None,
+        actions0: np.ndarray | list[int] | None = None,
+        actions1: np.ndarray | list[int] | None = None,
+        label_teacher0: bool | list[bool] = False,
+        label_teacher1: bool | list[bool] = False,
+        dagger_beta: float = 0.0,
+        sample_teacher_prob: float = 0.15,
+        auto_reset: bool = True,
+    ) -> dict[str, Any]:
+        """Step all parallel envs (bots or NN actions for DAgger) and return dense teacher Nash policies & values."""
+        a0_list = [int(x) for x in actions0] if actions0 is not None else None
+        a1_list = [int(x) for x in actions1] if actions1 is not None else None
+
+        def _make_payload(s: int, e: int) -> dict[str, Any]:
+            payload: dict[str, Any] = {
+                "cmd": "step_batch",
+                "return_policies": True,
+                "sample_teacher_prob": sample_teacher_prob,
+                "dagger_beta": float(dagger_beta),
+                "shaping": 0.0,
+                "auto_reset": auto_reset,
+            }
+            if a0_list is not None:
+                payload["actions0"] = a0_list[s:e]
+            elif bot0 is not None:
+                payload["bot0"] = bot0[s:e] if isinstance(bot0, list) else bot0
+            if a1_list is not None:
+                payload["actions1"] = a1_list[s:e]
+            elif bot1 is not None:
+                payload["bot1"] = bot1[s:e] if isinstance(bot1, list) else bot1
+            if label_teacher0:
+                payload["label_teacher0"] = label_teacher0[s:e] if isinstance(label_teacher0, list) else bool(label_teacher0)
+            if label_teacher1:
+                payload["label_teacher1"] = label_teacher1[s:e] if isinstance(label_teacher1, list) else bool(label_teacher1)
+            return payload
+
+        if not self.binary:
+            def _run_json(w_idx: int) -> dict[str, Any]:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                return self.workers[w_idx].call(_make_payload(s, e))
+
+            results = list(self.pool.map(_run_json, range(self.num_workers)))
+            return {
+                "obs0": ObsBatch.from_list([o for r in results for o in r["obs0"]]),
+                "obs1": ObsBatch.from_list([o for r in results for o in r["obs1"]]),
+                "dones": np.asarray([x for r in results for x in r["dones"]], dtype=np.bool_),
+                "outcomes": [x for r in results for x in r["outcomes"]],
+                "pol0": [x for r in results for x in r["pol0"]],
+                "pol1": [x for r in results for x in r["pol1"]],
+                "val0": np.asarray([x for r in results for x in r["val0"]], dtype=np.float32),
+                "val1": np.asarray([x for r in results for x in r["val1"]], dtype=np.float32),
+                "act0": np.asarray([x for r in results for x in r["act0"]], dtype=np.int64),
+                "act1": np.asarray([x for r in results for x in r["act1"]], dtype=np.int64),
+            }
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        dones = np.empty((self.num_envs,), dtype=np.bool_)
+        outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
+        n_act = self.dims["num_actions"]
+        pol0_arr = np.empty((self.num_envs, n_act), dtype=np.float32)
+        pol1_arr = np.empty((self.num_envs, n_act), dtype=np.float32)
+        has_pol0 = np.empty((self.num_envs,), dtype=np.bool_)
+        has_pol1 = np.empty((self.num_envs,), dtype=np.bool_)
+        val0 = np.empty((self.num_envs,), dtype=np.float32)
+        val1 = np.empty((self.num_envs,), dtype=np.float32)
+        act0 = np.empty((self.num_envs,), dtype=np.int64)
+        act1 = np.empty((self.num_envs,), dtype=np.int64)
+
+        def _run_bin(w_idx: int) -> None:
+            s = w_idx * self.envs_per_worker
+            e = s + self.envs_per_worker
+            hdr, bin_buf = self.workers[w_idx].call_bin(_make_payload(s, e))
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off += n * 8  # skip rewards0, rewards1
+            dones[s:e] = np.frombuffer(mv, dtype=np.bool_, count=n, offset=off)
+            off += _align4(n)
+            outcome_codes[s:e] = np.frombuffer(mv, dtype=np.uint8, count=n, offset=off)
+            off += _align4(n)
+            pol0_arr[s:e] = np.frombuffer(mv, dtype="<f4", count=n * n_act, offset=off).reshape(n, n_act)
+            off += n * n_act * 4
+            pol1_arr[s:e] = np.frombuffer(mv, dtype="<f4", count=n * n_act, offset=off).reshape(n, n_act)
+            off += n * n_act * 4
+            val0[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
+            off += n * 4
+            val1[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
+            off += n * 4
+            act0[s:e] = np.frombuffer(mv, dtype="<i4", count=n, offset=off)
+            off += n * 4
+            act1[s:e] = np.frombuffer(mv, dtype="<i4", count=n, offset=off)
+            off += n * 4
+            has_pol0[s:e] = np.frombuffer(mv, dtype=np.bool_, count=n, offset=off)
+            off += _align4(n)
+            has_pol1[s:e] = np.frombuffer(mv, dtype=np.bool_, count=n, offset=off)
+
+        list(self.pool.map(_run_bin, range(self.num_workers)))
+        return {
+            "obs0": obs0,
+            "obs1": obs1,
+            "dones": dones,
+            "outcomes": [_OUTCOME_LUT[c] for c in outcome_codes.tolist()],
+            "pol0": [pol0_arr[i] if has_pol0[i] else None for i in range(self.num_envs)],
+            "pol1": [pol1_arr[i] if has_pol1[i] else None for i in range(self.num_envs)],
+            "val0": val0,
+            "val1": val1,
+            "act0": act0,
+            "act1": act1,
+        }
 
     def strategy_action(self, worker_idx: int = 0, env_idx: int = 0, side: int = 1, samples: int = 1) -> dict[str, Any]:
         return self.workers[worker_idx].call({

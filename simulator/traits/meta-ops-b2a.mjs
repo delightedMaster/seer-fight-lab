@@ -1,5 +1,5 @@
 // Meta Top 20 Batch 2A soul primitives: 灭战神决·盖亚 (1967), 混元天尊 (1061), 武心婵 (1724).
-import {applyChanneledDamage, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {getWudao, evolveWudao, isXinAlive, isXinDead, getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
@@ -75,10 +75,19 @@ export function installMetaB2APrimitives(PRIMITIVES) {
       return true;
     },
 
+    gaia1967TurnStart(_node, ctx) {
+      if (ctx.approx || ctx.self.hp <= 0) return false;
+      const st = ensureTs(ctx.self);
+      const rec = st['wudao:totalRounds'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+      rec.n += 1;
+      st['wudao:totalRounds'] = rec;
+      return true;
+    },
+
     gaia1967Outgoing(_node, ctx) {
       const wd = getWudao(ctx.self);
-      const pct = wd && wd.path === 2 ? 100 : 50; // 天之道翻倍至 +100%
-      ctx.outgoingMul *= (100 + pct) / 100;
+      const pct = wd && wd.path === 2 ? 100 : 50; // 天之道翻倍至 +100%（常规增伤）
+      applyOutgoingAmp(ctx, pct, {extra: false});
       return true;
     },
 
@@ -106,18 +115,21 @@ export function installMetaB2APrimitives(PRIMITIVES) {
       if (!wd) return false;
       const base = ctx.incoming ?? ctx.incomingBase ?? 0;
       if (!(base > 0)) return false;
+      const st = ensureTs(ctx.self);
+      const totalRounds = st['wudao:totalRounds']?.n ?? ctx.self.turnsOnField ?? 1;
       const shouldBlock =
-        (wd.path === 0 && (ctx.self.turnsOnField ?? 1) <= 10) || // 血之道：在场前10回合抵挡攻击
-        (wd.path === 1 && (ctx.foe?.turnsOnField ?? 1) > 2) ||   // 邪之道：抵挡在场超过2回合的对手攻击
+        (wd.path === 0 && totalRounds <= 10) ||                   // 血之道：累计在场前10回合抵挡攻击
+        (wd.path === 1 && (ctx.foe?.turnsOnField ?? 1) > 2) ||    // 邪之道：抵挡在场超过2回合的对手攻击
         (wd.path === 2 && !ctx.crit);                             // 天之道：抵挡非致命一击
       if (!shouldBlock) return false;
 
-      const st = ensureTs(ctx.self);
       if (wd.reversed) {
-        // 逆转轨迹：抵挡改为反弹 100% 百分比伤害
+        // 逆转轨迹：同样抵挡伤害并反弹 100% 百分比伤害
+        ctx.incomingMul = 0;
+        st['wudao:state'].l = (st['wudao:state'].l ?? 0) + Math.floor(base);
         if (ctx.foe && ctx.foe.hp > 0) {
           const ref = applyChanneledDamage(ctx, ctx.foe, base, 'percent', {reflected: true});
-          ctx.log(`${ctx.self.name} 武道逆转触发，反弹 ${ref} 点百分比伤害`);
+          ctx.log(`${ctx.self.name} 武道逆转触发，抵挡并反弹 ${ref} 点百分比伤害`);
         }
       } else {
         ctx.incomingMul = 0;

@@ -59,7 +59,7 @@ export function evolveWudao(f, ctx) {
   const st = ensureTs(f);
   const rec = st['wudao:state'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
   const names = ['血之道', '邪之道', '天之道'];
-  const nextPath = ((rec.n ?? 0) + 1) % 3;
+  const nextPath = rec.p === 1 ? ((rec.n ?? 0) + 2) % 3 : ((rec.n ?? 0) + 1) % 3;
   rec.n = nextPath;
   st['wudao:state'] = rec;
   ctx.log?.(`${f.name} 的武道衍化为「${names[nextPath]}」`);

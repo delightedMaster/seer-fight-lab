@@ -10,6 +10,7 @@ export const LEIYI_2146_ASSUMPTION = '万霆神律·雷伊（2146）：全「雷
 function compileQiao2028(text) {
   if (!text.includes('金祖之龍') || !text.includes('玄源之㡣')) return null;
   const rules = [
+    {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028BattleStart'}]},
     {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028Entry'}]},
     {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028Outgoing'}]},
     {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028Incoming'}]},
@@ -17,7 +18,7 @@ function compileQiao2028(text) {
     {hook: 'surviveLethal', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028SurviveLethal'}]},
     {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028AfterAttack'}]},
     {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028AfterHit'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028TurnEnd'}]},
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028TurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-qiao-2028'], assumptions: [QIAO_2028_ASSUMPTION]};
 }
@@ -26,6 +27,7 @@ function compileWuji2009(text) {
   if (!text.includes('英雄之耀') || !text.includes('武诛')) return null;
   const rules = [
     {op: 'wujiIgnorePassive'},
+    {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wujiBattleStart'}]},
     {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wujiEntry'}]},
     {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wujiOutgoing'}]},
     {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'wujiAfterAttack'}]},
@@ -37,8 +39,10 @@ function compileLai1985(text) {
   if (!text.includes('封邪之嶂') || !text.includes('留魂之蛊')) return null;
   const rules = [
     {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'laiyinhateTurnStart'}]},
+    {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'laiyinhateAfterHit'}]},
     {hook: 'afterDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'laiyinhateAfterDamage'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'laiyinhateTurnEnd'}]},
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'laiyinhateTurnEnd'}]},
+    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'laiyinhateOnKo'}]},
   ];
   return {supported: true, rules, families: ['meta-lai-1985'], assumptions: [LAI_1985_ASSUMPTION]};
 }
@@ -63,6 +67,7 @@ function compileWeiershi2098(text) {
     {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiOutgoing'}]},
     {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiDamageBlock'}]},
     {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiAfterHit'}]},
+    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiOnKo'}]},
   ];
   return {supported: true, rules, families: ['meta-weiershi-2098'], assumptions: [WEIERSHI_2098_ASSUMPTION]};
 }
@@ -73,7 +78,7 @@ function compileLeiyi2146(text) {
     {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'leiyiTurnStart'}]},
     {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'leiyiPrio'}]},
     {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'leiyiAfterAttack'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'leiyiTurnEnd'}]},
+    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'leiyiTurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-leiyi-2146'], assumptions: [LEIYI_2146_ASSUMPTION]};
 }
