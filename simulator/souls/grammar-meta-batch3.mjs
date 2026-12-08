@@ -16,9 +16,8 @@ function compileQiao2028(text) {
     {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028Incoming'}]},
     {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028Incoming'}]},
     {hook: 'surviveLethal', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028SurviveLethal'}]},
-    {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028AfterAttack'}]},
-    {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028AfterHit'}]},
-    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028TurnEnd'}]},
+    {hook: 'beforeFoeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028BeforeFoeSkill'}]},
+    {hook: 'unbeatenEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiao2028TurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-qiao-2028'], assumptions: [QIAO_2028_ASSUMPTION]};
 }

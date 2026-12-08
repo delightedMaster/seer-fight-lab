@@ -93,7 +93,7 @@ export function applyDefenseBlocks(specs, amount, {random = null, suppressBlock 
 /** Incoming damage modifiers: REDUCE_FLAT -> REDUCE_PCT (additive clamped ±100) -> FLOOR -> CAP -> BLOCK. */
 export function incomingAdjust(defender, {
   kind, amount, move = null, random = null, log = () => {},
-  extraFlat = 0, extraMul = 1, floor = 0, ignoreCap = false, suppressBlock = false,
+  extraFlat = 0, extraMul = 1, floor = 0, ignoreCap = false, suppressBlock = false, ignoreImmunity = false,
 }) {
   if (!(amount > 0)) return amount;
   const specs = collectIncomingDefenseSpecs(defender, kind, move);
@@ -102,7 +102,7 @@ export function incomingAdjust(defender, {
   value = applyDefensePct(specs, value, extraMul);
   if (floor > 0 && value > 0) value = Math.max(value, floor);
   value = applyDefenseCap(specs, value, ignoreCap);
-  value = applyDefenseBlocks(specs, value, {random, suppressBlock});
+  value = applyDefenseBlocks(specs, value, {random, suppressBlock: suppressBlock || ignoreImmunity});
   consumeIncomingDefenseCharges(defender, specs);
   if (value === 0 || value < amount) {
     log(value === 0
@@ -114,18 +114,18 @@ export function incomingAdjust(defender, {
 
 // Endure (68 on the holder, 8 on the attacker): a lethal hit leaves the holder with 1 HP.
 // `spec.endure` is true (keep 1 HP, effect 68) or a number of HP to keep (506 / 1068).
-export function enduresLethal(defender, amount, {attackerEndure = false, log = () => {}} = {}) {
+export function enduresLethal(defender, amount, {attackerEndure = false, treatAsLethal = false, log = () => {}} = {}) {
   const hp = defender.hp;
   if (!(amount > 0) || hp <= 0) return amount;
   const keeps = (defender.effects || [])
     .filter(e => live(e) && e.spec?.op === 'incoming' && e.spec.endure != null && e.spec.endure !== false)
     .map(e => (e.spec.endure === true ? 1 : e.spec.endure));
   const holderKeep = keeps.length ? Math.max(...keeps) : null;
-  const lethal = (holderKeep != null && amount >= hp) || (attackerEndure && amount > hp);
+  const lethal = (holderKeep != null && (amount >= hp || treatAsLethal)) || (attackerEndure && amount > hp);
   if (!lethal) return amount;
   const keep = holderKeep ?? 1;
   log(`${defender.name} 受到致死伤害，余下 ${keep} 点体力`);
-  return Math.max(0, hp - keep);
+  return Math.min(amount, Math.max(0, hp - keep));
 }
 
 /** Dodge chance (0-100) from the holder's evade effects against an attack move. MustHit is handled by the caller. */

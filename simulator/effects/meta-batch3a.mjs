@@ -121,8 +121,13 @@ export function buildMetaBatch3A(h) {
       }
     }),
     1531: after((c, a) => {
-      h.grantTurn(c.self, 1531, a[0], {spec: {op: 'customSkillAura', kind: 'fixedDmg', amount: a[1]}});
-      c.log(`${c.self.name} ${a[0]} 回合内使用技能附加 ${a[1]} 点固定伤害`);
+      if (a[2] === 1) {
+        h.grantTurn(c.self, 1531, a[0], {spec: {op: 'customSkillAura', kind: 'percentTrueDmg', pct: a[1]}});
+        c.log(`${c.self.name} ${a[0]} 回合内使用技能附加自身最大体力 ${a[1]}% 真实伤害`);
+      } else {
+        h.grantTurn(c.self, 1531, a[0], {spec: {op: 'customSkillAura', kind: 'fixedDmg', amount: a[1]}});
+        c.log(`${c.self.name} ${a[0]} 回合内使用技能附加 ${a[1]} 点固定伤害`);
+      }
     }),
     1669: after((c, a) => {
       const alive = c.self.teamAlive ?? 1;

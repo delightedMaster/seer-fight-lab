@@ -86,12 +86,12 @@ function compileTianqi849(text) {
     families: ['meta-tianqi-849'],
     assumptions: ['天启帝君（849）：登场对敌方场下 1/3（后续 1/9）真伤并回己方场下 1/3 血；免疫固伤/粉伤/异常；阵亡增减伤 ±10%/只；对方每只场下存活攻后回 1/10 血并附等量粉伤；阵亡 30% 斩杀敌方场下 1 只。'],
     rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiEntry'}]},
+      {hook: 'onDeploy', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiTurnStart'}]},
       {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiDamageBlock'}]},
       {hook: 'modifyOutgoing', op: 'tianqiOutgoing'},
       {hook: 'modifyIncoming', op: 'tianqiIncoming'},
-      {hook: 'afterAttack', op: 'tianqiAfterAttack'},
+      {hook: 'afterSkill', op: 'tianqiAfterAttack'},
       {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiOnKo'}]},
     ],
   };

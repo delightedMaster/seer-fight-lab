@@ -8,6 +8,7 @@ import {makeBattleRecord} from '/records.mjs';
 import {defaultRegularMoveIds} from '/default-moves.mjs';
 import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.mjs';
 import {listSuits,listGoggles,listGemFamilies} from '/equipment/index.mjs';
+import {DEFAULT_SOUL_ID_BY_MONSTER} from '/souls/catalog.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
 let data,battle,initial,actions=[null,null],history=[];const config=[];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
@@ -49,7 +50,11 @@ function renderConfig(i,id){
   const soulInfo=el('p',undefined,'warning');
   const updateSoul=()=>{const soul=(m.souls||[]).find(s=>s.id===soulSelect.value);config[i].soul=soul?{mode:soul.support,id:soul.id}:{mode:'off'};
     soulInfo.textContent=soul?`${soul.description}（${soul.families?.includes('no-battle-effect')?'无战斗效果，仅界面信息':soul.families?.includes('no-single-battle-effect')?'单挑中无效果（只影响下一只出场精灵）':soul.support==='model'?'实验实现，含待核对约定':'按说明实现'}，尚未实战校准）${(soul.assumptions??[]).join('；')}${soul.requirements?.includes('foe.gender')?'；需设置对手性别，未设置时相关条件不触发。':''}`:data.soulCatalog?.available?'本局不模拟该精灵的魂印；待支持版本不能启用。':data.soulCatalog?.reason||'魂印数据未加载';};
-  const supported=(m.souls||[]).filter(s=>s.support==='complete');if(supported.length===1)soulSelect.value=supported[0].id;
+  const preferredDefault=DEFAULT_SOUL_ID_BY_MONSTER.get(id);
+  const preferredSoul=preferredDefault&&(m.souls||[]).find(s=>s.id===preferredDefault&&['complete','model'].includes(s.support));
+  const supported=(m.souls||[]).filter(s=>s.support==='complete');
+  if(preferredSoul)soulSelect.value=preferredSoul.id;
+  else if(supported.length===1)soulSelect.value=supported[0].id;
   soulSelect.addEventListener('change',updateSoul);updateSoul();soulLabel.append(soulSelect);panel.append(soulLabel,soulInfo);
   if(m.souls?.length){const details=el('details'),summary=el('summary',`魂印说明与支持范围（${m.souls.length} 个版本）`);details.append(summary);
     for(const soul of m.souls)details.append(el('p',`#${soul.effectIconId}：${soul.description} · ${soul.support==='complete'?'已实现，未实战校准':soul.support==='model'?'实验实现：'+soul.assumptions.join('；'):soul.reason}`));panel.append(details);}

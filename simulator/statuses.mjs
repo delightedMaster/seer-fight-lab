@@ -38,6 +38,7 @@ export const STATUS_DEFS = {
   33: {id:33, name:'星哲', tab:3, control:false},
   34: {id:34, name:'神游', tab:2, control:false},
   35: {id:35, name:'渐冻', tab:2, control:false},
+  36: {id:36, name:'狂暴', tab:3, control:false},
 };
 
 const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
@@ -92,6 +93,14 @@ export function hasStatusImmunity(fighter) {
   return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
 
+export function hasControlImmunity(fighter) {
+  return (fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'immuneControl');
+}
+
+export function hasKuangbao(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 36);
+}
+
 export function hasOverclock(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 26);
 }
@@ -143,8 +152,19 @@ export function isStatusCapped(fighter) {
   return fighter.traitState?.['cap:status']?.a === 1;
 }
 
-function reflectsIncomingStatus(fighter) {
-  return (fighter.effects || []).some((e) => e.reflectStatus && !e.delay && (e.turns == null || e.turns > 0));
+function reflectsIncomingStatus(fighter, statusId = null) {
+  return (fighter.effects || []).some((e) => {
+    if (e.delay || (e.turns != null && e.turns <= 0)) return false;
+    if (e.reflectStatus) return true;
+    if (e.spec?.op === 'immuneReflectExcept' && e.spec.exemptId !== statusId) return true;
+    return false;
+  });
+}
+
+function hasExceptStatusImmunity(fighter, statusId) {
+  return (fighter.effects || []).some(
+    (e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'immuneReflectExcept' && e.spec.exemptId !== statusId
+  );
 }
 
 export function isControlled(fighter) {
@@ -168,41 +188,60 @@ export function describeStatus(status) {
  * Attach a status. `turns` null = not declared by the effect: rolled 2~3 with the battle RNG after immunity / reflect checks.
  * Re-applying the same status replaces its duration (helper.json 4002/126: refreshed to the latest duration).
  */
-function effectiveStatusResistPct(fighter, statusId, def, source) {
+function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0) {
   const res = fighter?.resistance;
   if (!res || !def || def.tab === 3) return 0;
   let base = res.otherPct ?? 0;
   if (res.primary != null && statusId === res.primary) base = res.primaryPct ?? 55;
   else if (res.secondary != null && statusId === res.secondary) base = res.secondaryPct ?? 18;
+  // 秘咒宝石：若对手对此异常状态的抗性不高于 boostPct（5%~25%），则额外忽略 boostPct
+  if (miZhouCap > 0 && base <= miZhouCap) base = 0;
   const ignore = source?._activeIgnoreStatusResist ?? 0;
   return Math.max(0, Math.min(100, base - ignore));
 }
 
-export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false} = {}) {
+export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false, ignoreImmunity = false} = {}) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+  if (!convert) fighter._statusAttemptedThisRound = true;
   if (!convert && !reflected && source && source !== fighter) recordInflictAttempt(source, statusId);
+  const miZhouCap = !convert && !reflected && source?._miZhouResistCap ? source._miZhouResistCap : 0;
+  if (!convert && !reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
+  const bypassImmunity = ignoreImmunity || (!convert && !reflected && source?._shenhunIgnoreStatus === true);
   // Conversions (转化, helper 4002/122 and 130) are not 附加: immunity and reflect do not respond to them.
-  if (!convert && moonNightBlocks(source, fighter, statusId)) {
+  if (!convert && !bypassImmunity && moonNightBlocks(source, fighter, statusId)) {
     log(`${fighter.name} 因没夜之月免疫非限制类异常，${def.name}未生效`);
     return false;
   }
-  if (!convert && hasStatusImmunity(fighter)) {
+  if (!convert && !bypassImmunity && hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，${def.name}未生效`);
     return false;
   }
-  if (!convert && consumeStatusImmunityCharge(fighter, log, def.name)) {
+  if (!convert && !bypassImmunity && def.control && hasControlImmunity(fighter)) {
+    log(`${fighter.name} 免控生效，${def.name}未生效`);
     return false;
   }
-  if (!convert && fighter.resistance) {
-    const resPct = effectiveStatusResistPct(fighter, statusId, def, source);
+  if (!convert && !bypassImmunity && hasExceptStatusImmunity(fighter, statusId)) {
+    if (!reflected && source && source !== fighter) {
+      log(`${fighter.name} 免疫并反弹${def.name}`);
+      applyStatus(source, statusId, turns, log, fighter, true, random);
+    } else {
+      log(`${fighter.name} 免疫异常，${def.name}未生效`);
+    }
+    return false;
+  }
+  if (!convert && !bypassImmunity && consumeStatusImmunityCharge(fighter, log, def.name)) {
+    return false;
+  }
+  if (!convert && !bypassImmunity && fighter.resistance) {
+    const resPct = effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap);
     if (resPct > 0 && battleRandomOrThrow(random)() * 100 < resPct) {
       log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
       return false;
     }
   }
-  if (!convert && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
+  if (!convert && !bypassImmunity && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter, statusId)) {
     log(`${fighter.name} 免疫并反弹${def.name}`);
     applyStatus(source, statusId, turns, log, fighter, true, random);
     return false;
@@ -225,30 +264,43 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   return true;
 }
 
-export function addWeaknessLayer(fighter, log, source, reflected, random) {
+export function addWeaknessLayer(fighter, log, source, reflected, random, {ignoreImmunity = false} = {}) {
+  fighter._statusAttemptedThisRound = true;
   if (!reflected && source && source !== fighter) recordInflictAttempt(source, 11);
-  if (moonNightBlocks(source, fighter, 11)) {
+  const miZhouCap = !reflected && source?._miZhouResistCap ? source._miZhouResistCap : 0;
+  if (!reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
+  const bypassImmunity = ignoreImmunity || (!reflected && source?._shenhunIgnoreStatus === true);
+  if (!bypassImmunity && moonNightBlocks(source, fighter, 11)) {
     log(`${fighter.name} 因没夜之月免疫非限制类异常，衰弱未生效`);
     return false;
   }
-  if (hasStatusImmunity(fighter)) {
+  if (!bypassImmunity && hasStatusImmunity(fighter)) {
     log(`${fighter.name} 免疫异常，衰弱未生效`);
     return false;
   }
-  if (consumeStatusImmunityCharge(fighter, log, '衰弱')) {
+  if (!bypassImmunity && hasExceptStatusImmunity(fighter, 11)) {
+    if (!reflected && source && source !== fighter) {
+      log(`${fighter.name} 免疫并反弹衰弱`);
+      addWeaknessLayer(source, log, fighter, true, random);
+    } else {
+      log(`${fighter.name} 免疫异常，衰弱未生效`);
+    }
     return false;
   }
-  if (fighter.resistance) {
-    const resPct = effectiveStatusResistPct(fighter, 11, STATUS_DEFS[11], source);
+  if (!bypassImmunity && consumeStatusImmunityCharge(fighter, log, '衰弱')) {
+    return false;
+  }
+  if (!bypassImmunity && fighter.resistance) {
+    const resPct = effectiveStatusResistPct(fighter, 11, STATUS_DEFS[11], source, miZhouCap);
     const rng = typeof random === 'function' ? random : Math.random;
     if (resPct > 0 && rng() * 100 < resPct) {
       log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱`);
       return false;
     }
   }
-  if (!reflected && source && source !== fighter && reflectsIncomingStatus(fighter)) {
+  if (!bypassImmunity && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter, 11)) {
     log(`${fighter.name} 免疫并反弹衰弱`);
-    addWeaknessLayer(source, log, fighter, true);
+    addWeaknessLayer(source, log, fighter, true, random);
     return false;
   }
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
@@ -260,14 +312,14 @@ export function addWeaknessLayer(fighter, log, source, reflected, random) {
   return true;
 }
 
-export function applyStatusResult(fighter, id, turns, log, source, random) {
+export function applyStatusResult(fighter, id, turns, log, source, random, options = {}) {
   const existing=fighter.statuses?.find(s=>s.id===id);
   let reflected = false;
   const wrappedLog = (msg) => {
     if (typeof msg === 'string' && msg.includes('免疫并反弹')) reflected = true;
     log?.(msg);
   };
-  const applied=applyStatus(fighter,id,turns,wrappedLog,source,false,random);
+  const applied=applyStatus(fighter,id,turns,wrappedLog,source,false,random,options);
   if (reflected) return {processed:true, succeeded:false, reason:'reflected'};
   // A status that is present after the attempt counts as attached (helper.json 4002/127), refresh included.
   return {processed:true,succeeded:applied,
@@ -513,6 +565,7 @@ export function consumeStatusChanceBoost(attacker, baseChance, log) {
   const boost = attacker?.nextStatusBoost;
   if (!boost || !(baseChance > boost.minChance)) return baseChance;
   attacker.nextStatusBoost = null;
+  attacker._miZhouResistCap = boost.boostPct;
   const boosted = Math.min(100, baseChance + boost.boostPct);
   log?.(`${attacker.name} 触发秘咒宝石，异常状态附加概率提升 ${boost.boostPct}%（${baseChance}% → ${boosted}%）`);
   return boosted;

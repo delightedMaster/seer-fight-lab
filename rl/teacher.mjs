@@ -17,6 +17,7 @@ import {
   isTeamBattle,
   actingSpeed,
   parseEffects,
+  getMoveById,
 } from '../simulator/engine.mjs';
 import {
   isControlled,
@@ -62,7 +63,7 @@ function collectControlStatuses(fighter, moveById) {
   const out = [];
   for (const slot of fighter.moves || []) {
     if (slot.pp <= 0) continue;
-    const mv = moveById.get(slot.id);
+    const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
     if (!mv) continue;
     for (const eff of parseEffects(mv)) {
       const inf = STATUS_INFLICT[eff.id];
@@ -78,7 +79,7 @@ function collectControlStatuses(fighter, moveById) {
 function hasControlThreat(fighter, moveById) {
   for (const slot of fighter.moves || []) {
     if (slot.pp <= 0) continue;
-    const mv = moveById.get(slot.id);
+    const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
     if (!mv?.SideEffect) continue;
     for (const id of mv.SideEffect) {
       if (CONTROL_MOVE_EFFECTS.has(id)) return true;
@@ -282,7 +283,7 @@ export function scoreSwitchCandidate(cand, foe, state, data, moveById) {
   // Bonus if candidate carries immunity/clear moves against boosted/control foe
   const foeStages = Math.max(foe.stages?.atk ?? 0, foe.stages?.spAtk ?? 0, foe.stages?.spd ?? 0);
   if (foeStages >= 2) {
-    const hasClear = (cand.moves || []).some(sl => sl.pp > 0 && moveById.get(sl.id)?.SideEffect?.some(id => CLEAR_STAGE_EFFECTS.has(id)));
+    const hasClear = (cand.moves || []).some(sl => sl.pp > 0 && (moveById.get(sl.id) ?? getMoveById(null, sl.id))?.SideEffect?.some(id => CLEAR_STAGE_EFFECTS.has(id)));
     if (hasClear) score += 0.45;
   }
   return score;
@@ -358,7 +359,7 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
   for (const a of legal) {
     if (a >= 5) continue;
     const slot = a < 4 ? regSlots[a] : fifthSlot;
-    const mv = slot ? moveById.get(slot.id) : null;
+    const mv = slot ? (moveById.get(slot.id) ?? getMoveById(data, slot.id)) : null;
     if (!mv) continue;
     const {dmg} = previewAttackDamage(foe, target, mv, data);
     if (dmg > bestDmg) { bestDmg = dmg; bestDmgAct = a; }

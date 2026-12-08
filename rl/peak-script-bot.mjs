@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {isTeamBattle} from '../simulator/engine.mjs';
+import {isTeamBattle, getMoveById} from '../simulator/engine.mjs';
 import {hasStatusImmunity} from '../simulator/statuses.mjs';
 import {
   getLegalActionMask,
@@ -260,7 +260,7 @@ function mapMoveTokenToLegalAction(token, self, foe, legal, data, moveById) {
   }
 
   // 2. Semantic role match if the roster carries an alternate move set for this monster
-  const targetMv = moveById.get(moveId);
+  const targetMv = moveById.get(moveId) ?? getMoveById(null, moveId);
   if (!targetMv) return null;
   const wantStatus = Number(targetMv.Category) === 4;
   const wantPrio = Number(targetMv.Priority ?? 0) > 0;
@@ -270,7 +270,7 @@ function mapMoveTokenToLegalAction(token, self, foe, legal, data, moveById) {
   for (const a of legal) {
     if (a >= 5) continue;
     const slot = a < 4 ? regSlots[a] : fifthSlot;
-    const mv = slot ? moveById.get(slot.id) : null;
+    const mv = slot ? (moveById.get(slot.id) ?? getMoveById(null, slot.id)) : null;
     if (!mv) continue;
     const isStatus = Number(mv.Category) === 4;
     const isPrio = Number(mv.Priority ?? 0) > 0;
@@ -314,7 +314,7 @@ function pickGenericScriptFallback(state, side, legal, mem, scriptCfg, data, mov
   if (!mem.entryDone && self.hp > self.maxHp * 0.55 && !hasStatusImmunity(self)) {
     for (const a of legal) {
       if (a >= 4) continue;
-      const mv = regSlots[a] ? moveById.get(regSlots[a].id) : null;
+      const mv = regSlots[a] ? (moveById.get(regSlots[a].id) ?? getMoveById(null, regSlots[a].id)) : null;
       if (mv && Number(mv.Category) === 4) {
         mem.entryDone = true;
         return {action: a, switched: false};
@@ -329,7 +329,7 @@ function pickGenericScriptFallback(state, side, legal, mem, scriptCfg, data, mov
   for (const a of legal) {
     if (a >= 5) continue;
     const slot = a < 4 ? regSlots[a] : fifthSlot;
-    const mv = slot ? moveById.get(slot.id) : null;
+    const mv = slot ? (moveById.get(slot.id) ?? getMoveById(null, slot.id)) : null;
     if (!mv) continue;
     const {dmg} = previewAttackDamage(self, foe, mv, data);
     const prio = Number(mv.Priority ?? 0);

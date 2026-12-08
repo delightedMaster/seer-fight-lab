@@ -77,7 +77,14 @@ def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float
         episode_id=np.asarray([x["episode_id"] for x in collected], dtype=np.int32),
         meta_json=np.asarray(json.dumps(meta, ensure_ascii=False)),
     )
-    os.replace(tmp_path, out_path)
+    for attempt in range(8):
+        try:
+            os.replace(tmp_path, out_path)
+            break
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.5 * (attempt + 1))
     return out_path.stat().st_size / (1024 * 1024)
 
 

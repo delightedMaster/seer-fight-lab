@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import {createBattle, stepBattle, previewTurnOrder, applyCritDamage} from './engine.mjs';
 import {makeBattleRecord, replayBattleRecord} from './records.mjs';
 import {expectedDamage, actionPriorityValue, compactData} from './strategy.mjs';
-import {DEFAULT_GEMS, listGems, listGemFamilies, gemById} from './equipment/index.mjs';
+import {
+  DEFAULT_GEMS, listGems, listGemFamilies, gemById,
+  PEAK_SKILL_STONE_KEYS, moveStoneIdForMonster, buildStoneMoveVariants, resolveMoveStoneMove,
+} from './equipment/index.mjs';
+import {peakResistance} from './resistance.mjs';
 import {applyStatus} from './statuses.mjs';
 
 const types = [
@@ -390,4 +394,90 @@ test('strategy.mjs aligns with gems: expectedDamage, actionPriorityValue, compac
   const eVar0 = expectedDamage(basePair.state.fighters[0], basePair.state.fighters[1], basePair.data.moves[1], basePair.data, basePair.state).dealt;
   const eVar1 = expectedDamage(state.fighters[0], state.fighters[1], data.moves[1], compacted, state).dealt;
   assert.equal(eVar1, Math.floor(eVar0 * 1.25));
+});
+
+test('max 3 gems per fighter, Peak Skill Stones (神秘-S/机械-S/电-S), and 秘咒Ⅴ on 1365 + 18% resist pierce', () => {
+  const {data, stats} = makeWorld({
+    // Add 1365 (艾夏拉净灵咒式 80% 睡眠) on move 1 & priority +3 on move 4
+    1: {SideEffect: [1365], SideEffectArg: [80, 8, 20, 5]},
+    4: {Priority: 3},
+  });
+  data.effects.push({id: 1365, argsNum: 4, info: '净灵咒概率睡眠'});
+  // Make types 5(电), 6(机械), 14(神秘) exist in synthetic world
+  data.types.push({id: 5, en: ['elec']}, {id: 6, en: ['mech']}, {id: 14, en: ['myst']});
+  for (const t of ['elec', 'mech', 'myst']) {
+    data.relations.push({type: t, Opponent: data.types.map(x => ({type: x.en[0], multiple: 1}))});
+  }
+
+  // 1) 单宠至多 3 颗宝石硬校验
+  assert.throws(() => createBattle({
+    seed: 1,
+    fighters: [
+      {monsterId: 1, moveIds: [1, 2, 3, 4], stats, equipment: {gems: {1: 1800126, 2: 1800265, 3: 1800205, 4: 1800255}}},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats},
+    ],
+  }, data), /至多给 3 个普通技能装备刻印宝石/);
+
+  // 2) 技能石：神秘-S / 机械-S / 电-S 自动按物/特攻匹配，可装宝石，单宠至多 1 颗
+  const physMon = {...data.monsters[0], Atk: 150, SpAtk: 80};
+  const spMon = {...data.monsters[0], Atk: 80, SpAtk: 150};
+  const shenmiPhys = moveStoneIdForMonster('shenmi_s', physMon);
+  const jixieSp = moveStoneIdForMonster('jixie_s', spMon);
+  const dianPhys = moveStoneIdForMonster('dian_s', physMon);
+  assert.equal(resolveMoveStoneMove(shenmiPhys).Category, 1);
+  assert.equal(resolveMoveStoneMove(shenmiPhys).Power, 160);
+  assert.equal(resolveMoveStoneMove(shenmiPhys).MaxPP, 2);
+  assert.equal(resolveMoveStoneMove(jixieSp).Category, 2);
+  assert.equal(resolveMoveStoneMove(dianPhys).Type, 5);
+
+  // buildStoneMoveVariants 保留先3（move 4），只替换槽 0/1/2 => 1 + 3*3 = 10 种
+  const variants = buildStoneMoveVariants([1, 2, 3, 4, 5], physMon, data, PEAK_SKILL_STONE_KEYS);
+  assert.equal(variants.length, 10);
+  assert.ok(variants.every(v => v.moveIds[3] === 4 && v.moveIds[4] === 5));
+
+  // 允许带 1 颗技能石并给技能石绑宝石
+  const stoneState = createBattle({
+    seed: 2,
+    fighters: [
+      {monsterId: 1, moveIds: [1, 2, shenmiPhys, 4, 5], stats, equipment: {gems: {[shenmiPhys]: 1800205}}},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats},
+    ],
+  }, data);
+  const afterStone = stepBattle(stoneState, [shenmiPhys, 3], data);
+  assert.ok(afterStone.fighters[1].hp < 1000, 'skill stone deals attack damage');
+  assert.throws(() => createBattle({
+    seed: 2,
+    fighters: [
+      {monsterId: 1, moveIds: [shenmiPhys, dianPhys, 3, 4], stats},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats},
+    ],
+  }, data), /至多携带 1 颗技能石/);
+
+  // 3) 秘咒Ⅴ 绑定在 1365（80% 睡眠）上：80%+25% -> 100%，且击穿 18% 副抗 -> 20 个不同种子全部 100% 命中睡眠！
+  const secSleepRes = peakResistance({primary: '疲惫', secondary: '睡眠'}); // 睡眠 18% 副抗
+  let sleepWithMz = 0;
+  let sleepPlain = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const sMz = createBattle({
+      seed,
+      fighters: [
+        {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {...stats, spd: 300}, equipment: {gems: {1: 1800295}}},
+        {monsterId: 2, moveIds: [1, 2, 3, 4], stats, resistance: secSleepRes},
+      ],
+    }, data);
+    const nMz = stepBattle(sMz, [1, 3], data);
+    if (nMz.fighters[1].statuses.some(s => s.id === 8)) sleepWithMz++;
+
+    const sPlain = createBattle({
+      seed,
+      fighters: [
+        {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {...stats, spd: 300}},
+        {monsterId: 2, moveIds: [1, 2, 3, 4], stats, resistance: secSleepRes},
+      ],
+    }, data);
+    const nPlain = stepBattle(sPlain, [1, 3], data);
+    if (nPlain.fighters[1].statuses.some(s => s.id === 8)) sleepPlain++;
+  }
+  assert.equal(sleepWithMz, 30, '秘咒Ⅴ on 1365 must boost 80%->100% and pierce 18% secondary resistance (30/30)');
+  assert.ok(sleepPlain < 30, 'without 秘咒Ⅴ, 80% * 82% = 65.6% should miss sleep on some seeds');
 });

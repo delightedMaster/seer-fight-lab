@@ -69,8 +69,11 @@ function isDragonType(typeId) {
 
 function qiaoUnionEntryShield(self, state, side) {
   const team = (side >= 0 && state?.teams?.[side]) ? state.teams[side] : [self];
-  let count = 2; // 金祖之龍 + 玄源之㡣 均为龙系额外精灵（无论存活或龙系均计入并集）
+  const ss = side >= 0 ? state?.sideState?.[side] : null;
+  // 金祖之龍 + 玄源之㡣 均为龙系额外精灵（未被消逝时计入）
+  let count = (ss?.jinzuVanished ? 0 : 1) + (ss?.xuanyuanVanished ? 0 : 1);
   for (const m of team) {
+    if (m.vanished) continue;
     if (m.hp > 0 || isDragonType(m.type)) count++;
   }
   return count * 100;
@@ -78,8 +81,11 @@ function qiaoUnionEntryShield(self, state, side) {
 
 function qiaoUnionDeadOrDragon(self, state, side) {
   const team = (side >= 0 && state?.teams?.[side]) ? state.teams[side] : [self];
-  let count = 2; // 金祖之龍 + 玄源之㡣 均为龙系
+  const ss = side >= 0 ? state?.sideState?.[side] : null;
+  // 金祖之龍 + 玄源之㡣 均为龙系额外精灵（未被消逝时计入）
+  let count = (ss?.jinzuVanished ? 0 : 1) + (ss?.xuanyuanVanished ? 0 : 1);
   for (const m of team) {
+    if (m.vanished) continue;
     if (m.hp <= 0 || isDragonType(m.type)) count++;
   }
   return count;
@@ -124,13 +130,17 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       }
       const shieldAmt = qiaoUnionEntryShield(ctx.self, ctx.state, side);
       st['qiao:entryShield'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: shieldAmt};
+      // 登场增伤在每次登场时重新判定并缓存（受消逝影响）
+      const outPct = qiaoUnionDeadOrDragon(ctx.self, ctx.state, side) * 10;
+      st['qiao:entryOutgoingPct'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: outPct};
       ctx.addShield(ctx.self, shieldAmt);
       return true;
     },
 
     qiao2028Outgoing(_node, ctx) {
       const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
-      const pct = qiaoUnionDeadOrDragon(ctx.self, ctx.state, side) * 10;
+      const cached = ctx.self.traitState?.['qiao:entryOutgoingPct']?.n;
+      const pct = cached != null ? cached : qiaoUnionDeadOrDragon(ctx.self, ctx.state, side) * 10;
       if (pct > 0) {
         applyOutgoingAmp(ctx, pct, {extra: false});
         return true;
@@ -162,29 +172,16 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       return true;
     },
 
-    qiao2028AfterAttack(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      // 玄源之㡣：造成非致死伤害时若自身最大体力 20% 高于对手当前体力，玄源牺牲斩杀对手并提升自身 20% 体力上限
-      if (st['qiao:xuanyuan']?.a === 1 && ctx.dealt > 0 && Math.floor(ctx.self.maxHp * 0.2) > ctx.foe.hp) {
-        st['qiao:xuanyuan'].a = 0;
-        const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
-        if (side >= 0 && ctx.state?.sideState?.[side]) ctx.state.sideState[side].xuanyuanAlive = false;
-        const boost = Math.floor(ctx.self.maxHp * 0.2);
-        ctx.self.maxHp += boost;
-        ctx.self.hp += boost;
-        const kill = ctx.foe.hp;
-        ctx.damage(ctx.foe, kill, {channel: 'trueDamage', source: ctx.self});
-        ctx.log(`玄源之㡣牺牲自身斩杀 ${ctx.foe.name}，并提升 ${ctx.self.name} 20%（+${boost}）体力上限`);
-        return true;
-      }
+    qiao2028AfterAttack(_node, _ctx) {
+      // 玄源之㡣非致死斩杀已统一接入 engine.mjs 全伤害源（攻伤/固伤/粉伤/真伤），此处保留空壳兼容
       return false;
     },
 
-    qiao2028AfterHit(_node, ctx) {
+    qiao2028BeforeFoeSkill(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe || ctx.foe.hp <= 0) return false;
-      // 自身未受到异常状态的回合，被攻击时附加最大体力 20% 百分比伤害 + 吸取对手全技能 1 PP
-      if ((ctx.self.statuses?.length ?? 0) === 0) {
+      if (!ctx.move || ![1, 2].includes(Number(ctx.move.Category))) return false;
+      // 自身当回合未受到异常附加尝试：被攻击时（对手使用攻击时）附加自身 20% 体力粉 + 吸全技能 1 PP
+      if (!ctx.self._statusAttemptedThisRound) {
         const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.self.maxHp * 0.2), 'percent');
         ctx.log(`${ctx.self.name} 未受异常被攻击，附加 ${dealt} 点百分比伤害`);
         drainAllFoePpAndBlock(ctx);
@@ -193,12 +190,16 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       return false;
     },
 
+    qiao2028AfterHit(_node, _ctx) {
+      return false;
+    },
+
     qiao2028TurnEnd(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
-      // 自身受到异常状态的回合，回合末回复 20% 体力 + 吸取对手全技能 1 PP
-      if ((ctx.self.statuses?.length ?? 0) > 0) {
+      // 自身当回合受到异常附加尝试（无需被挂上）：回合结束后回复 20% 体力 + 吸全技能 1 PP
+      if (ctx.self._statusAttemptedThisRound) {
         const g = ctx.heal(ctx.self, Math.floor(ctx.self.maxHp * 0.2));
-        ctx.log(`${ctx.self.name} 处于异常回合末恢复 ${g} 点体力`);
+        ctx.log(`${ctx.self.name} 当回合受异常尝试，回合结束后恢复 ${g} 点体力`);
         drainAllFoePpAndBlock(ctx);
         return true;
       }

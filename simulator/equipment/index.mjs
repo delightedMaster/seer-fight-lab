@@ -24,6 +24,12 @@ export {
   GEM_ZHEN_MU, GEM_MI_ZHOU, GEM_PP_KEEP,
   gemById, listGems, listGemFamilies, resolveGemEffects,
 } from './gems.mjs';
+export {
+  MOVE_STONE_ID_BASE, MOVE_STONE_ID_MAX,
+  PEAK_SKILL_STONE_KEYS, PEAK_SKILL_STONES,
+  isMoveStoneMoveId, encodeMoveStoneMoveId, decodeMoveStoneMoveId,
+  listMoveStones, resolveMoveStoneMove, moveStoneIdForMonster, buildStoneMoveVariants,
+} from './move-stones.mjs';
 
 const STAT_KEYS = ['hp', 'atk', 'def', 'spAtk', 'spDef', 'spd'];
 

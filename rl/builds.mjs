@@ -2,8 +2,52 @@
 // Designed for Bilevel Co-Evolution:
 //   - Inner RL (Entity Transformer) trains over a mixture of builds (build-aware policy)
 //   - Outer Co-Evolution optimizes (team_loadout: suit + title) x (per-monster archetype + 55%/18% resistance)
+import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {buildPresetStats, resolveRacialBases} from '../simulator/stat-presets.mjs';
 import {peakResistance, RESISTANCE_CORE_NAMES} from '../simulator/resistance.mjs';
+
+const DEFAULT_LOADOUT_PRESETS_PATH = fileURLToPath(new URL('./loadout-presets-30p.json', import.meta.url));
+let _cachedLoadoutPresets = undefined;
+
+/** Lazily load 1v1 pre-screened per-monster Skill Stone & Gem presets if available. */
+export function loadLoadoutPresets(customPath = DEFAULT_LOADOUT_PRESETS_PATH) {
+  if (customPath === DEFAULT_LOADOUT_PRESETS_PATH && _cachedLoadoutPresets !== undefined) {
+    return _cachedLoadoutPresets;
+  }
+  let parsed = null;
+  try {
+    if (customPath && fs.existsSync(customPath)) {
+      const raw = JSON.parse(fs.readFileSync(customPath, 'utf8'));
+      const byId = {};
+      for (const m of raw?.monsters || []) {
+        if (m?.monsterId != null) byId[String(m.monsterId)] = m;
+      }
+      parsed = {raw, byId};
+    }
+  } catch {
+    parsed = null;
+  }
+  if (customPath === DEFAULT_LOADOUT_PRESETS_PATH) _cachedLoadoutPresets = parsed;
+  return parsed;
+}
+
+/** Sanitize a gem binding map against the fighter's active regular moveIds (slots 0..3, max 3 gems). */
+export function sanitizeGemsForMoveIds(gems, moveIds) {
+  if (!gems || typeof gems !== 'object') return null;
+  const regSet = new Set((moveIds || []).slice(0, 4).map(Number));
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(gems)) {
+    if (count >= 3) break;
+    const mid = Number(k);
+    const gid = Number(v);
+    if (!regSet.has(mid) || !Number.isInteger(gid) || gid <= 0) continue;
+    out[mid] = gid;
+    count++;
+  }
+  return count > 0 ? out : null;
+}
 
 export const SUIT_POOL = ['huangyu_shenlin', 'yingyi_caijue'];
 export const TITLE_POOL = ['shenhua', 'xingguang_zhilv', 'xingguang_zhujiuzhe'];
@@ -97,10 +141,21 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
   const isPhys = isPhysicalMonster(monster);
   const archId = BUILD_ARCHETYPES[spec.archetype] ? spec.archetype : defaultArchetypeFor(baseEntry.id);
   const arch = BUILD_ARCHETYPES[archId].resolve(isPhys);
+  const moveIds = Array.isArray(spec.moveIds) && [4, 5].includes(spec.moveIds.length)
+    ? spec.moveIds.slice()
+    : baseEntry.moveIds.slice();
   const suit = spec.suit === undefined ? 'huangyu_shenlin' : spec.suit;
   const title = spec.title === undefined ? 'xingguang_zhilv' : spec.title;
   const goggles = spec.goggles === undefined ? GOGGLES_DEFAULT : spec.goggles;
-  const equipment = (suit || goggles || title) ? {suit: suit || null, goggles: goggles || null, title: title || null} : null;
+  const gems = sanitizeGemsForMoveIds(spec.gems, moveIds);
+  const equipment = (suit || goggles || title || gems)
+    ? {
+        suit: suit || null,
+        goggles: goggles || null,
+        title: title || null,
+        ...(gems ? {gems} : {}),
+      }
+    : null;
 
   const stats = buildPresetStats(monster, {
     mode: 'pvp',
@@ -124,7 +179,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
 
   return {
     monsterId: baseEntry.id,
-    moveIds: baseEntry.moveIds.slice(),
+    moveIds,
     stats,
     soul: {mode: baseEntry.soulMode ?? 'model', id: baseEntry.soulId},
     ...(equipment ? {equipment} : {}),
@@ -154,13 +209,30 @@ function pickWeighted(items, weights, rand) {
 export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null) {
   const suit = pickWeighted(SUIT_POOL, profile?.suitWeights, rand);
   const title = pickWeighted(TITLE_POOL, profile?.titleWeights, rand);
+  const presets = loadLoadoutPresets();
   return teamIndices.map(idx => {
     const entry = roster[idx];
-    const monProf = profile?.perMonster?.[String(entry.id)];
+    const key = String(entry.id);
+    const monProf = profile?.perMonster?.[key];
+    const monPreset = presets?.byId?.[key];
     const archetype = pickWeighted(ARCHETYPE_IDS, monProf?.archetypeWeights, rand);
     const primaryRes = pickWeighted(CORE_RESIST_NAMES, monProf?.primaryResWeights ?? profile?.primaryResWeights, rand);
     const secPool = CORE_RESIST_NAMES.filter(n => n !== primaryRes);
     const secondaryRes = secPool[Math.floor(rand() * secPool.length)];
+
+    // Optional Skill Stone variant & Gem preset sampling (from evolved build_profile or 1v1 loadout-presets)
+    const stoneVariants = monProf?.stoneVariants ?? monPreset?.stoneVariants ?? null;
+    const stoneChoice = stoneVariants?.length
+      ? pickWeighted(stoneVariants, monProf?.stoneWeights, rand)
+      : null;
+    const moveIds = stoneChoice?.moveIds ?? entry.moveIds;
+
+    const gemPresets = monProf?.gemPresets ?? monPreset?.gemPresets ?? null;
+    const gemChoice = gemPresets?.length
+      ? pickWeighted(gemPresets, monProf?.gemWeights, rand)
+      : null;
+    const gems = gemChoice?.gems ?? null;
+
     return buildPeakFighterConfig(entry, entry.monster, {
       suit,
       title,
@@ -168,6 +240,8 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
       archetype,
       primaryRes,
       secondaryRes,
+      moveIds,
+      gems,
     });
   });
 }

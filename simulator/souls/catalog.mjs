@@ -81,11 +81,22 @@ function deepFreeze(v) {
   return v;
 }
 
+export const DEFAULT_SOUL_ID_BY_MONSTER = new Map([
+  [3637, 'effectIcon:928'], // 不灭地威·萨瑞卡默认采用未强化弱版 (阈值 350)
+]);
+
 export function soulOptions(data, monsterId) {
   const catalog = data.soulCatalog;
   if (!catalog?.definitions?.length) return [];
   const list = getSoulIndexes(catalog).byMonster.get(monsterId);
   return list ? list.slice() : [];
+}
+
+export function defaultSoulOption(data, monsterId) {
+  const list = soulOptions(data, monsterId);
+  const preferred = DEFAULT_SOUL_ID_BY_MONSTER.get(monsterId);
+  if (preferred) return list.find(s => s.id === preferred) ?? null;
+  return list[0] ?? null;
 }
 
 export function resolveSoul(config, data) {
@@ -99,7 +110,8 @@ export function resolveSoul(config, data) {
   }
   if (!data.soulCatalog?.available) throw Error('魂印数据缺失，请连接 seer-data-lab');
   const idx = getSoulIndexes(data.soulCatalog);
-  const key = `${config.monsterId}:${selected.id}`;
+  const chosenId = selected.id ?? DEFAULT_SOUL_ID_BY_MONSTER.get(config.monsterId);
+  const key = `${config.monsterId}:${chosenId}`;
   const entry = idx.byMonsterAndId.get(key);
   if (!entry) throw Error('该精灵没有所选魂印版本');
   if (!['complete','model'].includes(entry.support)) throw Error(entry.reason || '魂印尚未完整支持');

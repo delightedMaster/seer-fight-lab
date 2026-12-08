@@ -11,6 +11,9 @@ import {installMetaB3APrimitives} from './meta-ops-b3a.mjs';
 import {installMetaB3BPrimitives} from './meta-ops-b3b.mjs';
 import {installMetaB4APrimitives} from './meta-ops-b4a.mjs';
 import {installMetaB4BPrimitives} from './meta-ops-b4b.mjs';
+import {installMetaB5Primitives} from './meta-ops-b5.mjs';
+import {installMetaB7APrimitives} from './meta-ops-b7a.mjs';
+import {installMetaB7BPrimitives} from './meta-ops-b7b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -302,8 +305,9 @@ export const PRIMITIVES = {
     if (!ctx.self.traitState) ctx.self.traitState = {};
     const round = ctx.state?.round ?? 0;
     if ((ctx.self.barrier ?? 0) <= 0) {
-      const lostPct = ((ctx.self.maxHp - ctx.self.hp) * 100) / Math.max(1, ctx.self.maxHp);
-      const pct = Math.min(25, 5 + Math.floor(lostPct / 15) * 5);
+      const lost = Math.max(0, ctx.self.maxHp - ctx.self.hp);
+      const steps = Math.floor((lost * 100) / (Math.max(1, ctx.self.maxHp) * 15));
+      const pct = Math.min(25, 5 + steps * 5);
       ctx.self.traitState['yingyi:pinkReduce'] = {k: 'counter', a: 1, p: 0, l: 0, b: round, e: 0, n: pct};
       return true;
     }
@@ -320,8 +324,8 @@ export const PRIMITIVES = {
   yingyiFirstTurnEnd(_node, ctx) {
     if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
     if ((ctx.self.turnsOnField ?? 0) !== 1) return false;
-    const lostPct = ((ctx.self.maxHp - ctx.self.hp) * 100) / Math.max(1, ctx.self.maxHp);
-    const gain = Math.min(300, Math.floor(lostPct / 10) * 50);
+    const lost = Math.max(0, ctx.self.maxHp - ctx.self.hp);
+    const gain = Math.min(300, Math.floor((lost * 100) / (Math.max(1, ctx.self.maxHp) * 10)) * 50);
     if (gain > 0) ctx.addBarrier(ctx.self, gain);
     const boost = Math.min(40, Math.floor((ctx.self.barrier ?? 0) / 50) * 10);
     if (!ctx.self.traitState) ctx.self.traitState = {};
@@ -343,6 +347,9 @@ installMetaB3APrimitives(PRIMITIVES); // meta BP batch 3A souls
 installMetaB3BPrimitives(PRIMITIVES); // meta BP batch 3B souls
 installMetaB4APrimitives(PRIMITIVES); // meta Top 30 batch 4A souls
 installMetaB4BPrimitives(PRIMITIVES); // meta Top 30 batch 4B souls
+installMetaB5Primitives(PRIMITIVES); // 圣光灵神SP (13311) soul
+installMetaB7APrimitives(PRIMITIVES); // meta batch 7A souls
+installMetaB7BPrimitives(PRIMITIVES); // meta batch 7B souls
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

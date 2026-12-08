@@ -18,3 +18,4 @@ __pycache__/
 /rl/checkpoints_*/
 /rl/runs/
 /docs/mindmaps/
+/.tmp/

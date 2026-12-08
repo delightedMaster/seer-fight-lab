@@ -6,15 +6,17 @@ import {
 } from './ops.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU} from '../equipment/gems.mjs';
 import {parseEffects} from './validation.mjs';
-import {STATUS_INFLICT, STATUS_DEFS, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
-import {runHitSpec, putStatus} from './conditional-status.mjs';
+import {runHitSpec, putStatus, STATUS_LISTS} from './conditional-status.mjs';
 import {EXECUTE_SPEC_OPS, runExecuteSpec} from './conditional-execute.mjs';
 import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
+import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
+import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -710,7 +712,12 @@ export function turnEffectLabel(id) {
 }
 
 function replaceEffect(fighter, effect) {
-  fighter.effects = (fighter.effects || []).filter(entry => entry.id !== effect.id || (Boolean(effect.delay) && !entry.delay));
+  fighter.effects = (fighter.effects || []).filter(entry => {
+    if (entry.id !== effect.id) return true;
+    if (Boolean(effect.delay) && !entry.delay) return true;
+    if (effect.spec?.op && entry.spec?.op && (entry.spec.op !== effect.spec.op || entry.spec.kind !== effect.spec.kind)) return true;
+    return false;
+  });
   fighter.effects.push(effect);
 }
 
@@ -720,7 +727,7 @@ function replaceEffect(fighter, effect) {
  * with spec.actsOn === 'foe' and read from the foe's side. `turns == null` (下N次 / charges) makes it countBased.
  */
 function grantTurn(fighter, id, turns, fields = {}) {
-  const effect = {id, kind: 'turn', turns, hits: null, shield: null, bind: fields.bind ?? 'self'};
+  const effect = {id, kind: 'turn', turns, hits: fields.hits ?? null, shield: null, bind: fields.bind ?? 'self'};
   if (turns == null || fields.countBased) effect.countBased = true;
   if (fields.delay) effect.delay = fields.delay;
   if (fields.gate) effect.gate = fields.gate;
@@ -825,6 +832,12 @@ function runSpec(spec, ctx) {
     runFixedAura(CONDITIONAL_HELPERS, spec, ctx);
   } else if (spec.op === 'stageOps') {
     runStageSpec(CONDITIONAL_HELPERS, spec, ctx);
+  } else if (spec.op === 'roundStatDownOrPercent') {
+    const dropped = ctx.target?.hp > 0 ? applyStageVector(ctx, ctx.target, [0, -spec.def, 0, 0, -spec.spd, 0]) : false;
+    if (!dropped && ctx.target?.hp > 0) {
+      const n = applyChanneledDamage(ctx, ctx.target, Math.floor(ctx.target.maxHp / spec.frac), 'percent');
+      ctx.log(`${ctx.target.name} 未触发降属性，受到 ${n} 点百分比伤害`);
+    }
   } else if (EXECUTE_SPEC_OPS.has(spec.op)) {
     runExecuteSpec(CONDITIONAL_HELPERS, spec, ctx);
   } else {
@@ -1306,6 +1319,11 @@ export function procDealtAuras(fighter, ctx) {
       if (!(ctx.dealt > 0)) continue;
       const gained = skillHeal(ctx, fighter, ctx.dealt * effect.spec.pct / 100);
       ctx.log(`${fighter.name} 因造成伤害恢复 ${gained} 点体力`);
+    } else if (effect.spec?.op === 'directHitCutPct') {
+      if (ctx.target?.hp > 0) {
+        const n = hurt(ctx, ctx.target, {fixed: Math.floor(ctx.target.maxHp / effect.spec.frac)}, 'percent');
+        ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害`);
+      }
     } else if (effect.spec?.op === 'inflictOnHit') runHitSpec(effect.spec, ctx);
     else if (effect.spec?.op === 'executeOnHit') runExecuteSpec(CONDITIONAL_HELPERS, effect.spec, ctx);
   }
@@ -1318,6 +1336,7 @@ export function hasSkillAura(fighter) {
 export function procSkillAuras(fighter, ctx) {
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect)) continue;
+    if (effect.spec?.attacksOnly && ![1, 2].includes(Number(ctx.move?.Category))) continue;
     if (effect.spec?.op === 'customSkillAura') runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
     else if (effect.gate === 'skill') runSpec(effect.spec, ctx);
   }
@@ -1335,9 +1354,14 @@ function foeActingAuras(foe, op) {
 export function auraPriority(fighter, move, foe = null) {
   let bonus = 0;
   for (const effect of fighter.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'priority' || effect.spec.actsOn) continue;
-    if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
-    bonus += effect.spec.a;
+    if (!activeTurn(effect) || effect.spec?.actsOn) continue;
+    if (effect.spec?.op === 'priority') {
+      if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
+      bonus += effect.spec.a;
+    } else if (effect.spec?.op === 'priorityConditional') {
+      const cur = (move?.Priority ?? 0) + bonus;
+      bonus += cur > effect.spec.gt ? effect.spec.boosted : effect.spec.bonus;
+    }
   }
   for (const effect of foeActingAuras(foe, 'priority')) {
     if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
@@ -1420,7 +1444,13 @@ export function auraOutgoingEntries(fighter, move, foe = null) {
     && (spec.moveType == null || move?.Type === spec.moveType)
     && (spec.left == null || spec.left > 0);
   for (const effect of fighter.effects || []) {
-    if (!activeTurn(effect) || effect.spec?.op !== 'outgoingMul' || effect.spec.actsOn) continue;
+    if (!activeTurn(effect) || effect.spec?.actsOn) continue;
+    if (effect.spec?.op === 'statusBlockCountAmp') {
+      const cnt = countStatusSkillBlocks(fighter) + countStatusSkillBlocks(foe);
+      if (cnt > 0) entries.push({id: effect.id, factor: 1 + (cnt * effect.spec.pct) / 100, actsOn: null, extra: true});
+      continue;
+    }
+    if (effect.spec?.op !== 'outgoingMul') continue;
     if (!matches(effect.spec)) continue;
     entries.push({id: effect.id, factor: effect.spec.a, actsOn: null, extra: Boolean(effect.spec.extra)});
   }
@@ -1456,6 +1486,29 @@ export function procTurnEndEffects(fighter, ctx) {
         clearStageSign(fighter, 'down');
         applyStageVector(ctx, ctx.target, vec);
         ctx.log(`${fighter.name} 回合结束解除并反馈了自身能力下降状态`);
+      }
+    }
+    if (activeTurn(effect) && effect.spec?.op === 'turnEndEmperorDrain') {
+      const wasFull = fighter.hp >= fighter.maxHp;
+      const mult = fighter.hp * 2 < fighter.maxHp ? 2 : 1;
+      const amt = Math.floor((ctx.target.maxHp * mult) / 3);
+      // B站实测：终焉时刻(1303)每回合1/3吸血为固定伤害；吸取时自身满体力则为己方所有不在场精灵回100血
+      const {removed, gained} = skillDrain(ctx, ctx.target, amt, 'fixed');
+      ctx.log(`${fighter.name} 终焉时刻吸取对手 ${removed} 点体力并恢复 ${gained} 点体力`);
+      if (wasFull && ctx.state?.teams) {
+        const mySide = ctx.state.fighters.indexOf(fighter);
+        if (mySide >= 0) {
+          const myAct = ctx.state.active?.[mySide];
+          let healedCount = 0;
+          for (let k = 0; k < ctx.state.teams[mySide].length; k++) {
+            const m = ctx.state.teams[mySide][k];
+            if (k !== myAct && m.hp > 0) {
+              m.hp = Math.min(m.maxHp, m.hp + 100);
+              healedCount++;
+            }
+          }
+          if (healedCount > 0) ctx.log(`${fighter.name} 满体力触发终焉时刻，为己方 ${healedCount} 只不在场精灵恢复 100 点体力`);
+        }
       }
     }
   }
@@ -1523,13 +1576,35 @@ export function procDamageReflect(target, attacker, amount, ctx) {
  */
 export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) {
   if (Number(move?.Category) !== 4) return false;
+  const selfAuras = (fighter?.effects || []).filter(e => activeTurn(e) && e.spec?.op === 'blockStatus' && !e.spec.actsOn);
+  for (const effect of selfAuras) {
+    if ((effect.spec.chance ?? 100) < 100 && random() * 100 >= effect.spec.chance) continue;
+    if (effect.spec.left != null) {
+      effect.spec.left -= 1;
+      if (effect.spec.left <= 0) fighter.effects = fighter.effects.filter(e => e !== effect);
+    } else if (effect.hits != null) {
+      effect.hits -= 1;
+      if (effect.hits <= 0) fighter.effects = fighter.effects.filter(e => e !== effect);
+    }
+    log(`${fighter.name} 因属性技能无效，「${move.Name}」未生效`);
+    return true;
+  }
   for (const effect of foeActingAuras(foe, 'blockStatus')) {
-    if (effect.spec.chance < 100 && random() * 100 >= effect.spec.chance) continue;
+    if ((effect.spec.chance ?? 100) < 100 && random() * 100 >= effect.spec.chance) continue;
     if (effect.spec.left != null) {
       effect.spec.left -= 1;
       if (effect.spec.left <= 0 && foe) foe.effects = foe.effects.filter(e => e !== effect);
+    } else if (effect.hits != null) {
+      effect.hits -= 1;
+      if (effect.hits <= 0 && foe) foe.effects = foe.effects.filter(e => e !== effect);
     }
     log(`${fighter.name} 因属性技能无效，「${move.Name}」未生效`);
+    return true;
+  }
+  const curseFx = (foe?.effects || []).find(e => activeTurn(e) && e.spec?.op === 'kubesaRuneCurse');
+  if (curseFx) {
+    foe.effects = foe.effects.filter(e => e !== curseFx);
+    log(`${fighter.name} 受「符文咒印」影响，「${move.Name}」无效（符文咒印消失）`);
     return true;
   }
   return false;
@@ -1543,17 +1618,24 @@ export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
   );
   const foeHit = !selfHit ? foeActingAuras(foe, 'blockAttack')[0] : null;
   const hit = selfHit || foeHit;
-  if (!hit) return false;
-  const holder = selfHit ? fighter : foe;
-  if (hit.spec.left != null) {
-    hit.spec.left -= 1;
-    if (hit.spec.left <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
-  } else if (hit.hits != null) {
-    hit.hits -= 1;
-    if (hit.hits <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
+  if (hit) {
+    const holder = selfHit ? fighter : foe;
+    if (hit.spec.left != null) {
+      hit.spec.left -= 1;
+      if (hit.spec.left <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
+    } else if (hit.hits != null) {
+      hit.hits -= 1;
+      if (hit.hits <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
+    }
+    log?.(`${fighter.name} 因攻击技能无效，「${move.Name}」未生效`);
+    return true;
   }
-  log?.(`${fighter.name} 因攻击技能无效，「${move.Name}」未生效`);
-  return true;
+  const typeBlock = foeActingAuras(foe, 'blockAttackByType').find(e => Number(move?.Type) === e.spec.typeId);
+  if (typeBlock) {
+    log?.(`${fighter.name} 因系别攻击无效，「${move.Name}」未生效`);
+    return true;
+  }
+  return false;
 }
 
 /** 效果 128：{0}回合内将受到的攻击伤害转化为自身体力。 */
@@ -1604,8 +1686,88 @@ export function procTriggers(holder, ctx, on) {
       }
       continue;
     }
+    if (on === 'foeStatus' && effect.spec?.op === 'onFoeStatusRandomStatus') {
+      for (const sid of CONDITIONAL_HELPERS.pickSome(RANDOM_STATUS_IDS, effect.spec.count ?? 1, ctx.random)) {
+        putStatus(ctx, 'foe', sid, null);
+      }
+      continue;
+    }
+    if (on === 'foeStatus' && effect.spec?.op === 'onFoeStatusRandomStatusOrClear') {
+      let any = false;
+      for (const sid of CONDITIONAL_HELPERS.pickSome(RANDOM_STATUS_IDS, effect.spec.count ?? 1, ctx.random)) {
+        if (putStatus(ctx, 'foe', sid, null)) any = true;
+      }
+      if (!any && ctx.target?.hp > 0) {
+        ctx.clearRound(ctx.target);
+        ctx.log(`${holder.name} 未能附加异常，消除 ${ctx.target.name} 回合类效果`);
+      }
+      continue;
+    }
+    if (on === 'foeAttack' && effect.spec?.op === 'kubesaRuneCurse') {
+      if ((ctx.dealt ?? 0) > 0) {
+        holder.effects = (holder.effects || []).filter(e => e !== effect);
+        if (ctx.target?.hp > 0) {
+          const rd = ctx.damage(ctx.target, ctx.dealt, {channel: 'trueDamage', source: holder, reflected: true});
+          ctx.log(`${holder.name} 触发「符文咒印」，对 ${ctx.target.name} 造成 ${rd} 点真实伤害（符文咒印消失）`);
+        }
+      }
+      continue;
+    }
     if (on === 'hit' && effect.spec?.op === 'onHitClearUp') {
       clearStageSign(ctx.target, 'up');
+      continue;
+    }
+    if (on === 'hit' && effect.spec?.op === 'onHighHitStatusOrClear') {
+      if ((ctx.dealt ?? 0) > (effect.spec.thresh ?? 280)) {
+        const pool = STATUS_LISTS[176].names
+          .map(name => engineStatusFromClient(CLIENT_STATUS_NAMES.indexOf(name)))
+          .filter(Boolean);
+        const picked = CONDITIONAL_HELPERS.pickSome(pool, effect.spec.count ?? 2, ctx.random);
+        let anyInflicted = false;
+        for (const sid of picked) {
+          if (putStatus(ctx, 'foe', sid, null)) anyInflicted = true;
+        }
+        if (!anyInflicted) {
+          ctx.clearRound(ctx.target);
+          ctx.log(`${holder.name} 轮回之狱异常未触发，消除 ${ctx.target.name} 回合类效果`);
+        }
+      }
+      continue;
+    }
+    if (on === 'foeAttack' && effect.spec?.op === 'tianqiPrisonAura') {
+      if ((ctx.dealt ?? 0) < 300 && ctx.state?.teams && !isBenchHpLockedByWuxin(ctx.state)) {
+        const foeSide = ctx.state.fighters.indexOf(ctx.target);
+        if (foeSide >= 0) {
+          const act = ctx.state.active?.[foeSide];
+          let hitCnt = 0;
+          for (let k = 0; k < ctx.state.teams[foeSide].length; k++) {
+            const m = ctx.state.teams[foeSide][k];
+            if (k !== act && m.hp > 1) {
+              m.hp = Math.max(1, m.hp - 100);
+              hitCnt++;
+            }
+          }
+          if (hitCnt > 0) ctx.log(`${holder.name} 轮回之狱触发，削减敌方 ${hitCnt} 只不在场精灵 100 点体力`);
+        }
+      }
+      continue;
+    }
+    if (on === 'foeStatus' && effect.spec?.op === 'tianqiPrisonAura') {
+      if (ctx.state?.teams) {
+        const mySide = ctx.state.fighters.indexOf(holder);
+        if (mySide >= 0) {
+          const act = ctx.state.active?.[mySide];
+          let healCnt = 0;
+          for (let k = 0; k < ctx.state.teams[mySide].length; k++) {
+            const m = ctx.state.teams[mySide][k];
+            if (k !== act && m.hp > 0) {
+              m.hp = Math.min(m.maxHp, m.hp + 100);
+              healCnt++;
+            }
+          }
+          if (healCnt > 0) ctx.log(`${holder.name} 轮回之狱触发，为己方 ${healCnt} 只不在场精灵恢复 100 点体力`);
+        }
+      }
       continue;
     }
     if (effect.spec?.on !== on || !effect.spec?.id) continue;

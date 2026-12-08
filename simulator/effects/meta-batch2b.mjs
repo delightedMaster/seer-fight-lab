@@ -357,8 +357,8 @@ export function buildMetaBatch2B(h) {
 
     // =================== 蓓丽安特 (4643) ===================
     931: after((c, a) => {
-      const took = takeFoeUp(c);
-      if (took > 0) {
+      const took = takeFoeUp({...c, h});
+      if (Object.keys(took).length > 0) {
         const avail = (c.target.moves || []).filter(m => m.pp > 0);
         const picked = h.pickSome(avail, a[0], c.random);
         clearMoveSlotsPp(c.target, picked, c);
@@ -459,6 +459,14 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     if (ctx.target.hp > 0) {
       const fd = h.hurt(ctx, ctx.target, {fixed: s.amount}, 'fixed');
       ctx.log(`${ctx.target.name} 受到 ${fd} 点固定伤害`);
+    }
+    return true;
+  }
+  if (s.kind === 'percentTrueDmg') {
+    if (ctx.target.hp > 0) {
+      const amt = Math.floor((self.maxHp * s.pct) / 100);
+      const td = ctx.damage(ctx.target, amt, {channel: 'trueDamage', source: self});
+      ctx.log(`${ctx.target.name} 受到 ${td} 点真实伤害`);
     }
     return true;
   }

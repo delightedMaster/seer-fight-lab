@@ -378,7 +378,8 @@ export function expectedDamage(self,target,move,data,state,extra={}){
   if(state&&target.traits?.length&&strike>0){
     // afterDamage receives the HP the defender actually lost (approx: the landed estimate, capped by its HP).
     const back=traitApprox(target,self,'afterDamage',state,{...approxExtra,strikeDamage:strike,dealt:Math.min(strike,target.hp)});
-    recoil=(back.bonusDamage||0)*(sure?1:hitProb);
+    const backAfter=traitApprox(target,self,'afterFoeAction',state,{...approxExtra,strikeDamage:strike,dealt:Math.min(strike,target.hp)});
+    recoil=((back.bonusDamage||0)+(backAfter.bonusDamage||0))*(sure?1:hitProb);
   }
   const attackDealt=dealt;
   let pink=0,heal=0;

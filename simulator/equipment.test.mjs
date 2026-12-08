@@ -508,3 +508,122 @@ test('expectedDamage and the search step see suit retaliation without throwing',
   assert.ok(sim.evaluated[0].aggregate.meanHpPerRound[0].a < built.state.fighters[0].maxHp);
   assert.ok(sim.plan.rounds.every((round) => round.main.length === 2));
 });
+
+test('yingyi_caijue: unbeatenEnd still grants turn-1 barrier and field boost when opponent is KOed', () => {
+  const {data} = world({
+    1: {Power: 180},
+    2: {Power: 250},
+  });
+  const state = createBattle({
+    seed: 1,
+    teams: [
+      [
+        {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 150, atk: 180, def: 40, spAtk: 80, spDef: 80, spd: 200}},
+        {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 1000, atk: 100, def: 100, spAtk: 80, spDef: 80, spd: 50}},
+      ],
+      [
+        {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 1000, atk: 200, def: 100, spAtk: 80, spDef: 80, spd: 50}, equipment: {suit: 'yingyi_caijue', goggles: null, title: null}},
+      ],
+    ],
+  }, data);
+  // 攻击方先手打掉影翼方 20%+ 体力，随后影翼方反手击杀对手首宠
+  const next = stepBattle(state, [1, 2], data);
+  const yingyi = next.fighters[1];
+  assert.equal(next.teams[0][0].hp, 0, 'opponent lead should be KOed');
+  assert.ok(yingyi.hp > 0 && yingyi.hp < yingyi.maxHp, 'yingyi holder took damage and survived');
+  assert.ok(yingyi.barrier > 0, 'unbeatenEnd must still fire and grant turn-1 barrier even when opponent died');
+  assert.ok((yingyi.traitState?.['yingyi:boost']?.n ?? 0) > 0, 'unbeatenEnd must also arm field-stay outgoing boost');
+});
+
+test('huangyu_shenlin: lethal hit >= 300 still arms transferable +40% boost for next teammate', () => {
+  const {data} = world({2: {Power: 220}});
+  const state = createBattle({
+    seed: 1,
+    teams: [
+      [
+        {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 180, def: 80, spAtk: 80, spDef: 80, spd: 200}},
+      ],
+      [
+        {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 100, atk: 100, def: 40, spAtk: 80, spDef: 80, spd: 50}, equipment: suitOnly},
+        {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 120, def: 100, spAtk: 80, spDef: 80, spd: 50}, equipment: suitOnly},
+      ],
+    ],
+  }, data);
+  // 首宠仅 100+105=205 HP，被 >=300 攻击直接秒杀
+  const next = stepBattle(state, [2, 3], data);
+  assert.equal(next.teams[1][0].hp, 0);
+  assert.equal(next.sideState[1].huangyuBoostPct, 40, 'lethal >= 300 hit must still arm +40% boost for next sprite');
+});
+
+test('huangyu_shenlin: < 300 retaliation runs after attacker skill afterAttack effects', () => {
+  const {data} = world({
+    // 技能 1（弱攻，<300 伤害）附带效果 1（吸血恢复伤害的 1/2，在 afterAttack 结算）
+    1: {Power: 90, SideEffect: [1], SideEffectArg: []},
+  });
+  data.effects.push({id: 1, argsNum: 0, info: '吸血'});
+  const state = createBattle({
+    seed: 1,
+    fighters: [
+      {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 1000, atk: 160, def: 100, spAtk: 80, spDef: 80, spd: 200}},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 100, def: 100, spAtk: 80, spDef: 80, spd: 50}, equipment: suitOnly},
+    ],
+  }, data);
+  // 将攻击方压到 270 HP：弱攻命中造成 ~90-140 伤害并先吸血抬过 300 HP，随后才吃皇御 300 固伤并存活
+  state.fighters[0].hp = 270;
+  const next = stepBattle(state, [1, 3], data);
+  assert.ok(next.fighters[0].hp > 0, 'attacker should heal via afterAttack before taking huangyu 300 fixed retaliation');
+  assert.ok(next.fighters[0].hp < 100, 'attacker should still have taken the 300 fixed retaliation after healing');
+});
+
+test('huangyu_shenlin: endure-truncated >= 300 hit triggers +40% boost instead of < 300 retaliation', () => {
+  const {data} = world({
+    2: {Power: 220},
+    // 技能 3 挂 1 回合 100% 保命（effect 68: 致死时余下 1 点体力）
+    3: {Category: 4, Priority: 4, SideEffect: [68], SideEffectArg: [1]},
+  });
+  data.effects.push({id: 68, argsNum: 1, info: '致死留1血'});
+  const state = createBattle({
+    seed: 1,
+    fighters: [
+      {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 180, def: 80, spAtk: 80, spDef: 80, spd: 200}},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 100, def: 40, spAtk: 80, spDef: 80, spd: 50}, equipment: suitOnly},
+    ],
+  }, data);
+  // 受击方仅剩 100 HP，但先制保命将 >=400 的伤害截断为 99 点实际扣血；皇御应按保命前 >=300 判定
+  state.fighters[1].hp = 100;
+  const next = stepBattle(state, [2, 3], data);
+  assert.ok(next.events.some((e) => e.text.includes('余下 1 点体力')), 'defender endured the lethal hit at 1 HP');
+  assert.equal(next.fighters[1].hp, 1 + Math.floor(next.fighters[1].maxHp / 4), 'defender endured to 1 HP then healed 1/4 maxHp on turn 1');
+  assert.equal(next.fighters[0].hp, 2000, 'must NOT misclassify endured >=300 hit as <300 retaliation');
+  assert.equal(next.sideState[1].huangyuBoostPct, 40, 'must arm +40% boost based on pre-endure strikeDamage');
+});
+
+test('huangyu_shenlin is PvP-only (boss !== 0 disabled) and yingyi uses exact integer pct boundaries', () => {
+  const {data} = world({1: {Power: 40}, 2: {Power: 220}});
+  const bossBattle = createBattle({
+    seed: 1,
+    boss: 1,
+    fighters: [
+      {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 180, def: 80, spAtk: 80, spDef: 80, spd: 200}},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 100, def: 40, spAtk: 80, spDef: 80, spd: 50}, equipment: suitOnly},
+    ],
+  }, data);
+  const b1 = stepBattle(bossBattle, [1, 3], data);
+  assert.equal(b1.fighters[0].hp, 2000, 'huangyu <300 retaliation disabled vs boss');
+  const b2 = stepBattle(b1, [2, 3], data);
+  assert.equal(b2.sideState?.[1]?.huangyuBoostPct ?? 0, 0, 'huangyu >=300 boost disabled vs boss');
+
+  // 影翼精确整除边界：maxHp=700，失血 315 = 精确 45% -> 粉伤减伤 5 + 3*5 = 20%，首回合护罩 4*50 = 200
+  const yingyiState = createBattle({
+    seed: 1,
+    fighters: [
+      {monsterId: 1, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 100, def: 100, spAtk: 80, spDef: 80, spd: 200}},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {hp: 2000, atk: 100, def: 100, spAtk: 80, spDef: 80, spd: 50}, equipment: {suit: 'yingyi_caijue', goggles: null, title: null}},
+    ],
+  }, data);
+  yingyiState.fighters[1].maxHp = 700;
+  yingyiState.fighters[1].hp = 385; // 失血 315 / 700 = 精确 45%
+  const y1 = stepBattle(yingyiState, [3, 3], data);
+  assert.equal(y1.fighters[1].traitState?.['yingyi:pinkReduce']?.n, 20, 'exact 45% lost HP -> 20% pink reduction');
+  assert.equal(y1.fighters[1].barrier, 200, 'exact 45% lost HP -> 4 * 50 = 200 turn-1 barrier');
+});
