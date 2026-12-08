@@ -35,34 +35,36 @@ const STRUCK = 'struck';
 
 export const HUANGYU_ASSUMPTIONS = [
   '「受到攻击」只算伤害类攻击技能命中且实际扣了体力。未命中、属性技能、中毒烧伤等跳伤、反伤、固定或百分比附加伤害都不算。',
-  '和 300 比较的是各段攻击在全部乘区之后、护盾与攻击免疫结算之后、按剩余体力截断之前的伤害之和（交给 hurt 的那个数）。正好 300 走 40% 分支。',
-  '低于 300：受击者还活着时，立刻对对手造成 300 点固定伤害，走现有粉伤（吃护罩，不吃防御、属性和攻击乘区）。受击者被这一下打死则不反击，也不挂 40%。',
-  '不低于 300：下一次进入伤害公式的伤害类攻击（物攻/特攻且威力 > 0）伤害 ×1.4，乘在暴击之前。用掉即消失，可再次挂上，不叠加。未命中、属性技能、吃药不消耗。',
+  '和 300 比较的是各段攻击在全部乘区之后、护盾与攻击免疫结算之后、保命截断与按剩余体力截断之前的伤害之和（pipe.amount）。正好 300 走 40% 分支。',
+  '低于 300：受击者在对手行动后仍存活时，对对手附加 300 点固定伤害（走粉伤通道，吃护罩，不吃防御、属性和攻击乘区）。受击者阵亡则不反击。',
+  '不低于 300：即使受击者被这一下击杀，仍会为己方预约下一次进入伤害公式的伤害类攻击通用加算增伤 +40%（切换延续至下只精灵）；用掉即消失，可再次挂上，不叠加。',
   '登场首回合在 1v1 里就是第 1 回合。该回合受过攻击且回合结束时还活着，额外恢复最大体力的 1/4（先算 1/4，再按剩余空血封顶，向下取整）。',
-  '回合结束时若本回合没受攻击，则下回合攻击技能命中结算后附加自身最大体力 15% 的百分比伤害（粉伤）。该回合没用上攻击技能就失效；若下回合又没受攻击，会重新预约再下一回合。模拟器始终是赛尔对战，因此这段始终启用。',
+  '回合结束时若本回合没受攻击，则下回合攻击技能命中结算后附加自身最大体力 15% 的百分比伤害（粉伤）。该回合没用上攻击技能就失效；若下回合又没受攻击，会重新预约再下一回合。所有实战效果仅限赛尔间对战（boss === 0）。',
 ];
 
 function huangyuRules() {
+  const pvp = {op: 'affectedBoss', value: 0};
   return [
-    {hook: 'afterDamage', op: 'markRound', key: STRUCK},
+    {hook: 'afterDamage', if: [pvp], then: [{op: 'markRound', key: STRUCK}]},
     {
-      hook: 'afterDamage',
-      if: [{op: 'strikeDamage', compare: 'lt', value: HUANGYU_RETALIATION}],
+      hook: 'afterFoeAction',
+      if: [pvp, {op: 'strikeDamage', compare: 'lt', value: HUANGYU_RETALIATION}],
       then: [{op: 'dealDamage', fixed: HUANGYU_RETALIATION, channel: 'fixed', target: 'foe'}],
     },
     {
-      hook: 'afterDamage',
-      if: [{op: 'strikeDamage', compare: 'gte', value: HUANGYU_RETALIATION}],
+      hook: 'onDamaged',
+      if: [pvp, {op: 'strikeDamage', compare: 'gte', value: HUANGYU_RETALIATION}],
       then: [{op: 'huangyuArmBoost', pct: HUANGYU_BOOST_PCT}],
     },
     {
       hook: 'modifyOutgoing',
-      if: [{op: 'damagingAttack'}],
+      if: [pvp, {op: 'damagingAttack'}],
       then: [{op: 'huangyuConsumeBoost'}],
     },
     {
       hook: 'battlePhaseEnd',
       if: [
+        pvp,
         {op: 'turnsOnFieldIs', n: HUANGYU_FIRST_ROUND},
         {op: 'marked', key: STRUCK, present: true},
       ],
@@ -70,7 +72,7 @@ function huangyuRules() {
     },
     {
       hook: 'battlePhaseEnd',
-      if: [{op: 'marked', key: STRUCK, present: false}],
+      if: [pvp, {op: 'marked', key: STRUCK, present: false}],
       then: [{
         hook: 'battlePhaseEnd',
         duration: {kind: 'nextTurn', refresh: true},

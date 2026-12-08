@@ -636,6 +636,8 @@ def train(args: argparse.Namespace) -> None:
                 }
                 suffix = f"_{team_size}v{team_size}" if team_size > 1 else ""
                 save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
+                if args.save_milestone_every > 0 and update % args.save_milestone_every == 0:
+                    save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
                 if combo > best_score:
                     best_score = combo
                     save_checkpoint(ckpt_dir / f"best{suffix}.pt", model, meta)
@@ -643,6 +645,17 @@ def train(args: argparse.Namespace) -> None:
                         export_onnx(model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
                     except Exception as exc:
                         print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
+            elif args.save_milestone_every > 0 and update % args.save_milestone_every == 0:
+                suffix = f"_{team_size}v{team_size}" if team_size > 1 else ""
+                meta = {
+                    "update": update,
+                    "total_steps": total_steps,
+                    "team_size": team_size,
+                    "roster": env.roster,
+                    "monster_vocab": env.info["monster_vocab"],
+                    "move_vocab": env.info["move_vocab"],
+                }
+                save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
 
         print(f"[seer-rl] Done ({team_size}v{team_size})! Best composite score={best_score*100:.1f}%, saved to {ckpt_dir}")
 
@@ -672,6 +685,7 @@ def main() -> None:
     p.add_argument("--shaping-end-frac", type=float, default=0.6, help="Fraction of updates over which PBRS weight linearly anneals to 0.0")
     p.add_argument("--snapshot-interval", type=int, default=5)
     p.add_argument("--eval-interval", type=int, default=5)
+    p.add_argument("--save-milestone-every", type=int, default=0, help="Save updXXXX_6v6.pt snapshot every N updates (0=off)")
     p.add_argument("--eval-episodes", type=int, default=0)
     p.add_argument("--save-dir", type=str, default="checkpoints")
     p.add_argument("--resume", type=str, default=None, help="Path to checkpoint .pt to resume training from")

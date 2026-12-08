@@ -11,11 +11,13 @@ import {metaBatch2BBlocks} from './meta-ops-b2b.mjs';
 import {META_B3A_PASSIVE_OPS} from './meta-ops-b3a.mjs';
 import {metaBatch3BBlocks} from './meta-ops-b3b.mjs';
 import {metaBatch4BBlocks} from './meta-ops-b4b.mjs';
+import {metaBatch5Blocks} from './meta-ops-b5.mjs';
+import {metaBatch7BBlocksStatus} from './meta-ops-b7b.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onBattleStart', 'onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'afterDamage', 'battlePhaseEnd', 'turnEnd', 'unbeatenEnd', 'onKo', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
+export const HOOKS = ['onBattleStart', 'onDeploy', 'onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'onDamaged', 'afterDamage', 'afterFoeAction', 'battlePhaseEnd', 'turnEnd', 'unbeatenEnd', 'onKo', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
 
 // nextTurns (batch 29 round 2): the next N full rounds, armed by the trigger. Re-arming while active extends the window.
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nextTurns: 'nexts', nTurns: 'turns', nTimes: 'times'};
@@ -387,6 +389,8 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
   if (!bossOnly && metaBatch2BBlocks(fighter, kind, random)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, kind)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, kind, id)) return true;
+  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, kind, battle)) return true;
+  if (!bossOnly && (battle?.boss ?? 0) === 0 && kind === 'status' && metaBatch7BBlocksStatus(fighter, id, battle)) return true;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;

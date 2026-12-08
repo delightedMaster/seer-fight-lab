@@ -15,9 +15,11 @@ export const DAMAGE_SHAPES = {
 // 611 (下N回合) grants N+1 and does not run on the applying move; 1004 (N回合内) uses skillGate (runs at once).
 export function runFixedAura(h, spec, c) {
   if (spec.attackOnly && ![1, 2].includes(c.move?.Category)) return false;
-  const amount = spec.dbl && c.self.hp > c.target.hp ? spec.a * 2 : spec.a;
-  const n = h.hurt(c, c.target, {fixed: amount}, 'fixed');
-  c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
+  const shouldDouble = spec.dbl === 'selfLower' ? c.self.hp < c.target.hp : (spec.dbl && c.self.hp > c.target.hp);
+  const amount = shouldDouble ? spec.a * 2 : spec.a;
+  const channel = spec.channel === 'percent' ? 'percent' : 'fixed';
+  const n = h.hurt(c, c.target, {fixed: amount}, channel);
+  c.log(`${c.target.name} 受到 ${n} 点${channel === 'percent' ? '百分比' : '固定'}伤害`);
   return n > 0;
 }
 

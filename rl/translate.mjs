@@ -1,0 +1,1022 @@
+/**
+ * Capture-to-Observation Translator (`rl/translate.mjs`).
+ *
+ * Converts `seer-fight-record` battle JSON (or live BattleTracker snapshots)
+ * into simulator-compatible `(state, liveView)` and `encodeObservation` tensors
+ * matching `rl/encoder.mjs` (both 24/90/34 live checkpoints and 34/112/34 models).
+ */
+import fs from 'node:fs';
+import readline from 'node:readline';
+import {loadData, defaultDataRoot} from '../simulator/data.mjs';
+import {skillPools, isTeamBattle} from '../simulator/engine.mjs';
+import {engineStatusFromClient} from '../simulator/statuses.mjs';
+import {loadReadyRoster} from './roster.mjs';
+import {getPublicNeutralStats} from './live-memory.mjs';
+import {encodeObservation, numActionsForTeamSize, numFightersForTeamSize} from './encoder.mjs';
+
+const SUIT_NAME_TO_ID = new Map([
+  ['皇御神临战甲', 'huangyu_shenlin'],
+  ['影翼裁决', 'yingyi_caijue'],
+]);
+const SUIT_NUM_TO_ID = new Map([
+  [429, 'huangyu_shenlin'],
+  [462, 'yingyi_caijue'],
+]);
+
+const DEFAULT_FALLBACK_STATS = {atk: 380, def: 320, spAtk: 380, spDef: 320, spd: 340};
+
+function toSuitId(playerInfo) {
+  const s = playerInfo?.suit;
+  if (!s) return null;
+  if (s.id != null && SUIT_NUM_TO_ID.has(Number(s.id))) return SUIT_NUM_TO_ID.get(Number(s.id));
+  if (s.name && SUIT_NAME_TO_ID.has(s.name)) return SUIT_NAME_TO_ID.get(s.name);
+  return null;
+}
+
+function buildVocabMap(raw) {
+  if (!raw) return null;
+  if (raw instanceof Map) return raw;
+  const m = new Map();
+  for (const [k, v] of Object.entries(raw)) {
+    const numK = Number(k);
+    m.set(Number.isFinite(numK) && String(numK) === String(k) ? numK : k, Number(v));
+  }
+  return m;
+}
+
+function translateResistance(resObj) {
+  if (!resObj || !resObj.enabled) return null;
+  const resistAll = Number(resObj.resist_all ?? 0);
+  const byStatusId = {};
+  for (const slot of resObj.ctl || []) {
+    if (!slot || !slot.idx) continue;
+    const engId = engineStatusFromClient(Number(slot.idx));
+    if (engId != null) {
+      byStatusId[engId] = Number(slot.pct ?? 0);
+    }
+  }
+  return {
+    byStatusId,
+    otherPct: resistAll,
+  };
+}
+
+function translateStatusesAndEffects(statusList, signsList, maxHp) {
+  const statuses = [];
+  const effects = [];
+  const traitState = {};
+
+  for (const s of statusList || []) {
+    const cid = Number(s.id);
+    const turns = Number(s.turns ?? 1);
+    // Client index 21 (异常免疫) & 17/18 (免疫) map to engine status immunity effect 48
+    if (cid === 21 || cid === 17 || cid === 18) {
+      effects.push({id: 48, kind: 'round', turns, immuneStatus: true});
+      continue;
+    }
+    const engId = engineStatusFromClient(cid);
+    if (engId != null) {
+      statuses.push({id: engId, turns});
+    }
+  }
+
+  for (const sg of signsList || []) {
+    const sid = Number(sg.id ?? 0);
+    const lv = Number(sg.lv ?? 0);
+    const rounds = Number(sg.rounds ?? 0);
+    const sp = Number(sg.sp_value ?? 0);
+    if (sid === 33) {
+      // 辛之印记
+      traitState['xin:hp'] = {k: 'counter', a: sp > 0 ? 1 : 0, n: sp, p: Math.max(1, maxHp)};
+    } else if (sid === 216) {
+      // 弥沦之镜
+      traitState['counter:mirror'] = {k: 'counter', a: 1, n: Math.max(0, Math.min(4, lv))};
+    } else if (sid === 120) {
+      // 武道
+      traitState['wudao:state'] = {path: Math.max(0, Math.min(2, lv)), reversed: false};
+    } else if (sid === 187) {
+      // 永昌玺 / 类似计数
+      traitState['counter:yongchang'] = {k: 'counter', a: 1, n: lv};
+    }
+    if (rounds > 0) {
+      effects.push({id: sid, kind: 'round', turns: rounds});
+    }
+  }
+
+  return {statuses, effects, traitState};
+}
+
+function tagMovesWithFifth(skills, monster) {
+  if (!Array.isArray(skills) || skills.length === 0) return [];
+  const fifthSet = monster ? new Set(skillPools(monster).fifth) : new Set();
+  const out = [];
+  let hasExplicitFifth = false;
+  for (const sk of skills) {
+    const id = Number(sk.id ?? 0);
+    if (!id) continue;
+    const isFifth = fifthSet.has(id);
+    if (isFifth) hasExplicitFifth = true;
+    out.push({id, pp: Number(sk.pp ?? 5), fifth: isFifth});
+  }
+  // If monster metadata wasn't matched and there are 5 moves, mark slot 4 as fifth move fallback.
+  if (!hasExplicitFifth && out.length === 5) {
+    out[4].fifth = true;
+  }
+  return out;
+}
+
+function makeFighter(pet, suitId, {data, monsterById, revealed = true, forceFullHp = false} = {}) {
+  const mon = monsterById.get(Number(pet.pet_id ?? 0)) ?? null;
+  const pubStats = mon ? getPublicNeutralStats(mon) : DEFAULT_FALLBACK_STATS;
+  const rawStats = pet.stats && (pet.stats.atk || pet.stats.spd)
+    ? {
+        atk: Number(pet.stats.atk ?? pubStats.atk),
+        def: Number(pet.stats.def ?? pubStats.def),
+        spAtk: Number(pet.stats.sp_atk ?? pet.stats.spAtk ?? pubStats.spAtk),
+        spDef: Number(pet.stats.sp_def ?? pet.stats.spDef ?? pubStats.spDef),
+        spd: Number(pet.stats.spd ?? pubStats.spd),
+      }
+    : {...pubStats};
+
+  const maxHp = Math.max(1, Number(pet.max_hp || mon?.HP || 1000));
+  const hp = forceFullHp ? maxHp : Math.max(0, Number(pet.hp ?? maxHp));
+  const petType = Number(pet.btl_elemtype || pet.base?.type || mon?.Type || 1);
+
+  return {
+    monsterId: Number(pet.pet_id ?? 0),
+    name: pet.name || mon?.DefName || `PET_${pet.pet_id}`,
+    catchTime: Number(pet.catch_time ?? 0),
+    type: petType,
+    level: Number(pet.level || 100),
+    hp,
+    maxHp,
+    shield: Number(pet.special?.shield ?? pet.special?.shield_round_end ?? 0),
+    barrier: Number(pet.special?.barrier ?? pet.special?.barrier_round_end ?? 0),
+    stats: rawStats,
+    stages: {atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0, acc: 0},
+    statuses: [],
+    effects: [],
+    traitState: {},
+    moves: revealed ? tagMovesWithFifth(pet.skills || [], mon) : [],
+    equipment: {suit: suitId ? {id: suitId} : null},
+    resistance: revealed ? translateResistance(pet.resistance) : null,
+    turnsOnField: 0,
+    lastAttackTaken: 0,
+  };
+}
+
+function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAllMoves = true} = {}) {
+  if (!fighter) return;
+  if (snap) {
+    if (snap.max_hp) fighter.maxHp = Math.max(1, Number(snap.max_hp));
+    if (snap.hp != null) fighter.hp = Math.max(0, Number(snap.hp));
+    const st = snap.stages || {};
+    fighter.stages = {
+      atk: Number(st.atk ?? 0),
+      def: Number(st.def ?? 0),
+      spAtk: Number(st.sp_atk ?? st.spAtk ?? 0),
+      spDef: Number(st.sp_def ?? st.spDef ?? 0),
+      spd: Number(st.spd ?? 0),
+      acc: Number(st.acc ?? 0),
+    };
+    const sp = snap.special || {};
+    fighter.shield = Number(sp.shield_round_end ?? sp.shield ?? 0);
+    fighter.barrier = Number(sp.barrier_round_end ?? sp.barrier ?? 0);
+    const {statuses, effects, traitState} = translateStatusesAndEffects(
+      snap.statuses, snap.signs, fighter.maxHp,
+    );
+    fighter.statuses = statuses;
+    fighter.effects = effects;
+    fighter.traitState = {...fighter.traitState, ...traitState};
+  }
+  if (petMeta) {
+    const mon = monsterById.get(fighter.monsterId) ?? null;
+    if (revealAllMoves && petMeta.skills?.length) {
+      fighter.moves = tagMovesWithFifth(petMeta.skills, mon);
+    }
+    if (petMeta.resistance?.enabled) {
+      fighter.resistance = translateResistance(petMeta.resistance);
+    }
+  }
+}
+
+function clearSwitchedOutState(f) {
+  if (!f) return;
+  f.stages = {atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0, acc: 0};
+  f.statuses = [];
+  f.effects = [];
+  f.shield = 0;
+  f.barrier = 0;
+  f.turnsOnField = 0;
+}
+
+function findPetSlot(team, {catchTime = 0, petId = 0} = {}) {
+  if (catchTime) {
+    const i = team.findIndex(p => p.catchTime === catchTime);
+    if (i >= 0) return i;
+  }
+  if (petId) {
+    const i = team.findIndex(p => p.monsterId === petId);
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+
+function resolveActionIndex(team, activeSlot, action, moveById) {
+  if (!action) return null;
+  const f = team[activeSlot];
+  if (action.action_type === 'switch') {
+    const slot = findPetSlot(team, {
+      catchTime: Number(action.to_catch_time ?? 0),
+      petId: Number(action.to_pet_id ?? 0),
+    });
+    return slot >= 0 ? 7 + slot : null;
+  }
+  if (action.action_type === 'item') {
+    const ch = Number(action.change_hp ?? 0);
+    const name = String(action.item_name || '');
+    if (ch > 0 || name.includes('体力')) return 5;
+    return 6;
+  }
+  if (action.action_type === 'skill' && f) {
+    const sid = Number(action.skill_id ?? 0);
+    const reg = f.moves.filter(m => !m.fifth);
+    const fifth = f.moves.find(m => m.fifth);
+    if (fifth && fifth.id === sid) return 4;
+    const ri = reg.findIndex(m => m.id === sid);
+    if (ri >= 0 && ri < 4) return ri;
+  }
+  return null;
+}
+
+function inferTakenAction(turnRec, side, team, activeSlot, moveById) {
+  const acts = (turnRec.actions || []).filter(a => a.side === side);
+  if (!acts.length) return null;
+  // Prefer switch -> item -> skill matching turn order priority
+  for (const kind of ['switch', 'item', 'skill']) {
+    const a = acts.find(x => x.action_type === kind);
+    if (a) return {idx: resolveActionIndex(team, activeSlot, a, moveById), action: a};
+  }
+  return null;
+}
+
+function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx) {
+  const {moveById} = ctx;
+  const sideMap = {player: 0, enemy: 1};
+  const acts = turnRec.actions || [];
+  const skillActs = acts.filter(a => a.action_type === 'skill');
+  const firstSkill = skillActs[0] || null;
+  const secondSkill = skillActs[1] || null;
+
+  const pSkill = skillActs.find(a => a.side === 'player') || null;
+  const eSkill = skillActs.find(a => a.side === 'enemy') || null;
+  const pItem = acts.find(a => a.side === 'player' && a.action_type === 'item') || null;
+  const eItem = acts.find(a => a.side === 'enemy' && a.action_type === 'item') || null;
+  const pSw = acts.find(a => a.side === 'player' && a.action_type === 'switch') || null;
+  const eSw = acts.find(a => a.side === 'enemy' && a.action_type === 'switch') || null;
+
+  const foeSlotBefore = activeBefore[1];
+  const mySlotBefore = activeBefore[0];
+
+  // Track opponent revealed moves & last-seen HP
+  if (eSkill?.skill_id && liveView.revealedMoves[foeSlotBefore]) {
+    liveView.revealedMoves[foeSlotBefore].add(Number(eSkill.skill_id));
+  }
+  if (eSw) {
+    const newSlot = findPetSlot(teams[1], {
+      catchTime: Number(eSw.to_catch_time ?? 0),
+      petId: Number(eSw.to_pet_id ?? 0),
+    });
+    if (newSlot >= 0) {
+      liveView.revealed[newSlot] = true;
+      liveView.lastSeenHp[newSlot] = Number(eSw.hp ?? teams[1][newSlot].hp);
+      liveView.lastSeenMaxHp[newSlot] = Number(eSw.max_hp ?? teams[1][newSlot].maxHp);
+    }
+  }
+
+  // Equal-priority speed relation inference
+  let equalPrioRace = 0;
+  let selfWentFirst = 0;
+  if (pSkill && eSkill && firstSkill) {
+    selfWentFirst = firstSkill.side === 'player' ? 1 : -1;
+    const mvP = moveById.get(Number(pSkill.skill_id));
+    const mvE = moveById.get(Number(eSkill.skill_id));
+    const prP = pSkill.priority ?? mvP?.Priority ?? 0;
+    const prE = eSkill.priority ?? mvE?.Priority ?? 0;
+    if (prP === prE) {
+      equalPrioRace = 1;
+      const key = `${mySlotBefore}:${foeSlotBefore}`;
+      const mySt = teams[0][mySlotBefore]?.stages?.spd ?? 0;
+      const foeSt = teams[1][foeSlotBefore]?.stages?.spd ?? 0;
+      if (selfWentFirst > 0 && mySt <= foeSt) liveView.speedRel.set(key, 1);
+      else if (selfWentFirst < 0 && mySt >= foeSt) liveView.speedRel.set(key, -1);
+    }
+  } else if (firstSkill) {
+    selfWentFirst = firstSkill.side === 'player' ? 1 : -1;
+  }
+
+  const foeMv = eSkill ? moveById.get(Number(eSkill.skill_id)) : null;
+  const foeCat = foeMv ? Number(foeMv.Category) : 0;
+  const myMaxHp = Math.max(1, teams[0][mySlotBefore]?.maxHp ?? 1);
+  const foeMaxHp = Math.max(1, teams[1][foeSlotBefore]?.maxHp ?? 1);
+
+  liveView.lastTurn = {
+    hasPrev: 1,
+    selfWentFirst,
+    equalPrioRace,
+    foePhys: foeCat === 1 ? 1 : 0,
+    foeSpec: foeCat === 2 ? 1 : 0,
+    foeStatus: foeCat === 4 ? 1 : 0,
+    foeSwitchOrItem: (eSw || eItem) ? 1 : 0,
+    foeMovePrio: foeMv ? Number(foeMv.Priority ?? 0) / 5 : 0,
+    foeDmgDealtRatio: Math.min(2, Number(eSkill?.damage ?? 0) / myMaxHp),
+    selfDmgDealtRatio: Math.min(2, Number(pSkill?.damage ?? 0) / foeMaxHp),
+    selfSwitched: pSw ? 1 : 0,
+    foeSwitched: eSw ? 1 : 0,
+  };
+
+  // Update active slots' last-seen HP/revealed
+  const curEnemySlot = teams[1].findIndex(f => f === teams[1][liveView._activeEnemy ?? foeSlotBefore]);
+  for (let k = 0; k < teams[1].length; k++) {
+    if (teams[1][k].hp <= 0) liveView.lastSeenHp[k] = 0;
+  }
+}
+
+export function createTranslatorContext({monsterVocabOverride = null, moveVocabOverride = null} = {}) {
+  const data = loadData({dataRoot: defaultDataRoot()});
+  const {roster, monsterVocab, moveVocab} = loadReadyRoster(data);
+  const resolvedMonsterVocab = buildVocabMap(monsterVocabOverride) ?? monsterVocab;
+  const resolvedMoveVocab = buildVocabMap(moveVocabOverride) ?? moveVocab;
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+  const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
+  return {
+    data,
+    roster,
+    monsterVocab: resolvedMonsterVocab,
+    moveVocab: resolvedMoveVocab,
+    moveById,
+    monsterById,
+    publicMoveIdsByMonster,
+  };
+}
+
+/**
+ * Reconstruct decision-point observations sequentially across all turns of a captured battle.
+ * Returns `{steps: [{round, phase, obs, labels, taken_action, taken_label, revealed_slots, active_pets}], team_size, obs_mode}`.
+ */
+export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = 'live'} = {}) {
+  const sideIdx = side === 'enemy' ? 1 : 0;
+  const foeIdx = 1 - sideIdx;
+  const pInfo = battle?.players?.player || {};
+  const eInfo = battle?.players?.enemy || {};
+  const pPets = pInfo.pets || [];
+  const ePets = eInfo.pets || [];
+  const K = Math.max(1, pPets.length, ePets.length);
+
+  const pSuit = toSuitId(pInfo);
+  const eSuit = toSuitId(eInfo);
+
+  // Initialize teams: enemy pets start unrevealed & full HP unless revealed at opening
+  const teams = [
+    pPets.map(p => makeFighter(p, pSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: true, forceFullHp: true})),
+    ePets.map(p => makeFighter(p, eSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: false, forceFullHp: true})),
+  ];
+
+  // Determine starter pets from battle_begin event (or fallback to slot 0)
+  const beginEv = (battle.events || []).find(ev => ev.type === 'battle_begin');
+  let act0 = beginEv ? findPetSlot(teams[0], {petId: Number(beginEv.player_pet ?? 0)}) : 0;
+  let act1 = beginEv ? findPetSlot(teams[1], {petId: Number(beginEv.enemy_pet ?? 0)}) : 0;
+  if (act0 < 0) act0 = 0;
+  if (act1 < 0) act1 = 0;
+  const active = [act0, act1];
+
+  // Apply initial starter metadata (skills/resistance for revealed starters; enemy moves stay hidden in live mode)
+  if (pPets[act0]) applyPetSnapshot(teams[0][act0], null, pPets[act0], ctx.monsterById, {revealAllMoves: sideIdx === 0 || obsMode !== 'live'});
+  if (ePets[act1]) applyPetSnapshot(teams[1][act1], null, ePets[act1], ctx.monsterById, {revealAllMoves: sideIdx === 1 || obsMode !== 'live'});
+
+  const liveView = {
+    K,
+    revealed: new Array(teams[foeIdx].length).fill(obsMode !== 'live'),
+    lastSeenHp: teams[foeIdx].map(f => f.maxHp),
+    lastSeenMaxHp: teams[foeIdx].map(f => f.maxHp),
+    revealedMoves: Array.from({length: teams[foeIdx].length}, () => new Set()),
+    speedRel: new Map(),
+    lastTurn: {
+      hasPrev: 0, selfWentFirst: 0, equalPrioRace: 0,
+      foePhys: 0, foeSpec: 0, foeStatus: 0, foeSwitchOrItem: 0,
+      foeMovePrio: 0, foeDmgDealtRatio: 0, selfDmgDealtRatio: 0,
+      selfSwitched: 0, foeSwitched: 0,
+    },
+  };
+  liveView.revealed[active[foeIdx]] = true;
+
+  const state = {
+    round: 0,
+    maxRounds: K > 1 ? 50 : 10,
+    challenger: Number(battle.be_challenged ?? 0) === 0 ? 0 : 1,
+    phase: 'battle',
+    pendingSwitch: [false, false],
+    teams,
+    active,
+    fighters: [teams[0][active[0]], teams[1][active[1]]],
+    sideState: [{}, {}],
+    result: null,
+  };
+
+  const encCtx = {
+    data: ctx.data,
+    monsterVocab: ctx.monsterVocab,
+    moveVocab: ctx.moveVocab,
+    moveById: ctx.moveById,
+    monsterById: ctx.monsterById,
+    publicMoveIdsByMonster: ctx.publicMoveIdsByMonster,
+    teamSize: K,
+    obsMode,
+  };
+
+  const buildLabels = () => {
+    const f = state.teams[sideIdx][state.active[sideIdx]];
+    const reg = f.moves.filter(m => !m.fifth);
+    const fifth = f.moves.find(m => m.fifth);
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      const m = reg[i];
+      out.push(m ? `${ctx.moveById.get(m.id)?.Name ?? m.id} (PP:${m.pp})` : '-');
+    }
+    out.push(fifth ? `第五:${ctx.moveById.get(fifth.id)?.Name ?? fifth.id} (PP:${fifth.pp})` : '-');
+    out.push('体力药剂', '活力药剂');
+    for (let k = 0; k < K; k++) {
+      const tm = state.teams[sideIdx][k];
+      out.push(tm ? `切:${tm.name} (${tm.hp}/${tm.maxHp})` : '-');
+    }
+    return out;
+  };
+
+  const steps = [];
+  const turns = battle.turns || [];
+
+  for (let ti = 0; ti < turns.length; ti++) {
+    const turnRec = turns[ti];
+    state.round = Math.max(0, Number(turnRec.turn ?? ti + 1) - 1);
+
+    // Determine whether this turn starts with a forced replacement switch
+    // (either previous turn left hp<=0 OR the same side both switched AND used a skill/item in this turn)
+    const selfTeam = state.teams[sideIdx];
+    const selfActive = selfTeam[state.active[sideIdx]];
+    const sideActs = (turnRec.actions || []).filter(a => a.side === side);
+    const switchAct = sideActs.find(a => a.action_type === 'switch');
+    const postSwitchAct = sideActs.find(a => a.action_type === 'skill' || a.action_type === 'item');
+    const isForcedSwitch = Boolean(switchAct && ((selfActive && selfActive.hp <= 0) || postSwitchAct));
+
+    if (isForcedSwitch) {
+      if (selfActive) selfActive.hp = 0;
+      state.phase = 'switch';
+      state.pendingSwitch[sideIdx] = true;
+      const obsSwitch = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
+      const swIdx = resolveActionIndex(selfTeam, state.active[sideIdx], switchAct, ctx.moveById);
+      const labelsSw = buildLabels();
+      steps.push({
+        round: Number(turnRec.turn ?? ti + 1),
+        phase: 'switch',
+        obs: obsSwitch,
+        labels: labelsSw,
+        taken_action: swIdx,
+        taken_label: swIdx != null ? labelsSw[swIdx] : null,
+        revealed_slots: [...liveView.revealed],
+        active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
+      });
+      // Apply the switch immediately before encoding the battle decision for this turn
+      const toSlot = findPetSlot(selfTeam, {
+        catchTime: Number(switchAct.to_catch_time ?? 0),
+        petId: Number(switchAct.to_pet_id ?? 0),
+      });
+      if (toSlot >= 0) {
+        clearSwitchedOutState(selfTeam[state.active[sideIdx]]);
+        state.active[sideIdx] = toSlot;
+        state.fighters[sideIdx] = selfTeam[toSlot];
+        if (switchAct.hp != null) selfTeam[toSlot].hp = Number(switchAct.hp);
+        if (switchAct.max_hp) selfTeam[toSlot].maxHp = Number(switchAct.max_hp);
+        const rawSelfList = sideIdx === 0 ? pPets : ePets;
+        applyPetSnapshot(selfTeam[toSlot], null, rawSelfList[toSlot], ctx.monsterById, {revealAllMoves: true});
+      }
+      state.phase = 'battle';
+      state.pendingSwitch[sideIdx] = false;
+    }
+
+    // Check if there is a battle-phase decision to make (if not forced-switch-only)
+    const nonForcedAct = postSwitchAct || (!isForcedSwitch ? switchAct : null);
+    if (nonForcedAct || (selfTeam[state.active[sideIdx]]?.hp > 0 && sideActs.length === 0)) {
+      state.phase = 'battle';
+      state.pendingSwitch[sideIdx] = false;
+      const obs = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
+      const taken = nonForcedAct ? resolveActionIndex(selfTeam, state.active[sideIdx], nonForcedAct, ctx.moveById) : null;
+      const labels = buildLabels();
+      steps.push({
+        round: Number(turnRec.turn ?? ti + 1),
+        phase: 'battle',
+        obs,
+        labels,
+        taken_action: taken,
+        taken_label: taken != null ? labels[taken] : null,
+        revealed_slots: [...liveView.revealed],
+        active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
+      });
+    }
+
+    // Advance state to end-of-turn for Turn `turnRec.turn`
+    const activeBefore = [...state.active];
+
+    // Apply switches that happened during this turn
+    for (const a of turnRec.actions || []) {
+      if (a.action_type === 'switch') {
+        const sIdx = a.side === 'enemy' ? 1 : 0;
+        const slot = findPetSlot(state.teams[sIdx], {
+          catchTime: Number(a.to_catch_time ?? 0),
+          petId: Number(a.to_pet_id ?? 0),
+        });
+        if (slot >= 0) {
+          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
+          state.active[sIdx] = slot;
+          state.fighters[sIdx] = state.teams[sIdx][slot];
+          state.teams[sIdx][slot].turnsOnField = 0;
+          if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
+          if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
+          const rawPetList = sIdx === 0 ? pPets : ePets;
+          applyPetSnapshot(state.teams[sIdx][slot], null, rawPetList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          if (sIdx === foeIdx) {
+            liveView.revealed[slot] = true;
+            liveView.lastSeenHp[slot] = state.teams[sIdx][slot].hp;
+            liveView.lastSeenMaxHp[slot] = state.teams[sIdx][slot].maxHp;
+          }
+        }
+      } else if (a.action_type === 'skill') {
+        const sIdx = a.side === 'enemy' ? 1 : 0;
+        const slot = state.active[sIdx];
+        const f = state.teams[sIdx][slot];
+        const sid = Number(a.skill_id ?? 0);
+        if (f && sid) {
+          const mv = f.moves.find(m => m.id === sid);
+          if (mv && mv.pp > 0) mv.pp = Math.max(0, mv.pp - 1);
+          if (sIdx === foeIdx) {
+            if (!f.moves.some(m => m.id === sid)) {
+              const mon = ctx.monsterById.get(f.monsterId);
+              const isFifth = mon ? new Set(skillPools(mon).fifth).has(sid) : false;
+              f.moves.push({id: sid, pp: 5, fifth: isFifth});
+            }
+          }
+        }
+      }
+    }
+
+    // Apply authoritative end-of-turn HP & state snapshots
+    for (const sName of ['player', 'enemy']) {
+      const sIdx = sName === 'enemy' ? 1 : 0;
+      const hpRec = turnRec.hp?.[sName];
+      if (hpRec?.pet_id) {
+        const slot = findPetSlot(state.teams[sIdx], {petId: Number(hpRec.pet_id)});
+        if (slot >= 0 && slot !== state.active[sIdx]) {
+          state.active[sIdx] = slot;
+          state.fighters[sIdx] = state.teams[sIdx][slot];
+        }
+      }
+      const curSlot = state.active[sIdx];
+      const f = state.teams[sIdx][curSlot];
+      const snap = turnRec.state?.[sName] || hpRec;
+      const rawPetList = sIdx === 0 ? pPets : ePets;
+      applyPetSnapshot(f, snap, rawPetList[curSlot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+      if (f) {
+        f.turnsOnField = (f.turnsOnField ?? 0) + 1;
+        state.fighters[sIdx] = f;
+        if (sIdx === foeIdx) {
+          liveView.revealed[curSlot] = true;
+          liveView.lastSeenHp[curSlot] = f.hp;
+          liveView.lastSeenMaxHp[curSlot] = f.maxHp;
+        }
+      }
+    }
+
+    updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx);
+  }
+
+  return {
+    battle_id: battle.battle_id ?? 0,
+    team_size: K,
+    obs_mode: obsMode,
+    side,
+    result: battle.result ?? null,
+    steps,
+  };
+}
+
+function summarizeResistance(res) {
+  if (!res || !res.enabled) return {enabled: false, hurt: '', ctl: []};
+  const crit = res.crit?.pct ?? 0;
+  const reg = res.regular?.pct ?? 0;
+  const pct = res.percent?.pct ?? 0;
+  const all = res.resist_all ?? 0;
+  const hurt = `暴${crit}/固${reg}/粉${pct}%` + (all ? ` 全+${all}%` : '');
+  const ctl = (res.ctl || [])
+    .filter(c => c && c.idx)
+    .map(c => `${c.name}${c.pct}%`);
+  return {enabled: true, hurt, ctl};
+}
+
+function summarizeFighterUi(f, rawPet, latestSnap, suitName, revealFull) {
+  if (!f) return null;
+  const stPairs = [];
+  const ST_ZH = {atk: '攻', def: '防', spAtk: '特攻', spDef: '特防', spd: '速', acc: '命'};
+  for (const [k, label] of Object.entries(ST_ZH)) {
+    const v = Number(f.stages?.[k] ?? 0);
+    if (v) stPairs.push(`${label}${v > 0 ? '+' : ''}${v}`);
+  }
+  const stSrc = latestSnap?.statuses || [];
+  const sgSrc = latestSnap?.signs || [];
+  return {
+    pet_id: f.monsterId,
+    name: f.name,
+    hp: f.hp,
+    max_hp: f.maxHp,
+    shield: f.shield ?? 0,
+    barrier: f.barrier ?? 0,
+    stages: stPairs,
+    statuses: stSrc.map(s => `${s.name}(${s.turns})`),
+    signs: sgSrc.map(s => {
+      let tag = s.name || `印记${s.id}`;
+      if (s.lv) tag += `·${s.lv}`;
+      else if (s.rounds) tag += `(${s.rounds}T)`;
+      else if (s.sp_value) tag += `(${s.sp_value})`;
+      return tag;
+    }),
+    suit: suitName || '',
+    resistance: revealFull ? summarizeResistance(rawPet?.resistance) : {enabled: false, hurt: '', ctl: []},
+  };
+}
+
+/**
+ * Translate a live BattleTracker snapshot (`battle` + `battle._live`) into the single
+ * current decision-point observation and rich HUD summary.
+ */
+export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = 'live'} = {}) {
+  const sideIdx = side === 'enemy' ? 1 : 0;
+  const foeIdx = 1 - sideIdx;
+  const pInfo = battle?.players?.player || {};
+  const eInfo = battle?.players?.enemy || {};
+  const pPets = pInfo.pets || [];
+  const ePets = eInfo.pets || [];
+  const K = Math.max(1, pPets.length, ePets.length);
+
+  const pSuit = toSuitId(pInfo);
+  const eSuit = toSuitId(eInfo);
+
+  const teams = [
+    pPets.map(p => makeFighter(p, pSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: true, forceFullHp: true})),
+    ePets.map(p => makeFighter(p, eSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: false, forceFullHp: true})),
+  ];
+
+  const beginEv = (battle.events || []).find(ev => ev.type === 'battle_begin');
+  let act0 = beginEv ? findPetSlot(teams[0], {petId: Number(beginEv.player_pet ?? 0)}) : 0;
+  let act1 = beginEv ? findPetSlot(teams[1], {petId: Number(beginEv.enemy_pet ?? 0)}) : 0;
+  if (act0 < 0) act0 = 0;
+  if (act1 < 0) act1 = 0;
+  const active = [act0, act1];
+
+  const hasStarted = Boolean(beginEv) || (battle.turns?.length ?? 0) > 0;
+  if (hasStarted && pPets[act0]) {
+    applyPetSnapshot(teams[0][act0], null, pPets[act0], ctx.monsterById, {revealAllMoves: sideIdx === 0 || obsMode !== 'live'});
+  }
+  if (hasStarted && ePets[act1]) {
+    applyPetSnapshot(teams[1][act1], null, ePets[act1], ctx.monsterById, {revealAllMoves: sideIdx === 1 || obsMode !== 'live'});
+  }
+
+  const liveView = {
+    K,
+    revealed: new Array(teams[foeIdx].length).fill(obsMode !== 'live'),
+    lastSeenHp: teams[foeIdx].map(f => f.maxHp),
+    lastSeenMaxHp: teams[foeIdx].map(f => f.maxHp),
+    revealedMoves: Array.from({length: teams[foeIdx].length}, () => new Set()),
+    speedRel: new Map(),
+    lastTurn: {
+      hasPrev: 0, selfWentFirst: 0, equalPrioRace: 0,
+      foePhys: 0, foeSpec: 0, foeStatus: 0, foeSwitchOrItem: 0,
+      foeMovePrio: 0, foeDmgDealtRatio: 0, selfDmgDealtRatio: 0,
+      selfSwitched: 0, foeSwitched: 0,
+    },
+  };
+  if (hasStarted) liveView.revealed[active[foeIdx]] = true;
+
+  const state = {
+    round: 0,
+    maxRounds: K > 1 ? 50 : 10,
+    challenger: Number(battle.be_challenged ?? 0) === 0 ? 0 : 1,
+    phase: 'battle',
+    pendingSwitch: [false, false],
+    teams,
+    active,
+    fighters: [teams[0][active[0]], teams[1][active[1]]],
+    sideState: [{}, {}],
+    result: battle.result ?? null,
+  };
+
+  // Replay completed turns chronologically so `liveView` matches `obs_mode`.
+  const turns = battle.turns || [];
+  for (let ti = 0; ti < turns.length; ti++) {
+    const turnRec = turns[ti];
+    state.round = Number(turnRec.turn ?? ti + 1);
+    const activeBefore = [...state.active];
+    for (const a of turnRec.actions || []) {
+      if (a.action_type === 'switch') {
+        const sIdx = a.side === 'enemy' ? 1 : 0;
+        const slot = findPetSlot(state.teams[sIdx], {
+          catchTime: Number(a.to_catch_time ?? 0),
+          petId: Number(a.to_pet_id ?? 0),
+        });
+        if (slot >= 0) {
+          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
+          state.active[sIdx] = slot;
+          state.fighters[sIdx] = state.teams[sIdx][slot];
+          if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
+          if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
+          const rawList = sIdx === 0 ? pPets : ePets;
+          applyPetSnapshot(state.teams[sIdx][slot], null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          if (sIdx === foeIdx) {
+            liveView.revealed[slot] = true;
+            liveView.lastSeenHp[slot] = state.teams[sIdx][slot].hp;
+            liveView.lastSeenMaxHp[slot] = state.teams[sIdx][slot].maxHp;
+          }
+        }
+      } else if (a.action_type === 'skill') {
+        const sIdx = a.side === 'enemy' ? 1 : 0;
+        const f = state.teams[sIdx][state.active[sIdx]];
+        const sid = Number(a.skill_id ?? 0);
+        if (f && sid) {
+          const mv = f.moves.find(m => m.id === sid);
+          if (mv && mv.pp > 0) mv.pp = Math.max(0, mv.pp - 1);
+          if (sIdx === foeIdx && !f.moves.some(m => m.id === sid)) {
+            const mon = ctx.monsterById.get(f.monsterId);
+            const isFifth = mon ? new Set(skillPools(mon).fifth).has(sid) : false;
+            f.moves.push({id: sid, pp: 5, fifth: isFifth});
+          }
+        }
+      }
+    }
+    for (const sName of ['player', 'enemy']) {
+      const sIdx = sName === 'enemy' ? 1 : 0;
+      const hpRec = turnRec.hp?.[sName];
+      if (hpRec?.pet_id) {
+        const slot = findPetSlot(state.teams[sIdx], {petId: Number(hpRec.pet_id)});
+        if (slot >= 0 && slot !== state.active[sIdx]) {
+          state.active[sIdx] = slot;
+          state.fighters[sIdx] = state.teams[sIdx][slot];
+        }
+      }
+      const curSlot = state.active[sIdx];
+      const f = state.teams[sIdx][curSlot];
+      const snap = turnRec.state?.[sName] || hpRec;
+      const rawList = sIdx === 0 ? pPets : ePets;
+      applyPetSnapshot(f, snap, rawList[curSlot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+      if (f) {
+        f.turnsOnField = (f.turnsOnField ?? 0) + 1;
+        state.fighters[sIdx] = f;
+        if (sIdx === foeIdx) {
+          liveView.revealed[curSlot] = true;
+          liveView.lastSeenHp[curSlot] = f.hp;
+          liveView.lastSeenMaxHp[curSlot] = f.maxHp;
+        }
+      }
+    }
+    updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx);
+  }
+
+  // Apply live mid-turn updates (ONLY when trigger is switch/item before next 2505 settles!)
+  const liveMeta = battle._live || {};
+  const trigger = liveMeta.trigger || (battle.result ? 'battle_end' : (hasStarted ? 'turn_end' : 'battle_start'));
+  const pendingSwitches = liveMeta.pending_switches || [];
+  const pendingItems = liveMeta.pending_items || [];
+  let switchedSideInPending = new Set();
+
+  if (trigger === 'switch' || trigger === 'item') {
+    for (const sw of pendingSwitches) {
+      const sIdx = sw.side === 'enemy' ? 1 : 0;
+      const slot = findPetSlot(state.teams[sIdx], {
+        catchTime: Number(sw.to_catch_time ?? 0),
+        petId: Number(sw.to_pet_id ?? 0),
+      });
+      if (slot >= 0) {
+        if (slot !== state.active[sIdx]) {
+          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
+          state.active[sIdx] = slot;
+          state.fighters[sIdx] = state.teams[sIdx][slot];
+        }
+        const fSw = state.teams[sIdx][slot];
+        if (sw.hp != null) fSw.hp = Number(sw.hp);
+        if (sw.max_hp) fSw.maxHp = Number(sw.max_hp);
+        const rawList = sIdx === 0 ? pPets : ePets;
+        applyPetSnapshot(fSw, null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+        if (sIdx === foeIdx && hasStarted) {
+          liveView.revealed[slot] = true;
+          liveView.lastSeenHp[slot] = fSw.hp;
+          liveView.lastSeenMaxHp[slot] = fSw.maxHp;
+        }
+        switchedSideInPending.add(sIdx);
+      }
+    }
+    for (const it of pendingItems) {
+      const sIdx = it.side === 'enemy' ? 1 : 0;
+      const fIt = state.teams[sIdx][state.active[sIdx]];
+      if (fIt && it.hp != null) fIt.hp = Number(it.hp);
+    }
+    // Fallback if caller passed trigger='switch'/'item' without pending_switches array
+    if (!pendingSwitches.length && trigger === 'switch') {
+      for (const sName of ['player', 'enemy']) {
+        const sIdx = sName === 'enemy' ? 1 : 0;
+        const pl = sIdx === 0 ? pInfo : eInfo;
+        const rawList = sIdx === 0 ? pPets : ePets;
+        const slot = findPetSlot(state.teams[sIdx], {
+          catchTime: Number(pl.active_catch_time ?? 0),
+          petId: Number(pl.active_pet_id ?? 0),
+        });
+        if (slot >= 0 && slot !== state.active[sIdx]) {
+          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
+          state.active[sIdx] = slot;
+          state.fighters[sIdx] = state.teams[sIdx][slot];
+          const fSw = state.teams[sIdx][slot];
+          if (rawList[slot]?.hp != null) fSw.hp = Number(rawList[slot].hp);
+          applyPetSnapshot(fSw, null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          if (sIdx === foeIdx && hasStarted) {
+            liveView.revealed[slot] = true;
+            liveView.lastSeenHp[slot] = fSw.hp;
+            liveView.lastSeenMaxHp[slot] = fSw.maxHp;
+          }
+        }
+      }
+    }
+  }
+
+  const selfF = state.teams[sideIdx][state.active[sideIdx]];
+  const foeF = state.teams[foeIdx][state.active[foeIdx]];
+  if (selfF && selfF.hp <= 0 && !battle.result) {
+    state.phase = 'switch';
+    state.pendingSwitch[sideIdx] = true;
+  } else {
+    state.phase = 'battle';
+    state.pendingSwitch[sideIdx] = false;
+  }
+
+  const nextRound = battle.result ? turns.length : turns.length + 1;
+  state.round = Math.max(0, nextRound - 1);
+
+  const encCtx = {
+    data: ctx.data,
+    monsterVocab: ctx.monsterVocab,
+    moveVocab: ctx.moveVocab,
+    moveById: ctx.moveById,
+    monsterById: ctx.monsterById,
+    publicMoveIdsByMonster: ctx.publicMoveIdsByMonster,
+    teamSize: K,
+    obsMode,
+  };
+
+  const f = state.teams[sideIdx][state.active[sideIdx]];
+  const reg = f ? f.moves.filter(m => !m.fifth) : [];
+  const fifth = f ? f.moves.find(m => m.fifth) : null;
+  const labels = [];
+  for (let i = 0; i < 4; i++) {
+    const m = reg[i];
+    labels.push(m ? `${ctx.moveById.get(m.id)?.Name ?? m.id} (PP:${m.pp})` : '-');
+  }
+  labels.push(fifth ? `第五:${ctx.moveById.get(fifth.id)?.Name ?? fifth.id} (PP:${fifth.pp})` : '-');
+  labels.push('体力药剂', '活力药剂');
+  for (let k = 0; k < K; k++) {
+    const tm = state.teams[sideIdx][k];
+    labels.push(tm ? `切:${tm.name} (${tm.hp}/${tm.maxHp})` : '-');
+  }
+
+  const canEncode = hasStarted && Boolean(selfF) && Boolean(foeF);
+  const obs = canEncode ? encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null) : null;
+  const selfRaw = (sideIdx === 0 ? pPets : ePets)[state.active[sideIdx]];
+  const foeRaw = (foeIdx === 0 ? pPets : ePets)[state.active[foeIdx]];
+
+  const enemyRosterSlots = state.teams[foeIdx].map((ef, idx) => {
+    const rev = Boolean(liveView.revealed[idx]);
+    return {
+      slot: idx,
+      revealed: rev,
+      active: idx === state.active[foeIdx],
+      alive: ef.hp > 0,
+      name: rev ? ef.name : '?',
+      hp: rev ? liveView.lastSeenHp[idx] : 1,
+      max_hp: rev ? liveView.lastSeenMaxHp[idx] : 1,
+    };
+  });
+
+  const lastTurnState = turns.length ? turns[turns.length - 1].state : null;
+  const selfSnapUi = switchedSideInPending.has(sideIdx) ? null : lastTurnState?.[side === 'enemy' ? 'enemy' : 'player'];
+  const foeSnapUi = switchedSideInPending.has(foeIdx) ? null : lastTurnState?.[side === 'enemy' ? 'player' : 'enemy'];
+
+  return {
+    battle_id: battle.battle_id ?? 0,
+    team_size: K,
+    obs_mode: obsMode,
+    trigger,
+    round: nextRound,
+    phase: battle.result ? 'over' : (!canEncode ? 'ready' : state.phase),
+    result: battle.result ?? null,
+    obs,
+    labels,
+    ui: {
+      self_active: summarizeFighterUi(selfF, selfRaw, selfSnapUi, (sideIdx === 0 ? pInfo : eInfo)?.suit?.name, true),
+      enemy_active: hasStarted ? summarizeFighterUi(foeF, foeRaw, foeSnapUi, (foeIdx === 0 ? pInfo : eInfo)?.suit?.name, true) : null,
+      enemy_slots: enemyRosterSlots,
+      self_in_vocab: selfF ? ctx.monsterVocab.has(selfF.monsterId) : false,
+      enemy_in_vocab: (foeF && hasStarted) ? ctx.monsterVocab.has(foeF.monsterId) : false,
+    },
+  };
+}
+
+// CLI / NDJSON stdio entry point when invoked directly
+const isMain = process.argv[1] && (
+  process.argv[1].endsWith('translate.mjs') || process.argv[1].endsWith('translate')
+);
+if (isMain) {
+  const args = process.argv.slice(2);
+  if (args.includes('--stdio')) {
+    let defaultCtx = createTranslatorContext();
+    const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});
+    rl.on('line', line => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const req = JSON.parse(trimmed);
+        if (req.cmd === 'ping') {
+          process.stdout.write(JSON.stringify({ok: true}) + '\n');
+          return;
+        }
+        if (req.cmd === 'set_vocab') {
+          defaultCtx = createTranslatorContext({
+            monsterVocabOverride: req.monster_vocab || null,
+            moveVocabOverride: req.move_vocab || null,
+          });
+          process.stdout.write(JSON.stringify({ok: true}) + '\n');
+          return;
+        }
+        if (req.cmd === 'encode_battle') {
+          const ctx = (req.monster_vocab || req.move_vocab)
+            ? createTranslatorContext({monsterVocabOverride: req.monster_vocab, moveVocabOverride: req.move_vocab})
+            : defaultCtx;
+          const res = translateBattleReplay(req.battle, ctx, {
+            side: req.side || 'player',
+            obsMode: req.obs_mode || 'live',
+          });
+          process.stdout.write(JSON.stringify({ok: true, ...res}) + '\n');
+          return;
+        }
+        if (req.cmd === 'encode_live') {
+          const ctx = (req.monster_vocab || req.move_vocab)
+            ? createTranslatorContext({monsterVocabOverride: req.monster_vocab, moveVocabOverride: req.move_vocab})
+            : defaultCtx;
+          const res = translateLiveSnapshot(req.battle, ctx, {
+            side: req.side || 'player',
+            obsMode: req.obs_mode || 'live',
+          });
+          process.stdout.write(JSON.stringify({ok: true, ...res}) + '\n');
+          return;
+        }
+        process.stdout.write(JSON.stringify({ok: false, error: `unknown cmd: ${req.cmd}`}) + '\n');
+      } catch (err) {
+        process.stdout.write(JSON.stringify({ok: false, error: err?.message || String(err)}) + '\n');
+      }
+    });
+  } else {
+    const bIdx = args.indexOf('--battle');
+    if (bIdx < 0 || !args[bIdx + 1]) {
+      console.error('Usage: node rl/translate.mjs --battle <battle.json> [--side player|enemy] [--obs-mode live|full]');
+      process.exit(1);
+    }
+    const sideIdx = args.indexOf('--side');
+    const obsIdx = args.indexOf('--obs-mode');
+    const battle = JSON.parse(fs.readFileSync(args[bIdx + 1], 'utf8'));
+    const ctx = createTranslatorContext();
+    const res = translateBattleReplay(battle, ctx, {
+      side: sideIdx >= 0 ? args[sideIdx + 1] : 'player',
+      obsMode: obsIdx >= 0 ? args[obsIdx + 1] : 'live',
+    });
+    console.log(JSON.stringify({
+      battle_id: res.battle_id,
+      team_size: res.team_size,
+      obs_mode: res.obs_mode,
+      num_steps: res.steps.length,
+      global_dim: res.steps[0]?.obs.global.length ?? 0,
+      fighter_dim: res.steps[0]?.obs.fighters[0]?.length ?? 0,
+      action_dim: res.steps[0]?.obs.actions[0]?.length ?? 0,
+      sample_step0: res.steps[0] ? {
+        round: res.steps[0].round,
+        phase: res.steps[0].phase,
+        labels: res.steps[0].labels,
+        taken_action: res.steps[0].taken_action,
+        taken_label: res.steps[0].taken_label,
+        revealed_slots: res.steps[0].revealed_slots,
+      } : null,
+    }, null, 2));
+  }
+}

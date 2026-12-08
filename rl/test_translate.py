@@ -1,0 +1,427 @@
+"""Unit tests for the capture-to-RL translation layer (`translate.mjs` + `capture_translator.py`)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+RL_DIR = Path(__file__).resolve().parent
+if str(RL_DIR) not in sys.path:
+    sys.path.insert(0, str(RL_DIR))
+
+from capture_translator import (
+    CaptureTranslator,
+    LiveAdvisorEngine,
+    adapt_obs_batch,
+    evaluate_battle_with_checkpoint,
+)
+
+
+def _sample_battle() -> dict:
+    res_enabled = {
+        "enabled": True,
+        "resist_state": 2,
+        "resist_all": 5,
+        "crit": {"level": 30, "adj": 0, "pct": 35},
+        "regular": {"level": 30, "adj": 0, "pct": 35},
+        "percent": {"level": 30, "adj": 0, "pct": 35},
+        "ctl": [
+            {"idx": 6, "name": "害怕", "level": 30, "adj": 0, "pct": 55},
+            {"idx": 7, "name": "疲惫", "level": 8, "adj": 0, "pct": 18},
+            {"idx": 8, "name": "睡眠", "level": 0, "adj": 0, "pct": 10},
+        ],
+        "weak": [],
+    }
+    return {
+        "battle_id": 101,
+        "be_challenged": 0,
+        "players": {
+            "player": {
+                "user_id": 1,
+                "suit": {"id": 429, "name": "皇御神临战甲"},
+                "pets": [
+                    {
+                        "pet_id": 4903, "name": "帝录天锋", "level": 100, "hp": 1000, "max_hp": 1000,
+                        "catch_time": 1001,
+                        "skills": [{"id": 34897, "pp": 20}, {"id": 27496, "pp": 5}, {"id": 27497, "pp": 5}, {"id": 34899, "pp": 5}, {"id": 37295, "pp": 5}],
+                        "resistance": res_enabled,
+                    },
+                    {
+                        "pet_id": 3788, "name": "混元天尊", "level": 100, "hp": 1100, "max_hp": 1100,
+                        "catch_time": 1002,
+                        "skills": [{"id": 10001, "pp": 10}],
+                        "resistance": res_enabled,
+                    },
+                ],
+            },
+            "enemy": {
+                "user_id": 2,
+                "suit": {"id": 462, "name": "影翼裁决"},
+                "pets": [
+                    {
+                        "pet_id": 3673, "name": "艾夏拉", "level": 100, "hp": 1080, "max_hp": 1080,
+                        "catch_time": 2001,
+                        "skills": [{"id": 27496, "pp": 10}],
+                        "resistance": res_enabled,
+                    },
+                    {
+                        "pet_id": 3847, "name": "魂帝·天循道", "level": 100, "hp": 1200, "max_hp": 1200,
+                        "catch_time": 2002,
+                        "skills": [{"id": 27497, "pp": 10}],
+                        "resistance": res_enabled,
+                    },
+                ],
+            },
+        },
+        "events": [{"type": "battle_begin", "player_pet": 4903, "enemy_pet": 3673}],
+        "turns": [
+            {
+                "turn": 1,
+                "actions": [
+                    {"action_type": "skill", "side": "player", "skill_id": 27496, "damage": 300, "priority": 0},
+                    {"action_type": "skill", "side": "enemy", "skill_id": 27496, "damage": 400, "priority": 0},
+                ],
+                "hp": {
+                    "player": {"pet_id": 4903, "hp": 0, "max_hp": 1000},
+                    "enemy": {"pet_id": 3673, "hp": 780, "max_hp": 1080},
+                },
+                "state": {
+                    "player": {"pet_id": 4903, "hp": 0, "max_hp": 1000, "stages": {"atk": 2}, "statuses": [{"id": 21, "name": "异常免疫", "turns": 2}]},
+                    "enemy": {"pet_id": 3673, "hp": 780, "max_hp": 1080, "stages": {"spd": -1}, "statuses": [{"id": 6, "name": "害怕", "turns": 1}], "special": {"shield": 300}},
+                },
+            },
+            {
+                "turn": 2,
+                "actions": [
+                    {"action_type": "switch", "side": "player", "to_pet_id": 3788, "to_catch_time": 1002, "hp": 1100, "max_hp": 1100},
+                    {"action_type": "skill", "side": "player", "skill_id": 10001, "damage": 500, "priority": 1},
+                    {"action_type": "switch", "side": "enemy", "to_pet_id": 3847, "to_catch_time": 2002, "hp": 1200, "max_hp": 1200},
+                ],
+                "hp": {
+                    "player": {"pet_id": 3788, "hp": 1100, "max_hp": 1100},
+                    "enemy": {"pet_id": 3847, "hp": 700, "max_hp": 1200},
+                },
+                "state": {
+                    "player": {"pet_id": 3788, "hp": 1100, "max_hp": 1100, "signs": [{"id": 33, "lv": 0, "rounds": 0, "sp_value": 500}]},
+                    "enemy": {"pet_id": 3847, "hp": 700, "max_hp": 1200},
+                },
+            },
+        ],
+        "result": {"winner": "player"},
+    }
+
+
+class TranslateTests(unittest.TestCase):
+    def test_fow_masking_and_forced_switch_split(self):
+        battle = _sample_battle()
+        with CaptureTranslator() as tr:
+            live_res = tr.encode_battle(battle, side="player", obs_mode="live")
+            full_res = tr.encode_battle(battle, side="player", obs_mode="full")
+
+        # Turn 1 (normal) + Turn 2 splits into forced switch (`phase=switch`) + skill (`phase=battle`)
+        self.assertEqual(len(live_res["steps"]), 3)
+        s0, s1_sw, s1_atk = live_res["steps"]
+        self.assertEqual((s0["round"], s0["phase"], s0["taken_action"]), (1, "battle", 1))
+        self.assertEqual((s1_sw["round"], s1_sw["phase"], s1_sw["taken_action"]), (2, "switch", 8))
+        self.assertEqual((s1_atk["round"], s1_atk["phase"], s1_atk["taken_action"]), (2, "battle", 0))
+
+        # Live mode hides enemy bench slot 1 at Round 1: fighter_ids[3] == 0 & resistance[66..71] == 0
+        self.assertEqual(s0["revealed_slots"], [True, False])
+        self.assertEqual(s0["obs"]["fighter_ids"][3], 0)
+        self.assertEqual(s0["obs"]["fighters"][3][66:72], [0.0] * 6)
+        self.assertEqual(s0["obs"]["fighters"][3][65], 1.0)  # enemy suit yingyi_caijue visible on bench
+        # Starter enemy 3673 (slot 0) IS revealed with encoded core resistances [睡眠10, 害怕55, 疲惫18]
+        foe0 = s0["obs"]["fighters"][2]
+        self.assertAlmostEqual(foe0[66], 10 / 55, places=5)  # CORE_RES_IDS[0] = 8 (睡眠)
+        self.assertAlmostEqual(foe0[67], 55 / 55, places=5)  # CORE_RES_IDS[1] = 7 (害怕)
+        self.assertAlmostEqual(foe0[68], 18 / 55, places=5)  # CORE_RES_IDS[2] = 6 (疲惫)
+
+        # After Turn 1 settles, forced switch step sees foe shield + 害怕 status (index 6 -> engine status 7)
+        foe0_t2 = s1_sw["obs"]["fighters"][2]
+        self.assertAlmostEqual(foe0_t2[5], 300 / 1000, places=5)
+        self.assertGreater(foe0_t2[28 + 7 - 1], 0.0)
+
+        # Full mode reveals enemy bench slot 1 at Round 1
+        self.assertGreater(full_res["steps"][0]["obs"]["fighter_ids"][3], 0)
+
+    def test_adapt_obs_batch_dims(self):
+        battle = _sample_battle()
+        with CaptureTranslator() as tr:
+            res = tr.encode_battle(battle, side="player", obs_mode="live")
+        obs_list = [s["obs"] for s in res["steps"]]
+        b24 = adapt_obs_batch(obs_list, global_dim=24, fighter_dim=90, action_dim=34)
+        self.assertEqual(b24.global_feat.shape, (3, 24))
+        self.assertEqual(b24.fighters.shape, (3, 4, 90))
+        self.assertEqual(b24.actions.shape, (3, 9, 34))
+
+    def test_real_capture_with_live_checkpoint(self):
+        battle_path = Path(r"./local-captures/sample_battle.json")
+        ckpt_path = RL_DIR / "checkpoints_30p_6v6_live" / "best_6v6.pt"
+        if not (battle_path.exists() and ckpt_path.exists()):
+            self.skipTest("Real capture or live checkpoint not present")
+        with tempfile.TemporaryDirectory() as td:
+            npz_path = Path(td) / "traj.npz"
+            rep = evaluate_battle_with_checkpoint(battle_path, ckpt_path, side="player", obs_mode="live", out_npz=npz_path)
+            self.assertEqual(rep["model_dims"], (24, 90, 34))
+            self.assertEqual(rep["num_steps"], 53)  # 49 turns + 4 forced switches
+            # Round 6 forced switch + post-switch skill should now both be present
+            r6 = [s for s in rep["steps"] if s["round"] == 6]
+            self.assertEqual([s["phase"] for s in r6], ["switch", "battle"])
+            self.assertGreaterEqual(rep["decided_steps"], 28)
+            self.assertTrue(npz_path.exists())
+
+    def test_live_advisor_engine_snapshots(self):
+        ckpt_path = RL_DIR / "checkpoints_30p_6v6_live" / "best_6v6.pt"
+        if not ckpt_path.exists():
+            self.skipTest("Live checkpoint not present")
+        battle = _sample_battle()
+        mid_base = {k: v for k, v in battle.items() if k != "result"}
+        mid_base["result"] = None
+        with LiveAdvisorEngine(ckpt_path, side="player", obs_mode="live") as eng:
+            # 1. Opening battle_begin (R1)
+            r1 = eng.advise_snapshot({
+                **mid_base,
+                "turns": [],
+                "_live": {"trigger": "battle_begin"},
+            })
+            self.assertEqual((r1["round"], r1["phase"]), (1, "battle"))
+            self.assertIsNotNone(r1["win_prob"])
+            self.assertGreaterEqual(len(r1["recommendations"]), 1)
+            self.assertTrue(r1["ui"]["enemy_active"]["resistance"]["enabled"])
+            self.assertEqual(len(r1["ui"]["enemy_slots"]), 2)
+            self.assertFalse(r1["ui"]["enemy_slots"][1]["revealed"])
+
+            # 2. After Turn 1 leaves player hp=0 -> forced switch UI
+            mid_t1 = json.loads(json.dumps(mid_base))
+            mid_t1["players"]["player"]["pets"][0]["hp"] = 0
+            r2_sw = eng.advise_snapshot({
+                **mid_t1,
+                "turns": battle["turns"][:1],
+                "_live": {"trigger": "turn_end", "turn": 1},
+            })
+            self.assertEqual((r2_sw["round"], r2_sw["phase"]), (2, "switch"))
+            self.assertTrue(all(rec["kind"] == "switch" for rec in r2_sw["recommendations"]))
+
+    def test_v3_champion_default_and_edge_cases(self):
+        import math
+        import overlay_advisor as oa
+
+        ckpt_path = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
+        if not ckpt_path.exists():
+            self.skipTest("V3 live champion checkpoint not present")
+        self.assertEqual(oa.DEFAULT_CKPT.resolve(), ckpt_path.resolve())
+
+        battle = _sample_battle()
+        mid_base = {k: v for k, v in battle.items() if k != "result"}
+        mid_base["result"] = None
+
+        with LiveAdvisorEngine(oa.DEFAULT_CKPT, side="player", obs_mode="live") as eng:
+            self.assertEqual(
+                (eng.cfg["global_dim"], eng.cfg["fighter_dim"], eng.cfg["action_dim"]),
+                (34, 112, 34),
+            )
+            # Empty-pet early packet guard must not crash
+            empty_res = eng.advise_snapshot({
+                "battle_id": 0,
+                "players": {"player": {"pets": []}, "enemy": {"pets": []}},
+                "events": [{"type": "battle_begin", "player_pet": 4903, "enemy_pet": 3673}],
+                "turns": [],
+                "_live": {"trigger": "battle_begin"},
+            })
+            self.assertEqual(empty_res["phase"], "ready")
+            self.assertIsNone(empty_res["win_prob"])
+
+            # Normal R1 advice
+            r1 = eng.advise_snapshot({**mid_base, "turns": [], "_live": {"trigger": "battle_begin"}})
+            self.assertEqual((r1["round"], r1["phase"]), (1, "battle"))
+            self.assertTrue(math.isfinite(r1["win_prob"]) and 0.0 <= r1["win_prob"] <= 1.0)
+            self.assertGreaterEqual(len(r1["recommendations"]), 1)
+            for rec in r1["recommendations"]:
+                self.assertTrue(math.isfinite(rec["prob"]) and 0.0 <= rec["prob"] <= 1.0)
+
+            # Forced switch R2 advice
+            mid_t1 = json.loads(json.dumps(mid_base))
+            mid_t1["players"]["player"]["pets"][0]["hp"] = 0
+            r2_sw = eng.advise_snapshot({**mid_t1, "turns": battle["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}})
+            self.assertEqual((r2_sw["round"], r2_sw["phase"]), (2, "switch"))
+            self.assertTrue(all(rec["kind"] == "switch" for rec in r2_sw["recommendations"]))
+
+    def test_live_battle_recorder_multi_battle_and_roundtrip(self):
+        import overlay_advisor as oa
+
+        ckpt_path = oa.DEFAULT_CKPT
+        if not ckpt_path.exists():
+            self.skipTest("Default checkpoint not present")
+        battle1 = _sample_battle()
+        battle1["battle_id"] = 0
+        battle1["started_at"] = "2026-12-08T22:10:00"
+        battle2 = _sample_battle()
+        battle2["battle_id"] = 0
+        battle2["started_at"] = "2026-12-08T22:15:00"
+
+        with tempfile.TemporaryDirectory() as td, LiveAdvisorEngine(ckpt_path, side="player", obs_mode="live") as eng:
+            rec = oa.LiveBattleRecorder(
+                save_dir=td,
+                ckpt_path=ckpt_path,
+                model_dims=(eng.cfg["global_dim"], eng.cfg["fighter_dim"], eng.cfg["action_dim"]),
+                obs_mode="live",
+                enabled=True,
+            )
+            b1_base = {k: v for k, v in battle1.items() if k not in ("turns", "result")}
+            snaps_b1 = [
+                {**b1_base, "turns": [], "events": [], "_live": {"trigger": "battle_start"}},
+                {**b1_base, "turns": [], "_live": {"trigger": "battle_begin"}},
+                {**b1_base, "turns": battle1["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}},
+                {**battle1, "_live": {"trigger": "battle_end"}},
+                # Re-delivery of finished Battle 1 (e.g. reconnect replay) must not spawn duplicate file
+                {**battle1, "_live": {"trigger": "battle_end"}},
+            ]
+            for s in snaps_b1:
+                adv = eng.advise_snapshot(s)
+                rec.record_snapshot(s, adv)
+            rec.record_flag(turn=1, note="unit_test_flag")
+            self.assertEqual(rec.saved_count, 1)
+            f1 = rec.saved_files[0]
+
+            # Battle 2 (also battle_id=0, different started_at) cut off mid-battle -> flushed on HUD close
+            b2_base = {k: v for k, v in battle2.items() if k not in ("turns", "result")}
+            s2_begin = {**b2_base, "turns": [], "_live": {"trigger": "battle_begin"}}
+            s2_t1 = {**b2_base, "turns": battle2["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}}
+            for s in (s2_begin, s2_t1):
+                rec.record_snapshot(s, eng.advise_snapshot(s))
+            rec.flush(reason="hud_closed")
+            self.assertEqual(rec.saved_count, 2)
+            f2 = rec.saved_files[1]
+            self.assertNotEqual(f1, f2)
+
+            d1 = json.loads(f1.read_text(encoding="utf-8"))
+            self.assertNotIn("_live", d1)
+            self.assertEqual(len(d1["turns"]), 2)
+            self.assertEqual(d1["result"], {"winner": "player"})
+            self.assertTrue(d1["_advisor_log"]["finalized"])
+            self.assertEqual(d1["_advisor_log"]["finalized_reason"], "battle_end")
+            self.assertEqual(len(d1["_advisor_log"]["flagged_turns"]), 1)
+            # Duplicate battle_end must not duplicate advice_history entry
+            self.assertEqual(len(d1["_advisor_log"]["advice_history"]), 4)
+
+            d2 = json.loads(f2.read_text(encoding="utf-8"))
+            self.assertEqual(len(d2["turns"]), 1)
+            self.assertTrue(d2["_advisor_log"]["finalized"])
+            self.assertEqual(d2["_advisor_log"]["finalized_reason"], "hud_closed")
+
+            # Saved Battle 1 JSON must round-trip cleanly into offline evaluator
+            rep = evaluate_battle_with_checkpoint(f1, ckpt_path, side="player", obs_mode="live")
+            self.assertEqual(rep["num_steps"], 3)
+
+    def test_live_tcp_stream_e2e_with_real_capture(self):
+        import queue as qmod
+        import socket
+        import threading
+        import time
+        import overlay_advisor as oa
+
+        battle_path = Path(r"./local-captures/sample_battle.json")
+        ckpt_path = oa.DEFAULT_CKPT
+        if not (battle_path.exists() and ckpt_path.exists()):
+            self.skipTest("Real capture or default V3 checkpoint not present")
+
+        battle = json.loads(battle_path.read_text(encoding="utf-8"))
+        turns_all = battle.get("turns", [])
+        base = {k: v for k, v in battle.items() if k not in ("turns", "result")}
+        stream_snaps = [
+            {**base, "turns": [], "events": [e for e in battle.get("events", []) if e.get("type") == "battle_start"], "_live": {"trigger": "battle_start"}},
+            {**base, "turns": [], "events": [e for e in battle.get("events", []) if e.get("type") in ("battle_start", "battle_begin")], "_live": {"trigger": "battle_begin"}},
+        ]
+        # Stream first 6 turns + final full battle_end (fast & exercises forced switch at R6 + end)
+        for i in range(min(6, len(turns_all))):
+            stream_snaps.append({**base, "turns": turns_all[: i + 1], "_live": {"trigger": "turn_end", "turn": turns_all[i].get("turn", i + 1)}})
+        stream_snaps.append({**battle, "_live": {"trigger": "battle_end"}})
+
+        received_cmds: list[dict] = []
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        port = srv.getsockname()[1]
+        srv.listen(1)
+
+        def _mock_hub():
+            conn, _ = srv.accept()
+            with conn:
+                for snap in stream_snaps:
+                    line = (json.dumps({"type": "battle_snapshot", "battle": snap}, ensure_ascii=False) + "\n").encode("utf-8")
+                    conn.sendall(line)
+                conn.settimeout(2.0)
+                try:
+                    data = conn.recv(4096)
+                    for ln in data.decode("utf-8", "replace").splitlines():
+                        if ln.strip():
+                            received_cmds.append(json.loads(ln))
+                except OSError:
+                    pass
+            srv.close()
+
+        t = threading.Thread(target=_mock_hub, daemon=True)
+        t.start()
+
+        out_q: qmod.Queue = qmod.Queue()
+        client = oa._LiveTcpClient("127.0.0.1", port, out_q)
+        client.start()
+
+        got_snaps: list[dict] = []
+        deadline = time.time() + 8.0
+        while len(got_snaps) < len(stream_snaps) and time.time() < deadline:
+            try:
+                msg = out_q.get(timeout=0.2)
+            except qmod.Empty:
+                continue
+            if msg.get("type") == "battle_snapshot" and msg.get("battle"):
+                got_snaps.append(msg["battle"])
+        sent_ok = client.send_command({"cmd": "flag_turn", "turn": 6, "note": "e2e_test"})
+        time.sleep(0.15)
+        client.stop()
+        t.join(timeout=3.0)
+
+        self.assertTrue(sent_ok)
+        self.assertEqual(len(got_snaps), len(stream_snaps))
+        self.assertTrue(any(c.get("cmd") == "flag_turn" and c.get("turn") == 6 for c in received_cmds))
+
+        with tempfile.TemporaryDirectory() as td, LiveAdvisorEngine(ckpt_path, side="player", obs_mode="live") as eng:
+            rec = oa.LiveBattleRecorder(
+                save_dir=td,
+                ckpt_path=ckpt_path,
+                model_dims=(eng.cfg["global_dim"], eng.cfg["fighter_dim"], eng.cfg["action_dim"]),
+                obs_mode="live",
+                enabled=True,
+            )
+            advices = []
+            for snap in got_snaps:
+                adv = eng.advise_snapshot(snap)
+                advices.append(adv)
+                rec.record_snapshot(snap, adv)
+            rec.record_flag(6, "e2e_test")
+            self.assertEqual(rec.saved_count, 1)
+
+            saved = json.loads(rec.saved_files[0].read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["turns"]), len(turns_all))
+            self.assertTrue(saved["_advisor_log"]["finalized"])
+            self.assertEqual(saved["_advisor_log"]["model_dims"], [34, 112, 34])
+            self.assertEqual(len(saved["_advisor_log"]["advice_history"]), len(stream_snaps))
+            self.assertEqual(len(saved["_advisor_log"]["flagged_turns"]), 1)
+            # Verify phase progression: ready -> battle* -> over and valid recommendations
+            self.assertEqual(advices[0]["phase"], "ready")
+            self.assertEqual(advices[1]["phase"], "battle")
+            self.assertEqual(advices[-1]["phase"], "over")
+            for a in advices[1:-1]:
+                self.assertIsNotNone(a["win_prob"])
+                self.assertTrue(0.0 <= a["win_prob"] <= 1.0)
+                self.assertGreaterEqual(len(a["recommendations"]), 1)
+            # Verify enemy reveal progression matches real match (R1=1 -> R4+=3)
+            rev_r1 = sum(1 for sl in advices[1]["ui"]["enemy_slots"] if sl["revealed"])
+            rev_r5 = sum(1 for sl in advices[5]["ui"]["enemy_slots"] if sl["revealed"])
+            self.assertEqual(rev_r1, 1)
+            self.assertGreaterEqual(rev_r5, 3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

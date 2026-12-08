@@ -42,22 +42,53 @@ def _softmax_weights(scores: np.ndarray, temp: float = 0.08, floor: float = 0.05
     return [round(float(x), 4) for x in p]
 
 
-def _make_random_team_build(rng: np.random.Generator, team_size: int) -> tuple[str, str, list[dict]]:
+def _load_loadout_presets(path: Path | None) -> dict[str, dict]:
+    if path is None or not path.exists():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    by_id: dict[str, dict] = {}
+    for m in raw.get("monsters", []):
+        if "monsterId" in m:
+            by_id[str(m["monsterId"])] = m
+    return by_id
+
+
+def _make_random_team_build(
+    rng: np.random.Generator,
+    roster: list[dict],
+    team_indices: list[int],
+    presets_by_id: dict[str, dict],
+) -> tuple[str, str, list[dict]]:
     suit = SUITS[int(rng.integers(0, len(SUITS)))]
     title = TITLES[int(rng.integers(0, len(TITLES)))]
     specs = []
-    for _ in range(team_size):
+    for m_idx in team_indices:
+        mon_id = str(roster[m_idx]["id"])
         arch = ARCHETYPES[int(rng.integers(0, len(ARCHETYPES)))]
         p_idx = int(rng.integers(0, len(CORE_RES)))
         sec_pool = [i for i in range(len(CORE_RES)) if i != p_idx]
         s_idx = sec_pool[int(rng.integers(0, len(sec_pool)))]
-        specs.append({
+        sp = {
             "suit": suit,
             "title": title,
             "archetype": arch,
             "primaryRes": CORE_RES[p_idx],
             "secondaryRes": CORE_RES[s_idx],
-        })
+        }
+        mp = presets_by_id.get(mon_id)
+        if mp:
+            sv = mp.get("stoneVariants") or []
+            if sv:
+                si = int(rng.integers(0, len(sv)))
+                sp["moveIds"] = sv[si]["moveIds"]
+                sp["_stoneIdx"] = si
+            gp = mp.get("gemPresets") or []
+            if gp:
+                gi = int(rng.integers(0, len(gp)))
+                if gp[gi].get("gems"):
+                    sp["gems"] = gp[gi]["gems"]
+                sp["_gemIdx"] = gi
+        specs.append(sp)
     return suit, title, specs
 
 
@@ -68,11 +99,15 @@ def run_build_coevolution(
     envs_per_worker: int = 16,
     rule_mode: str = "sports",
     checkpoint: str | None = None,
+    loadout_presets_path: Path | None = Path("rl/loadout-presets-30p.json"),
     out_path: Path = Path("rl/checkpoints/build_profile.json"),
     seed: int = 20261207,
 ) -> dict:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     rng = np.random.default_rng(seed)
+    presets_by_id = _load_loadout_presets(loadout_presets_path)
+    if presets_by_id:
+        print(f"[evolve-builds] Loaded Skill Stone & Gem presets for {len(presets_by_id)} monsters from {loadout_presets_path}")
 
     with SeerVecEnv(num_workers=workers, envs_per_worker=envs_per_worker, team_size=6, rule_mode=rule_mode) as env:
         roster = env.roster
@@ -105,6 +140,10 @@ def run_build_coevolution(
         mon_arch_c = np.zeros((n, len(ARCHETYPES)))
         mon_res_w = np.zeros((n, len(CORE_RES)))
         mon_res_c = np.zeros((n, len(CORE_RES)))
+        mon_stone_w = [np.zeros(len(presets_by_id.get(str(r["id"]), {}).get("stoneVariants") or [])) for r in roster]
+        mon_stone_c = [np.zeros(len(presets_by_id.get(str(r["id"]), {}).get("stoneVariants") or [])) for r in roster]
+        mon_gem_w = [np.zeros(len(presets_by_id.get(str(r["id"]), {}).get("gemPresets") or [])) for r in roster]
+        mon_gem_c = [np.zeros(len(presets_by_id.get(str(r["id"]), {}).get("gemPresets") or [])) for r in roster]
 
         t0 = time.perf_counter()
         idx = 0
@@ -118,8 +157,8 @@ def run_build_coevolution(
                 tb = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode)
                 rng.shuffle(ta)
                 rng.shuffle(tb)
-                sa, tla, ba = _make_random_team_build(rng, 6)
-                sb, tlb, bb = _make_random_team_build(rng, 6)
+                sa, tla, ba = _make_random_team_build(rng, roster, ta, presets_by_id)
+                sb, tlb, bb = _make_random_team_build(rng, roster, tb, presets_by_id)
                 teams_batch.append([ta, tb])
                 builds_batch.append([ba, bb])
                 meta_batch.append((ta, tb, sa, tla, ba, sb, tlb, bb))
@@ -167,6 +206,14 @@ def run_build_coevolution(
                         mon_res_c[m_idx, ri] += 1
                         res_w[ri] += side_sc
                         res_c[ri] += 1
+                        if "_stoneIdx" in sp and len(mon_stone_w[m_idx]) > 0:
+                            si_m = sp["_stoneIdx"]
+                            mon_stone_w[m_idx][si_m] += side_sc
+                            mon_stone_c[m_idx][si_m] += 1
+                        if "_gemIdx" in sp and len(mon_gem_w[m_idx]) > 0:
+                            gi_m = sp["_gemIdx"]
+                            mon_gem_w[m_idx][gi_m] += side_sc
+                            mon_gem_c[m_idx][gi_m] += 1
             idx += active
 
         dt = time.perf_counter() - t0
@@ -192,16 +239,36 @@ def run_build_coevolution(
             rwr = (mon_res_w[m_idx] + 1.5) / (mon_res_c[m_idx] + 3.0)
             best_a = int(np.argmax(awr))
             best_r = int(np.argmax(rwr))
-            per_monster[str(r["id"])] = {
+            entry_out = {
                 "name": r["name"],
                 "bestArchetype": ARCHETYPES[best_a],
                 "bestPrimaryRes": CORE_RES[best_r],
                 "archetypeWeights": _softmax_weights(awr, temp=0.06, floor=0.12),
                 "primaryResWeights": _softmax_weights(rwr, temp=0.06, floor=0.15),
             }
+            extra_txt = ""
+            mp = presets_by_id.get(str(r["id"]))
+            if mp:
+                sv = mp.get("stoneVariants") or []
+                if sv and len(mon_stone_w[m_idx]) == len(sv):
+                    swr = (mon_stone_w[m_idx] + 1.5) / (mon_stone_c[m_idx] + 3.0)
+                    best_s = int(np.argmax(swr))
+                    entry_out["bestStoneVariant"] = sv[best_s]["id"]
+                    entry_out["stoneVariants"] = sv
+                    entry_out["stoneWeights"] = _softmax_weights(swr, temp=0.06, floor=0.15)
+                    extra_txt += f" | 技能石: {sv[best_s]['id']}({swr[best_s]*100:4.1f}%)"
+                gp = mp.get("gemPresets") or []
+                if gp and len(mon_gem_w[m_idx]) == len(gp):
+                    gwr = (mon_gem_w[m_idx] + 1.5) / (mon_gem_c[m_idx] + 3.0)
+                    best_g = int(np.argmax(gwr))
+                    entry_out["bestGemPreset"] = gp[best_g]["id"]
+                    entry_out["gemPresets"] = gp
+                    entry_out["gemWeights"] = _softmax_weights(gwr, temp=0.06, floor=0.15)
+                    extra_txt += f" | 宝石: {gp[best_g]['id']}({gwr[best_g]*100:4.1f}%)"
+            per_monster[str(r["id"])] = entry_out
             print(
                 f"  {r['name']:10s} | 推荐刷法: {ARCH_CN[ARCHETYPES[best_a]]} ({awr[best_a]*100:5.1f}%) "
-                f"| 推荐主抗: {CORE_RES[best_r]} ({rwr[best_r]*100:5.1f}%)"
+                f"| 推荐主抗: {CORE_RES[best_r]} ({rwr[best_r]*100:5.1f}%){extra_txt}"
             )
 
         profile = {
@@ -225,6 +292,7 @@ def main() -> None:
     p.add_argument("--envs-per-worker", type=int, default=16)
     p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
     p.add_argument("--checkpoint", type=str, default="rl/checkpoints/best_6v6.pt")
+    p.add_argument("--loadout-presets", type=str, default="rl/loadout-presets-30p.json")
     p.add_argument("--out", type=str, default="rl/checkpoints/build_profile.json")
     p.add_argument("--seed", type=int, default=20261207)
     args = p.parse_args()
@@ -234,6 +302,7 @@ def main() -> None:
         envs_per_worker=args.envs_per_worker,
         rule_mode=args.rule_mode,
         checkpoint=args.checkpoint,
+        loadout_presets_path=Path(args.loadout_presets) if args.loadout_presets else None,
         out_path=Path(args.out),
         seed=args.seed,
     )

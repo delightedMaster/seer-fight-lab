@@ -3,7 +3,7 @@ import {
   STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp,
 } from './ops.mjs';
 import {
-  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, reduceStatusTurns,
+  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, reduceStatusTurns, consumeStatusChanceBoost,
 } from '../statuses.mjs';
 import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, clearSelfDown} from './conditional-stage.mjs';
@@ -94,6 +94,15 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
       fired = true;
       continue;
     }
+    if (fx.spec?.op === 'onStatUpClearedBlockStatusSkill') {
+      attacker.effects.push({
+        id: fx.id, kind: 'turn', turns: fx.spec.blockTurns ?? 2, hits: null, shield: null, bind: 'target',
+        delay: 1, spec: {op: 'blockStatus', chance: 100},
+      });
+      ctx.log?.(`${victim.name} 能力提升被消除，${attacker.name} 下 ${fx.spec.blockTurns ?? 2} 回合属性技能无效`);
+      fired = true;
+      continue;
+    }
     if (fx.spec?.op !== 'onStatUpCleared') continue;
     const total = clearedCount * fx.spec.fixedPerStat;
     if (total > 0) {
@@ -168,7 +177,8 @@ export function buildMetaBatch1(h, {clearedRound}) {
       h.announceTurn(c, c.self, 1322, a[0]);
       return true;
     }
-    if (roll(c, a[1]) && putStatus(c, 'foe', eng(a[2]))) return true;
+    const chance = consumeStatusChanceBoost(c.self, a[1], c.log);
+    if (roll(c, chance) && putStatus(c, 'foe', eng(a[2]))) return true;
     return h.buffAll(c, -a[3], c.target);
   });
 
@@ -189,7 +199,8 @@ export function buildMetaBatch1(h, {clearedRound}) {
   def(1365, '命中后概率异常，已损体力按比例提升概率', ['afterAttack'], (c, a) => {
     const lostPct = Math.floor(((c.self.maxHp - c.self.hp) * 100) / c.self.maxHp);
     const steps = a[2] > 0 ? Math.floor(lostPct / a[2]) : 0;
-    const chance = Math.min(100, a[0] + steps * a[3]);
+    const baseChance = Math.min(100, a[0] + steps * a[3]);
+    const chance = consumeStatusChanceBoost(c.self, baseChance, c.log);
     if (!roll(c, chance)) {
       c.log(`异常未触发（概率 ${chance}%）`);
       return false;
@@ -230,7 +241,8 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   // ---- 柯尔霍德 (3432) ----
   def(1231, '概率异常，未触发则附加最大体力百分比伤害', ['afterAttack'], (c, a) => {
-    if (roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
+    const chance = consumeStatusChanceBoost(c.self, a[0], c.log);
+    if (roll(c, chance) && putStatus(c, 'foe', eng(a[1]))) return true;
     const n = h.applyPink(c, c.target, c.target.maxHp / a[2]);
     c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
     return n > 0;
@@ -243,7 +255,8 @@ export function buildMetaBatch1(h, {clearedRound}) {
   def(2001, '对手强化时消除回合类效果并概率附加指定回合异常', ['afterAttack'], (c, a) => {
     if (!hasStatUp(c.target)) return false;
     clearedRound(c);
-    if (!roll(c, a[0])) return false;
+    const chance = consumeStatusChanceBoost(c.self, a[0], c.log);
+    if (!roll(c, chance)) return false;
     return putStatus(c, 'foe', eng(a[1]), a[2]);
   });
 
@@ -269,8 +282,8 @@ export function buildMetaBatch1(h, {clearedRound}) {
     const selfReduced = reduceStatusTurns(c.self, a[0], endCtx);
     const foeReduced = reduceStatusTurns(c.target, a[0], endCtx);
     let applied = false;
-    if (selfReduced && roll(c, a[1])) applied = putStatus(c, 'foe', eng(a[2])) || applied;
-    if (foeReduced && roll(c, a[3])) applied = putStatus(c, 'foe', eng(a[4])) || applied;
+    if (selfReduced && roll(c, consumeStatusChanceBoost(c.self, a[1], c.log))) applied = putStatus(c, 'foe', eng(a[2])) || applied;
+    if (foeReduced && roll(c, consumeStatusChanceBoost(c.self, a[3], c.log))) applied = putStatus(c, 'foe', eng(a[4])) || applied;
     if (!selfReduced && !foeReduced) {
       const turns = 1 + mirrorCount(c.self);
       applied = grantMoonNight(h, c, c.target, c.self, turns) || applied;

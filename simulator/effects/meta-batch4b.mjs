@@ -9,6 +9,7 @@ import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 export const META_BATCH4B_SHAPES = {
   // 天启帝君 (3550)
   1208: 'n',
+  1298: '',
   1299: '',
   1300: 'tpnn',
   1302: 'dc',
@@ -71,6 +72,11 @@ function ensureSideState(state, side) {
   return state.sideState[side];
 }
 
+export function isBenchHpLockedByWuxin(state) {
+  if (!state) return false;
+  return [0, 1].some(s => (state.teams?.[s] || [state.fighters?.[s]]).some(m => m?.monsterId === 4500));
+}
+
 export function starDialTicks(f) {
   return Math.max(0, Math.min(12, f?.traitState?.['counter:starDial']?.n ?? 0));
 }
@@ -111,6 +117,26 @@ export function buildMetaBatch4B(h) {
         h.grantTurn(c.target, 1208, null, {hits: a[0], spec: {op: 'blockAttack'}});
       }
     }),
+    1298: after((c) => {
+      const cleared = clearStageSign(c.target, 'up');
+      if (cleared) {
+        c.log(`${c.target.name} 的能力提升被清除`);
+        if (c.state?.teams && !isBenchHpLockedByWuxin(c.state)) {
+          const foeSide = c.state.fighters.indexOf(c.target);
+          if (foeSide >= 0) {
+            const act = c.state.active?.[foeSide];
+            const bench = c.state.teams[foeSide].filter((m, k) => k !== act && m.hp > 0);
+            if (bench.length) {
+              const victim = bench[Math.floor(c.random() * bench.length)];
+              const cut = Math.floor(victim.maxHp / 4);
+              const before = victim.hp;
+              victim.hp = Math.max(1, victim.hp - cut);
+              c.log(`${c.self.name} 消强成功，扣除敌方场下 ${victim.name} ${before - victim.hp} 点体力（剩余 ${victim.hp}）`);
+            }
+          }
+        }
+      }
+    }),
     1299: after((c) => {
       h.grantTurn(c.self, 1299, 3, {spec: {op: 'tianqiPrisonAura'}});
     }),
@@ -136,7 +162,7 @@ export function buildMetaBatch4B(h) {
       if (dead > 0 && c.target.hp > 0) h.hurt(c, c.target, {fixed: dead * a[1]}, 'fixed');
     }),
     1306: after((c) => {
-      if ((c.dealt ?? 0) < 350 && c.state?.teams) {
+      if ((c.dealt ?? 0) < 350 && c.state?.teams && !isBenchHpLockedByWuxin(c.state)) {
         const foeSide = c.state.fighters.indexOf(c.target);
         if (foeSide >= 0) {
           const act = c.state.active?.[foeSide];
@@ -318,12 +344,24 @@ export function buildMetaBatch4B(h) {
       }
     }),
     2105: after((c) => {
-      // 未击败对手则令对方场下阵亡的首位精灵消逝（记录消逝计数）
-      if (c.target.hp > 0 && c.state?.teams) {
+      // 未击败对手则令对方场下阵亡的首位精灵消逝（含阵亡的衍生龙）
+      if (c.target.hp > 0 && c.state) {
         const foeSide = c.state.fighters.indexOf(c.target);
         if (foeSide >= 0) {
-          const deadMate = c.state.teams[foeSide].find(m => m.hp <= 0 && !m.vanished);
-          if (deadMate) deadMate.vanished = true;
+          const deadMate = c.state.teams?.[foeSide]?.find(m => m.hp <= 0 && !m.vanished);
+          if (deadMate) {
+            deadMate.vanished = true;
+          } else {
+            const ss = c.state.sideState?.[foeSide];
+            const foeQiao = c.state.teams?.[foeSide]?.find(m => m.monsterId === 4186) || (c.target.monsterId === 4186 ? c.target : null);
+            if (ss?.jinzuAlive === false && !ss.jinzuVanished) {
+              ss.jinzuVanished = true;
+              if (foeQiao?.traitState?.['qiao:jinzu']) foeQiao.traitState['qiao:jinzu'].v = 1;
+            } else if (ss?.xuanyuanAlive === false && !ss.xuanyuanVanished) {
+              ss.xuanyuanVanished = true;
+              if (foeQiao?.traitState?.['qiao:xuanyuan']) foeQiao.traitState['qiao:xuanyuan'].v = 1;
+            }
+          }
         }
       }
     }),

@@ -4,8 +4,11 @@
 //   - Action tokens: 7 (1v1) or 7 + teamSize (team battle: moves[0..4], hp, pp, switch[0..K-1])
 import {
   attackStat, defenseStat, attackRollRaw, actingSpeed, effectiveness, stabMultiplier,
-  isTeamBattle, legalSwitchSlots, canUseMoveSlot, stageMultiplier,
+  isTeamBattle, legalSwitchSlots, canUseMoveSlot, stageMultiplier, getMoveById,
 } from '../simulator/engine.mjs';
+import {
+  resolveGemEffects, GEM_POWER_BONUS, GEM_JI_FENG, GEM_XUN_LEI,
+} from '../simulator/equipment/index.mjs';
 import {
   blocksFifthSkill, hasOverclock, hasSubjugated, hasStatusImmunity,
 } from '../simulator/statuses.mjs';
@@ -275,7 +278,8 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     const sid = CORE_RES_IDS[i];
     let pct = 0;
     if (res) {
-      if (res.primary === sid) pct = res.primaryPct ?? 55;
+      if (res.byStatusId && res.byStatusId[sid] != null) pct = res.byStatusId[sid];
+      else if (res.primary === sid) pct = res.primaryPct ?? 55;
       else if (res.secondary === sid) pct = res.secondaryPct ?? 18;
       else pct = res.otherPct ?? 5;
     }
@@ -370,7 +374,7 @@ function encodeFighter(f, isSelf, isActive, activeFoe = null) {
 }
 
 /** Deterministic expected attack damage preview (AlphaDefect engine-computed consequence). */
-export function previewAttackDamage(self, target, move, data) {
+export function previewAttackDamage(self, target, move, data, slot = null) {
   if (!move || ![1, 2].includes(Number(move.Category))) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
   if (hasSubjugated(self)) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
   const effectiveMoveType = (self.type === 223 && (move.SideEffect?.includes(2603) || move.SideEffect?.includes(2468))) ? 223 : move.Type;
@@ -383,6 +387,13 @@ export function previewAttackDamage(self, target, move, data) {
     const powers = [90, 150, 0, 80, 150, 90, 160];
     for (let i = 0; i < Math.min(layers, powers.length); i++) power += powers[i] * 0.25;
   }
+  const gemEffects = slot?.gemId ? resolveGemEffects(slot.gemId, data?.gems) : null;
+  if (gemEffects?.length && power > 0) {
+    for (const ge of gemEffects) {
+      const bonus = GEM_POWER_BONUS[ge.id];
+      if (bonus) power += bonus;
+    }
+  }
   if (power <= 0 || factor === 0) return {dmg: 0, afterShield: 0, factor, stab};
   const atk = attackStat(self, move.Category === 1 ? 'atk' : 'spAtk', target);
   const def = defenseStat(target, move.Category === 1 ? 'def' : 'spDef', false, self);
@@ -392,6 +403,17 @@ export function previewAttackDamage(self, target, move, data) {
   if (wuzhuTurns(self) > 0 && self.hp * 2 < self.maxHp) mult *= 0.5; // 武诛低半血 -50%
   if (wuzhuTurns(target) > 0 && target.hp * 2 > target.maxHp) mult *= 1.5; // 武诛高半血 +50%
   if ((target.traitState?.['star:dialGuard']?.l ?? 0) > 0 && !move.SideEffect?.includes(2503)) mult *= 0.01; // 天启星魂99%减伤
+  if (gemEffects?.length) {
+    for (const ge of gemEffects) {
+      if (ge.id === 1707 && factor > 1) mult *= 1 + (ge.args?.[0] ?? 0) / 100; // 绝命宝石
+      else if (ge.id === 2183 && self.stages && STAT_KEYS.some(k => (self.stages[k] ?? 0) > 0)) {
+        mult *= 1 + (ge.args?.[0] ?? 0) / 100; // 强能宝石
+      } else if (ge.id === 2215 && slot?.maxPp > 0) {
+        const spentSteps = Math.floor(((slot.maxPp - (slot.pp ?? slot.maxPp)) * 5) / slot.maxPp);
+        if (spentSteps > 0) mult *= 1 + (spentSteps * (ge.args?.[0] ?? 0)) / 100; // 竭力宝石
+      }
+    }
+  }
   const raw = Math.floor(attackRollRaw(self.level ?? 100, power, atk, def, factor, stab, 236 / 255, mult));
   const afterShield = Math.max(0, raw - (target.shield ?? 0));
   return {dmg: raw, afterShield, factor, stab};
@@ -403,9 +425,9 @@ export function previewMatchup(cand, foe, data, moveById) {
   let bestCandDmg = 0;
   for (const slot of cand.moves || []) {
     if (slot.pp <= 0) continue;
-    const mv = moveById.get(slot.id);
+    const mv = moveById?.get(slot.id) ?? getMoveById(data, slot.id);
     if (!mv || ![1, 2].includes(Number(mv.Category))) continue;
-    const prev = previewAttackDamage(cand, foe, mv, data);
+    const prev = previewAttackDamage(cand, foe, mv, data, slot);
     if (prev.factor > bestOffFactor) bestOffFactor = prev.factor;
     if (prev.dmg > bestCandDmg) bestCandDmg = prev.dmg;
   }
@@ -413,9 +435,9 @@ export function previewMatchup(cand, foe, data, moveById) {
   let worstFoeDmg = 0;
   for (const slot of foe.moves || []) {
     if (slot.pp <= 0) continue;
-    const mv = moveById.get(slot.id);
+    const mv = moveById?.get(slot.id) ?? getMoveById(data, slot.id);
     if (!mv || ![1, 2].includes(Number(mv.Category))) continue;
-    const prev = previewAttackDamage(foe, cand, mv, data);
+    const prev = previewAttackDamage(foe, cand, mv, data, slot);
     if (prev.factor > worstDefFactor) worstDefFactor = prev.factor;
     if (prev.dmg > worstFoeDmg) worstFoeDmg = prev.dmg;
   }
@@ -697,31 +719,48 @@ export function encodeObservationInto(
 
     if (a < 5) {
       const slot = a < 4 ? regSlots[a] : fifthSlot;
-      const move = slot ? moveById.get(slot.id) : null;
+      const move = slot ? (moveById?.get(slot.id) ?? getMoveById(data, slot.id)) : null;
       if (slot && move) {
         mvIdOut[mvIdBase + a] = moveVocab.get(move.ID) ?? 0;
         const cat = Number(move.Category);
+        const gemEffects = slot.gemId ? resolveGemEffects(slot.gemId, data?.gems) : null;
+        let gemPow = 0, gemPrio = 0, gemBonusDmg = 0, gemTagBits = 0;
+        if (gemEffects?.length) {
+          for (const ge of gemEffects) {
+            if (GEM_POWER_BONUS[ge.id] && [1, 2].includes(cat) && (move.Power ?? 0) > 0) gemPow += GEM_POWER_BONUS[ge.id];
+            else if (GEM_JI_FENG[ge.id] && self.hp < GEM_JI_FENG[ge.id]) gemPrio += 1;
+            else if (GEM_XUN_LEI[ge.id] && foe.hp < GEM_XUN_LEI[ge.id]) gemPrio += 1;
+            else if (ge.id === 1528) { gemBonusDmg += ge.args?.[0] ?? 0; gemTagBits |= 256; }
+            else if (ge.id === 29) { gemBonusDmg += ge.args?.[0] ?? 0; gemTagBits |= 256; }
+            else if (ge.id === 756 || ge.id === 10 || ge.id === 22) gemTagBits |= 4;
+            else if (ge.id === 4) gemTagBits |= 32;
+            else if (ge.id === 2516 || ge.id === 2522 || ge.id === 2523) gemTagBits |= 128;
+          }
+        }
+        const effPrio = (move.Priority ?? 0) + (selfOverclock ? 1 : 0) + gemPrio;
         aOut[aBase + 1] = cat === 1 ? 1 : 0;
         aOut[aBase + 2] = cat === 2 ? 1 : 0;
         aOut[aBase + 3] = cat === 4 ? 1 : 0;
         aOut[aBase + 6] = a === 4 ? 1 : 0;
-        aOut[aBase + 7] = clamp((move.Power ?? 0) / 160, 0, 1.5);
-        aOut[aBase + 8] = clamp(((move.Priority ?? 0) + (selfOverclock ? 1 : 0)) / 5, -1, 1);
+        aOut[aBase + 7] = clamp(((move.Power ?? 0) + gemPow) / 160, 0, 1.5);
+        aOut[aBase + 8] = clamp(effPrio / 5, -1, 1);
         aOut[aBase + 9] = clamp((move.Accuracy ?? 100) / 100, 0, 1);
         aOut[aBase + 10] = move.MustHit ? 1 : 0;
         aOut[aBase + 11] = clamp(slot.pp / Math.max(1, move.MaxPP ?? 5), 0, 1);
         aOut[aBase + 12] = slot.pp <= 1 ? 1 : 0;
 
-        const prev = previewAttackDamage(self, previewFoe, move, data);
+        const prev = previewAttackDamage(self, previewFoe, move, data, slot);
+        const totalDmg = prev.dmg + gemBonusDmg;
+        const totalAfterShield = (prev.afterShield ?? 0) + gemBonusDmg;
         aOut[aBase + 13] = clamp(prev.factor / 4, 0, 1);
         aOut[aBase + 14] = prev.stab > 1 ? 1 : 0;
-        aOut[aBase + 15] = clamp(prev.dmg / Math.max(1, foe.hp), 0, 2);
-        aOut[aBase + 16] = clamp(prev.dmg / Math.max(1, foe.maxHp), 0, 2);
-        aOut[aBase + 17] = clamp((prev.afterShield ?? 0) / Math.max(1, foe.hp), 0, 2);
-        aOut[aBase + 18] = (prev.afterShield ?? 0) >= foe.hp && prev.dmg > 0 ? 1 : 0;
-        aOut[aBase + 19] = (move.Priority ?? 0) > 0 ? 1 : (obsSpeedRel > 0 ? 0.5 : (selfSpd > foeSpdRef ? 0.25 : 0));
+        aOut[aBase + 15] = clamp(totalDmg / Math.max(1, foe.hp), 0, 2);
+        aOut[aBase + 16] = clamp(totalDmg / Math.max(1, foe.maxHp), 0, 2);
+        aOut[aBase + 17] = clamp(totalAfterShield / Math.max(1, foe.hp), 0, 2);
+        aOut[aBase + 18] = totalAfterShield >= foe.hp && totalDmg > 0 ? 1 : 0;
+        aOut[aBase + 19] = effPrio > 0 ? 1 : (obsSpeedRel > 0 ? 0.5 : (selfSpd > foeSpdRef ? 0.25 : 0));
 
-        const bits = getMoveTagBits(move);
+        const bits = getMoveTagBits(move) | gemTagBits;
         const b0 = (bits & 1) ? 1 : 0;
         const b1 = (bits & 2) ? 1 : 0;
         const b2 = (bits & 4) ? 1 : 0;
@@ -764,7 +803,7 @@ export function encodeObservationInto(
         let ppSum = 0;
         const cMoves = cand.moves;
         for (let i = 0; i < cMoves.length; i++) {
-          ppSum += cMoves[i].pp / Math.max(1, moveById.get(cMoves[i].id)?.MaxPP ?? 5);
+          ppSum += cMoves[i].pp / Math.max(1, (moveById?.get(cMoves[i].id) ?? getMoveById(data, cMoves[i].id))?.MaxPP ?? 5);
         }
         const ppAvg = ppSum / Math.max(1, cMoves.length);
         aOut[aBase + 7] = clamp(cand.hp / Math.max(1, cand.maxHp), 0, 1);

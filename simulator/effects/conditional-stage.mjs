@@ -65,6 +65,10 @@ export function reverseFoeUp(c) {
 
 /** Reverse the holder's stat-downs into stat-ups. Returns the amounts (positive) that now sit on self. */
 export function reverseSelfDown(c) {
+  if ((c.self?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'forbidClearReverseStatDown')) {
+    c.log(`${c.self.name} 当前无法反转能力下降状态`);
+    return {};
+  }
   const got = negatives(c.self);
   if (!count(got)) { c.log(`${c.self.name} 没有可反转的能力下降`); return {}; }
   const delta = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, 2 * v]));
@@ -74,6 +78,10 @@ export function reverseSelfDown(c) {
 }
 
 export function clearSelfDown(c) {
+  if ((c.self?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'forbidClearReverseStatDown')) {
+    c.log(`${c.self.name} 当前无法解除能力下降状态`);
+    return {};
+  }
   const got = negatives(c.self);
   if (!count(got)) { c.log(`${c.self.name} 没有可解除的能力下降`); return {}; }
   for (const key of Object.keys(got)) c.self.stages[key] = 0;

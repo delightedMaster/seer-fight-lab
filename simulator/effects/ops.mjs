@@ -2,6 +2,7 @@
 // Logging stays with the caller so skill text can stay byte-for-byte.
 import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
+import {findFighterSide, hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
 
 export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
 export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
@@ -53,10 +54,18 @@ export function applyChanneledDamage(ctx, target, amount, channel) {
     ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
     return 0;
   }
-  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223) {
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223 && (ctx.self?.traitState?.['counter:shentu']?.n ?? 0) > 0) {
     effectiveChannel = 'trueDamage';
   }
-  const meta = {channel: effectiveChannel, source: ctx.self};
+  const attSide = ctx.side ?? findFighterSide(ctx.state, ctx.self);
+  const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
+    && attSide >= 0
+    && hasAliveBenchShenhun(ctx.state, attSide, effectiveChannel);
+  const meta = {
+    channel: effectiveChannel,
+    source: ctx.self,
+    ...(benchBypass ? {ignoreImmunity: true, ignoreResistance: true} : {}),
+  };
   if (effectiveChannel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount), meta);
   if (effectiveChannel === 'direct') return ctx.damage(target, amount, meta);
   const dealt = ctx.damage(target, ctx.applyPink(target, amount), meta);
@@ -90,6 +99,9 @@ export function hasStatDown(fighter) {
 }
 
 export function clearStageSign(fighter, direction) {
+  if (direction === 'down' && (fighter?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'forbidClearReverseStatDown')) {
+    return false;
+  }
   let changed = false;
   for (const key of STAT_KEYS) {
     const drop = direction === 'down' ? fighter.stages[key] < 0 : fighter.stages[key] > 0;
@@ -188,5 +200,12 @@ export function gainGloryLayers(fighter, amount, log) {
   log?.(`${fighter.name} 获得 ${amount} 层神耀能量（当前 ${next}/${cap} 层）`);
   return next > before;
 }
+
+export function typeComponents(typeId, types) {
+  if (typeId == null || !Array.isArray(types)) return [];
+  const rec = types.find(t => t.id === typeId);
+  return Array.isArray(rec?.en) ? rec.en : [];
+}
+
 
 

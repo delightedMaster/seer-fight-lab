@@ -57,12 +57,13 @@ const clearPicked = (c, pick) => {
 export function putStatus(c, side, id, turns = null) {
   const victim = side === 'self' ? c.self : c.target;
   const source = victim === c.self ? c.target : c.self;
-  if (c.blocksStatus?.(victim, id)) {
+  const ignoreImmunity = Boolean(source?._shenhunIgnoreStatus);
+  if (!ignoreImmunity && c.blocksStatus?.(victim, id)) {
     c.log(`${victim.name} 免疫异常，${statusLabel(id)}未生效`);
     return false;
   }
-  if (id === 11 && turns == null) return addWeaknessLayer(victim, c.log, source);
-  return applyStatusResult(victim, id, turns, c.log, source, c.random).succeeded;
+  if (id === 11 && turns == null) return addWeaknessLayer(victim, c.log, source, false, c.random, {ignoreImmunity});
+  return applyStatusResult(victim, id, turns, c.log, source, c.random, {ignoreImmunity}).succeeded;
 }
 
 /** Interpreter for `inflictOnHit` auras (run after each landed attack by registry.procDealtAuras). */

@@ -5,8 +5,9 @@
 //
 // 被 beforeFoeSkill / 打盔等判定整段技能无效（skillNegated）或未命中时，调用方早退，本管线完全不执行，
 // 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
-import {incomingStatusAmpMultipliers, isFireTypeId} from './statuses.mjs';
+import {incomingStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {auraOutgoingEntries, attackDamageFloor} from './effects/registry.mjs';
+import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
 import {
   collectIncomingDefenseSpecs,
   consumeIncomingDefenseCharges,
@@ -182,11 +183,19 @@ export function runAttackDamagePipeline({
   }
   traces.GUARD_DETECT = baseAmount;
 
-  // 2. AMP (通用增伤：加算求和；星赐 id 29 附加 +30% 通用增伤)
+  // 2. AMP (通用增伤：加算求和；星赐 id 29 附加 +30% 通用增伤；1558 暴击增伤光环)
   const auraEntries = auraOutgoingEntries(self, move, target);
   const xingciAddPct = (self.statuses || []).some(s => s.id === 29) ? 30 : 0;
+  let critAmpAddPct = strike.critHit ? (strike.critAmpAddPct ?? 0) : 0;
+  if (strike.critHit) {
+    for (const fx of self.effects || []) {
+      if (!fx.delay && (fx.turns == null || fx.turns > 0) && fx.spec?.op === 'critAmpAdd' && fx.spec.pct > 0) {
+        critAmpAddPct += fx.spec.pct;
+      }
+    }
+  }
   let amount = computeAmpPhase(baseAmount, {
-    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct,
+    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct + critAmpAddPct,
     variablePower: Boolean(strike.variablePower),
     auraEntries,
     traitOutgoingMul: strike.traitOutgoingMul ?? 1,
@@ -203,12 +212,18 @@ export function runAttackDamagePipeline({
   // 武诛：自身体力高于 1/2 时受到的攻击伤害额外提升 50%（非通用乘算）
   const targetHasWuzhu = (target.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu');
   if (targetHasWuzhu && target.hp * 2 > target.maxHp) extraMuls.push(1.5);
+  // 狂暴 (id 36)：造成的攻击伤害翻倍
+  if (hasKuangbao(self)) extraMuls.push(2);
   amount = computeAmpExtraPhase(amount, {
     ampExtraMuls: extraMuls,
     auraEntries,
     statusMuls,
     incomingHookMul: incomingCtx.incomingMul,
   });
+  // 2350 (虐饕伏苍斩) 减伤前保底：不吃增伤，但吃减伤/锁伤/挡伤
+  if ((strike.preReduceFloor ?? 0) > 0 && amount > 0) {
+    amount = Math.max(amount, strike.preReduceFloor);
+  }
   traces.AMP_EXTRA = amount;
 
   // 4. REDUCE_TRAIT (通用特性·坚硬：预留乘算减伤槽位，早于减伤区与保底)
@@ -218,8 +233,9 @@ export function runAttackDamagePipeline({
 
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
   const specs = collectIncomingDefenseSpecs(target, 'attack', move);
+  const bypassReduce = (strike.ignoreReduce ?? 0) >= 100;
   const preMitigate = amount;
-  amount = applyDefenseFlat(specs, amount, traitFlat);
+  if (!bypassReduce) amount = applyDefenseFlat(specs, amount, traitFlat);
   traces.REDUCE_FLAT = amount;
 
   // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/额外减伤魂印/威怯/武诛低半血连乘)
@@ -236,10 +252,21 @@ export function runAttackDamagePipeline({
   }
   // 天启星魂星盘转动当回合/下回合 99% 额外减伤（可被无视减伤 100% 穿透）
   const dialGuard = target.traitState?.['star:dialGuard'];
-  if (dialGuard?.a === 1 && dialGuard.l > 0 && !(strike.ignoreReduce >= 100)) {
+  if (dialGuard?.a === 1 && dialGuard.l > 0 && !bypassReduce) {
     extraPenaltyMul *= 0.01;
   }
-  amount = applyDefensePct(specs, amount, traitMul * halveMul * foeAuraMul * extraPenaltyMul, traitAddReducePct);
+  // 乌拉诺斯 神王血盾：登场首回合受到的攻击伤害随机减少 25%-50%
+  if ((target.traitState?.['uranus:bloodShield']?.n ?? 0) > 0 && (target.turnsOnField ?? 1) <= 1 && !bypassReduce) {
+    const cutPct = 25 + Math.floor(random() * 26);
+    extraPenaltyMul *= (100 - cutPct) / 100;
+    log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${cutPct}%`);
+  }
+  const reducePctSpecs = bypassReduce ? specs.filter(e => (e.spec.pct ?? 0) < 0) : specs;
+  const effTraitMul = bypassReduce && traitMul < 1 ? 1 : traitMul;
+  const effHalveMul = bypassReduce && halveMul < 1 ? 1 : halveMul;
+  const effFoeAuraMul = bypassReduce && foeAuraMul < 1 ? 1 : foeAuraMul;
+  const effTraitAddPct = bypassReduce && traitAddReducePct > 0 ? 0 : traitAddReducePct;
+  amount = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * extraPenaltyMul, effTraitAddPct);
   traces.REDUCE_PCT = amount;
 
   // 7. FLOOR (保底伤害 447 / 871 / 魔王咒怨 3%/层：在减伤之后、锁伤与挡伤之前)
@@ -264,16 +291,19 @@ export function runAttackDamagePipeline({
   // Consume REDUCE_FLAT / REDUCE_PCT charges for hits reaching mitigation.
   if (specs.length) consumeIncomingDefenseCharges(target, specs);
 
-  // 9. BLOCK (挡伤 / 免伤：可被 damageSuppress「使对手挡伤失效」跳过；MITIGATE/FLOOR/CAP 不受影响)
+  // 9. BLOCK (挡伤 / 免伤：可被 damageSuppress「使对手挡伤失效」跳过；MITIGATE/FLOOR/CAP 不受影响；蚀砚之泪>=4不可免疫)
   let blocked = false;
+  let blockedAmount = 0;
   const suppressed = Boolean(strike.damageSuppress);
-  if (!suppressed) {
+  const blockDisabled = suppressed || hasShiyanNoImmune(target);
+  if (!blockDisabled) {
+    const preBlock = amount;
     if (strike.foeCritImmune) {
       amount = 0;
       blocked = true;
       log(`${target.name} 免疫了致命一击造成的伤害`);
     } else if (amount > 0) {
-      const afterGuard = applyBlockGuards(target, amount, log, {ignoreAttackImmune: strike.ignoreAttackImmune});
+      const afterGuard = applyBlockGuards(target, amount, log, {ignoreAttackImmune: strike.ignoreAttackImmune, critHit: Boolean(strike.critHit)});
       if (afterGuard === 0) {
         amount = 0;
         blocked = true;
@@ -285,6 +315,7 @@ export function runAttackDamagePipeline({
         }
       }
     }
+    if (amount === 0 && preBlock > 0) blockedAmount = preBlock;
   }
   if (specs.length && (amount === 0 || amount < preMitigate)) {
     log(amount === 0
@@ -310,5 +341,5 @@ export function runAttackDamagePipeline({
   amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});
   traces.FINAL_CORRECT = amount;
 
-  return {amount, preShieldAmount, blocked, canReflect, critReflected, phases: traces};
+  return {amount, preShieldAmount, blocked, blockedAmount, canReflect, critReflected, phases: traces};
 }
