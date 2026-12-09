@@ -1,6 +1,6 @@
 """Analyze Chongju (重聚巅峰) replay text logs to extract per-pet script rules and sample convergence.
 
-Reads GB18030/UTF-8 battle records from `D:\\game\\seer\\seer_cfg\\user\\巅峰记录` (filtering out `[0]` PVE runs
+Reads GB18030/UTF-8 battle records from `SEER_PEAK_RECORDS_DIR` (filtering out `[0]` PVE runs
 by default), aligns turn-by-turn actions (skills, items, voluntary switches, and KO forced switches), profiles
 state-conditioned decision patterns for both sides, and tracks whether enough valid PVP battles have been
 observed for script logic and win-rate estimation to converge.
@@ -13,12 +13,13 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any
 
 
-DEFAULT_RECORD_DIR = Path(r"D:\game\seer\seer_cfg\user\巅峰记录")
+DEFAULT_RECORD_DIR = Path(os.environ.get("SEER_PEAK_RECORDS_DIR", "seer_cfg/user/巅峰记录"))
 
 CONTROL_STATUSES = frozenset({
     "害怕", "麻痹", "睡眠", "疲惫", "冰封", "冻伤", "烧伤", "中毒", "寄生",

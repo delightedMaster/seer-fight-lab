@@ -1,10 +1,11 @@
 $ErrorActionPreference = "Stop"
-Set-Location "D:\seer-fight-lab\rl"
+$rlDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $rlDir
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
-$py = "D:\conda_envs\academic\python.exe"
+$py = if ($env:SEER_PYTHON) { $env:SEER_PYTHON } elseif (Test-Path (Join-Path $rlDir ".venv\Scripts\python.exe")) { Join-Path $rlDir ".venv\Scripts\python.exe" } else { (Get-Command python).Source }
 $ck = "checkpoints_30p_6v6_sports"
-$log = "D:\seer-fight-lab\rl\$ck\c70_dagger_200k.log"
+$log = Join-Path $rlDir "$ck\c70_dagger_200k.log"
 
 "=== [Step 1] C70 DAgger R2 Collection (80,000 samples, 40w x 4e, student=bc_6v6_dagger1.pt) ===" | Out-File -FilePath $log -Encoding utf8
 & $py -u collect_dagger_data.py `

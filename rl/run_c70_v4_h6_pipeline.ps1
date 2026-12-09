@@ -23,8 +23,8 @@ Set-Location $rlDir
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
 
-if (Test-Path "D:\conda_envs\academic\python.exe") {
-  $py = "D:\conda_envs\academic\python.exe"
+if ($env:SEER_PYTHON -and (Test-Path $env:SEER_PYTHON)) {
+  $py = $env:SEER_PYTHON
 } elseif (Test-Path (Join-Path $rlDir ".venv\Scripts\python.exe")) {
   $py = Join-Path $rlDir ".venv\Scripts\python.exe"
 } else {
