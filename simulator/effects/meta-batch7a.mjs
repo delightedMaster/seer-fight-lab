@@ -411,8 +411,8 @@ export function buildMetaBatch7A(h) {
 
     // 1978: 消除对手能力提升状态，消除成功则{0}%令对手{1}，未触发则附加自身最大体力1/{2}的百分比伤害
     1978: after((c, a) => {
-      const took = takeFoeUp(c);
-      if (Object.keys(took).length > 0) {
+      if (clearStageSign(c.target, 'up')) {
+        c.log(`${c.target.name} 的能力提升被消除`);
         const sid = eng(a[1]);
         if (sid && roll(c, a[0])) putStatus(c, 'foe', sid, null);
         return true;

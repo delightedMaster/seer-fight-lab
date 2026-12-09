@@ -22,8 +22,8 @@ class SeerEntityTransformer(nn.Module):
         global_dim: int = 34,
         fighter_dim: int = 112,
         action_dim: int = 34,
-        monster_vocab_size: int = 32,
-        move_vocab_size: int = 128,
+        monster_vocab_size: int = 64,
+        move_vocab_size: int = 256,
         d_model: int = 128,
         nhead: int = 4,
         num_layers: int = 4,
@@ -101,9 +101,17 @@ class SeerEntityTransformer(nn.Module):
         A = actions.shape[1]
         device = global_feat.device
 
-        # Clamp IDs defensively so newly added monsters still embed safely as 0 (unknown)
-        safe_fids = fighter_ids.clamp(0, self.monster_emb.num_embeddings - 1)
-        safe_mids = move_ids.clamp(0, self.move_emb.num_embeddings - 1)
+        # Map out-of-range IDs defensively to 0 (unknown/padding) so older checkpoints stay safe on expanded rosters
+        safe_fids = torch.where(
+            (fighter_ids >= 0) & (fighter_ids < self.monster_emb.num_embeddings),
+            fighter_ids,
+            torch.zeros_like(fighter_ids),
+        )
+        safe_mids = torch.where(
+            (move_ids >= 0) & (move_ids < self.move_emb.num_embeddings),
+            move_ids,
+            torch.zeros_like(move_ids),
+        )
 
         te = self.type_emb.weight
         g_tok = self.global_proj(global_feat).unsqueeze(1) + te[0].view(1, 1, -1)
@@ -236,18 +244,54 @@ def load_checkpoint(path: Path, device: torch.device) -> tuple[SeerEntityTransfo
     return model, ckpt.get("meta", {})
 
 
-def load_state_dict_compat(model: SeerEntityTransformer, src_state: dict[str, torch.Tensor]) -> list[str]:
-    """Load weights into `model`, zero-padding appended input feature columns or expanded vocab rows."""
+def load_state_dict_compat(
+    model: SeerEntityTransformer,
+    src_state: dict[str, torch.Tensor],
+    src_meta: dict[str, Any] | None = None,
+    dst_meta: dict[str, Any] | None = None,
+) -> list[str]:
+    """Load weights into `model`, adapting expanded input feature columns or monster/move vocab tables.
+
+    When both `src_meta` and `dst_meta` supply `monster_vocab` / `move_vocab` maps (raw ID -> embedding index),
+    embedding rows are copied by raw game ID so inserting new species/moves preserves exact trained embeddings.
+    """
     dst_state = model.state_dict()
     adapted: list[str] = []
     merged: dict[str, torch.Tensor] = {}
+    vocab_key_by_weight = {
+        "monster_emb.weight": "monster_vocab",
+        "move_emb.weight": "move_vocab",
+    }
     for k, dst_t in dst_state.items():
         if k not in src_state:
             merged[k] = dst_t
             adapted.append(f"{k} (init)")
             continue
         src_t = src_state[k].to(dst_t.device, dtype=dst_t.dtype)
-        if src_t.shape == dst_t.shape:
+        vocab_key = vocab_key_by_weight.get(k)
+        src_vocab = (src_meta or {}).get(vocab_key) if vocab_key else None
+        dst_vocab = (dst_meta or {}).get(vocab_key) if vocab_key else None
+        if (
+            vocab_key
+            and isinstance(src_vocab, dict)
+            and isinstance(dst_vocab, dict)
+            and src_t.ndim == 2
+            and src_t.shape[1] == dst_t.shape[1]
+            and (src_t.shape[0] != dst_t.shape[0] or src_vocab != dst_vocab)
+        ):
+            buf = dst_t.clone()
+            buf[0] = src_t[0]  # preserve padding/unknown row 0
+            src_by_id = {str(raw_id): int(idx) for raw_id, idx in src_vocab.items()}
+            copied = 0
+            for raw_id, dst_idx in dst_vocab.items():
+                di = int(dst_idx)
+                si = src_by_id.get(str(raw_id))
+                if si is not None and 0 <= si < src_t.shape[0] and 0 <= di < dst_t.shape[0]:
+                    buf[di] = src_t[si]
+                    copied += 1
+            merged[k] = buf
+            adapted.append(f"{k} ({src_t.shape[0]}->{dst_t.shape[0]}, remapped {copied})")
+        elif src_t.shape == dst_t.shape:
             merged[k] = src_t
         elif (
             k in ("fighter_proj.0.weight", "global_proj.0.weight", "action_proj.0.weight")

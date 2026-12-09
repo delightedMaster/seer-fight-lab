@@ -9,6 +9,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from bp_engine import conflicts_with_selected
 from env import ObsBatch, SeerVecEnv
 from model import SeerEntityTransformer, export_onnx, load_checkpoint, load_state_dict_compat, save_checkpoint
 
@@ -49,8 +50,13 @@ def _sample_legal_team(rng: np.random.Generator, roster: list[dict], team_size: 
     out: list[int] = []
     c2 = c3 = 0
     for _ in range(team_size):
-        elig = [i for i in pool if not (roster[i].get("limit") == "限2" and c2 >= max_l2) and not (roster[i].get("limit") == "限3" and c3 >= max_l3)]
-        src = elig if elig else pool
+        no_conflict = [i for i in pool if not conflicts_with_selected(i, out, roster)]
+        elig = [
+            i for i in no_conflict
+            if not (roster[i].get("limit") == "限2" and c2 >= max_l2)
+            and not (roster[i].get("limit") == "限3" and c3 >= max_l3)
+        ]
+        src = elig if elig else (no_conflict if no_conflict else pool)
         if not src:
             pick = int(rng.integers(0, len(roster)))
         else:
@@ -300,7 +306,7 @@ def train(args: argparse.Namespace) -> None:
         anchor_model = None
         if args.resume:
             res_model, res_meta = load_checkpoint(args.resume, device)
-            adapted = load_state_dict_compat(model, res_model.state_dict())
+            adapted = load_state_dict_compat(model, res_model.state_dict(), src_meta=res_meta, dst_meta=env.info)
             if adapted:
                 print(f"[seer-rl] Adapted checkpoint tensors: {', '.join(adapted)}", flush=True)
             if args.kl_coef > 0.0:

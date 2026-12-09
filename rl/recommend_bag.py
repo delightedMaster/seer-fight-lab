@@ -34,6 +34,7 @@ from bp_engine import (
     build_empirical_matchup_matrix,
     build_rl_6v6_matchup_matrix,
     fast_bag_bp_score,
+    has_exclusive_conflict,
     is_legal_bag,
     load_meta_bp_priors,
     sample_legal_bag,
@@ -50,7 +51,7 @@ def load_roster_fast() -> list[dict]:
         "import {loadReadyRoster} from './rl/roster.mjs';"
         "const {roster} = loadReadyRoster();"
         "console.log(JSON.stringify(roster.map((r, idx) => "
-        "({idx, id: r.id, rank: r.rank, name: r.name, limit: r.limit}))));"
+        "({idx, id: r.id, rank: r.rank, name: r.name, limit: r.limit, exclusiveGroup: r.exclusiveGroup ?? null}))));"
     )
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", code],
@@ -387,7 +388,8 @@ def run_bp_mode(
             raise ValueError(f"{label} 必须包含 12 只不重复精灵（当前 {len(bag)} 只）")
         if not is_legal_bag(bag, roster, rule_mode, expected_size=12):
             c2, c3, _ = bag_limit_counts(bag, roster)
-            print(f"[警告] {label} 超出 {rule_mode} 限制池（限2={c2}/2, 限3={c3}/3），仍继续求解 BP。")
+            excl = " + 含互斥形态(如 3311/13311)" if has_exclusive_conflict(bag, roster) else ""
+            print(f"[警告] {label} 不符合 {rule_mode} 合法约束（限2={c2}/2, 限3={c3}/3{excl}），仍继续求解 BP。")
 
     print(f"\n=== 巅峰 6v6 实时 BP 决策顾问（模式: {rule_mode}）===")
     print("我方 12 宠:", " / ".join(fmt_mon(roster, m) for m in my_bag))

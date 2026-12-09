@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from bp_engine import conflicts_with_selected, has_exclusive_conflict
 from env import SeerVecEnv
 from model import SeerEntityTransformer, load_checkpoint
 
@@ -83,6 +84,8 @@ def _score_outcome(o: str) -> float:
 
 
 def _is_legal_team(team: list[int], roster: list[dict], rule_mode: str) -> bool:
+    if has_exclusive_conflict(team, roster):
+        return False
     if rule_mode != "sports":
         return True
     c2 = sum(1 for m in team if roster[m].get("limit") == "限2")
@@ -97,8 +100,13 @@ def _sample_legal_team(rng: np.random.Generator, roster: list[dict], k: int, rul
     out: list[int] = []
     c2 = c3 = 0
     for _ in range(k):
-        elig = [i for i in pool if not (roster[i].get("limit") == "限2" and c2 >= max_l2) and not (roster[i].get("limit") == "限3" and c3 >= max_l3)]
-        src = elig if elig else pool
+        no_conflict = [i for i in pool if not conflicts_with_selected(i, out, roster)]
+        elig = [
+            i for i in no_conflict
+            if not (roster[i].get("limit") == "限2" and c2 >= max_l2)
+            and not (roster[i].get("limit") == "限3" and c3 >= max_l3)
+        ]
+        src = elig if elig else (no_conflict if no_conflict else pool)
         pick = int(src[int(rng.integers(0, len(src)))])
         pool.remove(pick)
         if roster[pick].get("limit") == "限2":
@@ -256,7 +264,10 @@ def recommend_counter_team(
 
     def find_idx(q: str) -> int:
         for r in roster:
-            if str(r["id"]) == q or q in r["name"]:
+            if str(r["id"]) == q or r["name"] == q:
+                return int(r["idx"])
+        for r in roster:
+            if q in r["name"]:
                 return int(r["idx"])
         raise ValueError(f"Monster '{q}' not found in READY roster: {[r['name'] for r in roster]}")
 
@@ -264,8 +275,8 @@ def recommend_counter_team(
     print(f"\n=== 针对敌方阵容的 {team_size}v{team_size} 反制选人与首发推荐 ===")
     print(f"敌方阵容（*为首发）: *{roster[foe_team[0]]['name']} + " + " + ".join(roster[m]["name"] for m in foe_team[1:]))
 
-    # Enumerate candidate (team, lead) combinations
-    combos = list(itertools.combinations(range(n), team_size))
+    # Enumerate candidate (team, lead) combinations (excluding mutually exclusive forms like 3311/13311)
+    combos = [c for c in itertools.combinations(range(n), team_size) if not has_exclusive_conflict(c, roster)]
     ordered_cands: list[list[int]] = []
     for c in combos:
         for lead_pos in range(team_size):

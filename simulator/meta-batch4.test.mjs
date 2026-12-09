@@ -14,8 +14,8 @@ function fullCfg(monsterId, soulId, moveIds, extra = {}) {
   return {monsterId, moveIds, soul: {mode: 'model', id: soulId}, ...extra};
 }
 
-test('Batch 4 (Top 30): all 10 new full-build souls compile cleanly (30/30 READY) and all core moves pass strict support', () => {
-  assert.equal(meta.monsters.length, 30, 'expected all 30 Sports BP Top 30 monsters');
+test('Batch 4 (Top 30): all 10 new full-build souls compile cleanly and all core moves pass strict support', () => {
+  assert.ok(meta.monsters.length >= 30, `expected >=30 meta monsters, got ${meta.monsters.length}`);
   const b4 = meta.monsters.filter(m => m.batch === 4);
   assert.equal(b4.length, 10, 'expected 10 Batch 4 monsters');
   for (const entry of b4) {

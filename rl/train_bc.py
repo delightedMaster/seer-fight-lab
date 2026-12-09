@@ -175,8 +175,8 @@ def main() -> None:
     ).to(device)
 
     if args.init_ckpt and Path(args.init_ckpt).exists():
-        src_model, _ = load_checkpoint(Path(args.init_ckpt), device)
-        adapted = load_state_dict_compat(model, src_model.state_dict())
+        src_model, src_meta = load_checkpoint(Path(args.init_ckpt), device)
+        adapted = load_state_dict_compat(model, src_model.state_dict(), src_meta=src_meta, dst_meta=meta)
         print(f"[bc] Warm-started from {args.init_ckpt} (adapted={adapted})", flush=True)
 
     n_params = sum(x.numel() for x in model.parameters())
