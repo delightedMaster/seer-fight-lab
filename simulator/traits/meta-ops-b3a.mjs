@@ -180,14 +180,12 @@ export function installMetaB3APrimitives(PRIMITIVES) {
     qiao2028BeforeFoeSkill(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe || ctx.foe.hp <= 0) return false;
       if (!ctx.move || ![1, 2].includes(Number(ctx.move.Category))) return false;
-      // 自身当回合未受到异常附加尝试：被攻击时（对手使用攻击时）附加自身 20% 体力粉 + 吸全技能 1 PP
-      if (!ctx.self._statusAttemptedThisRound) {
-        const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.self.maxHp * 0.2), 'percent');
-        ctx.log(`${ctx.self.name} 未受异常被攻击，附加 ${dealt} 点百分比伤害`);
-        drainAllFoePpAndBlock(ctx);
-        return true;
-      }
-      return false;
+      // 自身未受到异常状态的回合，被攻击时（对手使用攻击时）附加 20% 体力粉。
+      // 不再在对手出手前直接结算：先登记待结算，对手本次行动结束后（qiao2028FlushPendingPink）如本回合仍未受到异常才结算，
+      // 避免对手附控攻击技同回合同时触发粉伤与回合结束后回血的双重结算。
+      if (ctx.self._statusAttemptedThisRound) return false;
+      ensureTs(ctx.self)['qiao:pendingPink'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
+      return true;
     },
 
     qiao2028AfterHit(_node, _ctx) {
@@ -196,8 +194,11 @@ export function installMetaB3APrimitives(PRIMITIVES) {
 
     qiao2028TurnEnd(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
+      qiao2028FlushPendingPink(ctx);
+      const roundNum = ctx.state?.round ?? 0;
       // 自身当回合受到异常附加尝试（无需被挂上）：回合结束后回复 20% 体力 + 吸全技能 1 PP
-      if (ctx.self._statusAttemptedThisRound) {
+      // 与「未受异常回合被攻击时粉伤」按回合互斥：本回合已结算粉伤则不再回血
+      if (ctx.self._statusAttemptedThisRound && ctx.self.traitState?.['qiao:pinkFired']?.b !== roundNum) {
         const g = ctx.heal(ctx.self, Math.floor(ctx.self.maxHp * 0.2));
         ctx.log(`${ctx.self.name} 当回合受异常尝试，回合结束后恢复 ${g} 点体力`);
         drainAllFoePpAndBlock(ctx);
@@ -228,12 +229,19 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       ctx.ignoreAttackImmune = true;
       const wz = wuzhuTurns(ctx.foe);
       if (wz > 0) {
-        // 1. 每回合武诛 +20% 常规增伤; 2/3. 自身弱化/对手强化反向; 4. 对手每 100 护盾/护罩 +10% 额外增伤 (上限 100%)
+        // 1. 每回合武诛 +20% 常规增伤; 4. 对手每 100 护盾/护罩 +10% 额外增伤 (上限 100%)
         applyOutgoingAmp(ctx, wz * 20, {extra: false});
         const shBonus = Math.min(100, Math.floor(((ctx.foe.shield ?? 0) + (ctx.foe.barrier ?? 0)) / 100) * 10);
         if (shBonus > 0) applyOutgoingAmp(ctx, shBonus, {extra: true});
-        ctx.invertSelfDown = true;
+        // 2. 本次攻击的无视对手能力提升改为将其视为能力下降：仅作用于本次伤害所用的防御项（速度强化不被视为弱化）
         ctx.invertFoeUp = true;
+        // 3. 将自身的能力下降效果视为对手的能力下降：自身攻击项弱化不再生效，改为叠加到对手防御项（与视强为弱叠加最多 -6），
+        //    不再把自身弱化翻转为强化（旧实现会超出 -6 叠加上限且误作用于自身攻击项）。
+        const atkKey = Number(ctx.move?.Category) === 2 ? 'spAtk' : 'atk';
+        const selfDown = Math.min(0, ctx.self.stages?.[atkKey] ?? 0);
+        ctx.invertSelfDown = false;
+        ctx.ignoreSelfDown = true;
+        ctx.foeDefStageShift = selfDown;
         // 标记本次引爆武诛
         ensureTs(ctx.self)['wuji:detonateWuzhu'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
       }
@@ -352,4 +360,51 @@ function drainAllFoePpAndBlock(ctx) {
     });
     ctx.log(`${ctx.self.name} 吸取 PP 令 ${ctx.foe.name} 技能归零，对手 1 回合内攻击技能无效`);
   }
+}
+
+
+/**
+ * 镇世·乔特鲁德 2028：结算「被攻击时」登记的待定粉伤。engine 在每次行动结束（下一行动开始前 / 战斗阶段结束）调用。
+ * 若本回合到对手本次攻击结束为止仍未受到异常状态（含对手攻击技能本身附加的异常尝试），则附加自身 20% 最大体力的百分比伤害
+ * 并吸取对手所有技能 1 点 PP；否则本回合视为「受到异常状态的回合」，改由回合结束后回血分支结算（两者按回合互斥）。
+ */
+export function qiao2028FlushPendingPink(ctx) {
+  const self = ctx?.self;
+  if (!self || self.monsterId !== 4186 || (ctx.state?.boss ?? 0) !== 0) return false;
+  const pend = self.traitState?.['qiao:pendingPink'];
+  if (!pend || pend.a !== 1) return false;
+  pend.a = 0;
+  const roundNum = ctx.state?.round ?? 0;
+  if (pend.b !== roundNum || self.hp <= 0 || !ctx.foe || ctx.foe.hp <= 0) return false;
+  if (self._statusAttemptedThisRound) {
+    ctx.log(`${self.name} 本回合受到了异常状态，改为回合结束后恢复体力`);
+    return false;
+  }
+  const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(self.maxHp * 0.2), 'percent');
+  ensureTs(self)['qiao:pinkFired'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
+  ctx.log(`${self.name} 未受异常被攻击，附加 ${dealt} 点百分比伤害`);
+  drainAllFoePpAndBlock(ctx);
+  return true;
+}
+
+/**
+ * 混沌地王莱茵哈特 1985 留魂之蛊（effectDes 470）：每有 1 只每回合限 1 次，持有者恢复体力后每只汲取其 40 点体力，
+ * 莱茵哈特在场时汲取量恢复至莱茵哈特。一次回血按当前仍有次数的全部只数结算（不再每次回血只触发 1 只）。
+ * `hurtFn` / `restoreFn` 为 engine 的原始改血函数。返回总汲取量。
+ */
+export function liuhunGuOnHeal(state, f, healed, hurtFn, restoreFn) {
+  if (!(healed > 0) || !state || !f || f.hp <= 0) return 0;
+  const gu = Math.min(4, f.traitState?.['counter:liuhunGu']?.n ?? 0);
+  if (gu <= 0) return 0;
+  const curRound = state.round ?? 0;
+  const used = f.traitState['lai:guProcs'];
+  const count = used?.b === curRound ? (used.n ?? 0) : 0;
+  const procs = Math.max(0, gu - count);
+  if (procs <= 0) return 0;
+  f.traitState['lai:guProcs'] = {k: 'counter', a: 1, p: 0, l: 0, b: curRound, e: 0, n: count + procs};
+  let drained = 0;
+  for (let k = 0; k < procs && f.hp > 0; k++) drained += hurtFn(f, 40);
+  const foe = state.fighters?.find(other => other !== f);
+  if (drained > 0 && foe?.monsterId === 3516 && foe.hp > 0) restoreFn(foe, drained);
+  return drained;
 }
