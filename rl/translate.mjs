@@ -15,12 +15,15 @@ import {getPublicNeutralStats} from './live-memory.mjs';
 import {encodeObservation, numActionsForTeamSize, numFightersForTeamSize} from './encoder.mjs';
 
 const SUIT_NAME_TO_ID = new Map([
-  ['皇御神临战甲', 'huangyu_shenlin'],
+  ['晨曦之星战甲', 'chenxi_zhixing'],
+  ['晨曦之星', 'chenxi_zhixing'],
   ['影翼裁决', 'yingyi_caijue'],
+  ['皇御神临战甲', 'huangyu_shenlin'],
 ]);
 const SUIT_NUM_TO_ID = new Map([
-  [429, 'huangyu_shenlin'],
+  [447, 'chenxi_zhixing'],
   [462, 'yingyi_caijue'],
+  [429, 'huangyu_shenlin'],
 ]);
 
 const DEFAULT_FALLBACK_STATS = {atk: 380, def: 320, spAtk: 380, spDef: 320, spd: 340};

@@ -47,8 +47,8 @@ from bp_engine import (
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WORKER_SCRIPT = Path(__file__).resolve().parent / "teacher-batch-worker.mjs"
 
-SUITS = ["huangyu_shenlin", "yingyi_caijue"]
-SUIT_CN = {"huangyu_shenlin": "皇御神临战甲", "yingyi_caijue": "影翼裁决"}
+SUITS = ["chenxi_zhixing", "yingyi_caijue"]
+SUIT_CN = {"chenxi_zhixing": "晨曦之星战甲", "yingyi_caijue": "影翼裁决"}
 TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
 TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
 ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]

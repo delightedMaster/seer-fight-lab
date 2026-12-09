@@ -532,3 +532,16 @@ export function traitSpeedBonus(fighter, foe, battle) {
   emit('speed', ctx, probe.traits);
   return ctx.speedStage;
 }
+
+/**
+ * Flat speed points ignored on the opponent by `foe`'s active traits for the acting-order check
+ * (e.g. 晨曦之星战甲 SuitID=447: ignores 10 foe speed during this round if unstatused at turnStart, PvP only).
+ */
+export function traitIgnoredFoeSpeed(foe, battle) {
+  if (!foe || foe.hp <= 0 || (battle?.boss ?? 0) !== 0) return 0;
+  const round = battle?.round ?? 0;
+  const rec = foe.traitState?.['chenxi:ignoreFoeSpd'];
+  if (rec && rec.a === 1 && rec.b === round && round > 0) return rec.n ?? 0;
+  if (foe.traits?.some(n => n.op === 'chenxiTurnStart') && (foe.statuses?.length ?? 0) === 0) return 10;
+  return 0;
+}

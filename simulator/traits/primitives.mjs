@@ -335,6 +335,61 @@ export const PRIMITIVES = {
     }
     return gain > 0 || boost > 0;
   },
+  // 晨曦之星战甲套装 (SuitID=447): 仅限赛尔间对战 (boss === 0)
+  chenxiTurnStart(_node, ctx) {
+    if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
+    if (!ctx.self.traitState) ctx.self.traitState = {};
+    const round = ctx.state?.round ?? 0;
+    const noStatus = (ctx.self.statuses?.length ?? 0) === 0;
+    // k:'this', a:1, l:1 expires automatically in endTraitTurn so preview checks fall back to live status.
+    ctx.self.traitState['chenxi:ignoreFoeSpd'] = {k: 'this', a: 1, p: 0, l: 1, b: round, e: 0, n: noStatus ? 10 : 0};
+    return noStatus;
+  },
+  chenxiOutgoing(_node, ctx) {
+    if ((ctx.state?.boss ?? 0) !== 0) return false;
+    const pct = ctx.self.hp * 2 > ctx.self.maxHp ? 20 : 10;
+    applyOutgoingAmp(ctx, pct, {extra: false});
+    return true;
+  },
+  chenxiAfterAttack(_node, ctx) {
+    if ((ctx.state?.boss ?? 0) !== 0) return false;
+    if (![1, 2].includes(Number(ctx.move?.Category))) return false;
+    if (ctx.self.hp <= 0) return false;
+    const amt = ctx.self.hp * 2 > ctx.self.maxHp ? 200 : 100;
+    if (ctx.approx) {
+      if (ctx.targetHpAfter != null && ctx.targetHpAfter <= 0) return false;
+      ctx.bonusDamage = (ctx.bonusDamage ?? 0) + amt;
+      return true;
+    }
+    if (!ctx.foe || ctx.foe.hp <= 0) return false;
+    const dealt = applyChanneledDamage(ctx, ctx.foe, amt, 'fixed');
+    if (dealt > 0) ctx.log?.(`${ctx.foe.name} 受到 ${ctx.self.name} 晨曦之星战甲附加的 ${dealt} 点固定伤害`);
+    return dealt > 0;
+  },
+  chenxiIncoming(_node, ctx) {
+    if ((ctx.state?.boss ?? 0) !== 0) return false;
+    if (ctx.move && ![1, 2].includes(Number(ctx.move.Category))) return false;
+    const cut = ctx.self.hp * 2 < ctx.self.maxHp ? 20 : 10;
+    if (ctx.approx) {
+      ctx.incomingMul *= (100 - cut) / 100;
+      return true;
+    }
+    ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + cut;
+    return true;
+  },
+  chenxiAfterFoeAttack(_node, ctx) {
+    if ((ctx.state?.boss ?? 0) !== 0) return false;
+    if (![1, 2].includes(Number(ctx.move?.Category))) return false;
+    if (ctx.self.hp <= 0) return false;
+    const amt = ctx.self.hp * 2 < ctx.self.maxHp ? 200 : 100;
+    if (ctx.approx) {
+      ctx.healTotal = (ctx.healTotal ?? 0) + amt;
+      return true;
+    }
+    const gained = ctx.heal(ctx.self, amt);
+    if (gained > 0) ctx.log?.(`${ctx.self.name} 晨曦之星战甲触发：对手攻击后恢复 ${gained} 点体力`);
+    return gained > 0;
+  },
 };
 
 installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
