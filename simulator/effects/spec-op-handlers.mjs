@@ -1,7 +1,7 @@
 // Consumption handlers for all 18 meta-skill dead spec.ops & marks.
 // Kept isolated in this module so engine.mjs / damage-pipeline.mjs / statuses.mjs / ops.mjs / conditional-stage.mjs
 // only need minimal single-line helper hooks.
-import {applyStatus, STATUS_DEFS} from '../statuses.mjs';
+import {applyStatus, consumeStatusChanceBoost, STATUS_DEFS} from '../statuses.mjs';
 import {
   addStage,
   applyChanneledDamage,
@@ -303,12 +303,18 @@ export function procSpecStatUpCleared(victim, attacker, clearedCount, ctx) {
     if (!isActiveEffect(fx)) continue;
     const op = fx.spec?.op;
     if (op !== 'onStatUpClearedStatusOrCrit' && op !== 'onStatUpClearedStatusOrImmune') continue;
-    const chance = fx.spec?.chance ?? 100;
+    const rawChance = fx.spec?.chance ?? 100;
     const sid = fx.spec?.statusId;
     const hits = fx.spec?.hits ?? 1;
     let inflicted = false;
-    if (attacker.hp > 0 && sid != null && random() * 100 < chance && !ctx?.blocksStatus?.(attacker, sid)) {
-      inflicted = applyStatus(attacker, sid, null, log, victim, false, random);
+    if (attacker.hp > 0 && sid != null) {
+      const chance = rawChance < 100 ? consumeStatusChanceBoost(victim, rawChance, log) : rawChance;
+      const blocked = rawChance < 100 && Boolean(ctx?.onStatusChance?.(victim, attacker, chance)?.blocked);
+      if (!blocked && random() * 100 < chance && !ctx?.blocksStatus?.(attacker, sid)) {
+        inflicted = applyStatus(attacker, sid, null, log, victim, false, random);
+      } else if (victim?._miZhouResistCap) {
+        victim._miZhouResistCap = 0;
+      }
     }
     if (!inflicted) {
       if (op === 'onStatUpClearedStatusOrCrit') {
@@ -391,13 +397,19 @@ export function procSpecTurnEndEffects(fighter, ctx) {
     }
 
     if (op === 'turnEndStatusOrFlatGuard') {
-      const chance = effect.spec.chance ?? 100;
+      const rawChance = effect.spec.chance ?? 100;
       const sid = effect.spec.statusId;
       const hits = effect.spec.hits ?? 1;
       const reduce = effect.spec.reduce ?? 0;
       let inflicted = false;
-      if (ctx.target?.hp > 0 && sid != null && ctx.random() * 100 < chance && !ctx.blocksStatus?.(ctx.target, sid)) {
-        inflicted = applyStatus(ctx.target, sid, null, ctx.log, fighter, false, ctx.random);
+      if (ctx.target?.hp > 0 && sid != null) {
+        const chance = rawChance < 100 ? consumeStatusChanceBoost(fighter, rawChance, ctx.log) : rawChance;
+        const blocked = rawChance < 100 && Boolean(ctx.onStatusChance?.(fighter, ctx.target, chance)?.blocked);
+        if (!blocked && ctx.random() * 100 < chance && !ctx.blocksStatus?.(ctx.target, sid)) {
+          inflicted = applyStatus(ctx.target, sid, null, ctx.log, fighter, false, ctx.random);
+        } else if (fighter?._miZhouResistCap) {
+          fighter._miZhouResistCap = 0;
+        }
       }
       if (!inflicted && reduce > 0) {
         fighter.effects.push({

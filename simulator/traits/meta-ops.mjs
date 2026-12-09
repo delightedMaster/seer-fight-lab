@@ -384,6 +384,13 @@ export function installMetaPrimitives(PRIMITIVES) {
       if (self.hp > 0 || (self.level ?? 100) < 100 || !foe || foe.hp <= 0) return false;
       // 原文「自身于战斗阶段内受到致死伤害且死亡时」：回合开始/回合结束阶段的死亡不触发
       if (ctx.state && ctx.state.inBattlePhase === false) return false;
+      // 战斗阶段行动中按时点一览 §5.1 (L380) 延后至「机盖弹伤」节点（晚于行动后/行动结束时、早于死亡结算时点），
+      // 避免攻击方后续 afterAttack 固伤在机盖回 1 血后错误补刀。
+      if (ctx.state?._deferGaiaReflect) {
+        ctx.state._pendingGaiaReflect ??= [];
+        if (!ctx.state._pendingGaiaReflect.includes(self)) ctx.state._pendingGaiaReflect.push(self);
+        return false;
+      }
       const roundNum = ctx.state?.round ?? ctx.round ?? 0;
       const dmg = self.roundSkillDmg?.r === roundNum ? self.roundSkillDmg.n : (self.roundDmg?.r === roundNum ? self.roundDmg.n : 0);
       if (!(dmg > 0)) return false;

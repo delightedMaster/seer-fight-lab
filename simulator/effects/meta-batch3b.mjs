@@ -1,7 +1,7 @@
 // Meta BP Batch 3B skill SideEffects: 帝皇之戎 (4950), 薇尔诗 (4000), 万霆神律·雷伊 (4946).
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp} from './ops.mjs';
 import {STATUS_DEFS, engineStatusFromClient, applyStatus} from '../statuses.mjs';
-import {putStatus} from './conditional-status.mjs';
+import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 
@@ -280,7 +280,7 @@ export function buildMetaBatch3B(h) {
     }),
     2533: after((c, a) => {
       const sid = eng(a[1]);
-      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       for (const sl of c.self.moves || []) if ((sl.maxPp ?? 0) > sl.pp) sl.pp = Math.min(sl.maxPp, sl.pp + a[2]);
       c.log(`${c.self.name} 异常未触发，全技能恢复 ${a[2]} 点 PP`);
     }),
@@ -540,7 +540,7 @@ export function buildMetaBatch3B(h) {
       const hpBefore = c.target.hp;
       const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
       h.logDrain(c, removed, gained);
-      if (c.target.hp >= hpBefore && roll(c, a[1])) {
+      if (c.target.hp >= hpBefore && rollStatusChance(c, a[1])) {
         const sid = eng(a[2]);
         if (sid) putStatus(c, 'foe', sid, null);
       }

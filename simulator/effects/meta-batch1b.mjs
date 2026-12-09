@@ -5,7 +5,7 @@ import {
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient,
 } from '../statuses.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseFoeUp, clearSelfDown} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 
@@ -149,7 +149,7 @@ export function procShieldBreakAuras(fighter, foe, ctx) {
       ctx.log(`${fighter.name} 的护盾消失，对 ${foe.name} 造成 ${dealt} 点固定伤害`);
       fired = true;
     }
-    if (statusId != null && foe.hp > 0 && roll(ctx, chance)) {
+    if (statusId != null && foe.hp > 0 && rollStatusChance(ctx, chance, {attacker: fighter, victim: foe})) {
       putStatus({...ctx, self: fighter, target: foe}, 'foe', statusId);
       fired = true;
     }
@@ -220,7 +220,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   });
 
   def(1337, '高血概率异常，未触发则消除对手回合类效果', ['afterAttack'], (c, a) => {
-    const triggered = c.self.hp > c.target.hp && roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]));
+    const triggered = c.self.hp > c.target.hp && rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]));
     if (triggered) return true;
     return clearedRound(c);
   });
@@ -235,7 +235,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   });
 
   def(1756, '消除回合类效果，成功概率异常，否则下N次对手属性技能无效', ['afterAttack'], (c, a) => {
-    if (clearedRound(c) && roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
+    if (clearedRound(c) && rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
     h.grantTurn(c.self, 1756, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe', left: a[2]}});
     c.log(`${c.target.name} 下 ${a[2]} 次属性技能无效`);
     return true;
@@ -252,7 +252,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   }
 
   def(2616, '概率异常，未触发则对手N回合内属性技能无效', ['afterAttack'], (c, a) => {
-    if (roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
+    if (rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
     h.grantTurn(c.self, 2616, a[2], {spec: {op: 'blockStatus', chance: 100, actsOn: 'foe'}});
     h.announceTurn(c, c.target, 2616, a[2]);
     return true;
@@ -498,7 +498,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   }, {ignoreAttackImmune: true});
 
   def(1837, '概率异常，未触发则令自身全属性下降', ['afterAttack'], (c, a) => {
-    if (roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
+    if (rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
     return h.buffAll(c, -a[2], c.self);
   });
 

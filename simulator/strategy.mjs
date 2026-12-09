@@ -190,7 +190,6 @@ const noBlow = () => ({dealt:0, heal:0, recoil:0, strikeDamage:0, attacked:false
 export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null, foeAction = null} = {}) {
   if (action?.item) return Infinity;
   const fighter = state.fighters[side];
-  if (Number.isInteger(action) && hasPriorityBlock(fighter)) return -999;
   const move = Number.isInteger(action) ? moveById(data, action) : null;
   let value = move?.Priority ?? -999;
   if (!move) return value;
@@ -222,6 +221,7 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   value += FORCED_FIRST_BONUS * tier;
   // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
   if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state, {move, nextRound: true}).priorityAdd;
+  if (hasPriorityBlock(fighter) && value > 0) value = 0;
   return value;
 }
 /** Effect 39: expected PP after the round-start drain, and the chance each side still has PP to act. Does not mutate. */
