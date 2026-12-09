@@ -567,14 +567,42 @@ export function tickStatusDurations(fighters, ctx) {
   }
 }
 
+// Observer for every probabilistic status-attach roll (万霆神律·雷伊 2146 场下辰律). Set by the engine per step.
+let statusChanceObserver = null;
+export function setStatusChanceObserver(fn) {
+  statusChanceObserver = typeof fn === 'function' ? fn : null;
+}
+
+/** 无极圣武 亮节 (effectDes 301): held by a fighter that passed 砥砺. */
+export function hasLiangjie(fighter) {
+  return (fighter?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'liangjie');
+}
+
+/**
+ * Final chance (0-100) of one probabilistic status-attach effect executed by `attacker`, after gem boosts.
+ * 亮节：自身概率不高于 50% 的异常状态附加效果概率下降至 0（秘咒等提升后 > 50% 则不受影响）。
+ * Also notifies the status-chance observer with the nominal chance (2146 场下辰律)。
+ */
+export function finalizeStatusChance(attacker, chance, log) {
+  let out = chance;
+  if (statusChanceObserver && attacker && chance > 0 && chance < 100) {
+    try { statusChanceObserver(attacker, chance); } catch { /* observer must never break a roll */ }
+  }
+  if (out > 0 && out <= 50 && hasLiangjie(attacker)) {
+    log?.(`${attacker.name} 处于亮节，${out}% 的异常状态附加概率下降至 0`);
+    out = 0;
+  }
+  return out;
+}
+
 export function consumeStatusChanceBoost(attacker, baseChance, log) {
   const boost = attacker?.nextStatusBoost;
-  if (!boost || !(baseChance > boost.minChance)) return baseChance;
+  if (!boost || !(baseChance > boost.minChance)) return finalizeStatusChance(attacker, baseChance, log);
   attacker.nextStatusBoost = null;
   attacker._miZhouResistCap = boost.boostPct;
   const boosted = Math.min(100, baseChance + boost.boostPct);
   log?.(`${attacker.name} 触发秘咒宝石，异常状态附加概率提升 ${boost.boostPct}%（${baseChance}% → ${boosted}%）`);
-  return boosted;
+  return finalizeStatusChance(attacker, boosted, log);
 }
 
 export function tryInflictFromEffect(effect, self, target, random, log) {
