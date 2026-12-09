@@ -31,6 +31,28 @@ export const YINGYI_PINK_REDUCE_STEP_LOSS = 15;
 export const YINGYI_PINK_REDUCE_STEP_PCT = 5;
 export const YINGYI_PINK_REDUCE_MAX = 25;
 
+/** 晨曦之星战甲 constants (equip.json SuitID=447). */
+export const CHENXI_IGNORE_FOE_SPD = 10;
+export const CHENXI_OUTGOING_BASE_PCT = 10;
+export const CHENXI_OUTGOING_HIGH_PCT = 20;
+export const CHENXI_FIXED_BASE = 100;
+export const CHENXI_FIXED_HIGH = 200;
+export const CHENXI_INCOMING_BASE_PCT = 10;
+export const CHENXI_INCOMING_LOW_PCT = 20;
+export const CHENXI_HEAL_BASE = 100;
+export const CHENXI_HEAL_LOW = 200;
+
+/** Active selectable PvP suits (晨曦之星战甲 / 影翼裁决 二选一). */
+export const SELECTABLE_SUIT_IDS = Object.freeze(['chenxi_zhixing', 'yingyi_caijue']);
+
+export const CHENXI_ASSUMPTIONS = [
+  '仅限赛尔与赛尔间对战（boss === 0 时生效）。',
+  '回合开始时若己方在场精灵不处于异常状态，当回合先后手判定忽略对手 10 点速度（在最终速度比较前扣减对手 10 点有效速度）。',
+  '增伤（+10%，体力严格高于 1/2 时翻倍至 +20%）与减伤（-10%，体力严格低于 1/2 时翻倍至 -20%）均进入通用加算增/减伤乘区。',
+  '自身攻击后附加 100 点固定伤害（体力严格高于 1/2 时翻倍至 200 点），走粉伤通道；仅攻击技能命中后触发（含 0 红，未命中与属性技能不触发）。',
+  '对手攻击后自身恢复 100 点体力（体力严格低于 1/2 时翻倍至 200 点），在受击后且存活时即时结算（含 0 红，受击降血至低于 1/2 时按即时血量触发翻倍回血）。',
+];
+
 const STRUCK = 'struck';
 
 export const HUANGYU_ASSUMPTIONS = [
@@ -98,6 +120,16 @@ function yingyiRules() {
   ];
 }
 
+function chenxiRules() {
+  return [
+    {hook: 'turnStart', op: 'chenxiTurnStart'},
+    {hook: 'modifyOutgoing', if: [{op: 'damagingAttack'}], then: [{op: 'chenxiOutgoing'}]},
+    {hook: 'afterAttack', op: 'chenxiAfterAttack'},
+    {hook: 'modifyIncoming', op: 'chenxiIncoming'},
+    {hook: 'afterHit', op: 'chenxiAfterFoeAttack'},
+  ];
+}
+
 function freeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
@@ -109,17 +141,21 @@ function freeze(value) {
 const huangyuCompiled = huangyuRules();
 validateTraits(huangyuCompiled);
 const yingyiCompiled = yingyiRules();
+validateTraits(yingyiCompiled);
+const chenxiCompiled = chenxiRules();
+validateTraits(chenxiCompiled);
 
 export const SUITS = {
-  huangyu_shenlin: {
-    id: 'huangyu_shenlin',
-    name: '皇御神临战甲',
-    pieces: ['皇御头盔', '皇御机甲', '皇御腰带', '皇御战靴'],
-    bonus: {hp: 105, def: 55, spDef: 55, spd: 55},
-    description: '己方背包内精灵双防+55，速度+55，体力+105；己方在场精灵受到攻击时，若受到的攻击伤害低于300则附加给对手300点固定伤害，若受到的攻击伤害不低于300则己方下1次造成的攻击伤害提升40%(切换则延续至下只精灵)，若登场首回合受到攻击则当回合结束时额外恢复自身最大体力的1/4；回合结束时，若己方在场精灵当回合未受到攻击，则下回合使用攻击技能后附加自身最大体力15%的百分比伤害(仅限赛尔与赛尔间对战)',
-    assumptions: HUANGYU_ASSUMPTIONS,
-    rules: freeze(huangyuCompiled),
-    source: '手册截图：皇御神临战甲（四件套）',
+  chenxi_zhixing: {
+    id: 'chenxi_zhixing',
+    suitId: 447,
+    name: '晨曦之星战甲',
+    pieces: ['晨曦战盔', '晨曦机甲', '晨曦束腰', '晨曦战靴'],
+    bonus: {hp: 60, spd: 60},
+    description: '背包内所有精灵速度、体力+60，回合开始时若己方在场精灵不处于异常状态则当回合忽略对手10点速度；己方在场精灵造成的攻击伤害提升10%且自身攻击后附加100点固定伤害，体力高于1/2时效果翻倍；己方在场精灵受到的攻击伤害减少10%且对手攻击后自身恢复100点体力，体力低于1/2时效果翻倍；（仅限赛尔与赛尔间对战）',
+    assumptions: CHENXI_ASSUMPTIONS,
+    rules: freeze(chenxiCompiled),
+    source: 'equip.json SuitID=447：晨曦之星战甲（四件套）',
   },
   yingyi_caijue: {
     id: 'yingyi_caijue',
@@ -136,6 +172,18 @@ export const SUITS = {
     rules: freeze(yingyiCompiled),
     source: 'equip.json SuitID=462：影翼裁决（四件套）',
   },
+  // 保留历史底层定义以兼容既有单元测试与历史对局回放；默认选择池（listSuits / SUIT_POOL）仅提供晨曦与影翼二选一。
+  huangyu_shenlin: {
+    id: 'huangyu_shenlin',
+    suitId: 429,
+    name: '皇御神临战甲',
+    pieces: ['皇御头盔', '皇御机甲', '皇御腰带', '皇御战靴'],
+    bonus: {hp: 105, def: 55, spDef: 55, spd: 55},
+    description: '己方背包内精灵双防+55，速度+55，体力+105；己方在场精灵受到攻击时，若受到的攻击伤害低于300则附加给对手300点固定伤害，若受到的攻击伤害不低于300则己方下1次造成的攻击伤害提升40%(切换则延续至下只精灵)，若登场首回合受到攻击则当回合结束时额外恢复自身最大体力的1/4；回合结束时，若己方在场精灵当回合未受到攻击，则下回合使用攻击技能后附加自身最大体力15%的百分比伤害(仅限赛尔与赛尔间对战)',
+    assumptions: HUANGYU_ASSUMPTIONS,
+    rules: freeze(huangyuCompiled),
+    source: '手册截图：皇御神临战甲（四件套）',
+  },
 };
 
 export function suitById(id) {
@@ -146,5 +194,5 @@ export function suitById(id) {
 }
 
 export function listSuits() {
-  return Object.values(SUITS);
+  return SELECTABLE_SUIT_IDS.map((id) => SUITS[id]);
 }
