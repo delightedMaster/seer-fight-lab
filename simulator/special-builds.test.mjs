@@ -71,6 +71,8 @@ test('1. 3 颗新刻印数值精准对齐 mintmark.json 且保持 MINTMARKS_HOLY
   const expected = {
     heng_juren_alpha: {wikiPageId: 41317, name: '衡·巨刃α', bonus: {hp: 115, atk: 58, def: 0, spAtk: 0, spDef: 0, spd: 0}},
     wuxian_alpha: {wikiPageId: 42319, name: '圣战之无限α', bonus: {hp: 113, atk: 50, def: 25, spAtk: 50, spDef: 25, spd: 0}},
+    jie_alpha: {wikiPageId: 42316, name: '圣战之界α', bonus: {hp: 90, atk: 32, def: 40, spAtk: 0, spDef: 40, spd: 28}},
+    zhen_alpha: {wikiPageId: 42317, name: '圣战之阵α', bonus: {hp: 90, atk: 0, def: 40, spAtk: 32, spDef: 40, spd: 28}},
     yanyue_alpha: {wikiPageId: 41325, name: '偃月之云α', bonus: {hp: 95, atk: 0, def: 52, spAtk: 0, spDef: 52, spd: 0}},
   };
 
@@ -109,20 +111,23 @@ test('1. 3 颗新刻印数值精准对齐 mintmark.json 且保持 MINTMARKS_HOLY
     }
   }
 
-  // buildPresetStats recognizes all 3 new mintmarks
+  // buildPresetStats recognizes jie_alpha / zhen_alpha and standard bulk uses 3x 圣战盾印
   const mon4677 = rosterById.get(4677).entry.monster;
   const baseNoMark = buildPresetStats(mon4677, {mode: 'pvp', natureId: 'sassy', mintmarkIds: [], evs: {hp: 255, def: 128, spDef: 127}});
-  const with3Yanyue = buildPresetStats(mon4677, {
+  const with3Zhen = buildPresetStats(mon4677, {
     mode: 'pvp',
     natureId: 'sassy',
-    mintmarkIds: ['yanyue_alpha', 'yanyue_alpha', 'yanyue_alpha'],
+    mintmarkIds: ['zhen_alpha', 'zhen_alpha', 'zhen_alpha'],
     evs: {hp: 255, def: 128, spDef: 127},
   });
-  assert.equal(with3Yanyue.hp, baseNoMark.hp + 95 * 3);
-  assert.equal(with3Yanyue.def, baseNoMark.def + 52 * 3);
-  assert.equal(with3Yanyue.spDef, baseNoMark.spDef + 52 * 3);
-  assert.equal(with3Yanyue.atk, baseNoMark.atk);
-  assert.equal(with3Yanyue.spAtk, baseNoMark.spAtk);
+  assert.equal(with3Zhen.hp, baseNoMark.hp + 90 * 3);
+  assert.equal(with3Zhen.def, baseNoMark.def + 40 * 3);
+  assert.equal(with3Zhen.spDef, baseNoMark.spDef + 40 * 3);
+  assert.equal(with3Zhen.atk, baseNoMark.atk);
+  assert.equal(with3Zhen.spAtk, baseNoMark.spAtk + 32 * 3);
+  assert.equal(with3Zhen.spd, baseNoMark.spd + 28 * 3);
+  assert.deepEqual(BUILD_ARCHETYPES.bulk.resolve(true).mintmarkIds, ['jie_alpha', 'jie_alpha', 'jie_alpha']);
+  assert.deepEqual(BUILD_ARCHETYPES.bulk.resolve(false).mintmarkIds, ['zhen_alpha', 'zhen_alpha', 'zhen_alpha']);
 });
 
 test('2. 3056 圣甲·盖亚与 3637 不灭地威·萨瑞卡在 fixed/random/非法流派下强制锁定 press_def + critPct=0 + 强袭', () => {
@@ -206,7 +211,8 @@ test('3. 4677 星辰万象·天启星魂 3 套专属流派在晨曦与影翼下�
       // Strict Atk vs SpAtk invariants across all suits & titles
       assert.ok(specCfg.stats.spAtk > specCfg.stats.atk, `4677 star_spec_bulk (${suit}/${title}): spAtk ${specCfg.stats.spAtk} > atk ${specCfg.stats.atk}`);
       assert.ok(physCfg.stats.atk > physCfg.stats.spAtk, `4677 star_phys_bulk (${suit}/${title}): atk ${physCfg.stats.atk} > spAtk ${physCfg.stats.spAtk}`);
-      assert.equal(pureCfg.stats.atk, pureCfg.stats.spAtk, `4677 star_pure_bulk (${suit}/${title}): atk ${pureCfg.stats.atk} === spAtk ${pureCfg.stats.spAtk}`);
+      assert.ok(pureCfg.stats.spAtk > pureCfg.stats.atk, `4677 star_pure_bulk (${suit}/${title}): 3x 圣战之阵α spAtk ${pureCfg.stats.spAtk} > atk ${pureCfg.stats.atk}`);
+      assert.equal(pureCfg.stats.spAtk - pureCfg.stats.atk, 32 * 3, `4677 star_pure_bulk (${suit}/${title}) spAtk leads atk by exactly 96`);
       assert.ok(pureCfg.stats.def > specCfg.stats.def && pureCfg.stats.spDef > specCfg.stats.spDef, `4677 star_pure_bulk (${suit}/${title}) has higher dual Def`);
       assert.equal(specCfg.stats.atk + specCfg.stats.spAtk, physCfg.stats.atk + physCfg.stats.spAtk, 'star_spec_bulk & star_phys_bulk have identical dual-attack sum');
       assert.equal(specCfg.resistance.critPct, 35);
@@ -291,32 +297,28 @@ test('3. 4677 星辰万象·天启星魂 3 套专属流派在晨曦与影翼下�
       `star_phys_bulk (${suit}) 28810 (Physical) must drain exact 240 (30% of 400+400) compared to star_spec_bulk (Special)`,
     );
 
-    // (c) star_pure_bulk: 开局星启双持星赐(29)+星哲(33)，全免控
+    // (c) star_pure_bulk: 狂妄 + 3×圣战之阵α，特攻偏高 -> 开局星启单星哲(33)，第五 28810 转特攻(Category 2)且享先制 +1
     const bPure = createBattle({seed: 703, mode: 'experimental', fighters: [pureCfg, structuredClone(foeCfg)]}, data);
     const fPure = bPure.fighters[0];
-    assert.ok(fPure.statuses.some(s => s.id === 29), `star_pure_bulk (${suit}) entry must grant 星赐(29)`);
     assert.ok(fPure.statuses.some(s => s.id === 33), `star_pure_bulk (${suit}) entry must grant 星哲(33)`);
-    assert.equal(resolveTianwuCategory(fPure), null, `star_pure_bulk (${suit}) dual-star does not convert 28810`);
-    // Full control immunity via engine soul hook metaBatch4BBlocks (Paralysis=5, Fatigue=6, Fear=7, Sleep=8, Freeze=16)
-    for (const ctrlId of [5, 6, 7, 8, 16]) {
-      assert.equal(
-        metaBatch4BBlocks(fPure, 'status', ctrlId),
-        true,
-        `star_pure_bulk (${suit}) dual-star must block control status ${ctrlId}`,
-      );
-    }
-    // Live battle check: foe uses 100% control move (3673's 睡眠/疲惫 or any 100% control move) against resistance-nulled fPure
-    fPure.resistance = null;
-    const ctrlMove = data.moves.find(m => m.MustHit === 1 && Array.isArray(m.SideEffect) && m.SideEffect.includes(12));
-    if (ctrlMove) {
-      bPure.fighters[1].moves[0] = {id: ctrlMove.ID, pp: 10, maxPp: 10, fifth: false};
-      const bPure1 = stepBattle(bPure, [{type: 'item', item: 'hp'}, ctrlMove.ID], data);
-      assert.equal(
-        bPure1.fighters[0].statuses.some(s => [5, 6, 7, 8].includes(s.id)),
-        false,
-        `star_pure_bulk (${suit}) dual-star blocks control in live stepBattle`,
-      );
-    }
+    assert.equal(fPure.statuses.some(s => s.id === 29), false, `star_pure_bulk (${suit}) entry must NOT grant 星赐(29)`);
+    assert.equal(resolveTianwuCategory(fPure), 2, `star_pure_bulk (${suit}) fifth move 28810 converts to Special(2)`);
+    assert.equal(metaBatch4BBlocks(fPure, 'status', 7), true, `star_pure_bulk (${suit}) 星哲 must block 害怕(7)`);
+    bPure.fighters[1].stats.spd = 999;
+    bPure.fighters[0].stats.spd = 100;
+    const bPure1 = stepBattle(bPure, [28810, foePrio0Move], data, undefined, {meanRoll: true});
+    const pureStarActIdx = bPure1.events.findIndex(e => e.text?.includes('魂·天忤太虚'));
+    const pureFoeActIdx = bPure1.events.findIndex(e => e.text?.includes(bPure.fighters[1].name) && e.text?.includes('使用'));
+    assert.ok(pureStarActIdx >= 0 && (pureFoeActIdx < 0 || pureStarActIdx < pureFoeActIdx), `star_pure_bulk (${suit}) 28810 (+1 prio) must act before faster prio-0 foe`);
+
+    // (d) 边界核验：双攻严格相等（atk === spAtk）时星启不附加星赐(29)也不附加星哲(33)
+    const equalCfg = structuredClone(pureCfg);
+    equalCfg.stats.spAtk = equalCfg.stats.atk;
+    const bEq = createBattle({seed: 705, mode: 'experimental', fighters: [equalCfg, structuredClone(foeCfg)]}, data);
+    const fEq = bEq.fighters[0];
+    assert.equal(fEq.statuses.some(s => s.id === 29), false, `4677 equal atk===spAtk (${suit}) must NOT grant 星赐(29)`);
+    assert.equal(fEq.statuses.some(s => s.id === 33), false, `4677 equal atk===spAtk (${suit}) must NOT grant 星哲(33)`);
+    assert.equal(resolveTianwuCategory(fEq), null, `4677 equal atk===spAtk (${suit}) must NOT convert 28810`);
   }
 });
 
@@ -377,9 +379,15 @@ test('4. sampleTeamBuildConfigs 兼容旧 build-profile-30p.json (4维权重) �
     },
   };
   const rng2 = makeRng(999);
+  const e4677 = rosterById.get(4677).entry;
+  const expectedPure = buildPeakFighterConfig(e4677, e4677.monster, {
+    archetype: 'star_pure_bulk',
+    suit: 'chenxi_zhixing',
+    title: 'shenhua',
+  });
   for (let t = 0; t < 20; t++) {
     const [cfg4677] = sampleTeamBuildConfigs(roster, [i4677], rng2, newProfile);
-    assert.equal(cfg4677.stats.atk, cfg4677.stats.spAtk, 'new profile weight [0,0,1] must select star_pure_bulk');
+    assert.deepEqual(cfg4677.stats, expectedPure.stats, 'new profile weight [0,0,1] must select star_pure_bulk');
   }
 });
 

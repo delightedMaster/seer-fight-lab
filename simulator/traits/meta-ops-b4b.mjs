@@ -338,10 +338,8 @@ function performStarQi(self, statusEndRound, log, random) {
     applyStatus(self, 29, 2, log, self, false, random, {convert: true});
   } else if (spAtk > atk) {
     applyStatus(self, 33, 2, log, self, false, random, {convert: true});
-  } else {
-    applyStatus(self, 29, 2, log, self, false, random, {convert: true});
-    applyStatus(self, 33, 2, log, self, false, random, {convert: true});
   }
+  // 双攻相等（atk === spAtk）时星启不附加星赐或星哲
 }
 
 /** Check if Batch 4B souls block status (天启帝君 / 天启星魂星赐星哲). */
@@ -541,7 +539,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     // =================== 星辰万象·天启星魂 (1879) ===================
     starSoulEntry(_node, ctx) {
       if (ctx.approx) return false;
-      // 每次登场进行星启：先解除自身异常（若清除成功记录当/下回合异常结束），再依双攻大小获 2 回合星赐(29)/星哲(33)/双持
+      // 每次登场进行星启：先解除自身异常（若清除成功记录当/下回合异常结束），再依双攻大小获 2 回合星赐(29)或星哲(33)（双攻相等不附加）
       const curRound = ctx.state?.round ?? 0;
       const targetRound = (curRound === 0 || ctx.state?.phase === 'switch') ? curRound + 1 : curRound;
       performStarQi(ctx.self, targetRound, ctx.log, ctx.random);

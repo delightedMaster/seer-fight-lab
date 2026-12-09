@@ -105,8 +105,8 @@ export const BUILD_ARCHETYPES = {
         evs: {hp: 255, def: 128, spDef: 127},
         natureId: isPhys ? 'impish' : 'calm',
         mintmarkIds: isPhys
-          ? ['feng_alpha', 'feng_alpha', 'feng_alpha']
-          : ['wu_alpha', 'wu_alpha', 'wu_alpha'],
+          ? ['jie_alpha', 'jie_alpha', 'jie_alpha']
+          : ['zhen_alpha', 'zhen_alpha', 'zhen_alpha'],
       };
     },
   },
@@ -152,7 +152,7 @@ export const BUILD_ARCHETYPES = {
       return {
         evs: {hp: 255, def: 128, spDef: 127},
         natureId: 'sassy',
-        mintmarkIds: ['yanyue_alpha', 'yanyue_alpha', 'yanyue_alpha'],
+        mintmarkIds: ['zhen_alpha', 'zhen_alpha', 'zhen_alpha'],
       };
     },
   },
