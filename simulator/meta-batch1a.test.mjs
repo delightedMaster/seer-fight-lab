@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadData, defaultDataRoot} from './data.mjs';
+import {buildCatalog} from './catalog.mjs';
+import {defaultRegularMoveIds} from './default-moves.mjs';
 import {createBattle, stepBattle, cloneBattleState, support} from './engine.mjs';
 import {soulOptions} from './souls/catalog.mjs';
 import {hasOverclock} from './statuses.mjs';
@@ -27,7 +29,7 @@ test('SP playable monster 13311 (圣光灵神SP) loads into data and battle', ()
 test('Batch 1A: all 4 full-build souls compile cleanly with short/long agreement and core moves pass strict support', () => {
   const checks = [
     {id: 3056, soulId: 'effectIcon:410', moves: [19366, 24779, 24780, 19368, 19369]},
-    {id: 3673, soulId: 'effectIcon:959', moves: [26274, 26275, 32340, 32341, 32339]},
+    {id: 3673, soulId: 'effectIcon:959', moves: [26274, 26275, 32340, 32336, 32341, 32339]},
     {id: 3896, soulId: 'effectIcon:1959', moves: [26809, 26810, 33462, 33463, 33461]},
     {id: 3432, soulId: 'effectIcon:2150', moves: [29465, 38551, 38552, 38553, 25652, 25653]},
   ];
@@ -227,4 +229,31 @@ test('Batch 1A souls survive cloneBattleState with zero mutation leakage', () =>
   const cloned = cloneBattleState(b);
   stepBattle(cloned, [38551, 33463], data);
   assert.equal(JSON.stringify(b), snap, 'stepping cloned battle must not mutate original');
+});
+
+test('艾夏拉 灵剑封魂(32336) executes 1359+795 and catalog defaults match updated builds', () => {
+  const b = makeBattle(
+    {
+      monsterId: 3673,
+      moveIds: [26274, 26275, 32340, 32336, 32341],
+      stats: {hp: 900, atk: 200, def: 260, spAtk: 420, spDef: 260, spd: 360},
+      soul: {mode: 'model', id: 'effectIcon:959'},
+    },
+    {
+      monsterId: 3788,
+      moveIds: [32907, 26542, 26543, 32911, 32912],
+      stats: {hp: 1500, atk: 420, def: 300, spAtk: 200, spDef: 300, spd: 300},
+      soul: {mode: 'off'},
+    },
+  );
+  b.fighters[0].stages.spAtk = -2;
+  const r1 = stepBattle(b, [32336, wait], data);
+  assert.equal(r1.fighters[1].stages.spAtk, -2, '灵剑封魂应将自身特攻-2反馈给对手');
+  assert.equal(r1.fighters[0].stages.spAtk, 1, '灵剑封魂反馈成功后应解除弱化并全属性+1');
+
+  const catalog = buildCatalog(data);
+  const hunyuan = catalog.monsters.find(m => m.ID === 3788);
+  const aishara = catalog.monsters.find(m => m.ID === 3673);
+  assert.deepEqual(defaultRegularMoveIds(hunyuan, catalog), [32907, 26542, 26543, 32911]);
+  assert.deepEqual(defaultRegularMoveIds(aishara, catalog), [26274, 26275, 32340, 32336]);
 });

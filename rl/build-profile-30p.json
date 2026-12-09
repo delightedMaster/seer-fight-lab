@@ -1,0 +1,3128 @@
+{
+  "rule_mode": "sports",
+  "games": 2048,
+  "suitWeights": [
+    0.6284,
+    0.3716
+  ],
+  "titleWeights": [
+    0.3617,
+    0.271,
+    0.3673
+  ],
+  "primaryResWeights": [
+    0.1462,
+    0.1616,
+    0.1483,
+    0.1956,
+    0.1585,
+    0.1897
+  ],
+  "perMonster": {
+    "4186": {
+      "name": "镇世·乔特鲁德",
+      "bestArchetype": "atk_spd",
+      "bestPrimaryRes": "冰封",
+      "archetypeWeights": [
+        0.422,
+        0.2254,
+        0.2109,
+        0.1418
+      ],
+      "primaryResWeights": [
+        0.074,
+        0.1355,
+        0.1722,
+        0.2193,
+        0.3245,
+        0.0744
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38148,
+            38147,
+            29188,
+            29187,
+            37295
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29188,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            38148,
+            38147,
+            907011,
+            29187,
+            37295
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.037,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.5668,
+        0.4332
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29188": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29188": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.3233,
+        0.3227,
+        0.354
+      ]
+    },
+    "4766": {
+      "name": "灭战神决·盖亚",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "疲惫",
+      "archetypeWeights": [
+        0.1016,
+        0.3357,
+        0.256,
+        0.3067
+      ],
+      "primaryResWeights": [
+        0.0513,
+        0.0704,
+        0.3199,
+        0.1958,
+        0.2482,
+        0.1143
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37909,
+            29045,
+            29046,
+            37910,
+            37911
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29046,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            37909,
+            29045,
+            907001,
+            37910,
+            37911
+          ],
+          "dWr": 0,
+          "dCounterWr": -0.037,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.7634,
+        0.2366
+      ],
+      "bestGemPreset": "greedy_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29045": 1800295
+          },
+          "labels": [
+            "战·神罡不灭:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29045": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29045": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.297,
+        0.3575,
+        0.1191,
+        0.2264
+      ]
+    },
+    "3311": {
+      "name": "圣光灵神",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.2105,
+        0.3822,
+        0.1597,
+        0.2476
+      ],
+      "primaryResWeights": [
+        0.2113,
+        0.224,
+        0.1009,
+        0.1278,
+        0.0807,
+        0.2553
+      ],
+      "bestStoneVariant": "slot1_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38633,
+            29506,
+            29507,
+            38634,
+            38635
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29506,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38633,
+            907001,
+            29507,
+            38634,
+            38635
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0741,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.4224,
+        0.5776
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29506": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29506": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.4365,
+        0.268,
+        0.2955
+      ]
+    },
+    "4950": {
+      "name": "帝皇之戎",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.1387,
+        0.2955,
+        0.4368,
+        0.1289
+      ],
+      "primaryResWeights": [
+        0.1586,
+        0.1313,
+        0.1624,
+        0.1999,
+        0.0783,
+        0.2696
+      ],
+      "bestStoneVariant": "slot2_jixie_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38566,
+            29466,
+            29467,
+            38567,
+            38568
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29467,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            38566,
+            29466,
+            903001,
+            38567,
+            38568
+          ],
+          "dWr": 0,
+          "dCounterWr": -0.0526,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29467,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38566,
+            29466,
+            907001,
+            38567,
+            38568
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.1111,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.1797,
+        0.5554,
+        0.2649
+      ],
+      "bestGemPreset": "greedy_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29466": 1800265,
+            "29467": 1800265
+          },
+          "labels": [
+            "宇·列卿如阳:真实伤害宝石Ⅴ",
+            "瀚·星火灼夜:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29466": 1800265,
+            "29467": 1800006
+          },
+          "labels": [
+            "宇·列卿如阳:冻伤宝石Lv6",
+            "瀚·星火灼夜:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29466": 1800305,
+            "29467": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29466": 1800205,
+            "29467": 1800265
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1874,
+        0.3365,
+        0.1607,
+        0.1341,
+        0.1813
+      ]
+    },
+    "4000": {
+      "name": "薇尔诗",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.2136,
+        0.1345,
+        0.4872,
+        0.1646
+      ],
+      "primaryResWeights": [
+        0.114,
+        0.1205,
+        0.1253,
+        0.1762,
+        0.1342,
+        0.3298
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38420,
+            29371,
+            38421,
+            38422,
+            38423
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38422": 1800220
+          },
+          "labels": [
+            "自由之荣光:追命宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29371": 1800305,
+            "38422": 1800220
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "38420": 1800205,
+            "38422": 1800220
+          }
+        },
+        {
+          "id": "prior_true_dmg",
+          "gems": {
+            "29371": 1800265,
+            "38420": 1800265
+          },
+          "labels": [
+            "白皑之纷争:真实伤害宝石Ⅴ",
+            "沙海之萌芽:真实伤害宝石Ⅴ"
+          ],
+          "reason": "prior"
+        }
+      ],
+      "gemWeights": [
+        0.2124,
+        0.1763,
+        0.1541,
+        0.2741,
+        0.183
+      ]
+    },
+    "3432": {
+      "name": "柯尔霍德",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.1635,
+        0.5907,
+        0.1377,
+        0.108
+      ],
+      "primaryResWeights": [
+        0.1037,
+        0.1486,
+        0.1707,
+        0.1472,
+        0.1695,
+        0.2602
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            29465,
+            38551,
+            38552,
+            25652,
+            38553
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "team_pp_safe",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38551": 1800245
+          },
+          "labels": [
+            "雾影界天:冰封宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "38551": 1800265
+          },
+          "labels": [
+            "雾影界天:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29465": 1800305,
+            "38551": 1800245
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29465": 1800205,
+            "38551": 1800245
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1502,
+        0.2068,
+        0.1966,
+        0.3319,
+        0.1145
+      ]
+    },
+    "4946": {
+      "name": "万霆神律·雷伊",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "害怕",
+      "archetypeWeights": [
+        0.1979,
+        0.2952,
+        0.3061,
+        0.2008
+      ],
+      "primaryResWeights": [
+        0.1877,
+        0.2085,
+        0.1516,
+        0.2072,
+        0.1401,
+        0.1048
+      ],
+      "bestStoneVariant": "slot1_dian_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38536,
+            29455,
+            29456,
+            38537,
+            38538
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29455,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            38536,
+            902501,
+            29456,
+            38537,
+            38538
+          ],
+          "dWr": 0.0333,
+          "dCounterWr": 0.1667,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.3789,
+        0.6211
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38536": 1800275
+          },
+          "labels": [
+            "雷·裂阳圣耀:强能宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "38536": 1800265
+          },
+          "labels": [
+            "雷·裂阳圣耀:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29455": 1800305,
+            "38536": 1800275
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29455": 1800205,
+            "38536": 1800275
+          }
+        }
+      ],
+      "gemWeights": [
+        0.3612,
+        0.0959,
+        0.265,
+        0.1742,
+        0.1037
+      ]
+    },
+    "4800": {
+      "name": "无极圣武",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.2578,
+        0.3417,
+        0.1142,
+        0.2864
+      ],
+      "primaryResWeights": [
+        0.071,
+        0.0855,
+        0.1708,
+        0.1725,
+        0.0869,
+        0.4133
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38086,
+            29149,
+            29150,
+            38087,
+            38088
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29150,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            38086,
+            29149,
+            903001,
+            38087,
+            38088
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": -0.0526,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29149,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38086,
+            907001,
+            29150,
+            38087,
+            38088
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.1852,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.5703,
+        0.2651,
+        0.1646
+      ],
+      "bestGemPreset": "alt_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29150": 1800235,
+            "38086": 1800280
+          },
+          "labels": [
+            "鋭武铭戈:感染宝石Ⅴ",
+            "烈武天征:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29150": 1800235,
+            "38086": 1800036
+          },
+          "labels": [
+            "鋭武铭戈:速度+1宝石Lv6",
+            "烈武天征:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29149": 1800305,
+            "29150": 1800235,
+            "38086": 1800280
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29149": 1800205,
+            "29150": 1800235,
+            "38086": 1800280
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1633,
+        0.1204,
+        0.3655,
+        0.2501,
+        0.1006
+      ]
+    },
+    "3788": {
+      "name": "混元天尊",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "睡眠",
+      "archetypeWeights": [
+        0.284,
+        0.2988,
+        0.173,
+        0.2442
+      ],
+      "primaryResWeights": [
+        0.2294,
+        0.2038,
+        0.174,
+        0.1056,
+        0.0926,
+        0.1946
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            32907,
+            26542,
+            26543,
+            32911,
+            32912
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26543": 1800295
+          },
+          "labels": [
+            "天造草昧:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26543": 1800305
+          },
+          "labels": [
+            "天造草昧:活力保留宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26542": 1800305,
+            "26543": 1800295
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26542": 1800205,
+            "26543": 1800295
+          }
+        }
+      ],
+      "gemWeights": [
+        0.193,
+        0.1186,
+        0.1242,
+        0.2001,
+        0.3641
+      ]
+    },
+    "3586": {
+      "name": "战之狂热·英卡洛斯",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "冰封",
+      "archetypeWeights": [
+        0.1785,
+        0.1819,
+        0.3893,
+        0.2503
+      ],
+      "primaryResWeights": [
+        0.1457,
+        0.1457,
+        0.0834,
+        0.0776,
+        0.3588,
+        0.1889
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            31894,
+            26056,
+            26057,
+            38119,
+            31897
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38119,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            31894,
+            26056,
+            26057,
+            903001,
+            31897
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": 0.125,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 26056,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            31894,
+            903001,
+            26057,
+            38119,
+            31897
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.1875,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.5673,
+        0.1564,
+        0.2764
+      ],
+      "bestGemPreset": "greedy_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26056": 1800315,
+            "26057": 1800280
+          },
+          "labels": [
+            "血色风暴:感染宝石Ⅴ",
+            "战之狂热:护罩回溯宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26056": 1800315,
+            "26057": 1800016
+          },
+          "labels": [
+            "血色风暴:烧伤宝石Lv6",
+            "战之狂热:护罩回溯宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26056": 1800305,
+            "26057": 1800280
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26056": 1800205,
+            "26057": 1800280
+          }
+        }
+      ],
+      "gemWeights": [
+        0.0646,
+        0.3794,
+        0.1371,
+        0.2651,
+        0.1538
+      ]
+    },
+    "3673": {
+      "name": "艾夏拉",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "睡眠",
+      "archetypeWeights": [
+        0.1694,
+        0.3786,
+        0.2561,
+        0.1958
+      ],
+      "primaryResWeights": [
+        0.3702,
+        0.0842,
+        0.0832,
+        0.1112,
+        0.1299,
+        0.2213
+      ],
+      "bestStoneVariant": "slot0_dian_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            26274,
+            26275,
+            32340,
+            32336,
+            32341
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot0_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 0,
+          "replacedMoveId": 26274,
+          "stoneMoveId": 902511,
+          "moveIds": [
+            902511,
+            26275,
+            32340,
+            32336,
+            32341
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot0_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 0,
+          "replacedMoveId": 26274,
+          "stoneMoveId": 903011,
+          "moveIds": [
+            903011,
+            26275,
+            32340,
+            32336,
+            32341
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.1053,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.2464,
+        0.5296,
+        0.224
+      ],
+      "bestGemPreset": "prior_mizhou",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26274": 1800066,
+            "26275": 1800076
+          },
+          "labels": [
+            "天蛇之难:特防+1宝石Lv6",
+            "虚妄幻境:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26274": 1800066,
+            "26275": 1800205
+          },
+          "labels": [
+            "天蛇之难:活力维持宝石Ⅴ",
+            "虚妄幻境:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26274": 1800305,
+            "26275": 1800076
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26274": 1800205,
+            "26275": 1800076
+          }
+        },
+        {
+          "id": "prior_mizhou",
+          "gems": {
+            "26275": 1800205,
+            "32336": 1800265,
+            "32340": 1800295
+          },
+          "labels": [
+            "净灵咒:秘咒宝石Ⅴ",
+            "天蛇之难:活力维持宝石Ⅴ",
+            "灵剑封魂:真实伤害宝石Ⅴ"
+          ],
+          "reason": "prior"
+        }
+      ],
+      "gemWeights": [
+        0.2095,
+        0.2263,
+        0.1355,
+        0.1042,
+        0.0955,
+        0.229
+      ]
+    },
+    "3516": {
+      "name": "混沌地王莱茵哈特",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "麻痹",
+      "archetypeWeights": [
+        0.17,
+        0.2033,
+        0.3989,
+        0.2279
+      ],
+      "primaryResWeights": [
+        0.0545,
+        0.1067,
+        0.0701,
+        0.3494,
+        0.1668,
+        0.2525
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38008,
+            29102,
+            25873,
+            38009,
+            38010
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29102,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38008,
+            907001,
+            25873,
+            38009,
+            38010
+          ],
+          "dWr": 0.0333,
+          "dCounterWr": 0.1111,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.6057,
+        0.3943
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25873": 1800235,
+            "29102": 1800116
+          },
+          "labels": [
+            "无间地狱:失明宝石Ⅴ",
+            "冥府真诰:麻痹宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25873": 1800265,
+            "29102": 1800116
+          },
+          "labels": [
+            "无间地狱:真实伤害宝石Ⅴ",
+            "冥府真诰:麻痹宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25873": 1800235,
+            "29102": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25873": 1800235,
+            "29102": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.3329,
+        0.2211,
+        0.0983,
+        0.0707,
+        0.277
+      ]
+    },
+    "3056": {
+      "name": "圣甲·盖亚",
+      "bestArchetype": "bulk",
+      "bestPrimaryRes": "害怕",
+      "archetypeWeights": [
+        0.2307,
+        0.1284,
+        0.1625,
+        0.4784
+      ],
+      "primaryResWeights": [
+        0.0807,
+        0.4129,
+        0.0793,
+        0.1734,
+        0.1325,
+        0.1212
+      ],
+      "bestStoneVariant": "slot2_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            19366,
+            24779,
+            24780,
+            19368,
+            19369
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 24780,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            19366,
+            24779,
+            907001,
+            19368,
+            19369
+          ],
+          "dWr": 0.0444,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.2821,
+        0.7179
+      ],
+      "bestGemPreset": "alt_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "19366": 1800245,
+            "19368": 1800295,
+            "24779": 1800295
+          },
+          "labels": [
+            "狂绝冲撞:冰封宝石Ⅴ",
+            "天威凛怒拳:秘咒宝石Ⅴ",
+            "圣甲气魄:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "19366": 1800265,
+            "19368": 1800295,
+            "24779": 1800295
+          },
+          "labels": [
+            "狂绝冲撞:真实伤害宝石Ⅴ",
+            "天威凛怒拳:秘咒宝石Ⅴ",
+            "圣甲气魄:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "19366": 1800245,
+            "19368": 1800295,
+            "24779": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "19366": 1800245,
+            "19368": 1800295,
+            "24779": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1944,
+        0.1419,
+        0.2803,
+        0.1493,
+        0.234
+      ]
+    },
+    "4903": {
+      "name": "帝录天锋",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "睡眠",
+      "archetypeWeights": [
+        0.1223,
+        0.3932,
+        0.2664,
+        0.2181
+      ],
+      "primaryResWeights": [
+        0.3152,
+        0.0918,
+        0.0745,
+        0.2611,
+        0.1258,
+        0.1317
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38391,
+            29351,
+            29352,
+            38392,
+            38393
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29352,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            38391,
+            29351,
+            907011,
+            38392,
+            38393
+          ],
+          "dWr": 0.0778,
+          "dCounterWr": 0.1111,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29351,
+          "stoneMoveId": 903011,
+          "moveIds": [
+            38391,
+            903011,
+            29352,
+            38392,
+            38393
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.1875,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.3793,
+        0.2796,
+        0.3411
+      ],
+      "bestGemPreset": "team_pp_safe",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29351": 1800006
+          },
+          "labels": [
+            "艳罗剑典:冻伤宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29351": 1800205
+          },
+          "labels": [
+            "艳罗剑典:活力维持宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29351": 1800305
+          }
+        }
+      ],
+      "gemWeights": [
+        0.2594,
+        0.2294,
+        0.2328,
+        0.2784
+      ]
+    },
+    "4930": {
+      "name": "帝皇铠甲",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "麻痹",
+      "archetypeWeights": [
+        0.2507,
+        0.2444,
+        0.3098,
+        0.1952
+      ],
+      "primaryResWeights": [
+        0.1507,
+        0.1186,
+        0.1194,
+        0.4033,
+        0.1034,
+        0.1046
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38483,
+            29419,
+            29420,
+            38484,
+            38485
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "greedy_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29419": 1800265,
+            "38483": 1800280,
+            "38484": 1800036
+          },
+          "labels": [
+            "乾坤极光:感染宝石Ⅴ",
+            "五门必杀:真实伤害宝石Ⅴ",
+            "五圣必杀:速度+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29419": 1800265,
+            "38483": 1800245,
+            "38484": 1800036
+          },
+          "labels": [
+            "乾坤极光:冰封宝石Ⅴ",
+            "五门必杀:真实伤害宝石Ⅴ",
+            "五圣必杀:速度+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29419": 1800305,
+            "38483": 1800280,
+            "38484": 1800036
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29419": 1800265,
+            "38483": 1800205,
+            "38484": 1800036
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1297,
+        0.3386,
+        0.1792,
+        0.2232,
+        0.1294
+      ]
+    },
+    "3847": {
+      "name": "魂帝·天循道",
+      "bestArchetype": "bulk",
+      "bestPrimaryRes": "害怕",
+      "archetypeWeights": [
+        0.2859,
+        0.1403,
+        0.2591,
+        0.3147
+      ],
+      "primaryResWeights": [
+        0.0988,
+        0.3458,
+        0.3229,
+        0.0659,
+        0.073,
+        0.0935
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            33205,
+            29011,
+            26687,
+            33207,
+            38455
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26687": 1800066,
+            "33205": 1800245
+          },
+          "labels": [
+            "断邪疾刃:冰封宝石Ⅴ",
+            "天道契约:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26687": 1800066,
+            "33205": 1800250
+          },
+          "labels": [
+            "断邪疾刃:焚烬宝石Ⅴ",
+            "天道契约:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26687": 1800066,
+            "29011": 1800305,
+            "33205": 1800245
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26687": 1800066,
+            "29011": 1800205,
+            "33205": 1800245
+          }
+        }
+      ],
+      "gemWeights": [
+        0.22,
+        0.1053,
+        0.2072,
+        0.1189,
+        0.3487
+      ]
+    },
+    "4500": {
+      "name": "武心婵",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.272,
+        0.3623,
+        0.134,
+        0.2317
+      ],
+      "primaryResWeights": [
+        0.1709,
+        0.1407,
+        0.0992,
+        0.1675,
+        0.2004,
+        0.2213
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            36633,
+            36634,
+            28327,
+            36635,
+            28328
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "36633": 1800265
+          },
+          "labels": [
+            "瓏灵·缃:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "28327": 1800305,
+            "36633": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "28327": 1800205,
+            "36633": 1800265
+          }
+        }
+      ],
+      "gemWeights": [
+        0.2057,
+        0.2556,
+        0.2046,
+        0.3341
+      ]
+    },
+    "3425": {
+      "name": "圣灵守护奥斯卡",
+      "bestArchetype": "bulk",
+      "bestPrimaryRes": "麻痹",
+      "archetypeWeights": [
+        0.3202,
+        0.154,
+        0.1226,
+        0.4032
+      ],
+      "primaryResWeights": [
+        0.1871,
+        0.1378,
+        0.2223,
+        0.2228,
+        0.1261,
+        0.1039
+      ],
+      "bestStoneVariant": "slot3_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38525,
+            25635,
+            25636,
+            31056,
+            37198
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 31056,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38525,
+            25635,
+            25636,
+            907001,
+            37198
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0.0741,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.3011,
+        0.6989
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "31056": 1800265
+          },
+          "labels": [
+            "神灵傲世决:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "31056": 1800245
+          },
+          "labels": [
+            "神灵傲世决:冰封宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25635": 1800305,
+            "31056": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25635": 1800205,
+            "31056": 1800265
+          }
+        }
+      ],
+      "gemWeights": [
+        0.3093,
+        0.1441,
+        0.2604,
+        0.1107,
+        0.1754
+      ]
+    },
+    "3541": {
+      "name": "魔灵王·斯摩亚蒂",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "睡眠",
+      "archetypeWeights": [
+        0.2338,
+        0.4736,
+        0.1539,
+        0.1387
+      ],
+      "primaryResWeights": [
+        0.2795,
+        0.135,
+        0.0986,
+        0.1869,
+        0.1516,
+        0.1484
+      ],
+      "bestStoneVariant": "slot1_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            31661,
+            29016,
+            25940,
+            31663,
+            38372
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29016,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            31661,
+            907011,
+            25940,
+            31663,
+            38372
+          ],
+          "dWr": 0.1,
+          "dCounterWr": 0.2593,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.387,
+        0.613
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25940": 1800036
+          },
+          "labels": [
+            "鬼刀封灵:速度+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25940": 1800265
+          },
+          "labels": [
+            "鬼刀封灵:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25940": 1800036,
+            "29016": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25940": 1800036,
+            "29016": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.2253,
+        0.2235,
+        0.1964,
+        0.1647,
+        0.19
+      ]
+    },
+    "4797": {
+      "name": "极渊DS-001",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "害怕",
+      "archetypeWeights": [
+        0.1716,
+        0.5705,
+        0.1451,
+        0.1128
+      ],
+      "primaryResWeights": [
+        0.0807,
+        0.3907,
+        0.1673,
+        0.1445,
+        0.1096,
+        0.1072
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38018,
+            29107,
+            29108,
+            38019,
+            38020
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29108,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38018,
+            29107,
+            907001,
+            38019,
+            38020
+          ],
+          "dWr": 0,
+          "dCounterWr": -0.1111,
+          "reason": "top_overall"
+        }
+      ],
+      "stoneWeights": [
+        0.687,
+        0.313
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29108": 1800066
+          },
+          "labels": [
+            "极渊·帝丧:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29108": 1800315
+          },
+          "labels": [
+            "极渊·帝丧:护罩回溯宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29107": 1800305,
+            "29108": 1800066
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29107": 1800205,
+            "29108": 1800066
+          }
+        }
+      ],
+      "gemWeights": [
+        0.3658,
+        0.1033,
+        0.2234,
+        0.1561,
+        0.1514
+      ]
+    },
+    "4676": {
+      "name": "神觉·米斯蒂克",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "睡眠",
+      "archetypeWeights": [
+        0.2563,
+        0.0909,
+        0.3313,
+        0.3215
+      ],
+      "primaryResWeights": [
+        0.3342,
+        0.096,
+        0.166,
+        0.1021,
+        0.1575,
+        0.1442
+      ],
+      "bestStoneVariant": "slot3_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37509,
+            28808,
+            28809,
+            37510,
+            37511
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 37510,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            37509,
+            28808,
+            28809,
+            907011,
+            37511
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0417,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.3873,
+        0.6127
+      ],
+      "bestGemPreset": "alt_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "28809": 1800295,
+            "37510": 1800265
+          },
+          "labels": [
+            "魂劫骇咒:秘咒宝石Ⅴ",
+            "堕之盛响:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "28809": 1800265,
+            "37510": 1800265
+          },
+          "labels": [
+            "魂劫骇咒:真实伤害宝石Ⅴ",
+            "堕之盛响:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "28808": 1800305,
+            "28809": 1800295,
+            "37510": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "28808": 1800205,
+            "28809": 1800295,
+            "37510": 1800265
+          }
+        }
+      ],
+      "gemWeights": [
+        0.112,
+        0.266,
+        0.2663,
+        0.2446,
+        0.1112
+      ]
+    },
+    "3550": {
+      "name": "天启帝君",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "冰封",
+      "archetypeWeights": [
+        0.194,
+        0.2964,
+        0.2298,
+        0.2799
+      ],
+      "primaryResWeights": [
+        0.1463,
+        0.0655,
+        0.0858,
+        0.1168,
+        0.3443,
+        0.2413
+      ],
+      "bestStoneVariant": "slot1_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            31577,
+            25898,
+            25899,
+            31581,
+            31582
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 25898,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            31577,
+            907001,
+            25899,
+            31581,
+            31582
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.0417,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 25898,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            31577,
+            903001,
+            25899,
+            31581,
+            31582
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0526,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.2544,
+        0.4362,
+        0.3094
+      ],
+      "bestGemPreset": "greedy_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25898": 1800235,
+            "31581": 1800280
+          },
+          "labels": [
+            "天君启示录:感染宝石Ⅴ",
+            "轮回之狱:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25898": 1800235,
+            "31581": 1800126
+          },
+          "labels": [
+            "天君启示录:威力宝石Lv6",
+            "轮回之狱:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25898": 1800305,
+            "31581": 1800280
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25898": 1800205,
+            "31581": 1800280
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1011,
+        0.5055,
+        0.1055,
+        0.1445,
+        0.1434
+      ]
+    },
+    "3711": {
+      "name": "圣光莫妮卡",
+      "bestArchetype": "atk_hp",
+      "bestPrimaryRes": "睡眠",
+      "archetypeWeights": [
+        0.1573,
+        0.3456,
+        0.2264,
+        0.2707
+      ],
+      "primaryResWeights": [
+        0.2321,
+        0.0844,
+        0.2271,
+        0.1859,
+        0.1361,
+        0.1345
+      ],
+      "bestStoneVariant": "slot3_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38317,
+            29299,
+            26358,
+            38318,
+            38319
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38318,
+          "stoneMoveId": 902511,
+          "moveIds": [
+            38317,
+            29299,
+            26358,
+            902511,
+            38319
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38318,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            38317,
+            29299,
+            26358,
+            907011,
+            38319
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0417,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.2362,
+        0.282,
+        0.4819
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38317": 1800265
+          },
+          "labels": [
+            "万籁悦性:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29299": 1800305,
+            "38317": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29299": 1800205,
+            "38317": 1800265
+          }
+        }
+      ],
+      "gemWeights": [
+        0.2038,
+        0.2802,
+        0.2172,
+        0.2989
+      ]
+    },
+    "4911": {
+      "name": "星光·艾欧丽娅",
+      "bestArchetype": "bulk",
+      "bestPrimaryRes": "害怕",
+      "archetypeWeights": [
+        0.3288,
+        0.1079,
+        0.2141,
+        0.3492
+      ],
+      "primaryResWeights": [
+        0.1305,
+        0.2305,
+        0.1137,
+        0.1856,
+        0.1203,
+        0.2194
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38417,
+            29369,
+            29370,
+            38418,
+            38419
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38418,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38417,
+            29369,
+            29370,
+            907001,
+            38419
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.037,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.5293,
+        0.4707
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29369": 1800280,
+            "38417": 1800280,
+            "38418": 1800036
+          },
+          "labels": [
+            "冰语:感染宝石Ⅴ",
+            "歼世灭尽的隆冬:速度+1宝石Lv6",
+            "霜结骑士:感染宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29369": 1800280,
+            "38417": 1800250,
+            "38418": 1800036
+          },
+          "labels": [
+            "冰语:焚烬宝石Ⅴ",
+            "歼世灭尽的隆冬:速度+1宝石Lv6",
+            "霜结骑士:感染宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29369": 1800305,
+            "38417": 1800280,
+            "38418": 1800036
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29369": 1800205,
+            "38417": 1800280,
+            "38418": 1800036
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1997,
+        0.1506,
+        0.1109,
+        0.2229,
+        0.3159
+      ]
+    },
+    "4677": {
+      "name": "星辰万象·天启星魂",
+      "bestArchetype": "atk_spd",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.301,
+        0.2649,
+        0.2585,
+        0.1756
+      ],
+      "primaryResWeights": [
+        0.0663,
+        0.1446,
+        0.1555,
+        0.1795,
+        0.1869,
+        0.2671
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37512,
+            37513,
+            37514,
+            37515,
+            28810
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "37512": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "37513": 1800205
+          }
+        }
+      ],
+      "gemWeights": [
+        0.4277,
+        0.241,
+        0.3313
+      ]
+    },
+    "3896": {
+      "name": "伽玛星魂",
+      "bestArchetype": "bulk",
+      "bestPrimaryRes": "害怕",
+      "archetypeWeights": [
+        0.2231,
+        0.2309,
+        0.2572,
+        0.2888
+      ],
+      "primaryResWeights": [
+        0.152,
+        0.4053,
+        0.0671,
+        0.1245,
+        0.0696,
+        0.1814
+      ],
+      "bestStoneVariant": "slot3_dian_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37872,
+            26809,
+            26810,
+            33462,
+            33463
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 26809,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            37872,
+            902501,
+            26810,
+            33462,
+            33463
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 33462,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            37872,
+            26809,
+            26810,
+            902501,
+            33463
+          ],
+          "dWr": 0.0333,
+          "dCounterWr": 0.1667,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.3942,
+        0.2016,
+        0.4042
+      ],
+      "bestGemPreset": "alt_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26809": 1800265,
+            "37872": 1800245
+          },
+          "labels": [
+            "二律背反:冰封宝石Ⅴ",
+            "空间游离:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26809": 1800265,
+            "37872": 1800265
+          },
+          "labels": [
+            "二律背反:真实伤害宝石Ⅴ",
+            "空间游离:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26809": 1800305,
+            "37872": 1800245
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26809": 1800205,
+            "37872": 1800245
+          }
+        }
+      ],
+      "gemWeights": [
+        0.1311,
+        0.2646,
+        0.3756,
+        0.1474,
+        0.0812
+      ]
+    },
+    "4995": {
+      "name": "镇世神岳·玄武",
+      "bestArchetype": "hp_spd",
+      "bestPrimaryRes": "麻痹",
+      "archetypeWeights": [
+        0.1233,
+        0.1669,
+        0.5172,
+        0.1926
+      ],
+      "primaryResWeights": [
+        0.132,
+        0.064,
+        0.114,
+        0.4378,
+        0.1347,
+        0.1175
+      ],
+      "bestStoneVariant": "slot3_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38548,
+            29463,
+            29464,
+            38549,
+            38550
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38549,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38548,
+            29463,
+            29464,
+            907001,
+            38550
+          ],
+          "dWr": 0.0889,
+          "dCounterWr": 0.037,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38549,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            38548,
+            29463,
+            29464,
+            902501,
+            38550
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": 0.3333,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.2849,
+        0.3944,
+        0.3207
+      ],
+      "bestGemPreset": "alt_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29463": 1800205,
+            "38548": 1800280
+          },
+          "labels": [
+            "记忆铭刻:感染宝石Ⅴ",
+            "质点仪式:活力维持宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29463": 1800205,
+            "38548": 1800235
+          },
+          "labels": [
+            "记忆铭刻:失明宝石Ⅴ",
+            "质点仪式:活力维持宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29463": 1800305,
+            "38548": 1800280
+          }
+        }
+      ],
+      "gemWeights": [
+        0.0743,
+        0.1593,
+        0.4468,
+        0.3197
+      ]
+    },
+    "4643": {
+      "name": "蓓丽安特",
+      "bestArchetype": "atk_spd",
+      "bestPrimaryRes": "麻痹",
+      "archetypeWeights": [
+        0.3561,
+        0.2757,
+        0.18,
+        0.1882
+      ],
+      "primaryResWeights": [
+        0.1818,
+        0.1324,
+        0.1298,
+        0.2505,
+        0.2021,
+        0.1033
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37349,
+            28723,
+            28722,
+            37352,
+            37353
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 37352,
+          "stoneMoveId": 902511,
+          "moveIds": [
+            37349,
+            28723,
+            28722,
+            902511,
+            37353
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": -0.1667,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 28722,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            37349,
+            28723,
+            907011,
+            37352,
+            37353
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.125,
+          "reason": "top_counter"
+        }
+      ],
+      "stoneWeights": [
+        0.5242,
+        0.2388,
+        0.2369
+      ],
+      "bestGemPreset": "greedy_1v1",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "37349": 1800250
+          },
+          "labels": [
+            "曙天:焚烬宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "37349": 1800280
+          },
+          "labels": [
+            "曙天:感染宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "28723": 1800305,
+            "37349": 1800250
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "28723": 1800205,
+            "37349": 1800250
+          }
+        }
+      ],
+      "gemWeights": [
+        0.2073,
+        0.3287,
+        0.1091,
+        0.1598,
+        0.1951
+      ]
+    },
+    "4762": {
+      "name": "湮灭之主·咤克斯",
+      "bestArchetype": "bulk",
+      "bestPrimaryRes": "疲惫",
+      "archetypeWeights": [
+        0.2744,
+        0.1236,
+        0.2897,
+        0.3123
+      ],
+      "primaryResWeights": [
+        0.179,
+        0.231,
+        0.2385,
+        0.1198,
+        0.1499,
+        0.0817
+      ],
+      "bestStoneVariant": "none",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37912,
+            29047,
+            29048,
+            37913,
+            37914
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "stoneWeights": [
+        1.0
+      ],
+      "bestGemPreset": "none",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "37913": 1800290
+          },
+          "labels": [
+            "劫数·限界归无:爆伤宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29047": 1800305,
+            "37913": 1800290
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29047": 1800205,
+            "37913": 1800290
+          }
+        }
+      ],
+      "gemWeights": [
+        0.4606,
+        0.1173,
+        0.1857,
+        0.2365
+      ]
+    },
+    "3524": {
+      "name": "乔列尼德",
+      "bestArchetype": "atk_spd",
+      "bestPrimaryRes": "焚烬",
+      "archetypeWeights": [
+        0.5207,
+        0.146,
+        0.1748,
+        0.1585
+      ],
+      "primaryResWeights": [
+        0.0601,
+        0.1822,
+        0.2069,
+        0.085,
+        0.1848,
+        0.281
+      ],
+      "bestStoneVariant": "slot1_shenmi_s",
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38074,
+            29142,
+            25892,
+            38075,
+            38076
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29142,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            38074,
+            903001,
+            25892,
+            38075,
+            38076
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29142,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            38074,
+            902501,
+            25892,
+            38075,
+            38076
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.1667,
+          "reason": "top_counter"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29142,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38074,
+            907001,
+            25892,
+            38075,
+            38076
+          ],
+          "reason": "prior"
+        }
+      ],
+      "stoneWeights": [
+        0.1922,
+        0.2481,
+        0.1162,
+        0.4435
+      ],
+      "bestGemPreset": "team_sustain",
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25892": 1800265,
+            "38075": 1800275
+          },
+          "labels": [
+            "洪荒龙威:真实伤害宝石Ⅴ",
+            "龙寤揭天:强能宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25892": 1800305,
+            "38075": 1800275
+          },
+          "labels": [
+            "洪荒龙威:活力保留宝石Ⅴ",
+            "龙寤揭天:强能宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25892": 1800265,
+            "29142": 1800305,
+            "38075": 1800275
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25892": 1800265,
+            "29142": 1800205,
+            "38075": 1800275
+          }
+        }
+      ],
+      "gemWeights": [
+        0.0722,
+        0.1457,
+        0.0812,
+        0.3072,
+        0.3938
+      ]
+    }
+  }
+}

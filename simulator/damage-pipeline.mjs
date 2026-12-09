@@ -6,6 +6,7 @@
 // 被 beforeFoeSkill / 打盔等判定整段技能无效（skillNegated）或未命中时，调用方早退，本管线完全不执行，
 // 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
 import {incomingStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
+import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor} from './effects/registry.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
 import {
@@ -226,9 +227,12 @@ export function runAttackDamagePipeline({
   }
   traces.AMP_EXTRA = amount;
 
-  // 4. REDUCE_TRAIT (通用特性·坚硬：预留乘算减伤槽位，早于减伤区与保底)
-  const hardMul = strike.traitHardMul ?? 1;
+  // 4. REDUCE_TRAIT (通用特性·坚硬：独立乘算减伤槽位，早于强袭/精神、减伤区与保底)
+  const hardMul = (strike.traitHardMul ?? 1) * characteristicHardnessMul(target);
   if (hardMul !== 1) amount = Math.max(0, Math.floor(amount * hardMul));
+  // 特性·强袭/精神：晚于坚硬，对物攻/特攻（含变威力）独立乘算 +8%
+  const offCharMul = characteristicOffenseMul(self, move.Category);
+  if (offCharMul !== 1) amount = Math.max(0, Math.floor(amount * offCharMul));
   traces.REDUCE_TRAIT = amount;
 
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)

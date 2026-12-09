@@ -2,7 +2,10 @@ import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultip
 import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers, modifyOutgoingPowerForStatus} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
 import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier, attackMoveBlockedByAura, convertAttackDamageActive} from './effects/registry.mjs';
-import {resolveGemEffects, GEM_NI_MING} from './equipment/index.mjs';
+import {
+  resolveGemEffects, GEM_NI_MING,
+  characteristicHardnessMul, characteristicOffenseMul, characteristicAccuracyMul,
+} from './equipment/index.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {computeAmpPhase, computeAmpExtraPhase, halvingMultiplier, foeReductionAuraMul} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
@@ -115,7 +118,7 @@ function expectedHitProbability(move, self, sure = false, gemAcc = {hitPct: 0, i
   if (![1, 2, 4].includes(move.Category)) return 1;
   const rawAccStage = self.stages.accuracy || 0;
   const effStage = gemAcc.ignoreDrop > 0 && rawAccStage < 0 ? Math.min(0, rawAccStage + gemAcc.ignoreDrop) : rawAccStage;
-  return Math.min(1, Math.max(0, (move.Accuracy * accuracyStageMultiplier(effStage) + gemAcc.hitPct) / 100));
+  return Math.min(1, Math.max(0, (move.Accuracy * characteristicAccuracyMul(self) * accuracyStageMultiplier(effStage) + gemAcc.hitPct) / 100));
 }
 // Multi-hit moves run the attack pipeline once on total base damage (perHit * hitCount) per #41,
 // so 1-hit blocks (46 / attackImmuneHits), point shields (49), and resource shields apply once.
@@ -353,6 +356,10 @@ export function expectedDamage(self,target,move,data,state,extra={}){
       let totalBase=perHit*hitCount;
       totalBase=computeAmpPhase(totalBase, {ampAddPct, variablePower, auraEntries, traitOutgoingMul, rawOutgoingMul}).amount;
       totalBase=computeAmpExtraPhase(totalBase, {ampExtraMuls, auraEntries, statusMuls: incomingStatusAmpMultipliers(target, move.Category)});
+      const charHardMul = characteristicHardnessMul(target);
+      if (charHardMul !== 1) totalBase = Math.max(0, Math.floor(totalBase * charHardMul));
+      const charOffMul = characteristicOffenseMul(self, move.Category);
+      if (charOffMul !== 1) totalBase = Math.max(0, Math.floor(totalBase * charOffMul));
       const reduceMul=incomingMul * halvingMultiplier(target, move.Category, move.Type, data?.types) * foeReductionAuraMul(auraEntries);
       const commit=extra.commitCharges===true && hitProb>=1;
       const landed=enduresLethal(target, applyStrikeGuards(totalBase, target, effects, commit, move, {

@@ -30,6 +30,12 @@ export {
   isMoveStoneMoveId, encodeMoveStoneMoveId, decodeMoveStoneMoveId,
   listMoveStones, resolveMoveStoneMove, moveStoneIdForMonster, buildStoneMoveVariants,
 } from './move-stones.mjs';
+export {
+  CHARACTERISTICS, FIXED_CHARACTERISTICS_36P,
+  characteristicById, listCharacteristics, defaultCharacteristicFor,
+  characteristicHardnessMul, characteristicOffenseMul, characteristicAccuracyMul,
+  hasDs001Turbulence, isDs001ResonanceBlocked, effectiveCharacteristicChance,
+} from './characteristics.mjs';
 
 const STAT_KEYS = ['hp', 'atk', 'def', 'spAtk', 'spDef', 'spd'];
 

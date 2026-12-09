@@ -1,0 +1,5553 @@
+{
+  "generatedAt": "2026-12-09T04:03:00.692Z",
+  "stonePool": [
+    "shenmi_s",
+    "jixie_s",
+    "dian_s"
+  ],
+  "count": 30,
+  "monsters": [
+    {
+      "monsterId": 4186,
+      "name": "镇世·乔特鲁德",
+      "baseMoveIds": [
+        38148,
+        38147,
+        29188,
+        29187,
+        37295
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38148,
+            38147,
+            29188,
+            29187,
+            37295
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29188,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            38148,
+            38147,
+            907011,
+            29187,
+            37295
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.037,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29188": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29188": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38148,
+          "moveName": "金鳞开天",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 38147,
+          "moveName": "玄羽悼唁",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29188,
+          "moveName": "真血神湮",
+          "top3": [
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800056,
+              "gemName": "特攻+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 29187,
+          "moveName": "王·龙予狂宴",
+          "top3": [
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4766,
+      "name": "灭战神决·盖亚",
+      "baseMoveIds": [
+        37909,
+        29045,
+        29046,
+        37910,
+        37911
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37909,
+            29045,
+            29046,
+            37910,
+            37911
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29046,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            37909,
+            29045,
+            907001,
+            37910,
+            37911
+          ],
+          "dWr": 0,
+          "dCounterWr": -0.037,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29045": 1800295
+          },
+          "labels": [
+            "战·神罡不灭:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29045": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29045": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 37909,
+          "moveName": "战·破元归衍",
+          "top3": [
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0012
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0106
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0223
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29045,
+          "moveName": "战·神罡不灭",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0065
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0046
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0062
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29046,
+          "moveName": "战·归真复元",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0046
+            },
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0108
+            },
+            {
+              "gemId": 1800260,
+              "gemName": "迅雷宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0191
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 37910,
+          "moveName": "战·日月逆行",
+          "top3": [
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0065
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0046
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0046
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3311,
+      "name": "圣光灵神",
+      "baseMoveIds": [
+        38633,
+        29506,
+        29507,
+        38634,
+        38635
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38633,
+            29506,
+            29507,
+            38634,
+            38635
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29506,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38633,
+            907001,
+            29507,
+            38634,
+            38635
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0741,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29506": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29506": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38633,
+          "moveName": "盛凌",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0048
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800215,
+              "gemName": "活力恢复宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29506,
+          "moveName": "谳世还生",
+          "top3": [
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800315,
+              "gemName": "护罩回溯宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29507,
+          "moveName": "诸魔挽章",
+          "top3": [
+            {
+              "gemId": 1800310,
+              "gemName": "护盾回溯宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0168
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38634,
+          "moveName": "众我的凯歌",
+          "top3": [
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.006
+            },
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4950,
+      "name": "帝皇之戎",
+      "baseMoveIds": [
+        38566,
+        29466,
+        29467,
+        38567,
+        38568
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38566,
+            29466,
+            29467,
+            38567,
+            38568
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29467,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            38566,
+            29466,
+            903001,
+            38567,
+            38568
+          ],
+          "dWr": 0,
+          "dCounterWr": -0.0526,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29467,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38566,
+            29466,
+            907001,
+            38567,
+            38568
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.1111,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29466": 1800265,
+            "29467": 1800265
+          },
+          "labels": [
+            "宇·列卿如阳:真实伤害宝石Ⅴ",
+            "瀚·星火灼夜:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29466": 1800265,
+            "29467": 1800006
+          },
+          "labels": [
+            "宇·列卿如阳:冻伤宝石Lv6",
+            "瀚·星火灼夜:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29466": 1800305,
+            "29467": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29466": 1800205,
+            "29467": 1800265
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38566,
+          "moveName": "御·幻羽神涤",
+          "top3": [
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800220,
+              "gemName": "追命宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0091
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0043
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29466,
+          "moveName": "瀚·星火灼夜",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0483
+            },
+            {
+              "gemId": 1800240,
+              "gemName": "失神宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0217
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0199
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29467,
+          "moveName": "宇·列卿如阳",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0077
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0064
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": -0.0028
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38567,
+          "moveName": "钺·破夜黎明",
+          "top3": [
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0323
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0094
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0188
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4000,
+      "name": "薇尔诗",
+      "baseMoveIds": [
+        38420,
+        29371,
+        38421,
+        38422,
+        38423
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38420,
+            29371,
+            38421,
+            38422,
+            38423
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38422": 1800220
+          },
+          "labels": [
+            "自由之荣光:追命宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29371": 1800305,
+            "38422": 1800220
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "38420": 1800205,
+            "38422": 1800220
+          }
+        },
+        {
+          "id": "prior_true_dmg",
+          "gems": {
+            "29371": 1800265,
+            "38420": 1800265
+          },
+          "labels": [
+            "白皑之纷争:真实伤害宝石Ⅴ",
+            "沙海之萌芽:真实伤害宝石Ⅴ"
+          ],
+          "reason": "prior"
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38420,
+          "moveName": "沙海之萌芽",
+          "top3": [
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0247
+            },
+            {
+              "gemId": 1800285,
+              "gemName": "竭力宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0192
+            },
+            {
+              "gemId": 1800275,
+              "gemName": "强能宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29371,
+          "moveName": "白皑之纷争",
+          "top3": [
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0038
+            },
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0197
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0213
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 38421,
+          "moveName": "乐园之初诞",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0335
+            },
+            {
+              "gemId": 1800210,
+              "gemName": "活力消耗宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38422,
+          "moveName": "自由之荣光",
+          "top3": [
+            {
+              "gemId": 1800220,
+              "gemName": "追命宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0081
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.003
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3432,
+      "name": "柯尔霍德",
+      "baseMoveIds": [
+        29465,
+        38551,
+        38552,
+        25652,
+        38553
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            29465,
+            38551,
+            38552,
+            25652,
+            38553
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38551": 1800245
+          },
+          "labels": [
+            "雾影界天:冰封宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "38551": 1800265
+          },
+          "labels": [
+            "雾影界天:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29465": 1800305,
+            "38551": 1800245
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29465": 1800205,
+            "38551": 1800245
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 29465,
+          "moveName": "丧月之夜",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0278
+            },
+            {
+              "gemId": 1800310,
+              "gemName": "护盾回溯宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800240,
+              "gemName": "失神宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0167
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 38551,
+          "moveName": "雾影界天",
+          "top3": [
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0389
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0389
+            },
+            {
+              "gemId": 1800225,
+              "gemName": "逆命宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0167
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 38552,
+          "moveName": "王·融冬诉死",
+          "top3": [
+            {
+              "gemId": 1800235,
+              "gemName": "失明宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0278
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0056
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 25652,
+          "moveName": "寒渊之殇",
+          "top3": [
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0073
+            },
+            {
+              "gemId": 1800240,
+              "gemName": "失神宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0056
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4946,
+      "name": "万霆神律·雷伊",
+      "baseMoveIds": [
+        38536,
+        29455,
+        29456,
+        38537,
+        38538
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38536,
+            29455,
+            29456,
+            38537,
+            38538
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29455,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            38536,
+            902501,
+            29456,
+            38537,
+            38538
+          ],
+          "dWr": 0.0333,
+          "dCounterWr": 0.1667,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38536": 1800275
+          },
+          "labels": [
+            "雷·裂阳圣耀:强能宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "38536": 1800265
+          },
+          "labels": [
+            "雷·裂阳圣耀:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29455": 1800305,
+            "38536": 1800275
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29455": 1800205,
+            "38536": 1800275
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38536,
+          "moveName": "雷·裂阳圣耀",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0102
+            },
+            {
+              "gemId": 1800275,
+              "gemName": "强能宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0063
+            },
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0068
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29455,
+          "moveName": "雷·万鸣天锻",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0014
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.012
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0165
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29456,
+          "moveName": "雷·传承怒意",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.006
+            },
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0245
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38537,
+          "moveName": "雷·寰宇涤魔",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0054
+            },
+            {
+              "gemId": 1800225,
+              "gemName": "逆命宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0014
+            },
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0085
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4800,
+      "name": "无极圣武",
+      "baseMoveIds": [
+        38086,
+        29149,
+        29150,
+        38087,
+        38088
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38086,
+            29149,
+            29150,
+            38087,
+            38088
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29150,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            38086,
+            29149,
+            903001,
+            38087,
+            38088
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": -0.0526,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29149,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38086,
+            907001,
+            29150,
+            38087,
+            38088
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.1852,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29150": 1800235,
+            "38086": 1800280
+          },
+          "labels": [
+            "鋭武铭戈:感染宝石Ⅴ",
+            "烈武天征:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29150": 1800235,
+            "38086": 1800036
+          },
+          "labels": [
+            "鋭武铭戈:速度+1宝石Lv6",
+            "烈武天征:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29149": 1800305,
+            "29150": 1800235,
+            "38086": 1800280
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29149": 1800205,
+            "29150": 1800235,
+            "38086": 1800280
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38086,
+          "moveName": "鋭武铭戈",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.1,
+              "dScore": 0.1128
+            },
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0.0667,
+              "dScore": 0.0756
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.0667
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29149,
+          "moveName": "乱武天傀",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0505
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0371
+            },
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.026
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29150,
+          "moveName": "烈武天征",
+          "top3": [
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0889,
+              "dScore": 0.0934
+            },
+            {
+              "gemId": 1800235,
+              "gemName": "失明宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0606
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0535
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38087,
+          "moveName": "耀武辉遗",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0444
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0369
+            },
+            {
+              "gemId": 1800230,
+              "gemName": "绝命宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0362
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3788,
+      "name": "混元天尊",
+      "baseMoveIds": [
+        32907,
+        26542,
+        26543,
+        32911,
+        32912
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            32907,
+            26542,
+            26543,
+            32911,
+            32912
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26543": 1800295
+          },
+          "labels": [
+            "天造草昧:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26543": 1800305
+          },
+          "labels": [
+            "天造草昧:活力保留宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26542": 1800305,
+            "26543": 1800295
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26542": 1800205,
+            "26543": 1800295
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 32907,
+          "moveName": "神泣",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0167
+            },
+            {
+              "gemId": 1800225,
+              "gemName": "逆命宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0071
+            },
+            {
+              "gemId": 1800096,
+              "gemName": "致命一击宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0056
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 26542,
+          "moveName": "虚空桎梏",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0167
+            },
+            {
+              "gemId": 1800215,
+              "gemName": "活力恢复宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0056
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0099
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 26543,
+          "moveName": "天造草昧",
+          "top3": [
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0167
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0087
+            },
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 32911,
+          "moveName": "天尊堕世斩",
+          "top3": [
+            {
+              "gemId": 1800230,
+              "gemName": "绝命宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0167
+            },
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0298
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3586,
+      "name": "战之狂热·英卡洛斯",
+      "baseMoveIds": [
+        31894,
+        26056,
+        26057,
+        38119,
+        31897
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            31894,
+            26056,
+            26057,
+            38119,
+            31897
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38119,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            31894,
+            26056,
+            26057,
+            903001,
+            31897
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": 0.125,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 26056,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            31894,
+            903001,
+            26057,
+            38119,
+            31897
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.1875,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26056": 1800315,
+            "26057": 1800280
+          },
+          "labels": [
+            "血色风暴:感染宝石Ⅴ",
+            "战之狂热:护罩回溯宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26056": 1800315,
+            "26057": 1800016
+          },
+          "labels": [
+            "血色风暴:烧伤宝石Lv6",
+            "战之狂热:护罩回溯宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26056": 1800305,
+            "26057": 1800280
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26056": 1800205,
+            "26057": 1800280
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 31894,
+          "moveName": "赤华断刃",
+          "top3": [
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": 0.1,
+              "dScore": 0.0933
+            },
+            {
+              "gemId": 1800300,
+              "gemName": "失力宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.054
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0429
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 26056,
+          "moveName": "战之狂热",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0667,
+              "dScore": 0.0596
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0467
+            },
+            {
+              "gemId": 1800315,
+              "gemName": "护罩回溯宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0433
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 26057,
+          "moveName": "血色风暴",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.1,
+              "dScore": 0.0915
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": 0.0778,
+              "dScore": 0.0786
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.0646
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38119,
+          "moveName": "虐饕伏苍斩",
+          "top3": [
+            {
+              "gemId": 1800270,
+              "gemName": "真目宝石Ⅴ",
+              "dWr": 0.1111,
+              "dScore": 0.0985
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.0693
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0493
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3673,
+      "name": "艾夏拉",
+      "baseMoveIds": [
+        26274,
+        26275,
+        32340,
+        32336,
+        32341
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            26274,
+            26275,
+            32340,
+            32336,
+            32341
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot0_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 0,
+          "replacedMoveId": 26274,
+          "stoneMoveId": 902511,
+          "moveIds": [
+            902511,
+            26275,
+            32340,
+            32336,
+            32341
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot0_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 0,
+          "replacedMoveId": 26274,
+          "stoneMoveId": 903011,
+          "moveIds": [
+            903011,
+            26275,
+            32340,
+            32336,
+            32341
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.1053,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26274": 1800066,
+            "26275": 1800076
+          },
+          "labels": [
+            "天蛇之难:特防+1宝石Lv6",
+            "虚妄幻境:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26274": 1800066,
+            "26275": 1800205
+          },
+          "labels": [
+            "天蛇之难:活力维持宝石Ⅴ",
+            "虚妄幻境:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26274": 1800305,
+            "26275": 1800076
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26274": 1800205,
+            "26275": 1800076
+          }
+        },
+        {
+          "id": "prior_mizhou",
+          "gems": {
+            "26275": 1800205,
+            "32336": 1800265,
+            "32340": 1800295
+          },
+          "labels": [
+            "净灵咒:秘咒宝石Ⅴ",
+            "天蛇之难:活力维持宝石Ⅴ",
+            "灵剑封魂:真实伤害宝石Ⅴ"
+          ],
+          "reason": "prior"
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 26274,
+          "moveName": "虚妄幻境",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0.0667,
+              "dScore": 0.0586
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0475
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": 0.0444,
+              "dScore": 0.0419
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 26275,
+          "moveName": "天蛇之难",
+          "top3": [
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.0723
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0363
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0197
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 32340,
+          "moveName": "净灵咒",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0371
+            },
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0197
+            },
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0188
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 32336,
+          "moveName": "灵剑封魂",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0363
+            },
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0245
+            },
+            {
+              "gemId": 1800096,
+              "gemName": "致命一击宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0081
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3516,
+      "name": "混沌地王莱茵哈特",
+      "baseMoveIds": [
+        38008,
+        29102,
+        25873,
+        38009,
+        38010
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38008,
+            29102,
+            25873,
+            38009,
+            38010
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29102,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38008,
+            907001,
+            25873,
+            38009,
+            38010
+          ],
+          "dWr": 0.0333,
+          "dCounterWr": 0.1111,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25873": 1800235,
+            "29102": 1800116
+          },
+          "labels": [
+            "无间地狱:失明宝石Ⅴ",
+            "冥府真诰:麻痹宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25873": 1800265,
+            "29102": 1800116
+          },
+          "labels": [
+            "无间地狱:真实伤害宝石Ⅴ",
+            "冥府真诰:麻痹宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25873": 1800235,
+            "29102": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25873": 1800235,
+            "29102": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38008,
+          "moveName": "溃灭坤舆",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0048
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0123
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0336
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29102,
+          "moveName": "冥府真诰",
+          "top3": [
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0159
+            },
+            {
+              "gemId": 1800116,
+              "gemName": "麻痹宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0106
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0174
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 25873,
+          "moveName": "无间地狱",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0103
+            },
+            {
+              "gemId": 1800215,
+              "gemName": "活力恢复宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.023
+            },
+            {
+              "gemId": 1800235,
+              "gemName": "失明宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.023
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38009,
+          "moveName": "王·伏尸沓岳",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.005
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": -0.0008
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0119
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3056,
+      "name": "圣甲·盖亚",
+      "baseMoveIds": [
+        19366,
+        24779,
+        24780,
+        19368,
+        19369
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            19366,
+            24779,
+            24780,
+            19368,
+            19369
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 24780,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            19366,
+            24779,
+            907001,
+            19368,
+            19369
+          ],
+          "dWr": 0.0444,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "19366": 1800245,
+            "19368": 1800295,
+            "24779": 1800295
+          },
+          "labels": [
+            "狂绝冲撞:冰封宝石Ⅴ",
+            "天威凛怒拳:秘咒宝石Ⅴ",
+            "圣甲气魄:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "19366": 1800265,
+            "19368": 1800295,
+            "24779": 1800295
+          },
+          "labels": [
+            "狂绝冲撞:真实伤害宝石Ⅴ",
+            "天威凛怒拳:秘咒宝石Ⅴ",
+            "圣甲气魄:秘咒宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "19366": 1800245,
+            "19368": 1800295,
+            "24779": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "19366": 1800245,
+            "19368": 1800295,
+            "24779": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 19366,
+          "moveName": "狂绝冲撞",
+          "top3": [
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0889,
+              "dScore": 0.0592
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0396
+            },
+            {
+              "gemId": 1800126,
+              "gemName": "威力宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 24779,
+          "moveName": "圣甲气魄",
+          "top3": [
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.011
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0006
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0074
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 24780,
+          "moveName": "霸威冠宇",
+          "top3": [
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0209
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0092
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 19368,
+          "moveName": "天威凛怒拳",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0434
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0364
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0172
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4903,
+      "name": "帝录天锋",
+      "baseMoveIds": [
+        38391,
+        29351,
+        29352,
+        38392,
+        38393
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38391,
+            29351,
+            29352,
+            38392,
+            38393
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29352,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            38391,
+            29351,
+            907011,
+            38392,
+            38393
+          ],
+          "dWr": 0.0778,
+          "dCounterWr": 0.1111,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29351,
+          "stoneMoveId": 903011,
+          "moveIds": [
+            38391,
+            903011,
+            29352,
+            38392,
+            38393
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.1875,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29351": 1800006
+          },
+          "labels": [
+            "艳罗剑典:冻伤宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29351": 1800205
+          },
+          "labels": [
+            "艳罗剑典:活力维持宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29351": 1800305
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38391,
+          "moveName": "敕赦千铭",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.1,
+              "dScore": 0.1
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": 0.0444,
+              "dScore": 0.0444
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0285
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29351,
+          "moveName": "艳罗剑典",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0889,
+              "dScore": 0.0929
+            },
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0674
+            },
+            {
+              "gemId": 1800116,
+              "gemName": "麻痹宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0372
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29352,
+          "moveName": "喰锋引录",
+          "top3": [
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0259
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0254
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0174
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38392,
+          "moveName": "锋毫浸血雨",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0346
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0198
+            },
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4930,
+      "name": "帝皇铠甲",
+      "baseMoveIds": [
+        38483,
+        29419,
+        29420,
+        38484,
+        38485
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38483,
+            29419,
+            29420,
+            38484,
+            38485
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29419": 1800265,
+            "38483": 1800280,
+            "38484": 1800036
+          },
+          "labels": [
+            "乾坤极光:感染宝石Ⅴ",
+            "五门必杀:真实伤害宝石Ⅴ",
+            "五圣必杀:速度+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29419": 1800265,
+            "38483": 1800245,
+            "38484": 1800036
+          },
+          "labels": [
+            "乾坤极光:冰封宝石Ⅴ",
+            "五门必杀:真实伤害宝石Ⅴ",
+            "五圣必杀:速度+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29419": 1800305,
+            "38483": 1800280,
+            "38484": 1800036
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29419": 1800265,
+            "38483": 1800205,
+            "38484": 1800036
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38483,
+          "moveName": "乾坤极光",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.1111,
+              "dScore": 0.1087
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.1111,
+              "dScore": 0.1083
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0272
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29419,
+          "moveName": "五门必杀",
+          "top3": [
+            {
+              "gemId": 1800056,
+              "gemName": "特攻+1宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0306
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0055
+            },
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0028
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29420,
+          "moveName": "五影必杀",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0559
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0217
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0018
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38484,
+          "moveName": "五圣必杀",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0.0556,
+              "dScore": 0.0495
+            },
+            {
+              "gemId": 1800210,
+              "gemName": "活力消耗宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0161
+            },
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0005
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3847,
+      "name": "魂帝·天循道",
+      "baseMoveIds": [
+        33205,
+        29011,
+        26687,
+        33207,
+        38455
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            33205,
+            29011,
+            26687,
+            33207,
+            38455
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26687": 1800066,
+            "33205": 1800245
+          },
+          "labels": [
+            "断邪疾刃:冰封宝石Ⅴ",
+            "天道契约:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26687": 1800066,
+            "33205": 1800250
+          },
+          "labels": [
+            "断邪疾刃:焚烬宝石Ⅴ",
+            "天道契约:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26687": 1800066,
+            "29011": 1800305,
+            "33205": 1800245
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26687": 1800066,
+            "29011": 1800205,
+            "33205": 1800245
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 33205,
+          "moveName": "断邪疾刃",
+          "top3": [
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0889,
+              "dScore": 0.0889
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0778,
+              "dScore": 0.0824
+            },
+            {
+              "gemId": 1800116,
+              "gemName": "麻痹宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0037
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29011,
+          "moveName": "天道宁论",
+          "top3": [
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0061
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": -0.0444,
+              "dScore": -0.0375
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 26687,
+          "moveName": "天道契约",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0194
+            },
+            {
+              "gemId": 1800260,
+              "gemName": "迅雷宝石Ⅴ",
+              "dWr": -0.0556,
+              "dScore": -0.05
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": -0.0556,
+              "dScore": -0.0556
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 33207,
+          "moveName": "万物之逆旅",
+          "top3": [
+            {
+              "gemId": 1800220,
+              "gemName": "追命宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": 0.0004
+            },
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": -0.0333,
+              "dScore": -0.0159
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0278
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4500,
+      "name": "武心婵",
+      "baseMoveIds": [
+        36633,
+        36634,
+        28327,
+        36635,
+        28328
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            36633,
+            36634,
+            28327,
+            36635,
+            28328
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "36633": 1800265
+          },
+          "labels": [
+            "瓏灵·缃:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "28327": 1800305,
+            "36633": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "28327": 1800205,
+            "36633": 1800265
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 36633,
+          "moveName": "瓏灵·缃",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 36634,
+          "moveName": "瓏灵·缥",
+          "top3": [
+            {
+              "gemId": 1800285,
+              "gemName": "竭力宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800290,
+              "gemName": "爆伤宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 28327,
+          "moveName": "玲·沧吟星海",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 36635,
+          "moveName": "瓏啸·绛",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            },
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3425,
+      "name": "圣灵守护奥斯卡",
+      "baseMoveIds": [
+        38525,
+        25635,
+        25636,
+        31056,
+        37198
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38525,
+            25635,
+            25636,
+            31056,
+            37198
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 31056,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38525,
+            25635,
+            25636,
+            907001,
+            37198
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0.0741,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "31056": 1800265
+          },
+          "labels": [
+            "神灵傲世决:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "31056": 1800245
+          },
+          "labels": [
+            "神灵傲世决:冰封宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25635": 1800305,
+            "31056": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25635": 1800205,
+            "31056": 1800265
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38525,
+          "moveName": "星界圣令",
+          "top3": [
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0444
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0444,
+              "dScore": 0.0444
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 25635,
+          "moveName": "御灵圣光",
+          "top3": [
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": 0.0667,
+              "dScore": 0.0667
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 25636,
+          "moveName": "荣耀战歌",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0444,
+              "dScore": 0.0444
+            },
+            {
+              "gemId": 1800116,
+              "gemName": "麻痹宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 31056,
+          "moveName": "神灵傲世决",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0556
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3541,
+      "name": "魔灵王·斯摩亚蒂",
+      "baseMoveIds": [
+        31661,
+        29016,
+        25940,
+        31663,
+        38372
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            31661,
+            29016,
+            25940,
+            31663,
+            38372
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29016,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            31661,
+            907011,
+            25940,
+            31663,
+            38372
+          ],
+          "dWr": 0.1,
+          "dCounterWr": 0.2593,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25940": 1800036
+          },
+          "labels": [
+            "鬼刀封灵:速度+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25940": 1800265
+          },
+          "labels": [
+            "鬼刀封灵:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25940": 1800036,
+            "29016": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25940": 1800036,
+            "29016": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 31661,
+          "moveName": "逝者冥音",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0479
+            },
+            {
+              "gemId": 1800230,
+              "gemName": "绝命宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0345
+            },
+            {
+              "gemId": 1800300,
+              "gemName": "失力宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.028
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29016,
+          "moveName": "荒芜之诏",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0162
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0139
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0034
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 25940,
+          "moveName": "鬼刀封灵",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0.0556,
+              "dScore": 0.0598
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0434
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0,
+              "dScore": -0.0014
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 31663,
+          "moveName": "摄魄令",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0099
+            },
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0089
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4797,
+      "name": "极渊DS-001",
+      "baseMoveIds": [
+        38018,
+        29107,
+        29108,
+        38019,
+        38020
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38018,
+            29107,
+            29108,
+            38019,
+            38020
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 29108,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38018,
+            29107,
+            907001,
+            38019,
+            38020
+          ],
+          "dWr": 0,
+          "dCounterWr": -0.1111,
+          "reason": "top_overall"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29108": 1800066
+          },
+          "labels": [
+            "极渊·帝丧:防御+1宝石Lv6"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29108": 1800315
+          },
+          "labels": [
+            "极渊·帝丧:护罩回溯宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29107": 1800305,
+            "29108": 1800066
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29107": 1800205,
+            "29108": 1800066
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38018,
+          "moveName": "极渊·堕煞",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0018
+            },
+            {
+              "gemId": 1800270,
+              "gemName": "真目宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0054
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0192
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29107,
+          "moveName": "极渊·凋尸",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0087
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0162
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.02
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29108,
+          "moveName": "极渊·帝丧",
+          "top3": [
+            {
+              "gemId": 1800315,
+              "gemName": "护罩回溯宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0118
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0048
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0106
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38019,
+          "moveName": "极渊·荡世",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0174
+            },
+            {
+              "gemId": 1800225,
+              "gemName": "逆命宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0244
+            },
+            {
+              "gemId": 1800096,
+              "gemName": "致命一击宝石Lv6",
+              "dWr": -0.0333,
+              "dScore": -0.027
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4676,
+      "name": "神觉·米斯蒂克",
+      "baseMoveIds": [
+        37509,
+        28808,
+        28809,
+        37510,
+        37511
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37509,
+            28808,
+            28809,
+            37510,
+            37511
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 37510,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            37509,
+            28808,
+            28809,
+            907011,
+            37511
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0417,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "28809": 1800295,
+            "37510": 1800265
+          },
+          "labels": [
+            "魂劫骇咒:秘咒宝石Ⅴ",
+            "堕之盛响:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "28809": 1800265,
+            "37510": 1800265
+          },
+          "labels": [
+            "魂劫骇咒:真实伤害宝石Ⅴ",
+            "堕之盛响:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "28808": 1800305,
+            "28809": 1800295,
+            "37510": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "28808": 1800205,
+            "28809": 1800295,
+            "37510": 1800265
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 37509,
+          "moveName": "溃梦灵言",
+          "top3": [
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0173
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0028
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 28808,
+          "moveName": "心朽魂凋",
+          "top3": [
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.039
+            },
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0278
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 28809,
+          "moveName": "魂劫骇咒",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            },
+            {
+              "gemId": 1800056,
+              "gemName": "特攻+1宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0167
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 37510,
+          "moveName": "堕之盛响",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0169
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0056
+            },
+            {
+              "gemId": 1800240,
+              "gemName": "失神宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3550,
+      "name": "天启帝君",
+      "baseMoveIds": [
+        31577,
+        25898,
+        25899,
+        31581,
+        31582
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            31577,
+            25898,
+            25899,
+            31581,
+            31582
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 25898,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            31577,
+            907001,
+            25899,
+            31581,
+            31582
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.0417,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 25898,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            31577,
+            903001,
+            25899,
+            31581,
+            31582
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0526,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25898": 1800235,
+            "31581": 1800280
+          },
+          "labels": [
+            "天君启示录:感染宝石Ⅴ",
+            "轮回之狱:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25898": 1800235,
+            "31581": 1800126
+          },
+          "labels": [
+            "天君启示录:威力宝石Lv6",
+            "轮回之狱:失明宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25898": 1800305,
+            "31581": 1800280
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25898": 1800205,
+            "31581": 1800280
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 31577,
+          "moveName": "天地尽灭",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.006
+            },
+            {
+              "gemId": 1800285,
+              "gemName": "竭力宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0129
+            },
+            {
+              "gemId": 1800260,
+              "gemName": "迅雷宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0201
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 25898,
+          "moveName": "轮回之狱",
+          "top3": [
+            {
+              "gemId": 1800235,
+              "gemName": "失明宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0013
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.017
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0233
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 25899,
+          "moveName": "终焉时刻",
+          "top3": [
+            {
+              "gemId": 1800310,
+              "gemName": "护盾回溯宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0127
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0103
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0016
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 31581,
+          "moveName": "天君启示录",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.004
+            },
+            {
+              "gemId": 1800126,
+              "gemName": "威力宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.001
+            },
+            {
+              "gemId": 1800096,
+              "gemName": "致命一击宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0206
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3711,
+      "name": "圣光莫妮卡",
+      "baseMoveIds": [
+        38317,
+        29299,
+        26358,
+        38318,
+        38319
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38317,
+            29299,
+            26358,
+            38318,
+            38319
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38318,
+          "stoneMoveId": 902511,
+          "moveIds": [
+            38317,
+            29299,
+            26358,
+            902511,
+            38319
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38318,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            38317,
+            29299,
+            26358,
+            907011,
+            38319
+          ],
+          "dWr": 0,
+          "dCounterWr": 0.0417,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "38317": 1800265
+          },
+          "labels": [
+            "万籁悦性:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29299": 1800305,
+            "38317": 1800265
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29299": 1800205,
+            "38317": 1800265
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38317,
+          "moveName": "万籁悦性",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29299,
+          "moveName": "繁嚣此寂",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 26358,
+          "moveName": "拈花一笑",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800210,
+              "gemName": "活力消耗宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38318,
+          "moveName": "王·鸾歌余音",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800230,
+              "gemName": "绝命宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4911,
+      "name": "星光·艾欧丽娅",
+      "baseMoveIds": [
+        38417,
+        29369,
+        29370,
+        38418,
+        38419
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38417,
+            29369,
+            29370,
+            38418,
+            38419
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38418,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38417,
+            29369,
+            29370,
+            907001,
+            38419
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.037,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29369": 1800280,
+            "38417": 1800280,
+            "38418": 1800036
+          },
+          "labels": [
+            "冰语:感染宝石Ⅴ",
+            "歼世灭尽的隆冬:速度+1宝石Lv6",
+            "霜结骑士:感染宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29369": 1800280,
+            "38417": 1800250,
+            "38418": 1800036
+          },
+          "labels": [
+            "冰语:焚烬宝石Ⅴ",
+            "歼世灭尽的隆冬:速度+1宝石Lv6",
+            "霜结骑士:感染宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29369": 1800305,
+            "38417": 1800280,
+            "38418": 1800036
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29369": 1800205,
+            "38417": 1800280,
+            "38418": 1800036
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38417,
+          "moveName": "冰语",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0889,
+              "dScore": 0.079
+            },
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0234
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0123
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29369,
+          "moveName": "霜结骑士",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0234
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0012
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0024
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29370,
+          "moveName": "苍色冰原",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0059
+            },
+            {
+              "gemId": 1800026,
+              "gemName": "中毒宝石Lv6",
+              "dWr": 0,
+              "dScore": 0.0014
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0103
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38418,
+          "moveName": "歼世灭尽的隆冬",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0012
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0052
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0274
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4677,
+      "name": "星辰万象·天启星魂",
+      "baseMoveIds": [
+        37512,
+        37513,
+        37514,
+        37515,
+        28810
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37512,
+            37513,
+            37514,
+            37515,
+            28810
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "37512": 1800305
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "37513": 1800205
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 37512,
+          "moveName": "星合",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": -0.0333,
+              "dScore": -0.0333
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": -0.0333,
+              "dScore": -0.0333
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0333
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 37513,
+          "moveName": "宙始星刻",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800126,
+              "gemName": "威力宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            },
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 37514,
+          "moveName": "梦觉星启",
+          "top3": [
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 37515,
+          "moveName": "星澜",
+          "top3": [
+            {
+              "gemId": 1800126,
+              "gemName": "威力宝石Lv6",
+              "dWr": -0.0111,
+              "dScore": -0.0111
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0278
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": -0.0333,
+              "dScore": -0.0333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3896,
+      "name": "伽玛星魂",
+      "baseMoveIds": [
+        37872,
+        26809,
+        26810,
+        33462,
+        33463
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37872,
+            26809,
+            26810,
+            33462,
+            33463
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 26809,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            37872,
+            902501,
+            26810,
+            33462,
+            33463
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 33462,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            37872,
+            26809,
+            26810,
+            902501,
+            33463
+          ],
+          "dWr": 0.0333,
+          "dCounterWr": 0.1667,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "26809": 1800265,
+            "37872": 1800245
+          },
+          "labels": [
+            "二律背反:冰封宝石Ⅴ",
+            "空间游离:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "26809": 1800265,
+            "37872": 1800265
+          },
+          "labels": [
+            "二律背反:真实伤害宝石Ⅴ",
+            "空间游离:真实伤害宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "26809": 1800305,
+            "37872": 1800245
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "26809": 1800205,
+            "37872": 1800245
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 37872,
+          "moveName": "二律背反",
+          "top3": [
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.0629
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0392
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0364
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 26809,
+          "moveName": "空间游离",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0556
+            },
+            {
+              "gemId": 1800245,
+              "gemName": "冰封宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0407
+            },
+            {
+              "gemId": 1800240,
+              "gemName": "失神宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0185
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 26810,
+          "moveName": "伽玛觉醒",
+          "top3": [
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0505
+            },
+            {
+              "gemId": 1800086,
+              "gemName": "固定伤害18宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0333
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0048
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 33462,
+          "moveName": "魔钢碎魂击",
+          "top3": [
+            {
+              "gemId": 1800275,
+              "gemName": "强能宝石Ⅴ",
+              "dWr": 0.0556,
+              "dScore": 0.0663
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0444
+            },
+            {
+              "gemId": 1800066,
+              "gemName": "防御+1宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0134
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4995,
+      "name": "镇世神岳·玄武",
+      "baseMoveIds": [
+        38548,
+        29463,
+        29464,
+        38549,
+        38550
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38548,
+            29463,
+            29464,
+            38549,
+            38550
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38549,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38548,
+            29463,
+            29464,
+            907001,
+            38550
+          ],
+          "dWr": 0.0889,
+          "dCounterWr": 0.037,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 38549,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            38548,
+            29463,
+            29464,
+            902501,
+            38550
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": 0.3333,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "29463": 1800205,
+            "38548": 1800280
+          },
+          "labels": [
+            "记忆铭刻:感染宝石Ⅴ",
+            "质点仪式:活力维持宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "29463": 1800205,
+            "38548": 1800235
+          },
+          "labels": [
+            "记忆铭刻:失明宝石Ⅴ",
+            "质点仪式:活力维持宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29463": 1800305,
+            "38548": 1800280
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38548,
+          "moveName": "记忆铭刻",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.1111,
+              "dScore": 0.1088
+            },
+            {
+              "gemId": 1800235,
+              "gemName": "失明宝石Ⅴ",
+              "dWr": 0.1111,
+              "dScore": 0.0986
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0667,
+              "dScore": 0.0653
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29463,
+          "moveName": "质点仪式",
+          "top3": [
+            {
+              "gemId": 1800205,
+              "gemName": "活力维持宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0412
+            },
+            {
+              "gemId": 1800235,
+              "gemName": "失明宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0264
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0165
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29464,
+          "moveName": "狭间神识",
+          "top3": [
+            {
+              "gemId": 1800036,
+              "gemName": "速度+1宝石Lv6",
+              "dWr": 0.0444,
+              "dScore": 0.0418
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0321
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": 0.0222,
+              "dScore": 0.0263
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38549,
+          "moveName": "百烈万军破",
+          "top3": [
+            {
+              "gemId": 1800116,
+              "gemName": "麻痹宝石Lv6",
+              "dWr": 0.0667,
+              "dScore": 0.0726
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0444,
+              "dScore": 0.0597
+            },
+            {
+              "gemId": 1800126,
+              "gemName": "威力宝石Lv6",
+              "dWr": 0.0444,
+              "dScore": 0.0425
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4643,
+      "name": "蓓丽安特",
+      "baseMoveIds": [
+        37349,
+        28723,
+        28722,
+        37352,
+        37353
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37349,
+            28723,
+            28722,
+            37352,
+            37353
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot3_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 3,
+          "replacedMoveId": 37352,
+          "stoneMoveId": 902511,
+          "moveIds": [
+            37349,
+            28723,
+            28722,
+            902511,
+            37353
+          ],
+          "dWr": 0.0111,
+          "dCounterWr": -0.1667,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot2_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 2,
+          "replacedMoveId": 28722,
+          "stoneMoveId": 907011,
+          "moveIds": [
+            37349,
+            28723,
+            907011,
+            37352,
+            37353
+          ],
+          "dWr": -0.0111,
+          "dCounterWr": 0.125,
+          "reason": "top_counter"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "37349": 1800250
+          },
+          "labels": [
+            "曙天:焚烬宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "37349": 1800280
+          },
+          "labels": [
+            "曙天:感染宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "28723": 1800305,
+            "37349": 1800250
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "28723": 1800205,
+            "37349": 1800250
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 37349,
+          "moveName": "曙天",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0.0889,
+              "dScore": 0.1003
+            },
+            {
+              "gemId": 1800250,
+              "gemName": "焚烬宝石Ⅴ",
+              "dWr": 0.0778,
+              "dScore": 0.0895
+            },
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": 0.0556,
+              "dScore": 0.0613
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 28723,
+          "moveName": "星河入眸",
+          "top3": [
+            {
+              "gemId": 1800260,
+              "gemName": "迅雷宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0287
+            },
+            {
+              "gemId": 1800076,
+              "gemName": "特防+1宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0252
+            },
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": 0,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 28722,
+          "moveName": "星垂穹仪",
+          "top3": [
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": 0.0333,
+              "dScore": 0.0397
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0312
+            },
+            {
+              "gemId": 1800315,
+              "gemName": "护罩回溯宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0287
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 37352,
+          "moveName": "星祈·绕指星澜",
+          "top3": [
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": 0.0333,
+              "dScore": 0.0398
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.012
+            },
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0058
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 4762,
+      "name": "湮灭之主·咤克斯",
+      "baseMoveIds": [
+        37912,
+        29047,
+        29048,
+        37913,
+        37914
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            37912,
+            29047,
+            29048,
+            37913,
+            37914
+          ],
+          "reason": "baseline"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "37913": 1800290
+          },
+          "labels": [
+            "劫数·限界归无:爆伤宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "29047": 1800305,
+            "37913": 1800290
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "29047": 1800205,
+            "37913": 1800290
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 37912,
+          "moveName": "无限·虚数湮灭",
+          "top3": [
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": -0.001
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0284
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0444,
+              "dScore": -0.0401
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29047,
+          "moveName": "沉寂·永夜悼亡",
+          "top3": [
+            {
+              "gemId": 1800280,
+              "gemName": "感染宝石Ⅴ",
+              "dWr": 0,
+              "dScore": -0.0001
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0176
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0111,
+              "dScore": -0.0186
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 29048,
+          "moveName": "崩解·万念劫灰",
+          "top3": [
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": -0.0444,
+              "dScore": -0.0379
+            },
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0455
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0556,
+              "dScore": -0.0537
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 37913,
+          "moveName": "劫数·限界归无",
+          "top3": [
+            {
+              "gemId": 1800016,
+              "gemName": "烧伤宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0083
+            },
+            {
+              "gemId": 1800290,
+              "gemName": "爆伤宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0206
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0375
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "monsterId": 3524,
+      "name": "乔列尼德",
+      "baseMoveIds": [
+        38074,
+        29142,
+        25892,
+        38075,
+        38076
+      ],
+      "stoneVariants": [
+        {
+          "id": "none",
+          "stoneKey": null,
+          "replacedSlot": -1,
+          "moveIds": [
+            38074,
+            29142,
+            25892,
+            38075,
+            38076
+          ],
+          "reason": "baseline"
+        },
+        {
+          "id": "slot1_jixie_s",
+          "stoneKey": "jixie_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29142,
+          "stoneMoveId": 903001,
+          "moveIds": [
+            38074,
+            903001,
+            25892,
+            38075,
+            38076
+          ],
+          "dWr": 0.0556,
+          "dCounterWr": 0,
+          "reason": "top_overall"
+        },
+        {
+          "id": "slot1_dian_s",
+          "stoneKey": "dian_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29142,
+          "stoneMoveId": 902501,
+          "moveIds": [
+            38074,
+            902501,
+            25892,
+            38075,
+            38076
+          ],
+          "dWr": 0.0222,
+          "dCounterWr": 0.1667,
+          "reason": "top_counter"
+        },
+        {
+          "id": "slot1_shenmi_s",
+          "stoneKey": "shenmi_s",
+          "replacedSlot": 1,
+          "replacedMoveId": 29142,
+          "stoneMoveId": 907001,
+          "moveIds": [
+            38074,
+            907001,
+            25892,
+            38075,
+            38076
+          ],
+          "reason": "prior"
+        }
+      ],
+      "gemPresets": [
+        {
+          "id": "none",
+          "gems": null
+        },
+        {
+          "id": "greedy_1v1",
+          "gems": {
+            "25892": 1800265,
+            "38075": 1800275
+          },
+          "labels": [
+            "洪荒龙威:真实伤害宝石Ⅴ",
+            "龙寤揭天:强能宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "alt_1v1",
+          "gems": {
+            "25892": 1800305,
+            "38075": 1800275
+          },
+          "labels": [
+            "洪荒龙威:活力保留宝石Ⅴ",
+            "龙寤揭天:强能宝石Ⅴ"
+          ]
+        },
+        {
+          "id": "team_pp_safe",
+          "gems": {
+            "25892": 1800265,
+            "29142": 1800305,
+            "38075": 1800275
+          }
+        },
+        {
+          "id": "team_sustain",
+          "gems": {
+            "25892": 1800265,
+            "29142": 1800205,
+            "38075": 1800275
+          }
+        }
+      ],
+      "slotTop": [
+        {
+          "slot": 0,
+          "moveId": 38074,
+          "moveName": "衔烛启曙",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800295,
+              "gemName": "秘咒宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800006,
+              "gemName": "冻伤宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0111
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "moveId": 29142,
+          "moveName": "王·御古夷庚",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            },
+            {
+              "gemId": 1800046,
+              "gemName": "攻击+1宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            },
+            {
+              "gemId": 1800255,
+              "gemName": "疾风宝石Ⅴ",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "moveId": 25892,
+          "moveName": "洪荒龙威",
+          "top3": [
+            {
+              "gemId": 1800265,
+              "gemName": "真实伤害宝石Ⅴ",
+              "dWr": 0.0889,
+              "dScore": 0.0889
+            },
+            {
+              "gemId": 1800305,
+              "gemName": "活力保留宝石Ⅴ",
+              "dWr": 0.0222,
+              "dScore": 0.0222
+            },
+            {
+              "gemId": 1800106,
+              "gemName": "疲惫宝石Lv6",
+              "dWr": 0.0111,
+              "dScore": 0.0111
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "moveId": 38075,
+          "moveName": "龙寤揭天",
+          "top3": [
+            {
+              "gemId": 1800126,
+              "gemName": "威力宝石Lv6",
+              "dWr": -0.0222,
+              "dScore": -0.0174
+            },
+            {
+              "gemId": 1800275,
+              "gemName": "强能宝石Ⅴ",
+              "dWr": -0.0222,
+              "dScore": -0.0222
+            },
+            {
+              "gemId": 1800230,
+              "gemName": "绝命宝石Ⅴ",
+              "dWr": -0.0333,
+              "dScore": -0.0333
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

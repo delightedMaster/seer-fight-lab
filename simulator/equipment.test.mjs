@@ -9,8 +9,9 @@ import {
 } from './stat-presets.mjs';
 import {
   HUANGYU_RETALIATION, HUANGYU_BOOST_PCT, HUANGYU_OPENING_HEAL_FRACTION, HUANGYU_QUIET_PERCENT,
-  SUITS, GOGGLES,
+  SUITS, GOGGLES, CHARACTERISTICS, FIXED_CHARACTERISTICS_36P, defaultCharacteristicFor,
 } from './equipment/index.mjs';
+import {peakResistance} from './resistance.mjs';
 
 const racial = {HP: 100, Atk: 120, Def: 90, SpAtk: 80, SpDef: 85, Spd: 70};
 const bothEquip = {suit: 'huangyu_shenlin', goggles: 'rover_ah', title: null};
@@ -626,4 +627,96 @@ test('huangyu_shenlin is PvP-only (boss !== 0 disabled) and yingyi uses exact in
   const y1 = stepBattle(yingyiState, [3, 3], data);
   assert.equal(y1.fighters[1].traitState?.['yingyi:pinkReduce']?.n, 20, 'exact 45% lost HP -> 20% pink reduction');
   assert.equal(y1.fighters[1].barrier, 200, 'exact 45% lost HP -> 4 * 50 = 200 turn-1 barrier');
+});
+
+test('characteristics: 坚硬(-10%), 强袭/精神(+8%), 精准(×1.10), 瞬杀+保命, 颤栗+DS001算力乱流/共振, and 36-pet map', () => {
+  const {data} = world({
+    1: {Category: 1, Power: 150, Accuracy: 100, MustHit: true},
+    2: {Category: 2, Power: 150, Accuracy: 93, MustHit: false},
+    3: {Category: 4, Priority: 4, SideEffect: [68], SideEffectArg: [1]}, // 保命留1血
+    4: {Category: 4, Priority: 4, SideEffect: [29], SideEffectArg: [200]}, // 200固伤
+  });
+  data.effects.push({id: 68, argsNum: 1, info: '留1血'});
+  const basePanel = {hp: 2000, atk: 200, def: 100, spAtk: 200, spDef: 100, spd: 200};
+  const slowPanel = {hp: 2000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 50};
+
+  // 1) 坚硬 -10% 攻击伤（不减固伤）& 强袭 +8% 物攻 / 精神 +8% 特攻
+  const sBase = createBattle({seed: 1, fighters: [
+    {monsterId: 1, moveIds: [1, 2, 3, 4], stats: basePanel},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel},
+  ]}, data);
+  const sHard = createBattle({seed: 1, fighters: [
+    {monsterId: 1, moveIds: [1, 2, 3, 4], stats: basePanel},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel, characteristic: 'jianying'},
+  ]}, data);
+  const sQiang = createBattle({seed: 1, fighters: [
+    {monsterId: 1, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'qiangxi'},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel},
+  ]}, data);
+  const dBase = 2000 - stepBattle(sBase, [1, 3], data).fighters[1].hp;
+  const dHard = 2000 - stepBattle(sHard, [1, 3], data).fighters[1].hp;
+  const dQiang = 2000 - stepBattle(sQiang, [1, 3], data).fighters[1].hp;
+  assert.equal(dHard, Math.floor(dBase * 0.9), '坚硬 reduces red attack damage by 10%');
+  assert.equal(dQiang, Math.floor(dBase * 1.08), '强袭 boosts physical attack damage by 8%');
+  // 坚硬不减固伤
+  assert.equal(2000 - stepBattle(sHard, [4, 3], data).fighters[1].hp, 200, '坚硬 must not reduce fixed damage');
+  // 精神仅增特攻，不增物攻
+  const sJing = createBattle({seed: 1, fighters: [
+    {monsterId: 1, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'jingshen'},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel},
+  ]}, data);
+  assert.equal(2000 - stepBattle(sJing, [1, 3], data).fighters[1].hp, dBase, '精神 does not boost physical attack');
+
+  // 2) 精准 ×1.10：93% 命中技能 30 种子 100% 命中
+  let hitCount = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const sAcc = createBattle({seed, fighters: [
+      {monsterId: 1, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'jingzhun'},
+      {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel},
+    ]}, data);
+    if (stepBattle(sAcc, [2, 4], data).fighters[1].hp < 2000) hitCount++;
+  }
+  assert.equal(hitCount, 30, '精准(×1.10) makes 93%-accuracy move hit 30/30');
+
+  // 3) DS-001 算力乱流：颤栗 100% 穿透 55% 害怕主抗；瞬杀 100% 被留1血保命响应；算力共振禁用瞬杀
+  const dsWorld = world({1: {Category: 1, Power: 80, MustHit: true}, 3: {Category: 4, Priority: 4, SideEffect: [68], SideEffectArg: [1]}});
+  dsWorld.data.effects.push({id: 68, argsNum: 1, info: '留1血'});
+  dsWorld.data.monsters[0].ID = 4797;
+  const sZhanli = createBattle({seed: 1, fighters: [
+    {monsterId: 4797, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'zhanli'},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel, resistance: peakResistance({primary: '害怕', secondary: '睡眠'})},
+  ]}, dsWorld.data);
+  sZhanli.fighters[0].traitState = {'ds:turbulence': {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0}};
+  const afterZhanli = stepBattle(sZhanli, [1, 4], dsWorld.data);
+  assert.ok(afterZhanli.fighters[1].statuses.some(s => s.id === 7), 'DS-001 算力乱流+颤栗 100% 穿透 55% 害怕主抗');
+
+  // DS-001 算力乱流 + 瞬杀 vs 对手保命（留1血）
+  const sShun = createBattle({seed: 1, fighters: [
+    {monsterId: 4797, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'shunsha'},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel},
+  ]}, dsWorld.data);
+  sShun.fighters[0].traitState = {'ds:turbulence': {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0}};
+  const afterShunEndure = stepBattle(sShun, [1, 3], dsWorld.data);
+  assert.equal(afterShunEndure.fighters[1].hp, 1, '瞬杀触发在红伤保命之前，应被留1血响应');
+  // 算力共振：对手也带瞬杀时，DS-001 瞬杀失效
+  const sResonance = createBattle({seed: 1, fighters: [
+    {monsterId: 4797, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'shunsha'},
+    {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel, characteristic: 'shunsha'},
+  ]}, dsWorld.data);
+  sResonance.fighters[0].traitState = {'ds:turbulence': {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0}};
+  const afterRes = stepBattle(sResonance, [1, 4], dsWorld.data);
+  assert.ok(afterRes.fighters[1].hp > 500, '算力共振应使 DS-001 自身瞬杀失效');
+
+  // 4) 36 宠固定特性表关键约束验收
+  assert.equal(defaultCharacteristicFor(3673), 'jingzhun');
+  assert.equal(defaultCharacteristicFor(3586), 'qiangxi');
+  assert.equal(defaultCharacteristicFor(4995), 'shunsha');
+  assert.equal(defaultCharacteristicFor(4797), 'zhanli');
+  assert.notEqual(defaultCharacteristicFor(3056), 'jianying');
+  assert.notEqual(defaultCharacteristicFor(3847), 'jianying');
+  assert.notEqual(defaultCharacteristicFor(3637), 'jianying');
+  assert.notEqual(defaultCharacteristicFor(4762), 'shunsha');
+  for (const chId of Object.values(FIXED_CHARACTERISTICS_36P)) {
+    assert.ok(CHARACTERISTICS[chId], `unknown characteristic ${chId}`);
+  }
 });

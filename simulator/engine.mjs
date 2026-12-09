@@ -3,6 +3,7 @@ import { buildPresetStats, speedBuildBonus } from './stat-presets.mjs';
 import {
   resolveEquipment, resolveGemEffects, GEM_MI_ZHOU,
   isMoveStoneMoveId, resolveMoveStoneMove,
+  CHARACTERISTICS, characteristicById, characteristicAccuracyMul, effectiveCharacteristicChance,
 } from './equipment/index.mjs';
 import {normalizeResistance, applyDamageResistance} from './resistance.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
@@ -727,6 +728,7 @@ function fighter(config,data,mode) {
     const gem=equipped?.gems?.[id];
     return {id,pp:move.MaxPP,maxPp:move.MaxPP,_cat:Number(move.Category),fifth:pools.fifthSet.has(id),...(gem?{gemId:gem.id}:{})};
   });
+  const characteristic = characteristicById(config.characteristic ?? config.equipment?.characteristic)?.id ?? null;
   const fighterState={
     monsterId:monster.ID,name:monster.DefName,type:monster.Type,experimental,level,stats:{...stats},
     hp:stats.hp,maxHp:stats.hp,stages:{atk:0,def:0,spAtk:0,spDef:0,accuracy:0,spd:0},moves,effects:[],statuses:[],
@@ -734,6 +736,7 @@ function fighter(config,data,mode) {
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
     mustCritHits:0,mustCritTurns:0,critResist,
     ...(resistance ? {resistance} : {}),
+    ...(characteristic ? {characteristic} : {}),
   };
   let traits=null;
   let traitsFrozen=false;
@@ -2071,7 +2074,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const effectiveAccStage = gemAcc.ignoreDrop > 0 && rawAccStage < 0
       ? Math.min(0, rawAccStage + gemAcc.ignoreDrop)
       : rawAccStage;
-    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, move.Accuracy * accuracyStageMultiplier(effectiveAccStage) + gemAcc.hitPct));
+    const accWithChar = move.Accuracy * characteristicAccuracyMul(self);
+    const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, accWithChar * accuracyStageMultiplier(effectiveAccStage) + gemAcc.hitPct));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
     const avoidDodge = missAvoidance(target, move);
@@ -2330,18 +2334,50 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         const healedHp = heal(target, pipe.amount);
         log(`${target.name} 将受到的 ${pipe.amount} 点攻击伤害转化为自身体力，恢复 ${healedHp} 点体力`);
       } else {
-        if (pipe.amount > 0) {
-          const prevSkill = target.roundSkillDmg?.r === state.round ? target.roundSkillDmg.n : 0;
-          target.roundSkillDmg = {r: state.round, n: prevSkill + pipe.amount};
+        // 特性·瞬杀：攻击命中且未被狮盔拦截时判定，改血节点早于红伤落实（可被对手保命/留1血响应）
+        let effectivePipeAmt = pipe.amount;
+        if (!pipe.blocked && factor > 0 && target.hp > 0 && self.characteristic === 'shunsha') {
+          const instChance = effectiveCharacteristicChance(self, state, i);
+          const instHit = instChance >= 100
+            ? true
+            : (!meanRoll && instChance > 0 && battleRandom(state) * 100 < instChance);
+          if (instHit) {
+            effectivePipeAmt = Math.max(effectivePipeAmt, target.hp);
+            log(`${self.name} 触发「瞬杀」特性！`);
+          }
         }
-        const spTreatAsLethal = (state.boss ?? 0) === 0 && self.monsterId === 13311 && self.hp > 0 && pipe.amount > 0;
-        const totalHitAmount = pipe.amount + Math.max(0, shieldBeforePipe - (target.shield ?? 0));
-        const piped = soulSurvive(target, self, enduresLethal(target, pipe.amount, {attackerEndure: strike.enduresFoe === true, treatAsLethal: spTreatAsLethal, log}), turn, move, i, totalHitAmount);
-        strikeDamage += pipe.amount;
+        if (effectivePipeAmt > 0) {
+          const prevSkill = target.roundSkillDmg?.r === state.round ? target.roundSkillDmg.n : 0;
+          target.roundSkillDmg = {r: state.round, n: prevSkill + effectivePipeAmt};
+        }
+        const spTreatAsLethal = (state.boss ?? 0) === 0 && self.monsterId === 13311 && self.hp > 0 && effectivePipeAmt > 0;
+        const totalHitAmount = effectivePipeAmt + Math.max(0, shieldBeforePipe - (target.shield ?? 0));
+        const piped = soulSurvive(target, self, enduresLethal(target, effectivePipeAmt, {attackerEndure: strike.enduresFoe === true, treatAsLethal: spTreatAsLethal, log}), turn, move, i, totalHitAmount);
+        strikeDamage += effectivePipeAmt;
         dealt = loseHp(target, piped);
         if (dealt > 0) target.lastAttackTaken = dealt;
         if (dealt > 0 && target.hp > 0) tryQiaoXuanyuanExecute(self, target, dealt);
-        if (spTreatAsLethal && pipe.amount >= hpBeforeHit && hpBeforeHit > 0) {
+        // 特性·回神：体力降至 <= 1/8 最大体力时概率回满
+        if (dealt > 0 && target.hp > 0 && target.hp * 8 <= target.maxHp && target.characteristic === 'huishen') {
+          const hsChance = effectiveCharacteristicChance(target, state, targetSide);
+          const hsHit = hsChance >= 100 ? true : (!meanRoll && hsChance > 0 && battleRandom(state) * 100 < hsChance);
+          if (hsHit) {
+            const g = heal(target, target.maxHp - target.hp);
+            log(`${target.name} 触发「回神」特性，恢复 ${g} 点体力并回满`);
+          }
+        }
+        // 特性·颤栗 / 静电（主动毒）：物攻命中未受狮盔拦截时判定，穿透抗性/次免/弹控/星执转化
+        if (!pipe.blocked && factor > 0 && target.hp > 0 && self.hp > 0 && Number(move.Category) === 1
+            && (self.characteristic === 'zhanli' || self.characteristic === 'jingdian')) {
+          const toxCh = CHARACTERISTICS[self.characteristic];
+          const toxChance = effectiveCharacteristicChance(self, state, i);
+          const toxHit = toxChance >= 100 ? true : (!meanRoll && toxChance > 0 && battleRandom(state) * 100 < toxChance);
+          if (toxHit) {
+            log(`${self.name} 触发「${toxCh.name}」特性`);
+            applyStatus(target, toxCh.statusId, null, log, self, false, () => battleRandom(state), {activeToxic: true});
+          }
+        }
+        if (spTreatAsLethal && effectivePipeAmt >= hpBeforeHit && hpBeforeHit > 0) {
           grantAttackImmune(self, {hits: 1}, log);
         }
       }

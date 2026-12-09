@@ -15,7 +15,7 @@
 // Timing choices (not calibrated, see docs/traits.md): a missed move, or a status move cancelled by 失神 / 失明,
 // does not fire 'foeStatus' / 'foeAttack' / 'hit'. Feeding effects (63 / 813 / 1192 / 1260) act on the user's afterAttack.
 import {engineStatusFromClient, CLIENT_STATUS_NAMES} from '../statuses.mjs';
-import {GAME_STAT_KEYS} from './ops.mjs';
+import {GAME_STAT_KEYS, clearStageSign} from './ops.mjs';
 import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 
@@ -28,7 +28,7 @@ export const TRIGGERED_SHAPES = {
   535: 't', 406: 'tcn', 724: 'tcf', 775: 'tn', 1188: 'tDf', 1200: 'tcD', 1195: 'tcDn', 545: 'tnD',
   462: 'tn', 580: 'tp', 855: 'p',
   // stat drops fed back, and the stat-down immunity one can be granted
-  63: '', 813: '', 1192: '', 1260: 't', 1030: 'D',
+  63: '', 813: '', 1192: '', 1260: 't', 1030: 'D', 1359: 'd',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
@@ -180,6 +180,18 @@ export function buildConditionalTriggered(h, {clearedRound}) {
     if (!fed) return false;
     clearSelfDrops(c, negative);
     return putStatus(c, 'foe', eng(a[0]));
+  });
+  def(1359, '能力下降反馈给对手，成功则全属性提升，失败则解除', ['afterAttack'], (c, a) => {
+    const negative = GAME_STAT_KEYS.map(key => Math.min(0, c.self.stages[key]));
+    if (!negative.some(v => v < 0)) return false;
+    const fed = c.target?.hp > 0 && h.applyStageVector(c, c.target, negative);
+    clearStageSign(c.self, 'down');
+    if (fed) {
+      h.buffAll(c, a[0], c.self);
+      return true;
+    }
+    c.log(`${c.self.name} 反馈能力下降失败，解除自身能力下降状态`);
+    return true;
   });
 
   return defs;
