@@ -178,7 +178,9 @@ export function procYanjiuActionEnd(c) {
   if (distinct < 6) return false;
   const st = ensureTs(self);
   st['counter:yanjiu'].n = Math.max(0, (st['counter:yanjiu']?.n ?? 1) - 1);
-  if (c.damage) {
+  if (c.instantKill) {
+    c.instantKill(target);
+  } else if (c.damage) {
     c.damage(target, target.hp, {channel: 'trueDamage', source: self, instantKill: true});
   } else {
     target.hp = 0;
@@ -545,6 +547,7 @@ export function buildMetaBatch4A(h) {
           return vanishOneDeadForYanjiu(c.state, c.self, c.log);
         }
         if (c.hook === 'onLethal') {
+          if (c.koEffectsBlocked) return false;
           return procYanjiuLethalBoost(c.self, c.state, c.log);
         }
         if (c.hook === 'actionEnd') {
@@ -552,7 +555,7 @@ export function buildMetaBatch4A(h) {
         }
         if (c.hook === 'afterAttack') {
           let did = false;
-          if (c.targetHpBefore > 0 && c.target.hp <= 0) {
+          if (!c.koEffectsBlocked && c.targetHpBefore > 0 && c.target.hp <= 0) {
             did = procYanjiuLethalBoost(c.self, c.state, c.log) || did;
           }
           if (c.target?.hp > 0 && new Set((c.target.statuses || []).map(s => s.id)).size >= 6) {

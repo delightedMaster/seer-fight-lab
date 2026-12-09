@@ -1615,6 +1615,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     ignoreAttackImmune:Boolean(extra.ignoreAttackImmune),
     ignoreImmunity:Boolean(extra.ignoreImmunity),
     koEffectsBlocked:Boolean(extra.koEffectsBlocked),
+    _convertedAttackResolved:Boolean(extra._convertedAttackResolved),
     outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:Boolean(extra.damageSuppress), ignoreDamageCap:false,
     priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
@@ -1844,7 +1845,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (koSide >= 0) {
         const killer = fs[1 - koSide];
         procSpecOnFoeKo(state, f, killer, ensureSideState, log);
-        if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
+        if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide, koEffectsBlocked: isDuelDefeatActive(killer)}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
       }
       onFighterLeaveDuel(state, f, 'ko', log);
       syncTeamCounts(state);

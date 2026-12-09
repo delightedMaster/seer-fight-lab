@@ -64,7 +64,7 @@ export function statUpCount(fighter) {
 export function isHealBlocked(fighter, state) {
   if (fighter.healBlockRound != null && fighter.healBlockRound === (state?.round ?? 0)) return true;
   // 帝皇之戎 (4950) 连诛：帝皇之戎在场时，位于场上的连诛携带者无法恢复体力
-  if ((fighter?.traitState?.['counter:lianzhu']?.n ?? 0) > 0
+  if ((state?.boss ?? 0) === 0 && (fighter?.traitState?.['counter:lianzhu']?.n ?? 0) > 0
       && state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) {
     return true;
   }

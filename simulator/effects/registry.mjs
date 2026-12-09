@@ -28,7 +28,7 @@ function reg(id, def) {
 
 function skillHealBlocked(fighter, ctx = null) {
   if ((fighter.effects || []).some(effect => effect.spec?.op === 'healBlock' && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
-  if (lianzhuLayers(fighter) > 0 && ctx?.state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) return true;
+  if ((ctx?.state?.boss ?? 0) === 0 && lianzhuLayers(fighter) > 0 && ctx?.state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) return true;
   return false;
 }
 
@@ -1345,15 +1345,17 @@ export function procSkillAuras(fighter, ctx) {
     if (effect.spec?.op === 'customSkillAura') runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
     else if (effect.gate === 'skill') runSpec(effect.spec, ctx);
   }
-  // 帝皇之戎 (4950) 2584 瀚宇星皇支援：常驻星皇之佑 + 行动后星皇之赐（帝皇之戎魂印翻倍 = 1/4 最大体力）
+  // 帝皇之戎 (4950) 2584 瀚宇星皇支援：常驻星皇之佑（幂等补齐）；行动后星皇之赐（1/8×2=1/4）在 4950 拥有魂印时由 dihuangAfterSkill 统一结算，此处仅作无魂印兜底防双倍回血
   if (fighter.hp > 0 && fighter.traitState?.['dihuang:starEmperorJoined']?.a === 1) {
     applyStarEmperorBlessings(fighter, null);
-    const frac = fighter.monsterId === 4950 ? 4 : 8;
-    const g = skillHeal(ctx, fighter, Math.floor(fighter.maxHp / frac));
-    if (g > 0) ctx.log(`${fighter.name} 触发「星皇之赐」（瀚宇星皇支援），恢复 ${g} 点体力`);
+    if (!(fighter.monsterId === 4950 && fighter.traits?.length)) {
+      const frac = fighter.monsterId === 4950 ? 4 : 8;
+      const g = skillHeal(ctx, fighter, Math.floor(fighter.maxHp / frac));
+      if (g > 0) ctx.log(`${fighter.name} 触发「星皇之赐」（瀚宇星皇支援），恢复 ${g} 点体力`);
+    }
   }
-  // 帝皇之戎 (4950) 连诛 (ED 578)：帝皇之戎使用攻击技能后，对手场下带连诛的精灵受最大体力 1/8 真实伤害
-  if (fighter.monsterId === 4950 && fighter.hp > 0 && [1, 2].includes(Number(ctx.move?.Category)) && ctx.state?.teams) {
+  // 帝皇之戎 (4950) 连诛 (ED 578)：拥有魂印时由 dihuangAfterAttack 统一结算场下 1/8 真伤，此处仅作无魂印兜底防双倍扣血
+  if (fighter.monsterId === 4950 && !fighter.traits?.length && fighter.hp > 0 && [1, 2].includes(Number(ctx.move?.Category)) && ctx.state?.teams) {
     const foeSide = ctx.state.fighters?.indexOf(ctx.target) ?? -1;
     if (foeSide >= 0) {
       const act = ctx.state.active?.[foeSide];
@@ -1510,6 +1512,9 @@ export function procTurnEndEffects(fighter, ctx) {
     }
     if (activeTurn(effect) && effect.spec?.op === 'chenlvTurnEnd') {
       fighter.effects = fighter.effects.filter(e => e !== effect);
+      const gainMark = fighter.traitState?.['leiyi:chenlvGain'];
+      if (gainMark && gainMark.a === 0) continue;
+      if (gainMark) gainMark.a = 0;
       ctx.clearRound?.(ctx.target);
       const upCount = STAT_KEYS.filter(k => (ctx.target.stages?.[k] ?? 0) > 0).length;
       if (clearStageSign(ctx.target, 'up') && upCount > 0) {

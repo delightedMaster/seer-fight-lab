@@ -3,7 +3,7 @@ import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, STAT_KEYS} from 
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, finalizeStatusChance, hasSubjugated} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {
-  dihuangRole, hasTao, lianzhuLayers, isLeiyiAwakened, ownLeichen, chenlvPoints, leichenShaped,
+  dihuangRole, hasTao, lianzhuLayers, isOffFieldTargetBlocked, isLeiyiAwakened, ownLeichen, chenlvPoints, leichenShaped,
   lightLeichen, resetLeichen, grantChenlv,
 } from '../effects/meta-batch3b.mjs';
 
@@ -79,7 +79,7 @@ export function lianzhuBlocksHeal(state, f) {
  * `side` 为讨持有者一方，`source` 为发出效果的场下精灵（或其 monsterId）。
  */
 export function dihuangTaoBenchTarget(state, side, source, log) {
-  if (!state?.fighters || (state.boss ?? 0) !== 0 || side < 0) return 0;
+  if (!state?.fighters || (state.boss ?? 0) !== 0 || side < 0 || isOffFieldTargetBlocked(state)) return 0;
   const holder = state.fighters[side];
   if (!holder || !hasTao(holder)) return 0;
   const team = teamOf(state, side, null);
