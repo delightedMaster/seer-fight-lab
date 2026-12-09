@@ -4,7 +4,7 @@
 //   - Outer Co-Evolution optimizes (team_loadout: suit + title) x (per-monster archetype + 55%/18% resistance)
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {buildPresetStats, resolveRacialBases} from '../simulator/stat-presets.mjs';
+import {buildPresetStats, resolveRacialBases, resolveAwakenedMonster} from '../simulator/stat-presets.mjs';
 import {peakResistance, RESISTANCE_CORE_NAMES} from '../simulator/resistance.mjs';
 import {defaultCharacteristicFor} from '../simulator/equipment/index.mjs';
 
@@ -139,7 +139,12 @@ export function defaultArchetypeFor(monsterId) {
  * Build a complete full-build Peak fighter config (510 EVs + 3x mintmarks + suit + goggles + title + resistance).
  */
 export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
-  const isPhys = isPhysicalMonster(monster);
+  const statsMonster = resolveAwakenedMonster(monster, {
+    isAdv: spec.isAdv ?? baseEntry.isAdv,
+    soulId: spec.soulId ?? baseEntry.soulId,
+    awakenDetails: spec.awakenDetails,
+  });
+  const isPhys = isPhysicalMonster(statsMonster);
   const archId = BUILD_ARCHETYPES[spec.archetype] ? spec.archetype : defaultArchetypeFor(baseEntry.id);
   const arch = BUILD_ARCHETYPES[archId].resolve(isPhys);
   const moveIds = Array.isArray(spec.moveIds) && [4, 5].includes(spec.moveIds.length)
@@ -158,7 +163,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
       }
     : null;
 
-  const stats = buildPresetStats(monster, {
+  const stats = buildPresetStats(statsMonster, {
     mode: 'pvp',
     evs: spec.evs ?? arch.evs,
     natureId: spec.natureId ?? arch.natureId,

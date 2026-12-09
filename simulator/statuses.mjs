@@ -446,6 +446,8 @@ export function tickStatusesOnRoundEnd(fighters, {damage, heal, log}) {
         continue;
       }
       if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
+      // 沉默粉（id 25）：对手 0 血时不触发（时点一览 §7.③）
+      if (status.id === 25 && fighters.length > 1 && fighters.some(other => other !== fighter && other.hp != null && other.hp <= 0)) continue;
       const name = STATUS_DEFS[status.id].name;
       const lost = damage(fighter, fighter.maxHp / 8);
       log(`${fighter.name} 因${name}在回合结束时失去 ${lost} 点体力`);
@@ -550,7 +552,7 @@ export function reduceStatusTurns(fighter, amount, ctx) {
 
 export function tickStatusDurations(fighters, ctx) {
   for (const fighter of fighters) {
-    if (!fighter.statuses?.length) continue;
+    if ((fighter.hp != null && fighter.hp <= 0) || !fighter.statuses?.length) continue;
     const pending = [...fighter.statuses];
     const remain = [];
     const ended = [];
