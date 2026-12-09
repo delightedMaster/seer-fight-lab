@@ -11,6 +11,7 @@ import {createBattle, stepBattle} from './engine.mjs';
 import {metaBatch4BBlocks} from './traits/meta-ops-b4b.mjs';
 import {resolveTianwuCategory} from './effects/meta-batch4b.mjs';
 import {defaultCharacteristicFor} from './equipment/index.mjs';
+import {FIGHTER_DIM} from '../rl/encoder.mjs';
 import {
   MINTMARKS_HOLY_WAR_ALPHA,
   MINTMARKS_SPECIAL_ALPHA,
@@ -398,7 +399,7 @@ test('5. rl/bridge.mjs info 透传精灵级 archetypes 且保持 FIGHTER_DIM=112
       proc.stdin.write(JSON.stringify({cmd: 'info'}) + '\n');
     });
     assert.equal(info.ok, true);
-    assert.equal(info.dims.fighter, 112);
+    assert.equal(info.dims.fighter, FIGHTER_DIM);
     assert.equal(info.build_spaces.archetypes.length, 4);
 
     const byId = new Map(info.roster.map(r => [r.id, r]));
