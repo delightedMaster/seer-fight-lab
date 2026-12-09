@@ -12,7 +12,7 @@ import {
 } from './builds.mjs';
 import fs from 'node:fs';
 import {
-  GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM,
+  GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM, HISTORY_LEN, HISTORY_DIM, HISTORY_ID_DIM,
   numFightersForTeamSize, numActionsForTeamSize,
   encodeObservation, encodeObservationInto, getLegalActionMask, actionIndexToEngine,
   previewAttackDamage, previewMatchup, sideNeedsAction,
@@ -372,6 +372,8 @@ function obsBlockByteSize(n) {
   off += n * NUM_ACTIONS * 4;
   off += align4(n * NUM_ACTIONS);
   off += align4(n);
+  off += n * HISTORY_LEN * HISTORY_DIM * 4;
+  off += n * HISTORY_LEN * HISTORY_ID_DIM * 4;
   return off;
 }
 
@@ -391,7 +393,11 @@ function bindObsBlock(ab, byteOff, n) {
   off += align4(n * NUM_ACTIONS);
   const needAction = new Uint8Array(ab, off, n);
   off += align4(n);
-  return {views: {global, fighters, fighterIds, actions, moveIds, mask, needAction}, nextOff: off};
+  const history = new Float32Array(ab, off, n * HISTORY_LEN * HISTORY_DIM);
+  off += n * HISTORY_LEN * HISTORY_DIM * 4;
+  const historyIds = new Int32Array(ab, off, n * HISTORY_LEN * HISTORY_ID_DIM);
+  off += n * HISTORY_LEN * HISTORY_ID_DIM * 4;
+  return {views: {global, fighters, fighterIds, actions, moveIds, mask, needAction, history, historyIds}, nextOff: off};
 }
 
 let cachedResetBuf = null;
@@ -496,7 +502,16 @@ rl.on('line', async (line) => {
         check_limitations: CHECK_LIMITATIONS,
         roster_limitations: rosterLimitations,
         build_spaces: {suits: SUIT_POOL, titles: TITLE_POOL, archetypes: ARCHETYPE_IDS, resistances: CORE_RESIST_NAMES},
-        dims: {global: GLOBAL_DIM, fighter: FIGHTER_DIM, action: ACTION_DIM, num_fighters: NUM_FIGHTERS, num_actions: NUM_ACTIONS},
+        dims: {
+          global: GLOBAL_DIM,
+          fighter: FIGHTER_DIM,
+          action: ACTION_DIM,
+          num_fighters: NUM_FIGHTERS,
+          num_actions: NUM_ACTIONS,
+          history_len: HISTORY_LEN,
+          history: HISTORY_DIM,
+          history_ids: HISTORY_ID_DIM,
+        },
         monster_vocab_size: monsterVocab.size + 1,
         move_vocab_size: moveVocab.size + 1,
         roster: roster.map((r, i) => ({

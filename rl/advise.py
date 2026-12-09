@@ -48,17 +48,20 @@ def main() -> None:
         desc = env.describe_env(0, 0)
 
         t0 = time.perf_counter()
-        logits, value = sess.run(
-            None,
-            {
-                "global_feat": obs0.global_feat,
-                "fighters": obs0.fighters,
-                "fighter_ids": obs0.fighter_ids,
-                "actions": obs0.actions,
-                "move_ids": obs0.move_ids,
-                "mask": obs0.mask,
-            },
-        )
+        feed = {
+            "global_feat": obs0.global_feat,
+            "fighters": obs0.fighters,
+            "fighter_ids": obs0.fighter_ids,
+            "actions": obs0.actions,
+            "move_ids": obs0.move_ids,
+            "mask": obs0.mask,
+        }
+        input_names = {inp.name for inp in sess.get_inputs()}
+        if "history" in input_names and obs0.history is not None:
+            feed["history"] = obs0.history
+        if "history_ids" in input_names and obs0.history_ids is not None:
+            feed["history_ids"] = obs0.history_ids
+        logits, value = sess.run(None, feed)
         ms = (time.perf_counter() - t0) * 1000
         probs = softmax(logits[0])
         val = float(value[0])

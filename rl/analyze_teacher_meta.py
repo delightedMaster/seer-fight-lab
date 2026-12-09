@@ -543,12 +543,8 @@ def optimize_and_verify_bags(
         pairs_per_opp = max(1, verify_games_per_bag // (2 * len(verify_opps)))
         for oi, opp in enumerate(verify_opps):
             res = solve_ban3_pick6(bag_a, opp, model_pure, top_bans=10, pick_iters=45, ban_iters=70)
-            ta = list(res.expected_pick6.top_picks_a[0][0])
-            tb = list(res.expected_pick6.top_picks_b[0][0])
-            la = res.expected_pick6.best_lead_a
-            lb = res.expected_pick6.best_lead_b
-            ta = [la] + [x for x in ta if x != la]
-            tb = [lb] + [x for x in tb if x != lb]
+            ta = list(res.expected_pick6.ordered_team_a)
+            tb = list(res.expected_pick6.ordered_team_b)
             ba = _make_optimal_build_for_team(ta, best_suit, best_title, best_arch_by_mon, best_res_by_mon)
             bb = _make_optimal_build_for_team(tb, best_suit, best_title, best_arch_by_mon, best_res_by_mon)
             for k in range(pairs_per_opp):

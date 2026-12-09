@@ -35,13 +35,15 @@ def _read_exact(stream: Any, n: int) -> bytearray:
 
 @dataclass
 class ObsBatch:
-    global_feat: np.ndarray  # [B, 24] float32
-    fighters: np.ndarray     # [B, F, 90] float32
+    global_feat: np.ndarray  # [B, 34] float32
+    fighters: np.ndarray     # [B, F, 122] float32
     fighter_ids: np.ndarray  # [B, F] int64
     actions: np.ndarray      # [B, A, 34] float32
     move_ids: np.ndarray     # [B, A] int64
     mask: np.ndarray         # [B, A] bool
     need_action: np.ndarray  # [B] bool
+    history: np.ndarray | None = None      # [B, H, 18] float32
+    history_ids: np.ndarray | None = None  # [B, H, 4] int64
 
     @staticmethod
     def empty(batch_size: int, dims: dict[str, int]) -> "ObsBatch":
@@ -50,6 +52,9 @@ class ObsBatch:
         fd = dims["fighter"]
         a = dims["num_actions"]
         ad = dims["action"]
+        h = int(dims.get("history_len", 0))
+        hd = int(dims.get("history", 0))
+        hid = int(dims.get("history_ids", 4))
         return ObsBatch(
             global_feat=np.empty((batch_size, g), dtype=np.float32),
             fighters=np.empty((batch_size, f, fd), dtype=np.float32),
@@ -58,10 +63,13 @@ class ObsBatch:
             move_ids=np.empty((batch_size, a), dtype=np.int64),
             mask=np.empty((batch_size, a), dtype=np.bool_),
             need_action=np.empty((batch_size,), dtype=np.bool_),
+            history=np.empty((batch_size, h, hd), dtype=np.float32) if h > 0 and hd > 0 else None,
+            history_ids=np.empty((batch_size, h, hid), dtype=np.int64) if h > 0 and hd > 0 else None,
         )
 
     @staticmethod
     def from_list(obs_list: list[dict[str, Any]]) -> "ObsBatch":
+        has_hist = bool(obs_list and "history" in obs_list[0] and obs_list[0]["history"] is not None)
         return ObsBatch(
             global_feat=np.asarray([o["global"] for o in obs_list], dtype=np.float32),
             fighters=np.asarray([o["fighters"] for o in obs_list], dtype=np.float32),
@@ -70,6 +78,8 @@ class ObsBatch:
             move_ids=np.asarray([o["move_ids"] for o in obs_list], dtype=np.int64),
             mask=np.asarray([o["mask"] for o in obs_list], dtype=np.bool_),
             need_action=np.asarray([o.get("need_action", True) for o in obs_list], dtype=np.bool_),
+            history=np.asarray([o["history"] for o in obs_list], dtype=np.float32) if has_hist else None,
+            history_ids=np.asarray([o["history_ids"] for o in obs_list], dtype=np.int64) if has_hist else None,
         )
 
     def slice(self, start: int, end: int) -> "ObsBatch":
@@ -81,6 +91,8 @@ class ObsBatch:
             move_ids=self.move_ids[start:end],
             mask=self.mask[start:end],
             need_action=self.need_action[start:end],
+            history=self.history[start:end] if self.history is not None else None,
+            history_ids=self.history_ids[start:end] if self.history_ids is not None else None,
         )
 
     def select(self, indices: np.ndarray | list[int]) -> "ObsBatch":
@@ -93,6 +105,8 @@ class ObsBatch:
             move_ids=self.move_ids[idx],
             mask=self.mask[idx],
             need_action=self.need_action[idx],
+            history=self.history[idx] if self.history is not None else None,
+            history_ids=self.history_ids[idx] if self.history_ids is not None else None,
         )
 
 
@@ -136,6 +150,17 @@ def _unpack_obs_block_into(
 
     dst.need_action[s:e] = np.frombuffer(buf, dtype=np.bool_, count=n, offset=off)
     off += _align4(n)
+
+    h = int(dims.get("history_len", 0))
+    hd = int(dims.get("history", 0))
+    hid = int(dims.get("history_ids", 4))
+    if h > 0 and hd > 0 and dst.history is not None and dst.history_ids is not None:
+        sz = n * h * hd * 4
+        dst.history[s:e] = np.frombuffer(buf, dtype="<f4", count=n * h * hd, offset=off).reshape(n, h, hd)
+        off += sz
+        sz = n * h * hid * 4
+        dst.history_ids[s:e] = np.frombuffer(buf, dtype="<i4", count=n * h * hid, offset=off).reshape(n, h, hid)
+        off += sz
     return off
 
 

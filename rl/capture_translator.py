@@ -29,6 +29,8 @@ def adapt_obs_batch(
     global_dim: int,
     fighter_dim: int,
     action_dim: int = 34,
+    history_len: int | None = None,
+    history_dim: int | None = None,
 ) -> ObsBatch:
     """Convert raw `encodeObservation` dicts into an `ObsBatch` matching model input dims."""
     if not obs_list:
@@ -52,6 +54,19 @@ def adapt_obs_batch(
     f_copy = min(f_raw, fighter_dim)
     a_copy = min(a_raw, action_dim)
 
+    raw_has_hist = "history" in obs_list[0] and obs_list[0]["history"] is not None
+    h_arr = None
+    hid_arr = None
+    if history_len and history_dim:
+        h_arr = np.zeros((B, history_len, history_dim), dtype=np.float32)
+        hid_arr = np.zeros((B, history_len, 4), dtype=np.int64)
+    elif raw_has_hist:
+        hl = len(obs_list[0]["history"])
+        hd = len(obs_list[0]["history"][0]) if hl > 0 else 0
+        if hl > 0 and hd > 0:
+            h_arr = np.zeros((B, hl, hd), dtype=np.float32)
+            hid_arr = np.zeros((B, hl, 4), dtype=np.int64)
+
     for b, obs in enumerate(obs_list):
         g_arr[b, :g_copy] = np.asarray(obs["global"][:g_copy], dtype=np.float32)
         f_mat = np.asarray(obs["fighters"], dtype=np.float32)
@@ -62,6 +77,13 @@ def adapt_obs_batch(
         mid_arr[b] = np.asarray(obs["move_ids"], dtype=np.int64)
         m_arr[b] = np.asarray(obs["mask"], dtype=np.bool_)
         need_arr[b] = bool(obs.get("need_action", True))
+        if h_arr is not None and hid_arr is not None and obs.get("history") is not None:
+            h_mat = np.asarray(obs["history"], dtype=np.float32)
+            hid_mat = np.asarray(obs["history_ids"], dtype=np.int64)
+            hl_c = min(h_mat.shape[0], h_arr.shape[1])
+            hd_c = min(h_mat.shape[1], h_arr.shape[2])
+            h_arr[b, :hl_c, :hd_c] = h_mat[:hl_c, :hd_c]
+            hid_arr[b, :hl_c, :min(hid_mat.shape[1], 4)] = hid_mat[:hl_c, :min(hid_mat.shape[1], 4)]
 
     return ObsBatch(
         global_feat=g_arr,
@@ -71,6 +93,8 @@ def adapt_obs_batch(
         move_ids=mid_arr,
         mask=m_arr,
         need_action=need_arr,
+        history=h_arr,
+        history_ids=hid_arr,
     )
 
 
@@ -167,12 +191,9 @@ def load_pt_policy(
     ckpt_path: str | Path,
     device: str = "cpu",
 ) -> tuple[SeerEntityTransformer, dict[str, Any]]:
-    ckpt = torch.load(str(ckpt_path), map_location=device, weights_only=False)
-    cfg = ckpt["config"]
-    model = SeerEntityTransformer(**cfg).to(device)
-    model.load_state_dict(ckpt["state_dict"])
-    model.eval()
-    return model, ckpt.get("meta", {})
+    from model import load_checkpoint
+
+    return load_checkpoint(Path(ckpt_path), torch.device(device))
 
 
 class LiveAdvisorEngine:
@@ -216,6 +237,8 @@ class LiveAdvisorEngine:
                 global_dim=self.cfg["global_dim"],
                 fighter_dim=self.cfg["fighter_dim"],
                 action_dim=self.cfg["action_dim"],
+                history_len=self.cfg.get("history_len") if self.cfg.get("use_history") else None,
+                history_dim=self.cfg.get("history_dim") if self.cfg.get("use_history") else None,
             )
             tensors = self.model.obs_to_tensors(batch, self.device)
             logits, values = self.model(*tensors)
@@ -272,6 +295,8 @@ def evaluate_battle_with_checkpoint(
         global_dim=cfg["global_dim"],
         fighter_dim=cfg["fighter_dim"],
         action_dim=cfg["action_dim"],
+        history_len=cfg.get("history_len") if cfg.get("use_history") else None,
+        history_dim=cfg.get("history_dim") if cfg.get("use_history") else None,
     )
     tensors = model.obs_to_tensors(batch, torch.device("cpu"))
     logits, values = model(*tensors)

@@ -14,6 +14,8 @@
  */
 import {actingOrder, isTeamBattle} from '../simulator/engine.mjs';
 
+export const HISTORY_LEN = 6;
+
 const _neutralStatsCache = new WeakMap();
 
 /**
@@ -65,6 +67,8 @@ function createSideView(state, viewerSide) {
   const lastSeenHp = new Array(K).fill(0);
   const lastSeenMaxHp = new Array(K).fill(1);
   const revealedMoves = Array.from({length: K}, () => new Set());
+  const selfCastCounts = new Array(K).fill(0);
+  const foeCastCounts = new Array(K).fill(0);
   // Map key `${mySlot}:${foeSlot}` -> +1 (self faster at equal stage), -1 (self slower), 0 (unknown)
   const speedRel = new Map();
 
@@ -80,8 +84,11 @@ function createSideView(state, viewerSide) {
     lastSeenHp,
     lastSeenMaxHp,
     revealedMoves,
+    selfCastCounts,
+    foeCastCounts,
     speedRel,
     lastTurn: emptyLastTurn(),
+    history: [], // most-recent-first array of up to HISTORY_LEN turn records
   };
 }
 
@@ -127,6 +134,8 @@ export function capturePreStepSnapshot(prevState, engActions, data, moveById) {
   const mv1 = isMove1 ? moveById.get(eng1) : null;
   const isSwitch0 = Boolean(eng0 && typeof eng0 === 'object' && eng0.type === 'switch');
   const isSwitch1 = Boolean(eng1 && typeof eng1 === 'object' && eng1.type === 'switch');
+  const isItem0 = Boolean(eng0 && typeof eng0 === 'object' && eng0.type === 'item');
+  const isItem1 = Boolean(eng1 && typeof eng1 === 'object' && eng1.type === 'item');
   const actBefore0 = hasTeams ? (prevState.active?.[0] ?? 0) : 0;
   const actBefore1 = hasTeams ? (prevState.active?.[1] ?? 0) : 0;
   const f0 = prevState.fighters[0];
@@ -157,8 +166,14 @@ export function capturePreStepSnapshot(prevState, engActions, data, moveById) {
     mv1,
     isSwitch0,
     isSwitch1,
+    isItem0,
+    isItem1,
     actBefore0,
     actBefore1,
+    petId0: Number(f0?.monsterId ?? 0),
+    petId1: Number(f1?.monsterId ?? 0),
+    aliveBefore0: (f0?.hp ?? 0) > 0,
+    aliveBefore1: (f1?.hp ?? 0) > 0,
     firstSide,
     equalPrioRace: (isMove0 && isMove1 && prio0 === prio1 && firstSide >= 0) ? 1 : 0,
     hpShieldBefore0: (f0?.hp ?? 0) + (f0?.shield ?? 0),
@@ -193,17 +208,34 @@ export function commitPostStepMemory(mem, snap, nextState) {
     const foeSide = 1 - side;
     const mySlotBefore = side === 0 ? snap.actBefore0 : snap.actBefore1;
     const foeSlotBefore = side === 0 ? snap.actBefore1 : snap.actBefore0;
+    const myEng = side === 0 ? snap.eng0 : snap.eng1;
     const foeEng = side === 0 ? snap.eng1 : snap.eng0;
     const foeMv = side === 0 ? snap.mv1 : snap.mv0;
     const mySwitched = side === 0 ? snap.isSwitch0 : snap.isSwitch1;
     const foeSwitched = side === 0 ? snap.isSwitch1 : snap.isSwitch0;
+    const myIsItem = side === 0 ? snap.isItem0 : snap.isItem1;
+    const foeIsItem = side === 0 ? snap.isItem1 : snap.isItem0;
+    const myPetId = side === 0 ? snap.petId0 : snap.petId1;
+    const foePetId = side === 0 ? snap.petId1 : snap.petId0;
+    const myAliveBefore = side === 0 ? snap.aliveBefore0 : snap.aliveBefore1;
+    const foeAliveBefore = side === 0 ? snap.aliveBefore1 : snap.aliveBefore0;
+    const myAfter = side === 0 ? fAfter0 : fAfter1;
+    const foeAfter = side === 0 ? fAfter1 : fAfter0;
     const foeDmgDealt = side === 0 ? dmgTo0 : dmgTo1;
     const selfDmgDealt = side === 0 ? dmgTo1 : dmgTo0;
     const myMaxHp = side === 0 ? snap.maxHpBefore0 : snap.maxHpBefore1;
     const foeMaxHp = side === 0 ? snap.maxHpBefore1 : snap.maxHpBefore0;
 
-    if (typeof foeEng === 'number' && view.revealedMoves[foeSlotBefore]) {
-      view.revealedMoves[foeSlotBefore].add(foeEng);
+    if (typeof myEng === 'number' && view.selfCastCounts && mySlotBefore < view.selfCastCounts.length) {
+      view.selfCastCounts[mySlotBefore] += 1;
+    }
+    if (typeof foeEng === 'number') {
+      if (view.revealedMoves[foeSlotBefore]) {
+        view.revealedMoves[foeSlotBefore].add(foeEng);
+      }
+      if (view.foeCastCounts && foeSlotBefore < view.foeCastCounts.length) {
+        view.foeCastCounts[foeSlotBefore] += 1;
+      }
     }
 
     if (snap.equalPrioRace) {
@@ -224,20 +256,45 @@ export function commitPostStepMemory(mem, snap, nextState) {
     syncActiveFoe(view, nextState, side);
 
     const cat = foeMv ? Number(foeMv.Category) : 0;
+    const selfWentFirst = snap.firstSide < 0 ? 0 : (snap.firstSide === side ? 1 : -1);
+    const foeDmgRatio = Math.min(2, foeDmgDealt / myMaxHp);
+    const selfDmgRatio = Math.min(2, selfDmgDealt / foeMaxHp);
     view.lastTurn = {
       hasPrev: 1,
-      selfWentFirst: snap.firstSide < 0 ? 0 : (snap.firstSide === side ? 1 : -1),
+      selfWentFirst,
       equalPrioRace: snap.equalPrioRace,
       foePhys: cat === 1 ? 1 : 0,
       foeSpec: cat === 2 ? 1 : 0,
       foeStatus: cat === 4 ? 1 : 0,
-      foeSwitchOrItem: (foeSwitched || (foeEng && typeof foeEng === 'object' && foeEng.type === 'item')) ? 1 : 0,
+      foeSwitchOrItem: (foeSwitched || foeIsItem) ? 1 : 0,
       foeMovePrio: foeMv ? Number(foeMv.Priority ?? 0) / 5 : 0,
-      foeDmgDealtRatio: Math.min(2, foeDmgDealt / myMaxHp),
-      selfDmgDealtRatio: Math.min(2, selfDmgDealt / foeMaxHp),
+      foeDmgDealtRatio: foeDmgRatio,
+      selfDmgDealtRatio: selfDmgRatio,
       selfSwitched: mySwitched ? 1 : 0,
       foeSwitched: foeSwitched ? 1 : 0,
     };
+
+    if (!Array.isArray(view.history)) view.history = [];
+    view.history.unshift({
+      valid: 1,
+      mySlot: mySlotBefore,
+      foeSlot: foeSlotBefore,
+      myPetId,
+      foePetId,
+      myActKind: typeof myEng === 'number' ? 0 : (mySwitched ? 1 : (myIsItem ? 2 : 3)),
+      foeActKind: typeof foeEng === 'number' ? 0 : (foeSwitched ? 1 : (foeIsItem ? 2 : 3)),
+      myMoveId: typeof myEng === 'number' ? myEng : 0,
+      foeMoveId: typeof foeEng === 'number' ? foeEng : 0,
+      selfWentFirst,
+      equalPrioRace: snap.equalPrioRace,
+      selfDmgRatio,
+      foeDmgRatio,
+      selfDied: myAliveBefore && (myAfter?.hp ?? 0) <= 0 ? 1 : 0,
+      foeDied: foeAliveBefore && (foeAfter?.hp ?? 0) <= 0 ? 1 : 0,
+    });
+    if (view.history.length > HISTORY_LEN) {
+      view.history.length = HISTORY_LEN;
+    }
   }
 }
 

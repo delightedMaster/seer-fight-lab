@@ -39,19 +39,21 @@ def _append_step(
     if s <= 1e-8:
         return
     p_arr /= s
-    ep_buf.append(
-        {
-            "global_feat": obs.global_feat[k].astype(np.float16),
-            "fighters": obs.fighters[k].astype(np.float16),
-            "fighter_ids": obs.fighter_ids[k].astype(np.int16),
-            "actions": obs.actions[k].astype(np.float16),
-            "move_ids": obs.move_ids[k].astype(np.int16),
-            "mask": mask.astype(np.bool_),
-            "target_probs": p_arr,
-            "target_action": int(np.argmax(p_arr)),
-            "teacher_value": float(val),
-        }
-    )
+    item_rec = {
+        "global_feat": obs.global_feat[k].astype(np.float16),
+        "fighters": obs.fighters[k].astype(np.float16),
+        "fighter_ids": obs.fighter_ids[k].astype(np.int16),
+        "actions": obs.actions[k].astype(np.float16),
+        "move_ids": obs.move_ids[k].astype(np.int16),
+        "mask": mask.astype(np.bool_),
+        "target_probs": p_arr,
+        "target_action": int(np.argmax(p_arr)),
+        "teacher_value": float(val),
+    }
+    if obs.history is not None and obs.history_ids is not None:
+        item_rec["history"] = obs.history[k].astype(np.float16)
+        item_rec["history_ids"] = obs.history_ids[k].astype(np.int16)
+    ep_buf.append(item_rec)
 
 
 def main() -> None:
@@ -190,8 +192,7 @@ def main() -> None:
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
 
-        np.savez_compressed(
-            out_path,
+        save_kwargs = dict(
             global_feat=np.stack([x["global_feat"] for x in collected], axis=0),
             fighters=np.stack([x["fighters"] for x in collected], axis=0),
             fighter_ids=np.stack([x["fighter_ids"] for x in collected], axis=0),
@@ -205,6 +206,10 @@ def main() -> None:
             episode_id=np.asarray([x["episode_id"] for x in collected], dtype=np.int32),
             meta_json=np.asarray(json.dumps(meta, ensure_ascii=False)),
         )
+        if collected and "history" in collected[0]:
+            save_kwargs["history"] = np.stack([x["history"] for x in collected], axis=0)
+            save_kwargs["history_ids"] = np.stack([x["history_ids"] for x in collected], axis=0)
+        np.savez_compressed(out_path, **save_kwargs)
         size_mb = out_path.stat().st_size / (1024 * 1024)
         print(
             f"[collect] Done! Saved {N:,} samples ({finished_games} games, {size_mb:.1f} MB) -> {out_path}",

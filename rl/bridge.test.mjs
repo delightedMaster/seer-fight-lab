@@ -30,14 +30,19 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.equal(info.rule_mode, 'sports');
     assert.equal(info.obs_mode, 'live');
     assert.ok(info.roster.length >= 30, `expected >=30 READY monsters, got ${info.roster.length}`);
-    assert.deepEqual(info.dims, {global: 34, fighter: 112, action: 34, num_fighters: 2, num_actions: 7});
+    assert.deepEqual(info.dims, {
+      global: 34, fighter: 122, action: 34, num_fighters: 2, num_actions: 7,
+      history_len: 6, history: 18, history_ids: 4,
+    });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
     assert.equal(reset.ok, true);
     assert.equal(reset.obs0.length, 16);
     assert.equal(reset.obs0[0].global.length, 34);
     assert.equal(reset.obs0[0].fighters.length, 2);
-    assert.equal(reset.obs0[0].fighters[0].length, 112);
+    assert.equal(reset.obs0[0].fighters[0].length, 122);
+    assert.equal(reset.obs0[0].history.length, 6);
+    assert.equal(reset.obs0[0].history[0].length, 18);
     assert.equal(reset.obs0[0].actions.length, 7);
     assert.equal(reset.obs0[0].actions[0].length, 34);
     assert.equal(reset.obs0[0].mask.length, 7);
@@ -74,7 +79,10 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 6);
-    assert.deepEqual(info.dims, {global: 34, fighter: 112, action: 34, num_fighters: 12, num_actions: 13});
+    assert.deepEqual(info.dims, {
+      global: 34, fighter: 122, action: 34, num_fighters: 12, num_actions: 13,
+      history_len: 6, history: 18, history_ids: 4,
+    });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
     assert.equal(reset.ok, true);
@@ -379,4 +387,21 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
     assert.equal(obsAfterRace.fighters[4][89], 1, 'active foe token observedSpeedRel = +1');
   }
   assert.ok(obsAfterRace.fighters[0][83] > 0, 'precise immStatusTurns encoded at fighter index 83');
+
+  // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121)
+  assert.equal(FIGHTER_DIM, 122, 'FIGHTER_DIM expanded to 122 (+9 revealed move tags +1 cast count)');
+  assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
+  assert.equal(obsAfterRace.history[0].length, 18, 'HISTORY_DIM = 18');
+  assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');
+  assert.equal(obsAfterRace.history[0][0], 1, 'most recent turn (race) is valid');
+  assert.equal(obsAfterRace.history[0][2], 1, 'most recent turn self used skill (kind=0)');
+  assert.equal(obsAfterRace.history[0][6], 1, 'most recent turn foe used skill (kind=0)');
+  assert.equal(obsAfterRace.history[1][0], 1, 'previous turn (switch) is valid');
+  assert.equal(obsAfterRace.history[1][4], 1, 'previous turn self used item (kind=2)');
+  assert.equal(obsAfterRace.history[1][7], 1, 'previous turn foe switched (kind=1)');
+  assert.equal(obsAfterRace.history[2][0], 0, 'turns beyond battle length are zero-padded');
+  assert.ok(obsAfterRace.fighters[0][121] > 0, 'self active cast count > 0 after using a move');
+  assert.ok(obsAfterRace.fighters[4][121] > 0, 'enemy revealed slot 1 cast count > 0 after using a move');
+  assert.equal(obsAfterRace.fighters[5][121], 0, 'unseen enemy bench cast count stays 0');
+  assert.deepEqual(obsAfterRace.fighters[5].slice(112, 121), [0, 0, 0, 0, 0, 0, 0, 0, 0], 'unseen enemy move tags hidden');
 });

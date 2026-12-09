@@ -206,7 +206,7 @@ class TestPeakBPEngine(unittest.TestCase):
         old_model = SeerEntityTransformer(monster_vocab_size=31, move_vocab_size=151, d_model=32, nhead=4, num_layers=1, dim_feedforward=64)
         old_model.eval()
         g = torch.zeros(1, 34)
-        f = torch.zeros(1, 2, 112)
+        f = torch.zeros(1, 2, 122)
         a = torch.zeros(1, 7, 34)
         mids = torch.zeros(1, 7, dtype=torch.long)
         mask = torch.ones(1, 7, dtype=torch.bool)
@@ -225,6 +225,113 @@ class TestPeakBPEngine(unittest.TestCase):
         self.assertTrue(any("move_emb.weight" in s for s in adapted))
         self.assertTrue(torch.allclose(new_model.monster_emb.weight[3], old_model.monster_emb.weight[3]))
         self.assertTrue(torch.allclose(new_model.move_emb.weight[15], old_model.move_emb.weight[10]))
+
+    def test_bp_slot_ordering_and_model_switch_slot_binding(self) -> None:
+        import tempfile
+        import torch
+        from bp_engine import format_slot_lineup
+        from model import SeerEntityTransformer, export_onnx, load_checkpoint
+
+        # Synthetic roster with 薇尔诗 (4000) and 混元天尊 (3788)
+        roster = make_synthetic_roster(20)
+        roster[5]["id"] = 4000
+        roster[5]["name"] = "薇尔诗"
+        roster[1]["id"] = 3788
+        roster[1]["name"] = "混元天尊"
+
+        model_bp = MatchupModel(roster, make_synthetic_matrix(20))
+        team_a = [1, 4, 5, 6, 9, 10]
+        team_b = [2, 3, 7, 8, 11, 12]
+        ordered = model_bp.order_team_slots(team_a, team_b)
+        self.assertEqual(sorted(ordered), sorted(team_a))
+        lead, _ = model_bp.best_lead(team_a, team_b)
+        self.assertEqual(ordered[0], lead, "Slot 0 (1号位) must be best_lead")
+        # 薇尔诗 (idx 5) should be placed in a middle slot (index 2 or 3 -> 3号位/4号位)
+        self.assertIn(ordered.index(5), (2, 3), f"Expected 薇尔诗 in middle slot 2/3, got {ordered}")
+        # Without positional-soul pets, non-lead slots stay in natural order (no artificial slot-6 anchor rule)
+        team_plain = [1, 4, 6, 9, 10, 11]
+        ordered_plain = model_bp.order_team_slots(team_plain, team_b)
+        lead_plain, _ = model_bp.best_lead(team_plain, team_b)
+        self.assertEqual(ordered_plain, [lead_plain] + [x for x in team_plain if x != lead_plain])
+        self.assertIn("1号位:", format_slot_lineup(roster, ordered))
+
+        # Pick6Result populates explicit ordered_team_a & ordered_team_b
+        res = solve_pick6([1, 4, 5, 6, 9, 10, 13, 14, 15], [2, 3, 7, 8, 11, 12, 16, 17, 18], model_bp, nash_iters=80)
+        self.assertEqual(len(res.ordered_team_a), 6)
+        self.assertEqual(res.ordered_team_a[0], res.best_lead_a)
+        self.assertEqual(sorted(res.ordered_team_a), sorted(res.top_picks_a[0][0]))
+
+        # Model with slot_emb + H=6 history explicitly binds switch action 7+k to fighter k
+        net = SeerEntityTransformer(
+            fighter_dim=122, monster_vocab_size=38, move_vocab_size=190,
+            d_model=32, nhead=4, num_layers=2, dim_feedforward=64,
+            use_slot_emb=True, use_history=True, history_len=6, history_dim=18,
+        )
+        net.eval()
+        g = torch.zeros(1, 34)
+        f = torch.zeros(1, 12, 122)
+        f[:, :6, 0] = 1.0  # self side
+        fids = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]], dtype=torch.long)
+        a = torch.zeros(1, 13, 34)
+        a[:, 7:, 32] = 1.0  # identical switch feature vectors across all 6 slots
+        mids = torch.zeros(1, 13, dtype=torch.long)
+        mask = torch.ones(1, 13, dtype=torch.bool)
+        hist_empty = torch.zeros(1, 6, 18)
+        hids_empty = torch.zeros(1, 6, 4, dtype=torch.long)
+        hist_pad_garbage = torch.randn(1, 6, 18)
+        hist_pad_garbage[:, :, 0] = 0.0  # valid=0 -> must be masked identically to zeros
+        hist_active = torch.zeros(1, 6, 18)
+        hist_active[0, 0, 0] = 1.0
+        hist_active[0, 0, 1] = 1.0 / 6.0
+        hist_active[0, 0, 2] = 1.0
+        hist_active[0, 0, 13] = 0.85
+        hids_active = torch.zeros(1, 6, 4, dtype=torch.long)
+        hids_active[0, 0] = torch.tensor([1, 7, 10, 25], dtype=torch.long)
+        with torch.no_grad():
+            logits1, _ = net(g, f, fids, a, mids, mask, hist_empty, hids_empty)
+            logits_pad, _ = net(g, f, fids, a, mids, mask, hist_pad_garbage, hids_active)
+            logits_hist, _ = net(g, f, fids, a, mids, mask, hist_active, hids_active)
+            # Swapping self slot 1 and slot 2 fighter_ids must change switch logits for actions 8 and 9
+            fids_swapped = fids.clone()
+            fids_swapped[0, 1], fids_swapped[0, 2] = fids[0, 2].item(), fids[0, 1].item()
+            logits2, _ = net(g, f, fids_swapped, a, mids, mask, hist_empty, hids_empty)
+        self.assertTrue(torch.allclose(logits1, logits_pad, atol=1e-5), "Padded history slots (valid=0) must have zero effect")
+        self.assertFalse(torch.allclose(logits1, logits_hist), "Valid history token must affect policy logits")
+        self.assertFalse(torch.allclose(logits1[0, 8], logits1[0, 9]), "Distinct slots/monsters must get distinct switch scores")
+        self.assertFalse(torch.allclose(logits1[0, 8], logits2[0, 8]), "Changing slot 1 monster must change switch-to-slot-1 logit")
+
+        # ONNX export works cleanly with slot_emb + H=6 history enabled (both 6v6 and 1v1)
+        with tempfile.TemporaryDirectory() as td:
+            p6 = Path(td) / "p6.onnx"
+            p1 = Path(td) / "p1.onnx"
+            export_onnx(net, p6, team_size=6)
+            export_onnx(net, p1, team_size=1)
+            self.assertTrue(p6.exists() and p6.stat().st_size > 0)
+            self.assertTrue(p1.exists() and p1.stat().st_size > 0)
+
+        # Legacy checkpoint (no slot_emb, no history) loads cleanly via load_checkpoint
+        legacy_path = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
+        if legacy_path.exists():
+            legacy_net, _ = load_checkpoint(legacy_path, torch.device("cpu"))
+            self.assertFalse(legacy_net.use_slot_emb)
+            self.assertFalse(legacy_net.use_history)
+
+        # End-to-end binary SeerVecEnv check: carries H=6 history & 122-dim fighter obs into new model
+        from env import SeerVecEnv
+        with SeerVecEnv(num_workers=1, envs_per_worker=2, team_size=6, obs_mode="live", binary=True) as env:
+            obs0, _ = env.reset()
+            self.assertEqual(obs0.fighters.shape, (2, 12, 122))
+            self.assertIsNotNone(obs0.history)
+            self.assertEqual(obs0.history.shape, (2, 6, 18))
+            self.assertEqual(obs0.history_ids.shape, (2, 6, 4))
+            obs0, _, _, _, _, _ = env.step(np.array([0, 0], dtype=np.int64), bot1="greedy")
+            self.assertTrue((obs0.history[:, 0, 0] > 0.5).all(), "Turn 1 must populate history slot 0 valid=1")
+            tensors = net.obs_to_tensors(obs0, torch.device("cpu"))
+            self.assertEqual(len(tensors), 8)
+            with torch.no_grad():
+                out_l, out_v = net(*tensors)
+            self.assertEqual(out_l.shape, (2, 13))
+            self.assertEqual(out_v.shape, (2,))
 
 
 if __name__ == "__main__":

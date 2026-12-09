@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw "Step 1 (teacher_live_100k) failed with exit co
 & $py -u train_bc.py `
   --data "$dst\teacher_live_100k.npz" `
   --out "$dst\bc_live_100k.pt" `
-  --d-model 256 --layers 4 --nhead 4 `
+  --d-model 256 --layers 4 --nhead 8 --ff-mult 4 `
   --epochs 40 --batch-size 512 --lr 5e-4 `
   --dropout 0.15 --weight-decay 1e-2 `
   --label-smoothing 0.05 --target-temp 1.15 --ent-bonus 0.03 --obs-noise 0.02 `
@@ -50,7 +50,7 @@ if ($LASTEXITCODE -ne 0) { throw "Step 3 (dagger_live_100k) failed with exit cod
 & $py -u train_bc.py `
   --data "$dst\teacher_live_100k.npz" "$dst\dagger_live_100k.npz" `
   --out "$dst\bc_live_200k.pt" `
-  --d-model 256 --layers 4 --nhead 4 `
+  --d-model 256 --layers 4 --nhead 8 --ff-mult 4 `
   --epochs 45 --batch-size 512 --lr 5e-4 `
   --dropout 0.15 --weight-decay 1e-2 `
   --label-smoothing 0.05 --target-temp 1.15 --ent-bonus 0.03 --obs-noise 0.02 `
@@ -74,7 +74,7 @@ if ($LASTEXITCODE -ne 0) { throw "Step 4b (BC live benchmark) failed with exit c
   --resume "$dst\bc_live_200k.pt" `
   --reset-update `
   --workers 32 --envs-per-worker 16 --rollout-steps 64 `
-  --updates 500 --d-model 256 --layers 4 --minibatch 1024 `
+  --updates 500 --d-model 256 --layers 4 --nhead 8 --ff-mult 4 --minibatch 1024 `
   --lr 1e-4 --ent-coef 0.015 --kl-coef 0.015 `
   --shaping 0.25 --shaping-end-frac 0.30 `
   --teacher-per-worker 1 --teacher-d1-per-worker 2 --peak-script-per-worker 1 `
