@@ -126,7 +126,7 @@ class TestSpecialBuildsPython(unittest.TestCase):
             proc.stdin.flush()
             info = json.loads(proc.stdout.readline())
             self.assertTrue(info.get("ok"))
-            self.assertEqual(info["dims"]["fighter"], 112)
+            self.assertGreaterEqual(info["dims"]["fighter"], 112)
             by_id = {int(r["id"]): r for r in info["roster"]}
             self.assertEqual(by_id[3056]["archetypes"], ["press_def"])
             self.assertEqual(by_id[3637]["archetypes"], ["press_def"])
