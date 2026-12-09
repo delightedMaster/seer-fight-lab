@@ -7,6 +7,8 @@
 
 # 本地环境与运行产物。
 *.log
+*.log.err
+*.pid
 .venv/
 __pycache__/
 *.py[cod]
@@ -17,6 +19,10 @@ __pycache__/
 /rl/checkpoints/
 /rl/checkpoints_*/
 /rl/runs/
+/rl/live_battles/
+/rl/flagged_reviews.jsonl
+/rl/.overlay_pos.json
+/rl/local-captures/
 /docs/mindmaps/
 /.tmp/
 
@@ -24,6 +30,7 @@ __pycache__/
 /docs/chongju-script-*/
 /docs/chongju-*-report.md
 /docs/chongju-*-note.md
+/docs/**/*.cjs
 /rl/chongju_analysis*.json
 /rl/chongju_curated*.json
 /rl/chongju_deep_stats*.json
