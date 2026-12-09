@@ -18,7 +18,7 @@ import {
   previewAttackDamage, previewMatchup, sideNeedsAction,
   isLiveFx, isTurnHealAura,
 } from './encoder.mjs';
-import {pickTeacherAction, getTeacherPolicy} from './teacher.mjs';
+import {pickTeacherAction, getTeacherPolicy, auditRosterMoveLimitations} from './teacher.mjs';
 import {
   createLiveMemory,
   capturePreStepSnapshot,
@@ -43,6 +43,8 @@ const getStrArg = (flag, fallback) => {
 const NUM_ENVS = Math.max(1, getArg('--envs', 16));
 const TEAM_SIZE = Math.min(6, Math.max(1, getArg('--team-size', 1)));
 const BINARY_MODE = args.includes('--binary');
+const CHECK_LIMITATIONS = args.includes('--check-limitations');
+const STRICT_LIMITATIONS = args.includes('--strict-limitations');
 const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--rule-mode', 'sports') : 'sports';
 const BUILD_MODE = getStrArg('--build-mode', 'fixed'); // 'fixed' or 'random' (co-evolution build sampling)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
@@ -60,6 +62,14 @@ const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
 const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
+const rosterLimitations = auditRosterMoveLimitations(roster, data);
+if (rosterLimitations.length > 0) {
+  const sample = rosterLimitations.slice(0, 5).map(r => `${r.monsterId}/${r.moveId}(${r.moveName ?? 'unknown'}): ${r.warnings.join('; ') || r.supportReason}`).join(' | ');
+  process.stderr.write(`[bridge] warning: ${rosterLimitations.length} core roster move limitation(s) detected: ${sample}\n`);
+  if (STRICT_LIMITATIONS) {
+    throw new Error(`核心池存在 ${rosterLimitations.length} 项未实现技能限制：${sample}`);
+  }
+}
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
 const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
 const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
@@ -333,7 +343,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
     const state = createBattle({
       seed: s,
       mode: 'experimental',
-      skipLimitations: true,
+      skipLimitations: !CHECK_LIMITATIONS,
       teams: [
         buildConfigsForIndices(teamAIdx, buildPair?.[0] ?? null),
         buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null),
@@ -356,7 +366,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
   const state = createBattle({
     seed: s,
     mode: 'experimental',
-    skipLimitations: true,
+    skipLimitations: !CHECK_LIMITATIONS,
     fighters: [cfgA, cfgB],
   }, data);
   envs[idx] = state;
@@ -505,6 +515,8 @@ rl.on('line', async (line) => {
         rule_mode: RULE_MODE,
         build_mode: BUILD_MODE,
         obs_mode: OBS_MODE,
+        check_limitations: CHECK_LIMITATIONS,
+        roster_limitations: rosterLimitations,
         build_spaces: {suits: SUIT_POOL, titles: TITLE_POOL, archetypes: ARCHETYPE_IDS, resistances: CORE_RESIST_NAMES},
         dims: {global: GLOBAL_DIM, fighter: FIGHTER_DIM, action: ACTION_DIM, num_fighters: NUM_FIGHTERS, num_actions: NUM_ACTIONS},
         monster_vocab_size: monsterVocab.size + 1,
