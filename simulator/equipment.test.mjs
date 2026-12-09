@@ -678,7 +678,7 @@ test('characteristics: 坚硬(-10%), 强袭/精神(+8%), 精准(×1.10), 瞬杀+
   }
   assert.equal(hitCount, 30, '精准(×1.10) makes 93%-accuracy move hit 30/30');
 
-  // 3) DS-001 算力乱流：颤栗 100% 穿透 55% 害怕主抗；瞬杀 100% 被留1血保命响应；算力共振禁用瞬杀
+  // 3) DS-001 算力乱流：颤栗 100% 穿透 55% 害怕主抗；算力限制下瞬杀失效；对手同带瞬杀触发算力共振解除限制，100%瞬杀被留1血保命响应
   const dsWorld = world({1: {Category: 1, Power: 80, MustHit: true}, 3: {Category: 4, Priority: 4, SideEffect: [68], SideEffectArg: [1]}});
   dsWorld.data.effects.push({id: 68, argsNum: 1, info: '留1血'});
   dsWorld.data.monsters[0].ID = 4797;
@@ -690,22 +690,23 @@ test('characteristics: 坚硬(-10%), 强袭/精神(+8%), 精准(×1.10), 瞬杀+
   const afterZhanli = stepBattle(sZhanli, [1, 4], dsWorld.data);
   assert.ok(afterZhanli.fighters[1].statuses.some(s => s.id === 7), 'DS-001 算力乱流+颤栗 100% 穿透 55% 害怕主抗');
 
-  // DS-001 算力乱流 + 瞬杀 vs 对手保命（留1血）
-  const sShun = createBattle({seed: 1, fighters: [
+  // 算力限制：对手未带瞬杀时不触发算力共振，DS-001 自身瞬杀失效
+  const sLimited = createBattle({seed: 1, fighters: [
     {monsterId: 4797, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'shunsha'},
     {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel},
   ]}, dsWorld.data);
-  sShun.fighters[0].traitState = {'ds:turbulence': {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0}};
-  const afterShunEndure = stepBattle(sShun, [1, 3], dsWorld.data);
-  assert.equal(afterShunEndure.fighters[1].hp, 1, '瞬杀触发在红伤保命之前，应被留1血响应');
-  // 算力共振：对手也带瞬杀时，DS-001 瞬杀失效
+  sLimited.fighters[0].traitState = {'ds:turbulence': {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0}};
+  const afterLimited = stepBattle(sLimited, [1, 4], dsWorld.data);
+  assert.ok(afterLimited.fighters[1].hp > 500, '算力限制应使 DS-001 自身瞬杀失效');
+
+  // 算力共振：对手也带瞬杀时解除算力限制，算力乱流 + 瞬杀 100% 触发并被留1血保命响应
   const sResonance = createBattle({seed: 1, fighters: [
     {monsterId: 4797, moveIds: [1, 2, 3, 4], stats: basePanel, characteristic: 'shunsha'},
     {monsterId: 2, moveIds: [1, 2, 3, 4], stats: slowPanel, characteristic: 'shunsha'},
   ]}, dsWorld.data);
   sResonance.fighters[0].traitState = {'ds:turbulence': {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0}};
-  const afterRes = stepBattle(sResonance, [1, 4], dsWorld.data);
-  assert.ok(afterRes.fighters[1].hp > 500, '算力共振应使 DS-001 自身瞬杀失效');
+  const afterResEndure = stepBattle(sResonance, [1, 3], dsWorld.data);
+  assert.equal(afterResEndure.fighters[1].hp, 1, '算力共振解除限制后瞬杀触发在红伤保命之前，应被留1血响应');
 
   // 4) 36 宠固定特性表关键约束验收
   assert.equal(defaultCharacteristicFor(3673), 'jingzhun');

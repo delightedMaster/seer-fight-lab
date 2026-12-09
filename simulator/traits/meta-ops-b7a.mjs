@@ -125,7 +125,7 @@ function kubesaLowActive(self, foe, state) {
 
 // ---------- 龙琰 (4712) ----------
 export function longyanIgnoresShield(fighter) {
-  return fighter?.monsterId === 4712 && (fighter?.traitState?.['longyan:minglong']?.n ?? 0) > 0;
+  return fighter?.monsterId === 4373 && (fighter?.traitState?.['longyan:minglong']?.n ?? 0) > 0;
 }
 
 export function applyTypedSoulDamage(ctx, target, baseAmount, typeId, label) {
@@ -222,7 +222,11 @@ export function installMetaB7APrimitives(PRIMITIVES) {
 
     canglan1932BattleEnd(_node, ctx) {
       if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
-      const hitThisRound = ctx.self.lastAttackTaken?.r === ctx.state?.round;
+      const curRound = ctx.state?.round;
+      const hitThisRound = curRound != null && (
+        ctx.self.lastAttackTakenRound === curRound
+        || ctx.self.lastAttackTaken?.r === curRound
+      );
       if (hitThisRound) {
         ctx.grantAttackImmune?.(ctx.self, {hits: 1});
       } else {
@@ -282,7 +286,11 @@ export function installMetaB7APrimitives(PRIMITIVES) {
 
     canglan1014BattleEnd(_node, ctx) {
       if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
-      const hitThisRound = ctx.self.lastAttackTaken?.r === ctx.state?.round;
+      const curRound = ctx.state?.round;
+      const hitThisRound = curRound != null && (
+        ctx.self.lastAttackTakenRound === curRound
+        || ctx.self.lastAttackTaken?.r === curRound
+      );
       if (hitThisRound) {
         ctx.grantAttackImmune?.(ctx.self, {hits: 1});
       } else {
@@ -352,20 +360,23 @@ export function installMetaB7APrimitives(PRIMITIVES) {
       if (ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
       const side = ctx.side >= 0 ? ctx.side : findSide(ctx.state, ctx.self);
       if (side < 0 || !ctx.state?.teams?.[side]) return false;
-      const hasPartner = ctx.state.teams[side].some(m => m.monsterId === 4373);
-      if (!hasPartner) return false;
-      const f = ctx.self;
-      const ts = ensureTs(f);
-      if (ts['longyan:minglong']?.n === 1) return false;
-      const oldMax = f.maxHp;
-      f.maxHp += 70;
-      f.hp = Math.round((f.hp * f.maxHp) / Math.max(1, oldMax));
-      for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) {
-        f.stats[k] = (f.stats[k] ?? 0) + 70;
+      const partners = ctx.state.teams[side].filter(m => m && m.monsterId === 4373);
+      if (!partners.length) return false;
+      let applied = false;
+      for (const f of partners) {
+        const ts = ensureTs(f);
+        if (ts['longyan:minglong']?.n === 1) continue;
+        const oldMax = f.maxHp;
+        f.maxHp += 70;
+        f.hp = Math.round((f.hp * f.maxHp) / Math.max(1, oldMax));
+        for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) {
+          f.stats[k] = (f.stats[k] ?? 0) + 70;
+        }
+        ts['longyan:minglong'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 1};
+        ctx.log?.(`${ctx.self.name} 与 ${f.name} 缔结「冥龙之契」，${f.name} 全面板 +70 且攻击无视护盾`);
+        applied = true;
       }
-      ts['longyan:minglong'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 1};
-      ctx.log?.(`${f.name} 缔结「冥龙之契」，全面板 +70 且攻击无视护盾`);
-      return true;
+      return applied;
     },
 
     longyanEntry(_node, ctx) {

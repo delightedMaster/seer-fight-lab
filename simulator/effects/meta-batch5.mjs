@@ -145,7 +145,7 @@ export function buildMetaBatch5(h) {
     2606: after((c, a) => {
       const subject = condTarget(c, a[0]);
       const sid = eng(a[2]);
-      const immune = isStatusImmuneForSelf(subject, sid, c.state);
+      const immune = isStatusImmuneForSelf(subject, c.state);
       if (!condMatches(immune, a[1])) return false;
       return sid ? putStatus(c, 'foe', sid, null) : false;
     }),

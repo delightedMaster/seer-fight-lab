@@ -250,11 +250,13 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       const round = ctx.state?.round ?? 0;
       const dial = st['counter:starDial'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
       if (isStarDialReturning(ctx.self)) {
-        // 回返期间：免疫对手攻击 + 每回合触发覆宙星回（附加 250 真伤并回血）
+        // 回返期间：免疫对手攻击 + 每回合触发覆宙星回（effectDes 438：附加 120 点神秘·轮回系(123)伤害并令星盘回返 1 个刻度）
         ctx.grantAttackImmune?.(ctx.self, {turns: 1});
         if (ctx.foe?.hp > 0) {
-          const td = ctx.damage(ctx.foe, 250, {channel: 'trueDamage', source: ctx.self});
-          if (td > 0) ctx.heal(ctx.self, td);
+          const eff = ctx.effectiveness ? ctx.effectiveness(123, ctx.foe.type) : 1;
+          const raw = Math.floor(120 * eff);
+          const dealt = raw > 0 ? ctx.damage(ctx.foe, raw, {channel: 'direct', source: ctx.self}) : 0;
+          ctx.log?.(`${ctx.self.name} 触发「覆宙星回」，对 ${ctx.foe.name} 造成 ${dealt} 点神秘·轮回系伤害（克制 ×${eff}）`);
         }
         dial.n = Math.max(0, dial.n - 1);
         st['counter:starDial'] = dial;

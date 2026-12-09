@@ -34,7 +34,7 @@ export {
   CHARACTERISTICS, FIXED_CHARACTERISTICS_36P,
   characteristicById, listCharacteristics, defaultCharacteristicFor,
   characteristicHardnessMul, characteristicOffenseMul, characteristicAccuracyMul,
-  hasDs001Turbulence, isDs001ResonanceBlocked, effectiveCharacteristicChance,
+  hasDs001Turbulence, hasDs001ResonanceMatch, isDs001ComputeLimited, isDs001ResonanceBlocked, effectiveCharacteristicChance,
 } from './characteristics.mjs';
 
 const STAT_KEYS = ['hp', 'atk', 'def', 'spAtk', 'spDef', 'spd'];

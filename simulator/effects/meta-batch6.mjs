@@ -310,8 +310,8 @@ export function buildMetaBatch6(h) {
           const d = h.hurt(c, c.target, {percentMax: a[0], of: 'target'}, 'percent');
           c.log(`${c.self.name} 消除成功，对 ${c.target.name} 附加 ${d} 点百分比伤害`);
         }
-        // 通用挡伤（可被穿盔）+ 反弹免疫量的真实伤害
-        c.grantAttackImmune(c.self, {hits: 1});
+        // 免疫下次攻击伤害（走伤害管线，与 816 万龙朝息一致）+ 反弹免疫量的真实伤害
+        c.grantAttackDamageImmune(c.self, {hits: 1});
         h.grantTurn(c.self, 2360, null, {hits: 1, spec: {op: 'reflectAttackExact'}});
       }
     }),
