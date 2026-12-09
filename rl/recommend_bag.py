@@ -162,13 +162,8 @@ def verify_bags_with_6v6_sim(
     matchups: list[tuple[list[int], list[int]]] = []
     for opp in opp_bags:
         res = solve_ban3_pick6(bag_a, opp, model, top_bans=10, pick_iters=50, ban_iters=80)
-        ta = list(res.expected_pick6.top_picks_a[0][0])
-        tb = list(res.expected_pick6.top_picks_b[0][0])
-        # Put optimal leads first
-        la = res.expected_pick6.best_lead_a
-        lb = res.expected_pick6.best_lead_b
-        ta = [la] + [x for x in ta if x != la]
-        tb = [lb] + [x for x in tb if x != lb]
+        ta = list(res.expected_pick6.ordered_team_a)
+        tb = list(res.expected_pick6.ordered_team_b)
         for _ in range(games_per_opp):
             matchups.append((ta, tb))
 
@@ -438,7 +433,10 @@ def _print_pick6(roster: list[dict], pk) -> None:
     for rank, (team6, prob, ev) in enumerate(pk.top_picks_a[:3], 1):
         names = " + ".join(roster[m]["name"] for m in team6)
         print(f"  Pick #{rank} 权重 {prob*100:5.1f}% | 胜率 {ev*100:5.1f}% | {names}")
-    print(f"  推荐最佳首发 (Lead): {roster[pk.best_lead_a]['name']}（预判对手首发: {roster[pk.best_lead_b]['name']}）")
+    print(f"  推荐最佳首发 (1号位 Lead): {roster[pk.best_lead_a]['name']}（预判对手首发: {roster[pk.best_lead_b]['name']}）")
+    from bp_engine import format_slot_lineup
+    print(f"  推荐我方站位 (1-6号位): {format_slot_lineup(roster, pk.ordered_team_a)}")
+    print(f"  预判对手站位 (1-6号位): {format_slot_lineup(roster, pk.ordered_team_b)}")
     freq_sorted = sorted(pk.pick_freq_a.items(), key=lambda x: x[1], reverse=True)
     print("  我方 9 宠纳什出场率:", ", ".join(f"{roster[m]['name']}({p*100:.0f}%)" for m, p in freq_sorted))
 

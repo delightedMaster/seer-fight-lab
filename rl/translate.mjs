@@ -11,7 +11,7 @@ import {loadData, defaultDataRoot} from '../simulator/data.mjs';
 import {skillPools, isTeamBattle} from '../simulator/engine.mjs';
 import {engineStatusFromClient} from '../simulator/statuses.mjs';
 import {loadReadyRoster} from './roster.mjs';
-import {getPublicNeutralStats} from './live-memory.mjs';
+import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 import {encodeObservation, numActionsForTeamSize, numFightersForTeamSize} from './encoder.mjs';
 
 const SUIT_NAME_TO_ID = new Map([
@@ -281,9 +281,17 @@ function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx) {
   const foeSlotBefore = activeBefore[1];
   const mySlotBefore = activeBefore[0];
 
-  // Track opponent revealed moves & last-seen HP
-  if (eSkill?.skill_id && liveView.revealedMoves[foeSlotBefore]) {
-    liveView.revealedMoves[foeSlotBefore].add(Number(eSkill.skill_id));
+  // Track opponent revealed moves, skill cast counts, & last-seen HP
+  if (pSkill?.skill_id && liveView.selfCastCounts && mySlotBefore < liveView.selfCastCounts.length) {
+    liveView.selfCastCounts[mySlotBefore] += 1;
+  }
+  if (eSkill?.skill_id) {
+    if (liveView.revealedMoves[foeSlotBefore]) {
+      liveView.revealedMoves[foeSlotBefore].add(Number(eSkill.skill_id));
+    }
+    if (liveView.foeCastCounts && foeSlotBefore < liveView.foeCastCounts.length) {
+      liveView.foeCastCounts[foeSlotBefore] += 1;
+    }
   }
   if (eSw) {
     const newSlot = findPetSlot(teams[1], {
@@ -323,6 +331,8 @@ function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx) {
   const myMaxHp = Math.max(1, teams[0][mySlotBefore]?.maxHp ?? 1);
   const foeMaxHp = Math.max(1, teams[1][foeSlotBefore]?.maxHp ?? 1);
 
+  const foeDmgRatio = Math.min(2, Number(eSkill?.damage ?? 0) / myMaxHp);
+  const selfDmgRatio = Math.min(2, Number(pSkill?.damage ?? 0) / foeMaxHp);
   liveView.lastTurn = {
     hasPrev: 1,
     selfWentFirst,
@@ -332,11 +342,33 @@ function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx) {
     foeStatus: foeCat === 4 ? 1 : 0,
     foeSwitchOrItem: (eSw || eItem) ? 1 : 0,
     foeMovePrio: foeMv ? Number(foeMv.Priority ?? 0) / 5 : 0,
-    foeDmgDealtRatio: Math.min(2, Number(eSkill?.damage ?? 0) / myMaxHp),
-    selfDmgDealtRatio: Math.min(2, Number(pSkill?.damage ?? 0) / foeMaxHp),
+    foeDmgDealtRatio: foeDmgRatio,
+    selfDmgDealtRatio: selfDmgRatio,
     selfSwitched: pSw ? 1 : 0,
     foeSwitched: eSw ? 1 : 0,
   };
+
+  if (!Array.isArray(liveView.history)) liveView.history = [];
+  liveView.history.unshift({
+    valid: 1,
+    mySlot: mySlotBefore,
+    foeSlot: foeSlotBefore,
+    myPetId: Number(teams[0][mySlotBefore]?.monsterId ?? 0),
+    foePetId: Number(teams[1][foeSlotBefore]?.monsterId ?? 0),
+    myActKind: pSkill ? 0 : (pSw ? 1 : (pItem ? 2 : 3)),
+    foeActKind: eSkill ? 0 : (eSw ? 1 : (eItem ? 2 : 3)),
+    myMoveId: pSkill?.skill_id ? Number(pSkill.skill_id) : 0,
+    foeMoveId: eSkill?.skill_id ? Number(eSkill.skill_id) : 0,
+    selfWentFirst,
+    equalPrioRace,
+    selfDmgRatio,
+    foeDmgRatio,
+    selfDied: (teams[0][mySlotBefore]?.hp ?? 1) <= 0 ? 1 : 0,
+    foeDied: (teams[1][foeSlotBefore]?.hp ?? 1) <= 0 ? 1 : 0,
+  });
+  if (liveView.history.length > HISTORY_LEN) {
+    liveView.history.length = HISTORY_LEN;
+  }
 
   // Update active slots' last-seen HP/revealed
   const curEnemySlot = teams[1].findIndex(f => f === teams[1][liveView._activeEnemy ?? foeSlotBefore]);
@@ -404,7 +436,10 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
     lastSeenHp: teams[foeIdx].map(f => f.maxHp),
     lastSeenMaxHp: teams[foeIdx].map(f => f.maxHp),
     revealedMoves: Array.from({length: teams[foeIdx].length}, () => new Set()),
+    selfCastCounts: new Array(teams[sideIdx].length).fill(0),
+    foeCastCounts: new Array(teams[foeIdx].length).fill(0),
     speedRel: new Map(),
+    history: [],
     lastTurn: {
       hasPrev: 0, selfWentFirst: 0, equalPrioRace: 0,
       foePhys: 0, foeSpec: 0, foeStatus: 0, foeSwitchOrItem: 0,
@@ -698,7 +733,10 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
     lastSeenHp: teams[foeIdx].map(f => f.maxHp),
     lastSeenMaxHp: teams[foeIdx].map(f => f.maxHp),
     revealedMoves: Array.from({length: teams[foeIdx].length}, () => new Set()),
+    selfCastCounts: new Array(teams[sideIdx].length).fill(0),
+    foeCastCounts: new Array(teams[foeIdx].length).fill(0),
     speedRel: new Map(),
+    history: [],
     lastTurn: {
       hasPrev: 0, selfWentFirst: 0, equalPrioRace: 0,
       foePhys: 0, foeSpec: 0, foeStatus: 0, foeSwitchOrItem: 0,

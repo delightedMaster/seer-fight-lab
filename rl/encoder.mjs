@@ -21,11 +21,14 @@ import {heroGloryLayers, wuzhuTurns, weiqieTurns} from '../simulator/effects/met
 import {starDialTicks, isStarDialReturning, devilCurseLayers} from '../simulator/effects/meta-batch4b.mjs';
 import {hasGammaCritGuard} from '../simulator/traits/meta-ops.mjs';
 import {STAT_KEYS} from '../simulator/effects/ops.mjs';
-import {getPublicNeutralStats} from './live-memory.mjs';
+import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 
+export {HISTORY_LEN};
 export const GLOBAL_DIM = 34;
-export const FIGHTER_DIM = 112;
+export const FIGHTER_DIM = 122;
 export const ACTION_DIM = 34;
+export const HISTORY_DIM = 18;
+export const HISTORY_ID_DIM = 4;
 export const MAX_STATUS_ID = 28;
 // Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(16), 焚烬(20)
 const CORE_RES_IDS = [8, 7, 6, 5, 16, 20];
@@ -366,6 +369,27 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   vec[p++] = isXinAlive(f) ? clamp((xinRec.n ?? 0) / Math.max(1, xinRec.p ?? f.maxHp), 0, 1)
     : (isXinDead(f) ? -1 : 0);                                                                      // 110: 混元「辛」血量/荒神融合(-1)
   vec[p++] = activeOrSelf ? clamp((f.traitState?.['leiyi:awaken']?.l ?? 0) / 3, 0, 1) : 0;          // 111: 雷伊觉醒剩余回合
+
+  // Known/revealed move semantic toolkit (9) + observed skill cast count (1) -> total 122
+  // In live mode, enemy slots ONLY expose semantics from `revealedMoves` actually observed in battle!
+  let kitBits = 0;
+  const moveById = opts?.moveById;
+  if (isSelf || !liveMode) {
+    const moves = f.moves || [];
+    for (let i = 0; i < moves.length; i++) {
+      const mv = moveById?.get(moves[i].id) ?? getMoveById(opts?.data, moves[i].id);
+      if (mv) kitBits |= getMoveTagBits(mv);
+    }
+  } else if (opts?.revealedMoveSet && opts.revealedMoveSet.size > 0) {
+    for (const id of opts.revealedMoveSet) {
+      const mv = moveById?.get(id) ?? getMoveById(opts?.data, id);
+      if (mv) kitBits |= getMoveTagBits(mv);
+    }
+  }
+  for (let b = 0; b < 9; b++) {
+    vec[p++] = (kitBits & (1 << b)) ? 1 : 0;                                                          // 112..120: 9 move semantic tags
+  }
+  vec[p++] = clamp((opts?.castCount ?? 0) / 20, 0, 1);                                                // 121: observed skill cast count (~PP spent)
 }
 
 function encodeFighter(f, isSelf, isActive, activeFoe = null) {
@@ -661,9 +685,15 @@ export function encodeObservationInto(
   const fIdOut = views.fighterIds;
   const fBase = envIdx * numFighters * FIGHTER_DIM;
   const fIdBase = envIdx * numFighters;
-  const selfOpts = {obsMode, monsterById: monMap};
   for (let k = 0; k < K; k++) {
     const f = selfTeam[k] ?? null;
+    const selfOpts = {
+      obsMode,
+      monsterById: monMap,
+      moveById,
+      data,
+      castCount: liveView?.selfCastCounts?.[k] ?? 0,
+    };
     encodeFighterInto(f, true, k === selfAct, foe, fOut, fBase + k * FIGHTER_DIM, selfOpts);
     fIdOut[fIdBase + k] = f ? (monsterVocab.get(f.monsterId) ?? 0) : 0;
   }
@@ -674,10 +704,14 @@ export function encodeObservationInto(
     const foeOpts = {
       obsMode,
       monsterById: monMap,
+      moveById,
+      data,
       revealed: isRev,
       lastSeenHp: liveView?.lastSeenHp?.[k],
       lastSeenMaxHp: liveView?.lastSeenMaxHp?.[k],
       observedSpeedRel: isAct ? obsSpeedRel : 0,
+      revealedMoveSet: liveView?.revealedMoves?.[k] ?? null,
+      castCount: isRev ? (liveView?.foeCastCounts?.[k] ?? 0) : 0,
     };
     encodeFighterInto(f, false, isAct, self, fOut, fBase + (K + k) * FIGHTER_DIM, foeOpts);
     fIdOut[fIdBase + K + k] = (f && isRev) ? (monsterVocab.get(f.monsterId) ?? 0) : 0;
@@ -826,6 +860,45 @@ export function encodeObservationInto(
     }
   }
 
+  // 4. Recent-turn History tokens [HISTORY_LEN, HISTORY_DIM] + history_ids [HISTORY_LEN, 4]
+  if (views.history && views.historyIds) {
+    const hOut = views.history;
+    const hIdOut = views.historyIds;
+    const hEnvBase = envIdx * HISTORY_LEN * HISTORY_DIM;
+    const hIdEnvBase = envIdx * HISTORY_LEN * HISTORY_ID_DIM;
+    hOut.fill(0, hEnvBase, hEnvBase + HISTORY_LEN * HISTORY_DIM);
+    hIdOut.fill(0, hIdEnvBase, hIdEnvBase + HISTORY_LEN * HISTORY_ID_DIM);
+    const histList = liveView?.history;
+    const slotDenom = Math.max(1, K - 1);
+    if (Array.isArray(histList) && histList.length > 0) {
+      const cnt = Math.min(HISTORY_LEN, histList.length);
+      for (let h = 0; h < cnt; h++) {
+        const rec = histList[h];
+        if (!rec || !rec.valid) continue;
+        const hb = hEnvBase + h * HISTORY_DIM;
+        const hib = hIdEnvBase + h * HISTORY_ID_DIM;
+        hOut[hb + 0] = 1;
+        hOut[hb + 1] = (h + 1) / HISTORY_LEN;
+        const mk = Number(rec.myActKind ?? 3);
+        if (mk >= 0 && mk < 4) hOut[hb + 2 + mk] = 1;
+        const fk = Number(rec.foeActKind ?? 3);
+        if (fk >= 0 && fk < 4) hOut[hb + 6 + fk] = 1;
+        hOut[hb + 10] = Number(rec.selfWentFirst ?? 0);
+        hOut[hb + 11] = Number(rec.equalPrioRace ?? 0);
+        hOut[hb + 12] = clamp(Number(rec.selfDmgRatio ?? 0), 0, 2);
+        hOut[hb + 13] = clamp(Number(rec.foeDmgRatio ?? 0), 0, 2);
+        hOut[hb + 14] = rec.selfDied ? 1 : 0;
+        hOut[hb + 15] = rec.foeDied ? 1 : 0;
+        hOut[hb + 16] = K > 1 ? clamp(Number(rec.mySlot ?? 0) / slotDenom, 0, 1) : 0;
+        hOut[hb + 17] = K > 1 ? clamp(Number(rec.foeSlot ?? 0) / slotDenom, 0, 1) : 0;
+        hIdOut[hib + 0] = rec.myPetId ? (monsterVocab.get(rec.myPetId) ?? 0) : 0;
+        hIdOut[hib + 1] = rec.foePetId ? (monsterVocab.get(rec.foePetId) ?? 0) : 0;
+        hIdOut[hib + 2] = rec.myMoveId ? (moveVocab.get(rec.myMoveId) ?? 0) : 0;
+        hIdOut[hib + 3] = rec.foeMoveId ? (moveVocab.get(rec.foeMoveId) ?? 0) : 0;
+      }
+    }
+  }
+
   views.needAction[envIdx] = sideNeedsAction(state, side) ? 1 : 0;
 }
 
@@ -841,6 +914,8 @@ export function encodeObservation(state, side, ctx, liveView = null) {
     actions: new Float32Array(numActions * ACTION_DIM),
     moveIds: new Int32Array(numActions),
     mask: new Uint8Array(numActions),
+    history: new Float32Array(HISTORY_LEN * HISTORY_DIM),
+    historyIds: new Int32Array(HISTORY_LEN * HISTORY_ID_DIM),
     needAction: new Uint8Array(1),
   };
   encodeObservationInto(state, side, ctx, views, 0, liveView);
@@ -854,6 +929,12 @@ export function encodeObservation(state, side, ctx, liveView = null) {
   }
   const mask = new Array(numActions);
   for (let i = 0; i < numActions; i++) mask[i] = Boolean(views.mask[i]);
+  const history = new Array(HISTORY_LEN);
+  const history_ids = new Array(HISTORY_LEN);
+  for (let h = 0; h < HISTORY_LEN; h++) {
+    history[h] = Array.from(views.history.subarray(h * HISTORY_DIM, (h + 1) * HISTORY_DIM));
+    history_ids[h] = Array.from(views.historyIds.subarray(h * HISTORY_ID_DIM, (h + 1) * HISTORY_ID_DIM));
+  }
   return {
     global: Array.from(views.global),
     fighters,
@@ -861,6 +942,8 @@ export function encodeObservation(state, side, ctx, liveView = null) {
     actions,
     move_ids: Array.from(views.moveIds),
     mask,
+    history,
+    history_ids,
     need_action: Boolean(views.needAction[0]),
   };
 }

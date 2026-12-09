@@ -49,6 +49,9 @@ def load_and_merge_datasets(paths: list[str]) -> tuple[dict[str, np.ndarray], di
     base_meta: dict | None = None
     ep_offset = 0
     per_file_counts: list[dict] = []
+    hist_list: list[np.ndarray] = []
+    hid_list: list[np.ndarray] = []
+    all_have_hist = True
 
     for p_str in paths:
         p = Path(p_str)
@@ -78,10 +81,18 @@ def load_and_merge_datasets(paths: list[str]) -> tuple[dict[str, np.ndarray], di
         arrays["teacher_value"].append(raw["teacher_value"].astype(np.float32))
         arrays["outcome_value"].append(raw["outcome_value"].astype(np.float32))
         arrays["episode_id"].append(ep_shifted)
+        if "history" in raw.files and "history_ids" in raw.files:
+            hist_list.append(raw["history"].astype(np.float32))
+            hid_list.append(raw["history_ids"].astype(np.int64))
+        else:
+            all_have_hist = False
         per_file_counts.append({"path": str(p), "samples": n_cur, "games": meta.get("finished_games")})
 
     assert base_meta is not None
     merged = {k: np.concatenate(v, axis=0) for k, v in arrays.items()}
+    if all_have_hist and hist_list:
+        merged["history"] = np.concatenate(hist_list, axis=0)
+        merged["history_ids"] = np.concatenate(hid_list, axis=0)
     base_meta["merged_sources"] = per_file_counts
     return merged, base_meta
 
@@ -99,7 +110,8 @@ def main() -> None:
     p.add_argument("--init-ckpt", type=str, default="", help="Optional existing checkpoint for warm-start")
     p.add_argument("--d-model", type=int, default=256)
     p.add_argument("--layers", type=int, default=4)
-    p.add_argument("--nhead", type=int, default=4)
+    p.add_argument("--nhead", type=int, default=8)
+    p.add_argument("--ff-mult", type=int, default=4, help="FFN hidden multiplier (4x standard Transformer)")
     p.add_argument("--dropout", type=float, default=0.15, help="Dropout during BC training")
     p.add_argument("--save-dropout", type=float, default=0.0, help="Dropout stored in saved checkpoint config")
     p.add_argument("--epochs", type=int, default=40)
@@ -138,6 +150,9 @@ def main() -> None:
     tv_all = data["teacher_value"]
     ov_all = data["outcome_value"]
     ep_all = data["episode_id"]
+    h_all = data.get("history")
+    hid_all = data.get("history_ids")
+    has_hist = (h_all is not None) and (hid_all is not None)
 
     N = g_all.shape[0]
     y_val_all = args.value_blend * tv_all + (1.0 - args.value_blend) * ov_all
@@ -170,8 +185,11 @@ def main() -> None:
         d_model=args.d_model,
         nhead=args.nhead,
         num_layers=args.layers,
-        dim_feedforward=args.d_model * 2,
+        dim_feedforward=args.d_model * args.ff_mult,
         dropout=args.dropout,
+        use_history=has_hist,
+        history_len=int(h_all.shape[1]) if has_hist else int(dims.get("history_len", 6)),
+        history_dim=int(h_all.shape[2]) if has_hist else int(dims.get("history", 18)),
     ).to(device)
 
     if args.init_ckpt and Path(args.init_ckpt).exists():
@@ -194,6 +212,8 @@ def main() -> None:
     t_tp = torch.from_numpy(tp_all).to(store_dev)
     t_ta = torch.from_numpy(ta_all).to(store_dev)
     t_yv = torch.from_numpy(y_val_all).to(store_dev)
+    t_h = torch.from_numpy(h_all).to(store_dev) if has_hist else None
+    t_hid = torch.from_numpy(hid_all).to(store_dev) if has_hist else None
 
     tr_idx_t = torch.from_numpy(tr_idx).to(store_dev)
     va_idx_t = torch.from_numpy(va_idx).to(store_dev)
@@ -227,7 +247,12 @@ def main() -> None:
 
     def fetch_batch(b: torch.Tensor):
         if stage_on_gpu:
-            return t_g[b], t_f[b], t_fid[b], t_a[b], t_mid[b], t_m[b], t_tp[b], t_ta[b], t_yv[b]
+            return (
+                t_g[b], t_f[b], t_fid[b], t_a[b], t_mid[b], t_m[b],
+                t_h[b] if t_h is not None else None,
+                t_hid[b] if t_hid is not None else None,
+                t_tp[b], t_ta[b], t_yv[b],
+            )
         return (
             t_g[b].to(device, non_blocking=True),
             t_f[b].to(device, non_blocking=True),
@@ -235,6 +260,8 @@ def main() -> None:
             t_a[b].to(device, non_blocking=True),
             t_mid[b].to(device, non_blocking=True),
             t_m[b].to(device, non_blocking=True),
+            t_h[b].to(device, non_blocking=True) if t_h is not None else None,
+            t_hid[b].to(device, non_blocking=True) if t_hid is not None else None,
             t_tp[b].to(device, non_blocking=True),
             t_ta[b].to(device, non_blocking=True),
             t_yv[b].to(device, non_blocking=True),
@@ -247,8 +274,8 @@ def main() -> None:
         with torch.no_grad():
             for s in range(0, n_tot, args.batch_size * 2):
                 b = idx_t[s : s + args.batch_size * 2]
-                bg, bf, bfid, ba, bmid, bm, btp, bta, byv = fetch_batch(b)
-                logits, val = model(bg, bf, bfid, ba, bmid, bm)
+                bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv = fetch_batch(b)
+                logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
                 log_p = F.log_softmax(logits, dim=-1)
                 probs = log_p.exp()
                 ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).sum().item()
@@ -286,7 +313,7 @@ def main() -> None:
 
         for s in range(0, n_tr, args.batch_size):
             b = perm[s : s + args.batch_size]
-            bg, bf, bfid, ba, bmid, bm, btp, bta, byv = fetch_batch(b)
+            bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv = fetch_batch(b)
 
             if args.obs_noise > 0.0:
                 bg = bg + torch.randn_like(bg) * args.obs_noise
@@ -305,7 +332,7 @@ def main() -> None:
                 uniform_legal = legal_f / legal_cnt
                 target_p = (1.0 - args.label_smoothing) * target_p + args.label_smoothing * uniform_legal
 
-            logits, val = model(bg, bf, bfid, ba, bmid, bm)
+            logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
             log_p = F.log_softmax(logits, dim=-1)
             probs = log_p.exp()
             pol_loss = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).mean()

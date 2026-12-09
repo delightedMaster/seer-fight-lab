@@ -48,6 +48,12 @@ LEAD_AFFINITY_BY_ID: dict[int, float] = {
     4946: -0.010, # 万霆神律·雷伊: 残血觉醒/中后盘收割
 }
 
+# Positional BP slot preferences (1-based slots 1..6 -> 0-based indices 0..5):
+# Only monsters with explicit positional soul mechanics (e.g. 薇尔诗 checks slot±1 and slot±2).
+MIDDLE_SLOT_IDS: frozenset[int] = frozenset({
+    4000,  # 薇尔诗: 邻位存活/阵亡 + 隔位存活/阵亡 -> 放 3号位/4号位 收益最大
+})
+
 # Dual-form / shared-slot monsters that cannot coexist in the same bag or battle team (any rule_mode)
 EXCLUSIVE_ID_GROUPS: tuple[frozenset[int], ...] = (
     frozenset({3311, 13311}),  # 圣光灵神 & 圣光灵神SP 共用背包位
@@ -409,6 +415,50 @@ class MatchupModel:
         ranked.sort(key=lambda x: x[1], reverse=True)
         return ranked[0][0], ranked
 
+    def order_team_slots(self, team_a: Sequence[int], team_b: Sequence[int]) -> list[int]:
+        """Assign explicit BP slot order (1号位..K号位 -> indices 0..K-1) for `team_a` against `team_b`.
+
+        Slot rules aligned with Peak 6v6 mechanics:
+          - Slot 0 (1号位/首发): `best_lead(team_a, team_b)`
+          - Middle slots (3号位/4号位 in 6v6): preferred for positional-soul pets like 薇尔诗 (4000)
+            that check both adjacent (slot±1) and gap-2 (slot±2) teammates
+          - Remaining bench slots (2..6号位): kept in natural order (no artificial slot-6 anchor rule)
+        """
+        team = [int(x) for x in team_a]
+        k = len(team)
+        if k <= 1:
+            return team
+
+        lead, _ = self.best_lead(team, team_b)
+        rest = [m for m in team if m != lead]
+        if k == 2:
+            return [lead, rest[0]]
+
+        mid_special = [m for m in rest if int(self.roster[m]["id"]) in MIDDLE_SLOT_IDS]
+        mid_normal = [m for m in rest if m not in mid_special]
+        if not mid_special:
+            return [lead] + rest
+
+        # Place middle-slot specialists (e.g. 薇尔诗) as close to center (slot 2 or 3 in 6v6 -> rest index 1 or 2)
+        n_rest = len(rest)
+        slots: list[int | None] = [None] * n_rest
+        # Target center of the full team [0..k-1] mapped into rest [0..k-2] (full slot = pos + 1)
+        center_full = (k - 1) / 2.0
+        center_order = sorted(range(n_rest), key=lambda pos: (abs((pos + 1) - center_full), pos))
+        for m, pos in zip(mid_special, center_order):
+            slots[pos] = m
+        it_norm = iter(mid_normal)
+        for pos in range(n_rest):
+            if slots[pos] is None:
+                slots[pos] = next(it_norm)
+
+        return [lead] + [int(x) for x in slots if x is not None]
+
+
+def format_slot_lineup(roster: list[dict], ordered_team: Sequence[int]) -> str:
+    """Format an ordered BP team as `1号位:Name / 2号位:Name / ...`."""
+    return " / ".join(f"{i + 1}号位:{roster[m]['name']}" for i, m in enumerate(ordered_team))
+
 
 @dataclass
 class Pick6Result:
@@ -419,6 +469,8 @@ class Pick6Result:
     pick_freq_b: dict[int, float]
     best_lead_a: int
     best_lead_b: int
+    ordered_team_a: list[int]  # explicit BP 1..6号位 slot order for top_picks_a[0]
+    ordered_team_b: list[int]  # explicit BP 1..6号位 slot order for top_picks_b[0]
 
 
 def solve_pick6(
@@ -466,8 +518,10 @@ def solve_pick6(
             for m in teams_b[j]:
                 freq_b[int(m)] += float(prob)
 
-    lead_a, _ = model.best_lead(top_a[0][0], top_b[0][0])
-    lead_b, _ = model.best_lead(top_b[0][0], top_a[0][0])
+    ordered_a = model.order_team_slots(top_a[0][0], top_b[0][0])
+    ordered_b = model.order_team_slots(top_b[0][0], top_a[0][0])
+    lead_a = ordered_a[0]
+    lead_b = ordered_b[0]
 
     return Pick6Result(
         nash_win_prob=val,
@@ -477,6 +531,8 @@ def solve_pick6(
         pick_freq_b=freq_b,
         best_lead_a=lead_a,
         best_lead_b=lead_b,
+        ordered_team_a=ordered_a,
+        ordered_team_b=ordered_b,
     )
 
 
