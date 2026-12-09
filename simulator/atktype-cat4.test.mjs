@@ -1,6 +1,7 @@
 // Requires SEER_DATA_DIR (or default data/) with client-decoded battle data; see docs/simulator.md.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { loadData } from './data.mjs';
 import { createBattle, stepBattle, support, experimentalPlan, cat4TargetAtkTypeAllowed, skillPools } from './engine.mjs';
 
@@ -12,7 +13,7 @@ function fourMoves(monster, data, includeId) {
   return regular;
 }
 
-const dataRoot = process.env.SEER_DATA_DIR || '/tmp/seer-data-lab';
+const dataRoot = process.env.SEER_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
 
 test('Category 4 AtkType 1/2/3 are allowed target markers in 1v1', () => {
   assert.ok(cat4TargetAtkTypeAllowed(4, 1));

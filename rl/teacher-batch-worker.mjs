@@ -5,9 +5,14 @@ import {createBattle, stepBattle} from '../simulator/engine.mjs';
 import {loadReadyRoster} from './roster.mjs';
 import {buildPeakFighterConfig} from './builds.mjs';
 import {actionIndexToEngine} from './encoder.mjs';
-import {pickTeacherAction} from './teacher.mjs';
+import {pickTeacherAction, auditRosterMoveLimitations} from './teacher.mjs';
 
 const {data, roster} = loadReadyRoster();
+const rosterLimitations = auditRosterMoveLimitations(roster, data);
+if (rosterLimitations.length > 0) {
+  const sample = rosterLimitations.slice(0, 5).map(r => `${r.monsterId}/${r.moveId}(${r.moveName ?? 'unknown'}): ${r.warnings.join('; ') || r.supportReason}`).join(' | ');
+  process.stderr.write(`[teacher-batch-worker] warning: ${rosterLimitations.length} core roster move limitation(s) detected: ${sample}\n`);
+}
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
 const inPlaceClone = (s) => s;
 
@@ -36,17 +41,21 @@ function runOneBattle(req) {
     bot0 = 'teacher_d1',
     bot1 = 'teacher_d1',
     maxSteps = 140,
+    skipLimitations = true,
   } = req;
 
   let st = createBattle({
     seed,
     mode: 'experimental',
-    skipLimitations: true,
+    skipLimitations: skipLimitations !== false,
     teams: [
       buildTeamConfigs(teamA, buildA),
       buildTeamConfigs(teamB, buildB),
     ],
   }, data);
+  const moveLimitations = skipLimitations === false
+    ? (st.limitations || []).filter(l => l.moveId != null)
+    : null;
 
   const depth2_0 = bot0 === 'teacher';
   const depth2_1 = bot1 === 'teacher';
@@ -69,6 +78,7 @@ function runOneBattle(req) {
     rounds: st.round ?? steps,
     aliveA: countAlive(st.teams[0]),
     aliveB: countAlive(st.teams[1]),
+    ...(moveLimitations ? {moveLimitations} : {}),
   };
 }
 
@@ -87,6 +97,7 @@ rl.on('line', (line) => {
       process.stdout.write(JSON.stringify({
         ok: true,
         roster: roster.map((r, i) => ({idx: i, id: r.id, name: r.name, limit: r.limit ?? null})),
+        roster_limitations: rosterLimitations,
       }) + '\n');
       return;
     }
