@@ -258,7 +258,7 @@ function applyInflict(ctx, effectId) {
     ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[spec.statusId].name}未生效`);
     return {processed:true,succeeded:false,reason:'immune'};
   }
-  return tryInflictFromEffect({id: effectId, args: ctx._args}, ctx.self, ctx.target, ctx.random, ctx.log);
+  return tryInflictFromEffect({id: effectId, args: ctx._args}, ctx.self, ctx.target, ctx.random, ctx.log, ctx.onStatusChance);
 }
 for (const idText of Object.keys(STATUS_INFLICT)) {
   const effectId = Number(idText);
@@ -1214,7 +1214,7 @@ function queueTurnEnd(fighter, id, spec) {
 const CONDITIONAL_HELPERS = {
   skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
   skillGate, turnGate, grantTurn, announceTurn, queueTurnEnd,
-  kill: ctx => applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage'),
+  kill: ctx => (ctx.instantKill ? ctx.instantKill(ctx.target) : applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage')),
   applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
 };
 for (const [id, def] of buildConditional(CONDITIONAL_HELPERS)) {
@@ -1676,7 +1676,9 @@ export function procTriggers(holder, ctx, on) {
     }
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatus') {
       const sid = engineStatusFromClient(effect.spec.statusIdx);
-      if (sid && ctx.random() * 100 < effect.spec.chance) putStatus(ctx, 'foe', sid, null);
+      if (sid && !ctx.onStatusChance?.(ctx.self, ctx.target, effect.spec.chance)?.blocked && ctx.random() * 100 < effect.spec.chance) {
+        putStatus(ctx, 'foe', sid, null);
+      }
       continue;
     }
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatusOrBlock') {

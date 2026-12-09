@@ -192,9 +192,17 @@ export function describeStatus(status) {
 function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0) {
   const res = fighter?.resistance;
   if (!res || !def || def.tab === 3) return 0;
-  let base = res.otherPct ?? 0;
-  if (res.primary != null && statusId === res.primary) base = res.primaryPct ?? 55;
-  else if (res.secondary != null && statusId === res.secondary) base = res.secondaryPct ?? 18;
+  const pPct = res.primary != null ? (res.primaryPct ?? 55) : -1;
+  const sPct = res.secondary != null ? (res.secondaryPct ?? 18) : -1;
+  const oPct = res.otherPct ?? 0;
+  let base = oPct;
+  if (res.primary != null && statusId === res.primary) base = pPct;
+  else if (res.secondary != null && statusId === res.secondary) base = sPct;
+  // 火土之烈岩 (effectDes 553)：己方异常状态抗性的唯一最高项提升至 100%
+  if (fighter._huotuActive) {
+    if (res.primary != null && statusId === res.primary && pPct > sPct && pPct > oPct) base = 100;
+    else if (res.secondary != null && statusId === res.secondary && sPct > pPct && sPct > oPct) base = 100;
+  }
   // 秘咒宝石：若对手对此异常状态的抗性不高于 boostPct（5%~25%），则额外忽略 boostPct
   if (miZhouCap > 0 && base <= miZhouCap) base = 0;
   const ignore = source?._activeIgnoreStatusResist ?? 0;
@@ -624,12 +632,15 @@ export function consumeStatusChanceBoost(attacker, baseChance, log) {
   return finalizeStatusChance(attacker, boosted, log);
 }
 
-export function tryInflictFromEffect(effect, self, target, random, log) {
+export function tryInflictFromEffect(effect, self, target, random, log, onStatusChance = null) {
   const spec = STATUS_INFLICT[effect.id];
   if (!spec) return false;
   const victim = spec.target === 'self' ? self : target;
   let chance = effect.args[spec.chanceIndex];
   if (victim !== self) chance = consumeStatusChanceBoost(self, chance, log);
+  if (victim !== self && onStatusChance?.(self, victim, chance)?.blocked) {
+    return {processed: true, succeeded: false, reason: 'blocked'};
+  }
   if (random() * 100 >= chance) {
     log(`${STATUS_DEFS[spec.statusId].name}未触发`);
     return {processed: true, succeeded: false, reason: 'chance'};

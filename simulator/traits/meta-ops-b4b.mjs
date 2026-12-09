@@ -9,6 +9,322 @@ function ensureTs(f) {
   return f.traitState;
 }
 
+function findSide(state, fighter) {
+  if (!state || !fighter) return -1;
+  const idx = state.fighters?.indexOf(fighter) ?? -1;
+  if (idx >= 0) return idx;
+  if (Array.isArray(state.teams)) {
+    for (let s = 0; s < 2; s++) {
+      if (state.teams[s]?.includes(fighter)) return s;
+    }
+  }
+  return -1;
+}
+
+function teamOf(state, side) {
+  if (Array.isArray(state?.teams?.[side])) return state.teams[side];
+  const f = state?.fighters?.[side];
+  return f ? [f] : [];
+}
+
+function hasSoulOp(f, opName) {
+  return Boolean(f?.traits?.some(r => r?.op === opName || r?.then?.some?.(a => a?.op === opName)));
+}
+
+// =================== 镇世神岳·玄武 (2144) Helpers ===================
+
+export function hasAliveXuanwuInBag(state) {
+  if (!state || (state.boss ?? 0) !== 0) return false;
+  for (let s = 0; s < 2; s++) {
+    for (const f of teamOf(state, s)) {
+      if (f && f.monsterId === 4995 && f.hp > 0 && !f.vanished && hasSoulOp(f, 'xuanwuTurnStart')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function xuanwuBlocksTypeStrip(state, target, source) {
+  if (!state || (state.boss ?? 0) !== 0 || !target) return false;
+  const tSide = findSide(state, target);
+  if (tSide < 0) return false;
+  const sSide = source ? findSide(state, source) : 1 - tSide;
+  if (sSide === tSide) return false; // 仅对手剥离受阻
+  return teamOf(state, tSide).some(f => f && f.monsterId === 4995 && f.hp > 0 && !f.vanished && hasSoulOp(f, 'xuanwuTurnStart'));
+}
+
+export function qitunLayers(f) {
+  return Math.max(0, Math.min(5, f?.traitState?.['counter:qitun']?.n ?? 0));
+}
+
+export function hasBafangZhenwudi(f) {
+  if (!f) return false;
+  if (f.traitState?.['xuanwu:bafangPerm']?.a === 1) return true;
+  return (f.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'bafangZhenwudi');
+}
+
+function grantBafangTurns(fighter, turns, log) {
+  if (!fighter || fighter.hp <= 0 || !(turns > 0)) return;
+  if (!Array.isArray(fighter.effects)) fighter.effects = [];
+  const ex = fighter.effects.find(e => e.spec?.op === 'bafangZhenwudi');
+  if (ex) ex.turns = Math.max(ex.turns ?? 0, turns);
+  else fighter.effects.push({id: 2144, kind: 'turn', turns, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'bafangZhenwudi'}});
+  log?.(`${fighter.name} 获得 ${turns} 回合「八方真武帝」`);
+}
+
+export function gainQitunLayer(fighter, round, log) {
+  if (!fighter || fighter.hp <= 0) return false;
+  const st = ensureTs(fighter);
+  const cur = qitunLayers(fighter);
+  if (cur >= 5) return false;
+  if (st['xuanwu:qitunRound']?.b === round) return false;
+  const next = cur + 1;
+  st['counter:qitun'] = {k: 'counter', a: 1, p: 0, l: 1, b: 0, e: 0, n: next};
+  st['xuanwu:qitunRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0};
+  log?.(`${fighter.name} 获得 1 层「气吞山河」（当前 ${next}/5 层）`);
+  if (next >= 5) {
+    st['xuanwu:bafangPerm'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+    log?.(`${fighter.name}「气吞山河」达到 5 层，本场战斗永久拥有「八方真武帝」！`);
+  }
+  return true;
+}
+
+export function onStatusChanceXuanwu(state, attacker, victim, chancePct, log) {
+  if (!state || (state.boss ?? 0) !== 0 || !victim || victim.hp <= 0) return;
+  if (attacker === victim) return;
+  if (!(chancePct < 100)) return;
+  if (victim.monsterId === 4995 && hasSoulOp(victim, 'xuanwuTurnStart')) {
+    gainQitunLayer(victim, state.round ?? 0, log);
+  }
+}
+
+function triggerXuanwuActBranch(ctx, actorMovedFirst) {
+  const self = ctx.self;
+  const foe = ctx.foe;
+  if (!self || self.hp <= 0 || !foe) return false;
+  if (actorMovedFirst) {
+    // 双方先出手时：令对手 PP 值最低的首位技能 PP 值 -1，若为 0 则自身恢复所有 PP 并获 2 回合八方真武帝
+    const moves = foe.moves || [];
+    let low = null;
+    for (const m of moves) {
+      if (low == null || m.pp < low.pp) low = m;
+    }
+    if (low) {
+      if (low.pp === 0) {
+        for (const sl of self.moves || []) if (sl.maxPp != null) sl.pp = sl.maxPp;
+        ctx.log?.(`${self.name} 触发先手分支：对手最低 PP 技能为 0，恢复自身所有 PP`);
+        grantBafangTurns(self, 2, ctx.log);
+      } else {
+        low.pp = Math.max(0, low.pp - 1);
+        ctx.log?.(`${self.name} 触发先手分支：令 ${foe.name} PP 最低的首位技能 PP-1（剩余 ${low.pp}）`);
+      }
+    }
+  } else {
+    // 双方后出手后：自身恢复双防值 25% 的体力并附加恢复量的百分比伤害，对手免疫百分比伤害时改为令对手石化且自身获 2 回合八方真武帝
+    const amt = Math.floor(((self.stats.def + self.stats.spDef) * 25) / 100);
+    const wasFull = self.hp >= self.maxHp;
+    const g = ctx.heal(self, amt);
+    const healBlocked = (self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healReduce' && e.spec.pct >= 100);
+    const pinkAmt = g > 0 ? g : (wasFull && !healBlocked ? amt : 0);
+    if (pinkAmt > 0 && foe.hp > 0) {
+      const dealt = applyChanneledDamage(ctx, foe, pinkAmt, 'percent');
+      if (dealt === 0) {
+        if (!ctx.blocksStatus?.(foe, 9)) {
+          applyStatusResult(foe, 9, null, ctx.log, self, ctx.random);
+        }
+        grantBafangTurns(self, 2, ctx.log);
+      }
+    }
+  }
+  return true;
+}
+
+export function onFoeSkillCompleteB4B(ctx, actorMovedFirst) {
+  // ctx.self = defender (potential 玄武), ctx.foe = actor who just used a skill
+  if (!ctx || ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
+  const self = ctx.self;
+  if (!self || self.hp <= 0 || self.monsterId !== 4995 || !hasSoulOp(self, 'xuanwuTurnStart')) return false;
+  return triggerXuanwuActBranch(ctx, actorMovedFirst);
+}
+
+// =================== 星光·艾欧丽娅 (2097) 骑士决斗 Helpers ===================
+
+export function hasKnightDuel(f) {
+  return f?.traitState?.['aiou:duel']?.a === 1;
+}
+
+export function isDuelDefeatActive(f) {
+  if (!f || f.traitState?.['aiou:duelDefeat']?.a !== 1) return false;
+  // 自身为己方最后一只精灵时，骑士决斗·落败失效
+  return (f.teamAlive ?? 1) > 1;
+}
+
+export function hasKnightDuelAny(f) {
+  return hasKnightDuel(f) || isDuelDefeatActive(f);
+}
+
+export function syncDuelCrisis(state) {
+  if (!state) return;
+  if (!state.sideState) state.sideState = [{}, {}];
+  for (let s = 0; s < 2; s++) {
+    const team = teamOf(state, s);
+    let activeDefeats = 0;
+    for (const f of team) {
+      if (isDuelDefeatActive(f)) activeDefeats += 1;
+    }
+    const base = state.sideState[s].baseCrisis ?? 0;
+    state.sideState[s].crisis = base + activeDefeats;
+  }
+}
+
+export function getSideCrisis(state, side) {
+  syncDuelCrisis(state);
+  return state?.sideState?.[side]?.crisis ?? 0;
+}
+
+export function hasUsableFifthSkill(fighter, canUseSlotFn) {
+  if (!fighter?.moves?.length) return false;
+  return fighter.moves.some(sl => sl.fifth && (canUseSlotFn ? canUseSlotFn(fighter, sl) : sl.pp > 0));
+}
+
+export function isDuelImmobilized(fighter, foe, canUseSlotFn) {
+  if (!fighter) return false;
+  if (hasKnightDuel(fighter)) {
+    return !hasUsableFifthSkill(fighter, canUseSlotFn);
+  }
+  if (isDuelDefeatActive(fighter) && foe?.monsterId === 4911) {
+    return !hasUsableFifthSkill(fighter, canUseSlotFn);
+  }
+  return false;
+}
+
+export function resolveDuelMoveConversion(self, move, slot, data, canUseSlotFn, getMoveFn, log) {
+  if (!self?.traitState?.['aiou:duelConvertFifth']?.a) {
+    return {move, slot, immobilized: false};
+  }
+  delete self.traitState['aiou:duelConvertFifth'];
+  const fifthSlot = (self.moves || []).find(sl => sl.fifth && (canUseSlotFn ? canUseSlotFn(self, sl) : sl.pp > 0));
+  if (!fifthSlot) {
+    log?.(`${self.name} 受「骑士决斗」影响，没有可使用的第五技能，无法行动`);
+    return {move: null, slot: null, immobilized: true};
+  }
+  const fifthMove = getMoveFn ? getMoveFn(data, fifthSlot.id) : move;
+  if (fifthMove && fifthSlot.id !== move?.ID) {
+    log?.(`${self.name} 受「骑士决斗」影响，本次技能转化为第五技能「${fifthMove.Name}」`);
+    return {move: fifthMove, slot: fifthSlot, immobilized: false};
+  }
+  return {move: fifthMove || move, slot: fifthSlot, immobilized: false};
+}
+
+export function onFighterLeaveDuel(state, fighter, reason, log) {
+  if (!state || !fighter || !hasKnightDuel(fighter)) return;
+  delete fighter.traitState['aiou:duel'];
+  delete fighter.traitState['aiou:duelConvertFifth'];
+  const mySide = findSide(state, fighter);
+  if (reason === 'ko' || reason === 'voluntarySwitch') {
+    const turns = fighter.monsterId === 4911 ? 4 : 999;
+    ensureTs(fighter)['aiou:duelDefeat'] = {k: 'counter', a: 1, p: 0, l: 1, b: state.round ?? 0, e: 0, n: turns};
+    log?.(`${fighter.name} 的「骑士决斗」转化为「骑士决斗·落败」（己方危机感+1${fighter.monsterId === 4911 ? '，持续 4 回合' : ''}）`);
+  } else {
+    log?.(`${fighter.name} 解除「骑士决斗」`);
+  }
+  // 对手的骑士决斗消失时，自身解除骑士决斗
+  if (mySide >= 0) {
+    const foe = state.fighters?.[1 - mySide];
+    if (foe && hasKnightDuel(foe)) {
+      delete foe.traitState['aiou:duel'];
+      delete foe.traitState['aiou:duelConvertFifth'];
+      log?.(`${foe.name} 因对手骑士决斗消失，解除「骑士决斗」`);
+    }
+  }
+  syncDuelCrisis(state);
+}
+
+export function tickDuelDefeatDurations(state, log) {
+  if (!state) return;
+  for (let s = 0; s < 2; s++) {
+    for (const f of teamOf(state, s)) {
+      if (!f || f.monsterId !== 4911) continue;
+      const def = f.traitState?.['aiou:duelDefeat'];
+      if (def?.a === 1 && def.n < 900) {
+        if (def.b === state.round) continue; // 本回合刚附加不立即扣减
+        def.n -= 1;
+        if (def.n <= 0) {
+          delete f.traitState['aiou:duelDefeat'];
+          log?.(`${f.name} 的「骑士决斗·落败」持续时间结束`);
+        }
+      }
+    }
+  }
+  syncDuelCrisis(state);
+}
+
+// =================== 湮灭之主·咤克斯 (1973) & 统一秒杀 Helpers ===================
+
+export function interceptInstantKill(state, attacker, target, log) {
+  if (!target || target.hp <= 0) return true;
+  const pvp = (state?.boss ?? 0) === 0;
+  const tgtSide = findSide(state, target);
+
+  // 1. 玄武 (2144) 无强化回合初：自身当回合免疫秒杀
+  if (pvp && target.traitState?.['xuanwu:immuneKill']?.b === (state?.round ?? -1)) {
+    log?.(`${target.name} 当回合免疫秒杀！`);
+    return true;
+  }
+
+  // 2. 湮灭之主·咤克斯 (1973) 位于出战背包时：对方的秒杀效果改为使自身获得 1 层魔王咒怨
+  if (pvp && tgtSide >= 0) {
+    const attSide = attacker ? findSide(state, attacker) : 1 - tgtSide;
+    if (attSide !== tgtSide) {
+      const bagZhakesi = teamOf(state, tgtSide).filter(
+        f => f && f.monsterId === 4762 && !f.vanished && hasSoulOp(f, 'zhakesiOutgoing'),
+      );
+      if (bagZhakesi.length > 0) {
+        for (const z of bagZhakesi) {
+          addDevilCurse(z, 1, log);
+          log?.(`${z.name} 位于出战背包，将对手的秒杀效果改为自身获得 1 层「魔王咒怨」`);
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn = null) {
+  if (!state || (state.boss ?? 0) !== 0 || !attacker || !(origHp > 0)) return 0;
+  if (devilCurseLayers(attacker) < 1) return 0;
+  const tgtSide = findSide(state, target);
+  if (tgtSide < 0 || !Array.isArray(state.teams?.[tgtSide])) return 0;
+  let extra = 0;
+  for (const mate of state.teams[tgtSide]) {
+    if (mate && mate !== target && mate.hp > 0 && mate.hp === origHp) {
+      mate.hp = 0;
+      extra += 1;
+      log?.(`${attacker.name}「魔王咒怨」触发，额外秒杀同体力（${origHp}）的 ${mate.name}！`);
+    }
+  }
+  if (extra > 0) syncTeamCountsFn?.(state);
+  return extra;
+}
+
+export function executeInstantKill(state, attacker, target, log, {syncTeamCountsFn = null, noteKoFn = null} = {}) {
+  if (!target || target.hp <= 0) return 0;
+  if (interceptInstantKill(state, attacker, target, log)) return 0;
+
+  // 3. 正式执行秒杀（将目标体力降为 0）
+  const origHp = target.hp;
+  target.hp = 0;
+  log?.(`${target.name} 被秒杀（体力归 0）`);
+  noteKoFn?.(target);
+
+  // 4. 魔王咒怨 (effectDes 292)：自身触发秒杀时，额外选择对方所有当前体力与原秒杀目标相等的精灵为目标
+  applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn);
+  syncTeamCountsFn?.(state);
+  return origHp;
+}
+
 function performStarQi(self, statusEndRound, log, random) {
   const st = ensureTs(self);
   if ((self.statuses?.length ?? 0) > 0) {
@@ -158,10 +474,29 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     // =================== 星光·艾欧丽娅 (2097) ===================
     aiouEntry(_node, ctx) {
       if (ctx.approx) return false;
+      // 每次登场时，若双方均不处于骑士决斗类状态，则为双方附加骑士决斗
+      if (hasKnightDuelAny(ctx.self) || (ctx.foe && hasKnightDuelAny(ctx.foe))) {
+        return false;
+      }
       const st = ensureTs(ctx.self);
       st['aiou:duel'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
       st['aiou:2505used'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      if (ctx.foe) ensureTs(ctx.foe)['aiou:duel'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+      if (ctx.self.statuses?.length) {
+        ctx.self.statuses = [];
+        ctx.log?.(`${ctx.self.name} 进入「骑士决斗」，解除自身异常状态`);
+      }
+      if (ctx.foe) {
+        const fst = ensureTs(ctx.foe);
+        fst['aiou:duel'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+        if (ctx.foe.statuses?.length) {
+          ctx.foe.statuses = [];
+          ctx.log?.(`${ctx.foe.name} 进入「骑士决斗」，解除自身异常状态`);
+        }
+        // 进入骑士决斗时，对手下次使用的技能转化为其的第五技能（双方互挂）
+        fst['aiou:duelConvertFifth'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
+        st['aiou:duelConvertFifth'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
+      }
+      ctx.log?.(`${ctx.self.name} 发起「骑士决斗」！`);
       return true;
     },
 
@@ -286,7 +621,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     },
 
     // =================== 镇世神岳·玄武 (2144) ===================
-    xuanwuEntry(_node, ctx) {
+    xuanwuBattleStart(_node, ctx) {
       if (ctx.approx) return false;
       const st = ensureTs(ctx.self);
       if (!st['once:xuanwuStat']) {
@@ -300,6 +635,10 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       return true;
     },
 
+    xuanwuEntry(node, ctx) {
+      return PRIMITIVES.xuanwuBattleStart(node, ctx);
+    },
+
     xuanwuTurnStart(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const hasUp = STAT_KEYS.some(k => (ctx.self.stages?.[k] ?? 0) > 0);
@@ -308,36 +647,63 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
           id: 2144, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul',
           spec: {op: 'immuneStatusCharges', left: 1},
         });
+        const st = ensureTs(ctx.self);
+        st['xuanwu:immuneKill'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
       }
       return true;
     },
 
-    xuanwuAfterAttack(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      if (ctx.movedFirst) {
-        // 先出手：令对手 PP 最低的首位技能 PP-1，若为 0 则自身回满 PP
-        const sorted = [...(ctx.foe.moves || [])].sort((a, b) => a.pp - b.pp);
-        const low = sorted[0];
-        if (low) {
-          if (low.pp === 0) {
-            for (const sl of ctx.self.moves || []) if (sl.maxPp != null) sl.pp = sl.maxPp;
-          } else {
-            low.pp -= 1;
-          }
-        }
-      } else {
-        // 后出手：恢复双防 25% 体力并附加等量百分比伤害；若对手免疫粉伤改为石化
-        const amt = Math.floor(((ctx.self.stats.def + ctx.self.stats.spDef) * 25) / 100);
-        const g = ctx.heal(ctx.self, amt);
-        if (g > 0 && ctx.foe.hp > 0) {
-          const dealt = applyChanneledDamage(ctx, ctx.foe, g, 'percent');
-          if (dealt === 0) applyStatusResult(ctx.foe, 9, null, ctx.log, ctx.self, ctx.random);
-        }
-      }
+    xuanwuOutgoing(_node, ctx) {
+      const layers = qitunLayers(ctx.self);
+      if (layers <= 0) return false;
+      applyOutgoingAmp(ctx, layers * 20, {extra: false});
       return true;
+    },
+
+    xuanwuIncoming(_node, ctx) {
+      const layers = qitunLayers(ctx.self);
+      if (layers <= 0) return false;
+      ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + layers * 20;
+      return true;
+    },
+
+    xuanwuDamageBlock(_node, ctx) {
+      if (!hasBafangZhenwudi(ctx.self)) return false;
+      if (ctx.channel === 'fixed' || ctx.channel === 'percent' || ctx.channel === 'attribute'
+          || (ctx.channel === 'direct' && ctx.source && ctx.source !== ctx.self)) {
+        ctx.incomingMul = 0;
+        return true;
+      }
+      return false;
+    },
+
+    xuanwuAfterSkill(_node, ctx) {
+      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
+      return triggerXuanwuActBranch(ctx, Boolean(ctx.movedFirst));
+    },
+
+    xuanwuAfterAttack(node, ctx) {
+      return PRIMITIVES.xuanwuAfterSkill(node, ctx);
     },
 
     // =================== 湮灭之主·咤克斯 (1973) ===================
+    zhakesiBattleStart(_node, ctx) {
+      if (ctx.approx || !ctx.state) return false;
+      const st = ensureTs(ctx.self);
+      if (st['once:zhakesiShunshaScan']) return false;
+      st['once:zhakesiShunshaScan'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+      const mySide = ctx.side >= 0 ? ctx.side : findSide(ctx.state, ctx.self);
+      if (mySide < 0) return false;
+      const foeTeam = teamOf(ctx.state, 1 - mySide);
+      let cnt = 0;
+      for (const m of foeTeam) {
+        if (m && m.characteristic === 'shunsha') cnt += 1;
+      }
+      if (cnt > 0) {
+        addDevilCurse(ctx.self, cnt, ctx.log);
+      }
+      return cnt > 0;
+    },
     zhakesiOutgoing(_node, ctx) {
       const layers = devilCurseLayers(ctx.self);
       if (layers <= 0) return false;
@@ -371,7 +737,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     },
 
     zhakesiAfterAttack(_node, ctx) {
-      if (ctx.approx) return false;
+      if (ctx.approx || ctx.koEffectsBlocked) return false;
       if (ctx.foe && ctx.foe.hp <= 0) {
         for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) ctx.self.stats[k] += 35;
         ctx.self.maxHp += 35;
@@ -379,7 +745,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
         addDevilCurse(ctx.self, 2, ctx.log);
         return true;
       }
-        return false;
+      return false;
     },
 
     zhakesiTurnEnd(_node, ctx) {

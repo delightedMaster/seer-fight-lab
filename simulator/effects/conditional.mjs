@@ -99,7 +99,7 @@ export function buildConditional(h) {
   const always = () => true;
   const first = c => c.movedFirst === true;
   const last = c => c.movedFirst === false;
-  const ko = c => c.targetHpBefore > 0 && c.target.hp <= 0;
+  const ko = c => !c.koEffectsBlocked && c.targetHpBefore > 0 && c.target.hp <= 0;
   const noko = c => c.target.hp > 0;
   const below = i => (c, a) => c.dealt < a[i];
   const above = i => (c, a) => c.dealt > a[i];
@@ -138,6 +138,7 @@ export function buildConditional(h) {
     if (chance) {
       let raw = Math.min(100, chance(a, c) * (x2 ? k : 1));
       if (side === 'foe') raw = consumeStatusChanceBoost(c.self, raw, c.log);
+      if (side === 'foe' && c.onStatusChance?.(c.self, c.target, raw)?.blocked) return fail(c, statusLabel(id));
       if (!roll(c, raw)) return fail(c, statusLabel(id));
     }
     return putStatus(c, side, id, turns ? turns(a) : null);
