@@ -52,6 +52,29 @@ import {
 } from './traits/meta-ops-b7b.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
+import {
+  applyPinkOutgoingAmp,
+  applySpecEntryHandoffs,
+  checkFoePpDropAndMark,
+  checkImmuneAttackIfAnyStatDown,
+  consumeIgnoreAttackImmuneAura,
+  consumeIgnoreReduceAura,
+  dispatchCarriedSkillHook,
+  flushSpecStatUpCleared,
+  handleImmunePinkOrReflect,
+  hasCarriedSkillHook,
+  hasImmunePink,
+  hasImmuneReflectPink,
+  hasPriorityBlockAura,
+  isBlockedOffFieldToOnField,
+  isOffFieldTargetBlocked,
+  procAfterAttackSpecOps,
+  procSpecOnFoeKo,
+  procSpecTriggers,
+  procSpecTurnEndEffects,
+  procSpecTurnStart,
+  snapshotMovePps,
+} from './effects/spec-op-handlers.mjs';
 
 export const RULE_VERSION = 'base-lab-0.15';
 export const MAX_TEAM_SIZE = 6;
@@ -329,9 +352,10 @@ function isActionImmobilized(fighter) {
 
 function syncShenhunStatusFlags(state) {
   if (!state?.fighters) return;
+  const offBlocked = isOffFieldTargetBlocked(state);
   for (let idx = 0; idx < 2; idx++) {
     if (state.fighters[idx]) {
-      state.fighters[idx]._shenhunIgnoreStatus = hasAliveBenchShenhun(state, idx, 'status');
+      state.fighters[idx]._shenhunIgnoreStatus = !offBlocked && hasAliveBenchShenhun(state, idx, 'status');
     }
   }
 }
@@ -582,6 +606,7 @@ export function applyBlockGuards(target, amount, log, options = {}) {
   ensureGuardFields(target);
   let dealt = Math.max(0, Math.floor(amount));
   if (dealt > 0 && !options.ignoreAttackImmune && consumeAttackImmune(target, log)) return 0;
+  if (dealt > 0 && !options.ignoreAttackImmune && checkImmuneAttackIfAnyStatDown(target, options.attacker, log)) return 0;
   // Effect 1784 (伽玛星魂 二律背反): 通用挡非暴击伤 ×1（可被穿盔）
   if (dealt > 0 && !options.ignoreAttackImmune && !options.critHit) {
     const ncGuard = (target.effects || []).find(
@@ -599,13 +624,13 @@ export function applyBlockGuards(target, amount, log, options = {}) {
     }
   }
   const hitGuard = target.effects.find(e => e.id === 46 && e.hits > 0);
-  if (hitGuard && dealt > 0) {
+  if (hitGuard && dealt > 0 && !options.ignoreAttackImmune) {
     hitGuard.hits -= 1;
     log(`${target.name} 抵挡了一次攻击（剩余 ${hitGuard.hits} 次）`);
     if (hitGuard.hits <= 0) target.effects = target.effects.filter(e => e !== hitGuard);
     return 0;
   }
-  if (dealt > 0 && consumeAttackDamageImmune(target, log)) return 0;
+  if (dealt > 0 && !options.ignoreAttackImmune && consumeAttackDamageImmune(target, log)) return 0;
   return dealt;
 }
 
@@ -662,7 +687,15 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
 /** 粉伤（固定 / 百分比）：只吃护罩，不吃护盾与攻击免疫。 */
 export function applyPinkDamage(target, amount, log, {ignoreImmunity = false} = {}) {
   ensureGuardFields(target);
-  const adjusted = incomingAdjust(target, {kind: 'pink', amount: Math.max(0, Math.floor(amount)), log, ignoreImmunity});
+  const raw = Math.max(0, Math.floor(amount));
+  if (!ignoreImmunity && raw > 0) {
+    if (hasImmuneReflectPink(target)) return raw;
+    if (hasImmunePink(target)) {
+      log?.(`${target.name} 免疫了本次粉伤伤害`);
+      return 0;
+    }
+  }
+  const adjusted = incomingAdjust(target, {kind: 'pink', amount: raw, log, ignoreImmunity});
   const reduced = ignoreImmunity ? adjusted : canglanShieldCapPink(target, adjusted, log);
   return absorbResource(target, 'barrier', reduced, '护罩', log);
 }
@@ -890,7 +923,7 @@ function applySideEntryHandoffs(state, side, log) {
       const opp = state.fighters[1 - side];
       if (opp && opp.hp > 0) {
         clearRoundEffects(opp);
-        for (const k of STAT_KEYS) if (opp.stages[k] > 0) opp.stages[k] = 0;
+        clearStageSign(opp, 'up');
       }
       f.effects.push({id: 48, kind: 'round', turns: 1, hits: null, shield: null, bind: 'self'});
       log?.(`${f.name} 消耗「黄金万象」，消除对手回合类效果与强化并获得 1 回合免控`);
@@ -930,7 +963,7 @@ function applySideEntryHandoffs(state, side, log) {
       });
       ss.nextAllyExtraAmp = null;
     }
-    if ((ss.canglanShiyanTears ?? 0) > 0 && state.teams?.[1 - side]?.some(m => m.hp > 0 && m.monsterId === 3740 && m.soul?.id === 'effectIcon:1932')) {
+    if ((ss.canglanShiyanTears ?? 0) > 0 && !isOffFieldTargetBlocked(state) && state.teams?.[1 - side]?.some(m => m.hp > 0 && m.monsterId === 3740 && m.soul?.id === 'effectIcon:1932')) {
       f.traitState ??= {};
       f.traitState['canglan:shiyanTear'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: ss.canglanShiyanTears};
     }
@@ -939,11 +972,14 @@ function applySideEntryHandoffs(state, side, log) {
       f.traitState['yueying:xuntianji'] = {k: 'counter', a: ss.xuntianjiStatusId, p: 0, l: 0, b: 0, e: 0, n: 1};
     }
   }
+  applySpecEntryHandoffs(state, side, () => battleRandom(state), log);
   if (foeSs?.foeNextNoEffect > 0) {
     f._nextMoveNoEffect = foeSs.foeNextNoEffect;
     foeSs.foeNextNoEffect = 0;
   }
-  if (state.data) yueyingGrantTianjiOnFoeEntry(state, side, state.data, log);
+  if (state.data && (!isOffFieldTargetBlocked(state) || state.fighters?.[1 - side]?.monsterId === 4971)) {
+    yueyingGrantTianjiOnFoeEntry(state, side, state.data, log);
+  }
 }
 export function isSwitchBlocked(fighter) {
   if (!fighter) return false;
@@ -1121,7 +1157,7 @@ export function createBattle(config,data) {
     battle.boss=config.boss;
   }
   runBattleStart(battle, data);
-  if(fighters.some(f=>f.traits?.length) || hasWujiInBag(battle) || hasBagMonster(battle, 0, 3550) || hasBagMonster(battle, 1, 3550) || hasBagMonster(battle, 0, 4971) || hasBagMonster(battle, 1, 4971)) runEntry(battle);
+  if(fighters.some(f=>f.traits?.length || hasCarriedSkillHook(f, 'onEntry', data, getMoveById, parseEffects, SKILL_EFFECTS)) || hasWujiInBag(battle) || hasBagMonster(battle, 0, 3550) || hasBagMonster(battle, 1, 3550) || hasBagMonster(battle, 0, 4971) || hasBagMonster(battle, 1, 4971)) runEntry(battle);
   return battle;
 }
 function hasLiveWeiershi(state) {
@@ -1145,8 +1181,11 @@ function runBattleStart(state, data = null) {
   for (const side of roundStartSides(state)) {
     const team = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters[side]];
     for (const f of team) {
-      if (!f || !f.traits?.length) continue;
-      emit('onBattleStart', effectContext(state, log, hurt, f, state.fighters[1 - side], {side}, data), f.traits);
+      if (!f) continue;
+      if (f.traits?.length) {
+        emit('onBattleStart', effectContext(state, log, hurt, f, state.fighters[1 - side], {side}, data), f.traits);
+      }
+      dispatchCarriedSkillHook('onBattleStart', f, effectContext(state, log, hurt, f, state.fighters[1 - side], {side}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
     }
   }
   // Sync 蓓丽安特 星执 initial status conversion onto starting fighters
@@ -1203,6 +1242,9 @@ function runEntry(state, sides = [0, 1], roundNum = 0, outEvents = null) {
     }
     if (f.hp > 0 && f.traits?.length) {
       emit('onEntry', effectContext(state, log, damage, f, foe, {side: i, round: roundNum}), f.traits);
+    }
+    if (f.hp > 0 && state.data) {
+      dispatchCarriedSkillHook('onEntry', f, effectContext(state, log, damage, f, foe, {side: i, round: roundNum}, state.data), state.data, getMoveById, parseEffects, SKILL_EFFECTS);
     }
     if (roundNum === 0 && state.data) {
       yueyingGrantTianjiOnFoeEntry(state, i, state.data, log);
@@ -1554,7 +1596,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
     canStage:(who,delta)=>{
       const selfSide = state.fighters.indexOf(self);
-      const bypassStatDown = delta < 0 && who === target && selfSide >= 0 && hasAliveBenchShenhun(state, selfSide, 'statDown');
+      const bypassStatDown = delta < 0 && who === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, selfSide, 'statDown');
       if (bypassStatDown) return true;
       const fsIdx = state.fighters.indexOf(who);
       if (delta < 0 && fsIdx >= 0 && (state.sideState?.[fsIdx]?.xinMarkTurns ?? 0) > 0) return false;
@@ -1575,7 +1617,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       if (!state.inBattlePhase && vIdx >= 0 && self === state.fighters[1 - vIdx]) {
         yueyingRecordFoeStatus(state, 1 - vIdx, id, log);
       }
-      if (victim === target && selfSide >= 0 && hasAliveBenchShenhun(state, selfSide, 'status')) return false;
+      if (victim === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, selfSide, 'status')) return false;
       if (vIdx >= 0 && (state.sideState?.[vIdx]?.xinMarkTurns ?? 0) > 0) return true;
       if (vIdx >= 0 && (state.sideState?.[vIdx]?.foeNoDmgStatusTurns ?? 0) > 0) return true;
       if (victim?.traitState?.['uranus:bloodPact']?.b === 1) return true;
@@ -1594,7 +1636,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     },
     blocksStatDown:victim=>{
       const selfSide = state.fighters.indexOf(self);
-      if (victim === target && selfSide >= 0 && hasAliveBenchShenhun(state, selfSide, 'statDown')) return false;
+      if (victim === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, selfSide, 'statDown')) return false;
       return traitBlocks(victim, peerOf(victim), state, 'statDown', undefined, null, turnInfoFor(state,victim));
     },
   };
@@ -1710,7 +1752,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       state.sideState[koSide].starKeeper.energy += 300;
       log(`${f.name} 阵亡，星执者获得 300 点能量（当前 ${state.sideState[koSide].starKeeper.energy}）`);
     }
-    if(!f.traits?.length) return;
+    if(!f.traits?.length) {
+      fainted.add(f);
+      if (koSide >= 0) {
+        const killer = fs[1 - koSide];
+        procSpecOnFoeKo(state, f, killer, ensureSideState, log);
+        if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
+      }
+      return;
+    }
     // Effect 2610 (圣光灵神 神诏之诀别): 受到致死伤害时获得 1 层神途之熠
     if (f.moves?.some(sl => getMoveById(data, sl.id)?.SideEffect?.includes(2610))) {
       gainShentuLayers(f, 1, log);
@@ -1718,6 +1768,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     fainted.add(f);
     emit('onKo', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
     if(f.hp>0){fainted.delete(f);rebirths++;}
+    if (f.hp <= 0 && koSide >= 0) {
+      const killer = fs[1 - koSide];
+      procSpecOnFoeKo(state, f, killer, ensureSideState, log);
+      if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
+    }
     if (f.hp <= 0 && f.monsterId === 4971 && koSide >= 0 && state.sideState?.[koSide]) {
       delete state.sideState[koSide].xuntianjiStatusId;
     }
@@ -1730,11 +1785,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   // Every other HP loss (fixed, percent, status ticks, recoil) passes the holder's modifyDamage hook first.
   function damage(f,n,meta){
     let amount=n;
+    if (isBlockedOffFieldToOnField(state, meta?.source, f)) return 0;
     const fSide = fs.indexOf(f);
     const isPink = meta?.channel === 'fixed' || meta?.channel === 'percent';
     const srcSide = meta?.source ? fs.indexOf(meta.source) : (fSide >= 0 ? 1 - fSide : -1);
     const benchBypass = isPink && Boolean(meta?.source) && meta.source !== f
-      && (Boolean(meta?.ignoreImmunity) || (srcSide >= 0 && hasAliveBenchShenhun(state, srcSide, meta.channel)));
+      && (Boolean(meta?.ignoreImmunity) || (srcSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, srcSide, meta.channel)));
     if (!benchBypass && fSide >= 0 && (state.sideState?.[fSide]?.xinMarkTurns ?? 0) > 0 && isPink) {
       log(`${f.name} 因辛之印记免疫固定与百分比伤害`);
       return 0;
@@ -1743,11 +1799,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       return 0;
     }
     if (amount > 0 && isPink) {
+      if (!meta?._pinkAmped) amount = applyPinkOutgoingAmp(meta?.source, amount);
       if (meta?.source && hasXingzhe(meta.source)) {
         amount = Math.floor(amount * 1.3); // 星哲：增粉 30%（乘算）
       }
       if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
         amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
+      }
+      if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, (who, amt) => applyPinkDamage(who, amt, log), log)) {
+        return 0;
       }
       if (!benchBypass && !meta?.ignoreResistance) {
         amount = applyDamageResistance(f, amount, meta.channel);
@@ -1873,7 +1933,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log(`${f.name} 失去全部神途之熠，还原为原属性`);
       }
     }
-    if(f.hp>0 && f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, fs[1-sideIdx], {selectedMove: selected[sideIdx]}), f.traits);
+    const foeTs = fs[1 - sideIdx];
+    const foePpBeforeTs = snapshotMovePps(foeTs);
+    if (foeTs) foeTs._statUpClearedCount = 0;
+    if(f.hp>0 && f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, foeTs, {selectedMove: selected[sideIdx]}), f.traits);
+    if(f.hp>0) procSpecTurnStart(f, heal, state, log);
+    checkFoePpDropAndMark(foeTs, foePpBeforeTs, state.round);
+    flushSpecStatUpCleared(foeTs, f, effectContext(state, log, damage, foeTs, f, {}));
   }
   const startOrder=startSides.map(s=>fs[s]);
   for(const f of startOrder) {
@@ -1882,8 +1948,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   }
   beginRoundAuras(startOrder, state.round, fighter => effectContext(state, log, damage, fighter, fs[1 - fs.indexOf(fighter)], {}));
   // 回合开始时类技能效果（如 39 降 PP）：在先后手判定之前、被挑战方先；被控的一方当回合无法出招，不生效（#34）。
+  const preRoundStartPps = [snapshotMovePps(fs[0]), snapshotMovePps(fs[1])];
   procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
     effectContext(state, log, damage, self, target, extra), data, experimentalPlan, startSides, f => isControlled(f) || isActionImmobilized(f));
+  checkFoePpDropAndMark(fs[0], preRoundStartPps[0], state.round);
+  checkFoePpDropAndMark(fs[1], preRoundStartPps[1], state.round);
   order=[challengerOf(state),1-challengerOf(state)];
   const priority=selected.map((m,i)=>actionPriority(fs, i, m, state, data, damage, log, true));
   for (let i = 0; i < 2; i++) {
@@ -1919,7 +1988,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   for (const idx of firstOrder) {
     const f = fs[idx], foe = fs[1 - idx];
     if (f.hp > 0 && foe.hp > 0 && f.traits?.length) {
+      const foePpBeforeTo = snapshotMovePps(foe);
+      foe._statUpClearedCount = 0;
       emit('turnOrder', effectContext(state, log, damage, f, foe, {movedFirst: firstSide === idx}), f.traits);
+      checkFoePpDropAndMark(foe, foePpBeforeTo, state.round);
+      flushSpecStatUpCleared(foe, f, effectContext(state, log, damage, foe, f, {}));
     }
   }
   // Batch 29r2 (status): stage checkpoints. Before each action, and before the battle-phase end, every holder whose soul
@@ -2014,6 +2087,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
     const tracker = {actor: self, used: false};
     activeSkillHealTracker.set(state, tracker);
+    const targetPpBefore = snapshotMovePps(target);
     try {
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
     let negated=false;
@@ -2047,6 +2121,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       } else {
         if (target.hp > 0 && clearStageSign(target, 'up')) {
           procStatUpClearedAuras(target, self, 1, curseCtx);
+          flushSpecStatUpCleared(target, self, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i}));
         }
         applyTypedSoulDamage(curseCtx, target, 250, 19, '虐龙古咒·邪灵');
       }
@@ -2190,15 +2265,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     let critHit=false;
     let attackResolved=false;
     const ignoreShield = skillEffectIgnoresShield(effects) || strike.ignoreShield || longyanIgnoresShield(self);
-    const ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune || hasShiyanNoImmune(target);
+    let ignoreAttackImmune = skillEffectIgnoresAttack(effects) || strike.ignoreAttackImmune || hasShiyanNoImmune(target);
     const ignoreDamageCap = skillEffectIgnoresDamageCap(effects) || strike.ignoreDamageCap || traitHasPassive(self, target, state, 'ignoreDamageCap');
     const hpBeforeHit = target.hp;
-    const striking = [1,2].includes(move.Category) && power>0;
+    const effCat = strike.overrideCategory ?? move.Category;
+    const effMove = effCat === move.Category ? move : {...move, Category: effCat};
+    const striking = [1,2].includes(effCat) && power>0;
     // 连击（「1 回合做 x~y 次攻击」）：官方说明 L99《关于暴击对连击的影响》——一次伤害公式 ×N，
     // 浮动与暴击各只判定一次，增减伤、保底、护盾等按整段结算一次（simulation-battle-system）。
     const hitCount = striking ? skillHitCount(move, effects, ()=>battleRandom(state), Number.isFinite(priority[i]) ? priority[i] : 0) : 1;
     let ignoredAttackImmune = false;
     if(striking) {
+      if (consumeIgnoreAttackImmuneAura(self, log)) ignoreAttackImmune = true;
+      consumeIgnoreReduceAura(self, strike, log);
       // Effect 2365 (王·龙予狂宴): 下 2 次使用攻击技能时将对手变为龙系（切换还原）
       const makeDragonFx = (self.effects || []).find(e => !e.delay && e.spec?.op === 'nextAttackMakeDragon' && e.spec.left > 0);
       if (makeDragonFx) {
@@ -2249,8 +2328,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           strike.defIgnorePct = Math.min(100, (strike.defIgnorePct ?? 0) + e.spec.pct);
         }
       }
-      const atk=attackStat(self,move.Category===1?'atk':'spAtk',target,Boolean(strike.invertSelfDown));
-      const defNow=()=>defenseStat(target,move.Category===1?'def':'spDef',strike.ignoreFoeUp,self,Boolean(strike.invertFoeUp))*(1-(strike.defIgnorePct??0)/100);
+      const atk=attackStat(self,effCat===1?'atk':'spAtk',target,Boolean(strike.invertSelfDown));
+      const defNow=()=>defenseStat(target,effCat===1?'def':'spDef',strike.ignoreFoeUp,self,Boolean(strike.invertFoeUp))*(1-(strike.defIgnorePct??0)/100);
       const rollDraw=battleRandom(state);
       const roll=meanRoll ? 236/255 : (217+Math.floor(rollDraw*39))/255;
       const calcBase=def=>factor===0 ? 0 : Math.max(1, Math.floor(attackRollRaw(self.level, power, atk, def, factor, same, roll, 1)));
@@ -2259,7 +2338,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       const blockedByComputeLimit = strike.computeLimitZero === true;
       let incoming = (hasSubjugated(self) || blockedByKillLock || blockedByTianjiRound || blockedByComputeLimit) ? 0 : calcBase(defNow());
       // 黄月英 (4971) 天机 / 洞天机：对手非同系攻击伤害无效（消耗1点天机）；洞天机令对手当前PP最少攻击技无视条件触发
-      const yueyingActive = isHuangyueyingActive(target, state);
+      const yueyingActive = isHuangyueyingActive(target, state) && (!isOffFieldTargetBlocked(state) || target.monsterId === 4971);
       const lowestPpAtk = yueyingActive && isLowestPpAttackMove(self, slot) && getDongtianji(target) > 0;
       if (yueyingActive && incoming > 0 && (move.Type !== self.type || lowestPpAtk) && spendTeamTianji(state, 1 - i, 1)) {
         incoming = 0;
@@ -2276,7 +2355,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         || (state.sideState?.[i]?.xinMarkTurns ?? 0) > 0
         || (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0;
       if (!critHit) {
-        let chance = critChance(move, effects);
+        let chance = critChance(effMove, effects);
         if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
         chance = critWithBonuses(chance, self, strike);
         chance = Math.max(chance, fighterCritBonus(self));
@@ -2298,7 +2377,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
       const earlyBreak = variablePower && critHit && (!foeCritImmune || critSuppressed) && incoming > 0;
       if (earlyBreak) {
-        applyCritDefenseBreak(target, move.Category, log);
+        applyCritDefenseBreak(target, effCat, log);
         incoming = calcBase(defNow());
       }
       const critReflectAmount = foeCritImmune?.reflect === true
@@ -2324,15 +2403,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       strike.critHit = critHit && (!foeCritImmune || critSuppressed);
       const shieldBeforePipe = target.shield ?? 0;
       const targetSide = 1 - i;
-      const teamLai = Array.isArray(state.teams?.[targetSide]) ? state.teams[targetSide].find(m => m.monsterId === 3516) : null;
+      const teamLai = !isOffFieldTargetBlocked(state) && Array.isArray(state.teams?.[targetSide]) ? state.teams[targetSide].find(m => m.monsterId === 3516) : null;
       const fengxieLayers = (teamLai && target.monsterId !== 3516) ? (teamLai.traitState?.['counter:fengxie']?.n ?? 0) : 0;
       const pipe = runAttackDamagePipeline({
         baseAmount: incoming,
-        self, target, move, effects, data, state, turn: moveTurnIndex, side: i, order: firstOrder, firstSide,
+        self, target, move: effMove, effects, data, state, turn: moveTurnIndex, side: i, order: firstOrder, firstSide,
         random: () => battleRandom(state), log,
         strike,
         effectContext, emit, applySkillHook, applyBlockGuards,
         applyShieldGuards: (t, amt, lg, opts) => applyShieldGuards(t, amt, lg, {...opts, fengxieLayers}),
+        applyPink: (who, amt) => applyPinkDamage(who, amt, log),
         damage,
       });
       if (pipe.blockedAmount > 0 && target.monsterId === 13311 && target.hp > 0) {
@@ -2423,9 +2503,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       consumeOutgoingAuraCharges(self, move);
       if (dealt > 0 && pipe.canReflect) procDamageReflect(target, self, dealt, effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i}));
       attackResolved = true;
+      if (strike.overrideCategory != null) strike._convertedAttackResolved = true;
       log(`${target.name} 受到 ${dealt} 点伤害（克制 ×${factor}${critHit?' · 致命一击':''}${hitCount>1?` · ${hitCount} 段`:''}）`,{damage:dealt,factor,roll,crit:critHit,hits:hitCount});
-      if (critHit && (!foeCritImmune || critSuppressed) && !earlyBreak) applyCritDefenseBreak(target, move.Category, log);
-    } else if ([1, 2].includes(move.Category)) {
+      if (critHit && (!foeCritImmune || critSuppressed) && !earlyBreak) applyCritDefenseBreak(target, effCat, log);
+    } else if ([1, 2].includes(effCat)) {
       attackResolved = true;
     }
     // Damage-based recovery uses actual attack HP loss, before skill side effects.
@@ -2441,11 +2522,15 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     // 攻击方机制（华尔兹，#34）：同一时点上被攻击方先判定、攻击方后判定。
     // 先结算受击方：受击触发（batch 7）、对手技能后触发、魂印 afterHit / afterDamage；再结算攻击方的技能附加效果与魂印。
+    self._statUpClearedCount = 0;
+    const selfPpBeforeDef = snapshotMovePps(self);
     if (attackResolved && [1, 2].includes(move.Category) && target.hp > 0 && target.effects?.length)
       procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex:foeTurnIndex, move, side:1-i, dealt, crit:critHit, hit:true, movedFirst:firstSide===1-i}), 'hit');
     if (self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(Number(move.Category))) {
       const on = Number(move.Category) === 4 ? 'foeStatus' : 'foeAttack';
-      procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex:foeTurnIndex, move, side:1-i, dealt, crit:critHit, hit:attackResolved, movedFirst:firstSide===1-i}), on);
+      const trigCtx = effectContext(state, log, damage, target, self, {turnIndex:foeTurnIndex, move, side:1-i, dealt, crit:critHit, hit:attackResolved, movedFirst:firstSide===1-i});
+      procTriggers(target, trigCtx, on);
+      procSpecTriggers(target, trigCtx, on);
     }
     if (Number(move?.Category) === 4 && move.item == null) {
       const peer = fs[1 - i];
@@ -2459,23 +2544,36 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         if (dealt > 0) emit('afterDamage', received, target.traits);
       }
     }
-    const actx=effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, dealt, strikeDamage, crit:critHit, hit:attackResolved, movedFirst:firstSide===i, targetHpBefore:hpBeforeHit, slot, variablePower, ignoredAttackImmune}, data);
+    flushSpecStatUpCleared(self, target, effectContext(state, log, damage, self, target, {turnIndex: moveTurnIndex, move, side: i}));
+    checkFoePpDropAndMark(self, selfPpBeforeDef, state.round);
+    target._statUpClearedCount = 0;
+    const actx=effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, dealt, strikeDamage, crit:critHit, hit:attackResolved, movedFirst:firstSide===i, targetHpBefore:hpBeforeHit, slot, variablePower, ignoredAttackImmune, _convertedAttackResolved: Boolean(strike._convertedAttackResolved)}, data);
     if (self._nextMoveNoEffect > 0) {
       self._nextMoveNoEffect -= 1;
       log(`${self.name} 本次技能附加效果因对手遗产效果失效`);
     } else {
       applySkillHook('afterAttack', effects, actx);
     }
-    if (self.effects?.length) procDealtAuras(self, actx);
+    if (self.effects?.length) {
+      procDealtAuras(self, actx);
+      procAfterAttackSpecOps(self, target, actx, attackResolved);
+    }
     if(self.hp>0 && self.traits?.length) {
       emit('afterSkill', actx, self.traits);
       if(attackResolved) emit('afterAttack', actx, self.traits);
     }
+    if (self.hp > 0) {
+      dispatchCarriedSkillHook('actionEnd', self, actx, data, getMoveById, parseEffects, SKILL_EFFECTS);
+    }
+    flushSpecStatUpCleared(target, self, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i}));
+    self._statUpClearedCount = 0;
     if (attackResolved && dealt > 0 && target.hp > 0 && self.hp > 0 && target.traits?.length) {
+      const selfPpBeforeAfa = snapshotMovePps(self);
       emit('afterFoeAction', effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: true, crit: critHit, movedFirst: firstSide === 1 - i}), target.traits);
+      checkFoePpDropAndMark(self, selfPpBeforeAfa, state.round);
     }
     // 黄月英 (4971) 天机 / 洞天机：对手非本系攻击技触发（消耗1点天机令其害怕）；洞天机使用后减少1点
-    if (isHuangyueyingActive(target, state) && [1, 2].includes(Number(move.Category))) {
+    if (isHuangyueyingActive(target, state) && (!isOffFieldTargetBlocked(state) || target.monsterId === 4971) && [1, 2].includes(Number(move.Category))) {
       const lowestPpAtk = isLowestPpAttackMove(self, slot) && getDongtianji(target) > 0;
       if (self.hp > 0 && target.hp > 0 && (!isStabMoveType(move.Type, self.type, data.types) || lowestPpAtk) && spendTeamTianji(state, 1 - i, 1)) {
         const bctx = effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i});
@@ -2538,6 +2636,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (sk.energy <= 0) { sk.active = false; log('星执者能量耗尽消失'); }
     }
     } finally {
+      checkFoePpDropAndMark(target, targetPpBefore, state.round);
       activeSkillHealTracker.delete(state);
       delete slot._wasHighestPpAtk;
       delete slot._wasLowestPpAtk;
@@ -2552,15 +2651,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   // 战阶结束时（先手方先判）：若先手方已造成击杀则跳过常规战阶结束；艾夏拉常之惩在自身阵亡战阶末结算
   if (!firstActorKilled) {
     for (const f of endOrder) {
+      const foeBpe = fs[1 - fs.indexOf(f)];
+      const foePpBeforeBpe = snapshotMovePps(foeBpe);
+      if (foeBpe) foeBpe._statUpClearedCount = 0;
       if (f.hp > 0 && f.traits?.length) {
-        emit('battlePhaseEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+        emit('battlePhaseEnd', effectContext(state, log, damage, f, foeBpe, {}), f.traits);
       } else if (f.hp <= 0 && f.monsterId === 3673 && f.traits?.length) {
-        emit('battlePhaseEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+        emit('battlePhaseEnd', effectContext(state, log, damage, f, foeBpe, {}), f.traits);
       }
       // 天启星魂星盘转动当回合战阶结束：对手随机 1 项技能 PP 归零
       const dg = f.traitState?.['star:dialGuard'];
       if (f.hp > 0 && dg?.a === 1 && dg.l > 0) {
-        const foe = fs[1 - fs.indexOf(f)];
+        const foe = foeBpe;
         const avail = (foe?.moves || []).filter(m => m.pp > 0);
         if (avail.length) {
           const pick = avail[Math.floor(battleRandom(state) * avail.length)];
@@ -2568,6 +2670,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           log(`${f.name} 星盘转动触发，令 ${foe.name}「${pick.name || pick.id}」PP 归零`);
         }
       }
+      checkFoePpDropAndMark(foeBpe, foePpBeforeBpe, state.round);
+      flushSpecStatUpCleared(foeBpe, f, effectContext(state, log, damage, foeBpe, f, {}));
     }
   } else {
     // 艾夏拉若在先手阶段阵亡，仍确保其常之惩可在战斗结束前触发
@@ -2583,8 +2687,25 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   // 回合结束时的同时点：先手方先结算（#34，用户确认）。
   for (const f of endOrder) {
     if (f.hp <= 0) continue;
-    if (f.effects?.length) procTurnEndEffects(f, effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}));
-    if (f.hp > 0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
+    const fSide = fs.indexOf(f);
+    const foeTe = fs[1 - fSide];
+    const foePpBeforeTe = snapshotMovePps(foeTe);
+    if (foeTe) foeTe._statUpClearedCount = 0;
+    if (f.effects?.length) {
+      const teCtx = effectContext(state, log, damage, f, foeTe, {side: fSide}, data);
+      procTurnEndEffects(f, teCtx);
+      procSpecTurnEndEffects(f, teCtx);
+    }
+    if (f.hp > 0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, foeTe, {side: fSide}, data), f.traits);
+    if (f.hp > 0) {
+      const teamMembers = Array.isArray(state.teams?.[fSide]) ? state.teams[fSide] : [f];
+      for (const member of teamMembers) {
+        if (!member) continue;
+        dispatchCarriedSkillHook('turnEnd', member, effectContext(state, log, damage, f, foeTe, {side: fSide}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
+      }
+    }
+    checkFoePpDropAndMark(foeTe, foePpBeforeTe, state.round);
+    flushSpecStatUpCleared(foeTe, f, effectContext(state, log, damage, foeTe, f, {}));
   }
   endTraitTurn(endOrder.filter(f => f.hp > 0), state.round);
   // 蓓丽安特 星执者回合末回血 + 辛之印记/宁界惩罚回合递减 + 蚩庸之锁场下递减 + 亮节回 PP
@@ -2620,14 +2741,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   tickStatusDurations(endOrder, {damage, heal, round: state.round, random: () => battleRandom(state), log,
     canStage:(f,delta)=>{
       const oppIdx = 1 - fs.indexOf(f);
-      if (delta < 0 && oppIdx >= 0 && hasAliveBenchShenhun(state, oppIdx, 'statDown')) return true;
+      if (delta < 0 && oppIdx >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'statDown')) return true;
       return canApplyStageChange(f,delta)
         && (delta>=0 || !traitBlocks(f,fs[oppIdx],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f)))
         && (delta<=0 || !traitBlocksFoeStatUp(fs[oppIdx],f,state));
     },
     blocksStatus:(f,id)=>{
       const oppIdx = 1 - fs.indexOf(f);
-      if (oppIdx >= 0 && hasAliveBenchShenhun(state, oppIdx, 'status')) return false;
+      if (oppIdx >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'status')) return false;
       return traitBlocks(f,fs[oppIdx],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f));
     }});
   // 星盘 1 回合 99% 减伤护盾到期递减（在未击败/星盘新转盘前先扣减旧的）
@@ -2729,6 +2850,7 @@ function actionPriority(fs, i, m, state, data, damage, log, consumeNext = false)
     const slot = fs[i].moves.find(s => s.id === m.ID);
     if (moveHasPriorityHook(m)) {
       const ctx = effectContext(state, log, damage, fs[i], fs[1 - i], {move: m, side: i, slot}, data);
+      ctx.hook = 'priority';
       const fromMove = movePriorityAdd(m, ctx);
       if (fromMove) value += fromMove;
       tier = Math.max(tier, ctx.forcedTier ?? 0);
@@ -2751,6 +2873,9 @@ function actionPriority(fs, i, m, state, data, damage, log, consumeNext = false)
   // 武诛：对手为无极圣武时自身所有技能先制 -2
   if (m && fs[1 - i]?.monsterId === 4800 && (fs[i].effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu')) {
     value -= 2;
+  }
+  if (m && hasPriorityBlockAura(fs[i]) && value > 0) {
+    value = 0;
   }
   return value;
 }

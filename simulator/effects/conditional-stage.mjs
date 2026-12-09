@@ -12,6 +12,7 @@
 //  - 无视对手能力提升 (ignore foe stat-ups): for this attack the defender's positive stages count as 0 in the
 //    damage formula. Effects 195 (双防) and 494 (all stats) differ only in the text; damage reads def / spDef only.
 import {STAT_KEYS, GAME_STAT_KEYS, applyOutgoingAmp} from './ops.mjs';
+import {hasLockStatDown, hasLockStatUp, procSpecStatUpCleared} from './spec-op-handlers.mjs';
 
 export const STAGE_SHAPES = {
   911: 'd', 1338: 'd', 1020: 'd', 952: 'd',
@@ -46,16 +47,19 @@ export function doubleUp(fighter) {
 
 /** Each op returns {stat: amount} for what it moved (empty when nothing happened). Logging happens inside. */
 export function takeFoeUp(c) {
+  if (hasLockStatUp(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被吸取`); return {}; }
   const got = positives(c.target);
   if (!count(got)) { c.log(`${c.target.name} 没有可吸取的能力提升`); return {}; }
   for (const key of Object.keys(got)) c.target.stages[key] = 0;
   c.log(`${c.target.name} 的能力提升被吸取`);
   c.h.applyStageVector(c, c.self, gameVec(got));
+  procSpecStatUpCleared(c.target, c.self, count(got), c);
   return got;
 }
 
 /** Reverse the foe's stat-ups into stat-downs. The drop goes through applyStageVector, so immunity applies. */
 export function reverseFoeUp(c) {
+  if (hasLockStatUp(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被反转`); return {}; }
   const got = positives(c.target);
   if (!count(got)) { c.log(`${c.target.name} 没有可反转的能力提升`); return {}; }
   const delta = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, -2 * v]));
@@ -65,7 +69,7 @@ export function reverseFoeUp(c) {
 
 /** Reverse the holder's stat-downs into stat-ups. Returns the amounts (positive) that now sit on self. */
 export function reverseSelfDown(c) {
-  if ((c.self?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'forbidClearReverseStatDown')) {
+  if (hasLockStatDown(c.self)) {
     c.log(`${c.self.name} 当前无法反转能力下降状态`);
     return {};
   }
@@ -78,7 +82,7 @@ export function reverseSelfDown(c) {
 }
 
 export function clearSelfDown(c) {
-  if ((c.self?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'forbidClearReverseStatDown')) {
+  if (hasLockStatDown(c.self)) {
     c.log(`${c.self.name} 当前无法解除能力下降状态`);
     return {};
   }
