@@ -5,7 +5,7 @@ import {
   STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp, hasStatDown, clearMoveSlotsPp,
 } from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
-import {putStatus} from './conditional-status.mjs';
+import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {isXinDead} from './meta-batch2a.mjs';
@@ -84,10 +84,10 @@ export function buildMetaBatch6(h) {
     1485: after((c, a) => {
       if (hasStatUp(c.target)) {
         const s1 = eng(a[1]);
-        if (s1 && roll(c, a[0]) && putStatus(c, 'foe', s1, null)) return;
+        if (s1 && rollStatusChance(c, a[0]) && putStatus(c, 'foe', s1, null)) return;
       }
       const s2 = eng(a[3]);
-      if (s2 && roll(c, a[2])) putStatus(c, 'foe', s2, null);
+      if (s2 && rollStatusChance(c, a[2])) putStatus(c, 'foe', s2, null);
     }),
     1558: after((c, a) => {
       h.delayedAura(c, 1558, a[0], {op: 'critAmpAdd', pct: a[1]});

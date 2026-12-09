@@ -640,9 +640,11 @@ export function tryInflictFromEffect(effect, self, target, random, log, onStatus
   let chance = effect.args[spec.chanceIndex];
   if (victim !== self) chance = consumeStatusChanceBoost(self, chance, log);
   if (victim !== self && onStatusChance?.(self, victim, chance)?.blocked) {
+    if (self?._miZhouResistCap) self._miZhouResistCap = 0;
     return {processed: true, succeeded: false, reason: 'blocked'};
   }
   if (random() * 100 >= chance) {
+    if (victim !== self && self?._miZhouResistCap) self._miZhouResistCap = 0;
     log(`${STATUS_DEFS[spec.statusId].name}未触发`);
     return {processed: true, succeeded: false, reason: 'chance'};
   }

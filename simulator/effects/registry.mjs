@@ -4,12 +4,12 @@ import {
   applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
   clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
 } from './ops.mjs';
-import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU} from '../equipment/gems.mjs';
+import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
 import {parseEffects} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
-import {runHitSpec, putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {runHitSpec, putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {EXECUTE_SPEC_OPS, runExecuteSpec} from './conditional-execute.mjs';
 import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
@@ -649,8 +649,12 @@ reg(2516, {hooks: ['afterAttack', 'miss'], apply(ctx, args) {
   }
   const pct = Math.min(args[1], downLevels * args[0]);
   if (!(pct > 0)) return false;
-  grantTurn(ctx.self, 2516, 1, {bind: 'self', spec: {op: 'outgoingMul', actsOn: 'foe', attacksOnly: true, a: Math.max(0, 1 - pct / 100)}});
-  ctx.log(`${ctx.self.name} 触发失力宝石，当回合 ${ctx.target.name} 攻击伤害减少 ${pct}%`);
+  // 先出手时对手当回合尚未攻击（挂 1 回合覆盖当回合）；后出手时对手本回合已行动完毕，
+  // 延长至 2 回合（当回合末扣减为 1 回合）以覆盖对手下 1 回合攻击，避免后手空转。
+  const movedFirst = ctx.movedFirst === true;
+  const turns = movedFirst ? 1 : 2;
+  grantTurn(ctx.self, 2516, turns, {bind: 'self', spec: {op: 'outgoingMul', actsOn: 'foe', attacksOnly: true, a: Math.max(0, 1 - pct / 100)}});
+  ctx.log(`${ctx.self.name} 触发失力宝石，${movedFirst ? '当回合' : '下回合'} ${ctx.target.name} 攻击伤害减少 ${pct}%`);
   return true;
 }});
 
@@ -1229,7 +1233,12 @@ export function applySkillHook(hook, effects, ctx) {
   for (const effect of effects) {
     const def = SKILL_EFFECTS.get(effect.id);
     if (!def) throw Error(`未注册技能效果 ${effect.id}`);
-    if (!def.hooks.includes(hook)) continue;
+    if (isGen2ControlGemEffect(effect)) {
+      if (hook !== 'actionEnd') continue;
+      if (ctx.self?.hp <= 0 || ctx.target?.hp <= 0) continue;
+    } else if (!def.hooks.includes(hook)) {
+      continue;
+    }
     const prev = ctx.hook;
     const prevGem = ctx.isGem;
     ctx.hook = hook;
@@ -1743,7 +1752,7 @@ export function procTriggers(holder, ctx, on) {
     }
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatus') {
       const sid = engineStatusFromClient(effect.spec.statusIdx);
-      if (sid && !ctx.onStatusChance?.(ctx.self, ctx.target, effect.spec.chance)?.blocked && ctx.random() * 100 < effect.spec.chance) {
+      if (sid && rollStatusChance(ctx, effect.spec.chance)) {
         putStatus(ctx, 'foe', sid, null);
       }
       continue;
@@ -1874,7 +1883,11 @@ export function procStatOnOpponentStatus(holder, move, ctx) {
 
 /** True when any parsed skill effect registers the given hook (e.g. 'accuracy'). */
 export function effectsHaveHook(effects, hook) {
-  return (effects || []).some(effect => SKILL_EFFECTS.get(effect.id)?.hooks?.includes(hook));
+  return (effects || []).some(effect => (
+    isGen2ControlGemEffect(effect)
+      ? hook === 'actionEnd'
+      : SKILL_EFFECTS.get(effect.id)?.hooks?.includes(hook)
+  ));
 }
 
 export function skillHitCount(move, effects, random, effectivePrio = 0) {

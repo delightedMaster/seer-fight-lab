@@ -262,5 +262,6 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
   // Updated 2026-11-13 (#41 unified pipeline): 53/54 move after crit into AMP/REDUCE_PCT; 44/50/41 move into REDUCE_PCT before FLOOR/CAP/BLOCK.
   // Updated 2026-12-09 (P0 KO round-end deduction): surviving winner's round effects/guards now tick down on KO rounds (0 RNG/HP/result changes).
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '99c35c77deb2b8b65af6266e407295701878676331121e8a7588787a0a3e2c4e');
+  // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '3d6b496e75f5aa9fdd0b184f83084388544bccd0a56d2ae2c6483183a45eb650');
 });

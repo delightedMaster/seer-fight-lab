@@ -46,6 +46,13 @@ export const GEM_PP_KEEP = Object.freeze({
   2521: {rounds: 2, chancePct: 100, keepPp: 2},
 });
 
+/** 二代控场宝石 (冰封/焚烬/感染/失明/失神) 对应效果 ID 756，于「行动结束时」结算（时点一览 §5.1）。 */
+export const GEM_GEN2_CONTROL_EFFECT_ID = 756;
+
+export function isGen2ControlGemEffect(effect) {
+  return Boolean(effect?.gem && effect.id === GEM_GEN2_CONTROL_EFFECT_ID);
+}
+
 const PVP_ONLY_GEM_EFFECTS = new Set([
   1704, 1706, 1707, 2183, 2184, 2185, 2186, 2187, 2188,
   2215, 2216, 2511, 2512, 2513, 2514, 2515, 2516,
