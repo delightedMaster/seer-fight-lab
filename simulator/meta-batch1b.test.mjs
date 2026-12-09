@@ -55,7 +55,7 @@ test('战之狂热·英卡洛斯 (3586 / 879): status immune, <280 hit counter b
   b1.fighters[0].hp = 100;
   b1.fighters[1].stages.atk = 2;
   const r1 = stepBattle(b1, [26056, 10001], data);
-  assert.equal(r1.fighters[0].hp, 100, '圣战祝福 keeps min(halfMax, hp) = 100 HP on lethal hit');
+  assert.equal(r1.fighters[0].hp, 300, '圣战祝福 (自身死亡时) revives with 1/2 maxHp = 300 HP');
   assert.equal(r1.fighters[1].stages.atk, 0, '圣战祝福 clears foe statUp');
   assert.ok(r1.fighters[1].hp <= 700, '圣战祝福 deals 1/2 maxHp (300) pink damage to foe');
 

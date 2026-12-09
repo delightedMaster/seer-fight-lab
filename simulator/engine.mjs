@@ -5,7 +5,7 @@ import {
   isMoveStoneMoveId, resolveMoveStoneMove,
   CHARACTERISTICS, characteristicById, characteristicAccuracyMul, effectiveCharacteristicChance,
 } from './equipment/index.mjs';
-import {normalizeResistance, applyDamageResistance} from './resistance.mjs';
+import {normalizeResistance, applyDamageResistance, effectiveCritResist} from './resistance.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
   STATUS_DEFS, isControlled, hasPriorityBlock, blocksFifthSkill, hasControlImmunity, hasOverclock, hasSubjugated, hasXingci, hasXingzhe, hasDili, hasLeijie, applyStatus, applyStatusResult, clearStatus,
@@ -34,7 +34,7 @@ import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs'
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
-import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage} from './traits/meta-ops.mjs';
+import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentuDivine, shentuSwitchLock, hasQiaoCritGuard, consumeQiaoCritGuard} from './traits/meta-ops.mjs';
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {
@@ -812,6 +812,7 @@ export function canUseMoveSlot(fighter, slot) {
   if (slot.id === 38148 && fighter.traitState?.['qiao:jinzu']?.a === 0 && !fighter.traitState?.['qiao:jinzu']?.v) return true;
   if (slot.id === 38147 && fighter.traitState?.['qiao:xuanyuan']?.a === 0 && !fighter.traitState?.['qiao:xuanyuan']?.v) return true;
   if (fighter.type === 223 && slot.id === 38626) return true;
+  if (isShentuDivine(fighter)) return true; // 神途之熠 597：神灵系时使用技能不受 PP 值限制
   if (shenhunFreeSlotAllowed(fighter, slot)) return true;
   if (isCanglanUnshielded(fighter)) return true;
   return false;
@@ -945,8 +946,9 @@ function applySideEntryHandoffs(state, side, log) {
   }
   if (state.data) yueyingGrantTianjiOnFoeEntry(state, side, state.data, log);
 }
-export function isSwitchBlocked(fighter) {
+export function isSwitchBlocked(fighter, state = null) {
   if (!fighter) return false;
+  if (state && shentuSwitchLock(state)) return true; // 神途之熠 597：神灵系时双方无法主动切换精灵
   return (fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'switchBlock')
     || (fighter.statuses || []).some(s => s.id === 216);
 }
@@ -954,7 +956,7 @@ export function legalSwitchSlots(state, side, {forced = false} = {}) {
   if (!Array.isArray(state?.teams?.[side])) return [];
   const team = state.teams[side];
   const act = state.active?.[side] ?? 0;
-  if (!forced && isSwitchBlocked(team[act])) return [];
+  if (!forced && isSwitchBlocked(team[act], state)) return [];
   const slots = [];
   for (let k = 0; k < team.length; k++) {
     if (k !== act && team[k].hp > 0) slots.push(k);
@@ -1982,6 +1984,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       || (slot.id === 38148 && self.traitState?.['qiao:jinzu']?.a === 0 && !self.traitState?.['qiao:jinzu']?.v)
       || (slot.id === 38147 && self.traitState?.['qiao:xuanyuan']?.a === 0 && !self.traitState?.['qiao:xuanyuan']?.v)
       || (self.type === 223 && slot.id === 38626)
+      || isShentuDivine(self)
       || shenhunFreeSlotAllowed(self, slot)
       || isCanglanUnshielded(self);
     if (slot.pp <= 0 && !freeNingjie) { log(`${self.name} 的所选技能 PP 已耗尽，无法出招`); continue; }
@@ -2295,6 +2298,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         foeCritImmune = {op: 'gammaCritGuard'};
         if (!critSuppressed) consumeGammaCritGuard(target, log, () => battleRandom(state));
       }
+      if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0 && hasQiaoCritGuard(target)) {
+        foeCritImmune = {op: 'qiaoCritGuard'};
+        if (!critSuppressed) consumeQiaoCritGuard(target, log, f => clearRoundEffects(f));
+      }
       // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
       const earlyBreak = variablePower && critHit && (!foeCritImmune || critSuppressed) && incoming > 0;
       if (earlyBreak) {
@@ -2308,7 +2315,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         if (critDamageImmune(target)) {
           log(`${target.name} 免疫致命一击的伤害加成`);
         } else {
-          incoming = applyCritDamage(incoming, strike.critDamagePct, target.critResist);
+          incoming = applyCritDamage(incoming, strike.critDamagePct, effectiveCritResist(target));
           log(`${self.name} 打出致命一击`);
         }
       }
@@ -2695,7 +2702,7 @@ function resolveSubmittedActions(state, fs, actions, data) {
         if (!Number.isInteger(id.slot) || Object.keys(id).some((k) => !['type', 'slot'].includes(k))) throw Error('换宠行动无效');
         const team = state.teams[i];
         if (id.slot < 0 || id.slot >= team.length || id.slot === state.active[i] || team[id.slot].hp <= 0) throw Error('目标换宠槽位无效或已阵亡');
-        if (isSwitchBlocked(fs[i])) throw Error('当前无法主动切换精灵');
+        if (isSwitchBlocked(fs[i], state)) throw Error('当前无法主动切换精灵');
         return { switch: id.slot };
       }
       if (id.type !== 'item' || !['hp', 'pp'].includes(id.item) || Object.keys(id).some((k) => !['type', 'item'].includes(k))) throw Error('药品行动无效，吃药回合不能同时选择技能');

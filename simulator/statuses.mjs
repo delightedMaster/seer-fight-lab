@@ -265,6 +265,14 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   const entry = {id: statusId, turns: duration};
   fighter.statuses.push(entry);
   log(`${fighter.name} 陷入${describeStatus(entry)}`);
+  // 乔列尼德 (2005)：每满足2项，下1次进入衍化类异常状态（冰封/焚烬/诅咒/感染/空定）后结束之（结束照常衍化转化）
+  const endEvolve = fighter.traitState?.['qiao:endEvolve'];
+  if (endEvolve?.n > 0 && def.tab === 1 && def.control && ['ice', 'ash', 'curse', 'infect', 'kongding'].includes(def.onEnd)) {
+    endEvolve.n -= 1;
+    fighter.statuses = fighter.statuses.filter((s) => s !== entry);
+    log(`${fighter.name} 进入衍化类异常${def.name}后立即结束之`);
+    resolveStatusEnd(fighter, entry, {damage: () => 0, random: () => battleRandomOrThrow(random)(), log});
+  }
   return true;
 }
 

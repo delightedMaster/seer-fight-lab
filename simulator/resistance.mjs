@@ -107,12 +107,26 @@ export function statusResistancePct(fighter, statusId, ignorePct = 0) {
  * Reduce fixed or percent damage by the defender's resistance (trueDamage is never reduced).
  */
 export function applyDamageResistance(target, amount, channel) {
-  if (!target?.resistance || !(amount > 0)) return amount;
-  if (channel === 'fixed' && target.resistance.fixedPct > 0) {
-    return Math.floor((amount * (100 - target.resistance.fixedPct)) / 100);
-  }
-  if (channel === 'percent' && target.resistance.percentPct > 0) {
-    return Math.floor((amount * (100 - target.resistance.percentPct)) / 100);
-  }
-  return amount;
+  if (!(amount > 0)) return amount;
+  const extra = extraDamageResistPct(target);
+  if (!target?.resistance && !extra) return amount;
+  if (channel !== 'fixed' && channel !== 'percent') return amount;
+  const base = channel === 'fixed' ? (target.resistance?.fixedPct ?? 0) : (target.resistance?.percentPct ?? 0);
+  const pct = Math.min(100, base + extra);
+  if (pct <= 0) return amount;
+  return Math.floor((amount * (100 - pct)) / 100);
+}
+
+/**
+ * Soul-granted bonus to every damage resistance (fixed / percent / crit), e.g. 战之狂热·英卡洛斯 (879)
+ * 「伤害抗性减免额外提高15%」. Stored as traitState['resist:extraPct'].n by the soul's entry primitive.
+ */
+export function extraDamageResistPct(target) {
+  const n = target?.traitState?.['resist:extraPct']?.n ?? 0;
+  return n > 0 ? n : 0;
+}
+
+/** Defender's crit-damage resistance (0–100) including soul-granted extra resistance. */
+export function effectiveCritResist(target) {
+  return Math.min(100, (target?.critResist ?? 0) + extraDamageResistPct(target));
 }
