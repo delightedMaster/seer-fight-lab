@@ -1,8 +1,100 @@
 // Meta Top 20 Batch 2B soul primitives: 神觉·米斯蒂克 (1878), 极渊DS-001 (1987), 圣光莫妮卡 (2072), 蓓丽安特 (1844).
-import {applyChanneledDamage, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, addStage, STAT_KEYS, typeComponents} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
-import {addChiyongLock, ningjieLayers} from '../effects/meta-batch2b.mjs';
+import {addChiyongLock, chiyongLayers, ningjieLayers, qionghuaLayers} from '../effects/meta-batch2b.mjs';
 import {hasDs001ResonanceMatch} from '../equipment/characteristics.mjs';
+
+export {qionghuaLayers, ningjieLayers};
+
+function isNonSameType(aType, bType, types) {
+  if (aType == null || bType == null) return false;
+  if (aType === bType) return false;
+  const ac = typeComponents(aType, types);
+  const bc = typeComponents(bType, types);
+  if (ac.length && bc.length) {
+    return !ac.some(t => bc.includes(t));
+  }
+  return true;
+}
+
+function parentTypeIds(typeId, types) {
+  if (typeId == null || !Array.isArray(types)) return [];
+  const comps = typeComponents(typeId, types);
+  if (comps.length <= 1) return [typeId];
+  const ids = [typeId];
+  for (const en of comps) {
+    const single = types.find(t => Array.isArray(t.en) && t.en.length === 1 && t.en[0] === en);
+    if (single && !ids.includes(single.id)) ids.push(single.id);
+  }
+  return ids;
+}
+
+/** True when side has an alive fighter with 5 layers of 宁界之律 (effectDes 487). */
+export function hasSideNingjie5(state, side) {
+  if (!state || side < 0) return false;
+  const list = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
+  return list.some(m => m && m.hp > 0 && ningjieLayers(m) >= 5);
+}
+
+/** 圣光莫妮卡 琼华之庇 (effectDes 488): 每有 1 个 0-PP 技能，攻击伤害额外 +8%。 */
+export function qionghuaOutgoingMul(fighter) {
+  if (qionghuaLayers(fighter) <= 0) return 1;
+  const zeros = (fighter.moves || []).filter(m => (m.pp ?? 0) === 0).length;
+  return zeros > 0 ? 1 + zeros * 0.08 : 1;
+}
+
+/** 圣光莫妮卡 琼华之庇 (effectDes 488): 每有 1 个 0-PP 技能，受到的攻击伤害额外减少 4%。 */
+export function qionghuaIncomingMul(fighter) {
+  if (qionghuaLayers(fighter) <= 0) return 1;
+  const zeros = (fighter.moves || []).filter(m => (m.pp ?? 0) === 0).length;
+  return zeros > 0 ? Math.max(0, 1 - zeros * 0.04) : 1;
+}
+
+/** 圣光莫妮卡 最优系别 (effectDes 487 / 489)：攻方取最高、守方取最低，双方冲突时按当前系别计算。 */
+export function applyNingjieOptimalEffectiveness(baseFactor, effectiveMoveType, self, target, side, state, data, strike, strikeEffectivenessFn) {
+  const atkHasAura = self?.effects?.some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'ningjieOptimalType');
+  const atkOptimal = Boolean(atkHasAura || hasSideNingjie5(state, side));
+  const defOptimal = hasSideNingjie5(state, 1 - side);
+  if (atkOptimal && defOptimal) return baseFactor;
+  const types = data?.types;
+  if (atkOptimal) {
+    let best = baseFactor;
+    const candidates = [...parentTypeIds(target.type, types)];
+    if (atkHasAura) {
+      const lastSlot = state?.sideState?.[1 - side]?.lastOutSlot;
+      const lastFoe = lastSlot != null ? state?.teams?.[1 - side]?.[lastSlot] : null;
+      if (lastFoe) {
+        for (const tid of parentTypeIds(lastFoe.type, types)) {
+          if (!candidates.includes(tid)) candidates.push(tid);
+        }
+      }
+    }
+    for (const tid of candidates) {
+      const alt = strikeEffectivenessFn(strike, effectiveMoveType, tid, data);
+      if (alt > best) best = alt;
+    }
+    return best;
+  }
+  if (defOptimal) {
+    let lowest = baseFactor;
+    for (const tid of parentTypeIds(target.type, types)) {
+      const alt = strikeEffectivenessFn(strike, effectiveMoveType, tid, data);
+      if (alt < lowest) lowest = alt;
+    }
+    return lowest;
+  }
+  return baseFactor;
+}
+
+/** 神觉·米斯蒂克 (1878) & 蚩庸之锁 (277): 判断攻击方当次攻击技能是否被阻断附加异常状态与能力下降。 */
+export function mysticBlocksAttackSideDebuff(attacker, foe) {
+  if (!attacker) return false;
+  const hasEntrySeal = (attacker.effects || []).some(
+    e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'blockAttackStatusAndStatDown',
+  );
+  if (hasEntrySeal) return true;
+  return chiyongLayers(attacker) > 0 && foe?.monsterId !== 4676;
+}
 
 function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
@@ -38,8 +130,12 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
         id: 1878, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'target', origin: 'soul',
         spec: {op: 'blockStatus', chance: 100},
       });
+      ctx.foe.effects.push({
+        id: 1878, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'target', origin: 'soul',
+        spec: {op: 'blockAttackStatusAndStatDown'},
+      });
       ensureTs(ctx.self)['mystic:enteredRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
-      ctx.log(`${ctx.self.name} 登场：${ctx.foe.name} 2 回合内属性技能无效`);
+      ctx.log(`${ctx.self.name} 登场：${ctx.foe.name} 2 回合内属性技能无效且攻击技能无法附加异常与能力下降`);
       return true;
     },
 
@@ -48,7 +144,7 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       const st = ensureTs(ctx.self);
       const roundNum = ctx.state?.round ?? 0;
       const ent = st['mystic:enteredRound'];
-      if (ent?.a === 1 && ent.b === roundNum - 1) {
+      if (ent?.a === 1 && (ent.b === roundNum || ent.b === roundNum - 1)) {
         ent.a = 0;
         const foeMove = ctx.foeMove;
         if (!foeMove || foeMove.item || foeMove.switch != null) {
@@ -202,7 +298,7 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       const side = ctx.state?.fighters?.indexOf(ctx.self);
       const lastSlot = side >= 0 ? ctx.state?.sideState?.[side]?.lastOutSlot : null;
       const prevMate = lastSlot != null ? ctx.state?.teams?.[side]?.[lastSlot] : null;
-      if (prevMate && prevMate !== ctx.self) {
+      if (prevMate && prevMate !== ctx.self && prevMate.hp > 0) {
         let restoredAny = false;
         for (let m = 0; m < Math.min(prevMate.moves.length, ctx.self.moves.length); m++) {
           if (prevMate.moves[m].pp === 0 && (prevMate.moves[m].maxPp ?? 0) > 0) {
@@ -233,11 +329,19 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
 
     monicaIncoming(_node, ctx) {
       const n = ningjieLayers(ctx.self);
-      if (n > 0 && ctx.foe && ctx.foe.type !== ctx.self.type) {
-        ctx.incomingMul *= Math.max(0.2, (100 - n * 8) / 100);
-        return true;
+      if (n <= 0) return false;
+      // 每道受到的攻击伤害减少 8%（加算减伤）
+      ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + n * 8;
+      // 每道 25% 概率免疫对手非同系攻击技能（可被穿盔/挡伤失效穿透）
+      if (!ctx.ignoreAttackImmune && !ctx.damageSuppress && ctx.foe
+          && isNonSameType(ctx.foe.type, ctx.self.type, ctx.state?.data?.types)) {
+        const chance = Math.min(100, n * 25);
+        if (chance >= 100 || ctx.random() * 100 < chance) {
+          ctx.incomingMul = 0;
+          ctx.log?.(`${ctx.self.name} 宁界之律（${n} 道）免疫了非同系攻击`);
+        }
       }
-      return false;
+      return true;
     },
 
     monicaTurnEnd(_node, ctx) {

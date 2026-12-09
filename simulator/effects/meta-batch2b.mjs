@@ -91,6 +91,10 @@ export function ningjieLayers(f) {
   return Math.max(0, Math.min(5, f?.traitState?.['counter:ningjie']?.n ?? 0));
 }
 
+export function qionghuaLayers(f) {
+  return Math.max(0, Math.min(4, f?.traitState?.['counter:qionghua']?.n ?? 0));
+}
+
 export function starRecordedStatus(state, side) {
   return state?.sideState?.[side]?.starKeeper?.recordedStatusId ?? 8; // 默认记录睡眠 (id 8, 控制类)
 }

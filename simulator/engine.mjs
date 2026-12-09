@@ -38,6 +38,12 @@ import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage} from './
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {
+  hasHunyuanFullPinkResist, snapshotBenchResources, syncBenchGuard, clearWuxinWhiteScaleOnSwitchOut,
+} from './traits/meta-ops-b2a.mjs';
+import {
+  applyNingjieOptimalEffectiveness, mysticBlocksAttackSideDebuff,
+} from './traits/meta-ops-b2b.mjs';
+import {
   hasAliveBenchShenhun, shenhunChannelImmune, shenhunApplyRecoil,
   shenhunFreeSlotAllowed, promoteShenhunFreeSlots,
 } from './traits/meta-ops-b5.mjs';
@@ -830,9 +836,15 @@ export function forceExpelFoe(state, foeSide, log) {
   if (!aliveSlots.length) return false;
   const pick = aliveSlots[Math.floor(battleRandom(state) * aliveSlots.length)];
   const outgoing = state.fighters[foeSide];
+  const opp = state.fighters[1 - foeSide];
   ensureSideState(state, foeSide).lastOutSlot = cur;
   if (outgoing.monsterId === 4971 && state.sideState?.[foeSide]) delete state.sideState[foeSide].xuntianjiStatusId;
-  resetFighterOnSwitchOut(outgoing);
+  resetFighterOnSwitchOut(outgoing, {
+    foe: opp,
+    log,
+    clearRound: t => clearRoundEffects(t),
+    clearShieldBarrier: t => clearShieldBarrier(t, log),
+  });
   const incoming = team[pick];
   state.active[foeSide] = pick;
   state.fighters[foeSide] = incoming;
@@ -974,7 +986,7 @@ export function syncTeamCounts(state) {
     }
   }
 }
-function resetFighterOnSwitchOut(f) {
+function resetFighterOnSwitchOut(f, switchCtx = null) {
   for (const k of STAT_KEYS) f.stages[k] = 0;
   f.statuses = [];
   f.effects = [];
@@ -1032,11 +1044,12 @@ function resetFighterOnSwitchOut(f) {
     if ((f.traitState['canglan:eternalWater']?.n ?? 0) < 8) {
       delete f.traitState['canglan:eternalWater'];
     }
-    // 武心婵：三色龙鳞下场保留，白色龙鳞(bit 8)下场不保留
-    if (f.traitState['wuxin:scales']) {
-      f.traitState['wuxin:scales'].n &= ~8;
-      f.traitState['wuxin:scales'].l = 0;
+    // 圣光莫妮卡：宁界之律 < 5 道下场消失，达到 5 道后层数不再变化（下场保留）
+    if ((f.traitState['counter:ningjie']?.n ?? 0) < 5) {
+      delete f.traitState['counter:ningjie'];
     }
+    // 武心婵：三色龙鳞下场保留，白色龙鳞(bit 8)下场不保留且消失时消除对手回合/强化/护盾护罩
+    clearWuxinWhiteScaleOnSwitchOut(f, switchCtx?.foe, switchCtx ?? {});
   }
 }
 function finalizeTeamPhase(state, log, checkRoundLimit = false) {
@@ -1170,6 +1183,7 @@ function runEntry(state, sides = [0, 1], roundNum = 0, outEvents = null) {
     if(f.hp>0) seen.delete(f); // reborn
   };
   const damage=(f,n)=>{const actual=hurt(f,n); if(actual>0&&f.hp<=0) note(f); return actual;};
+  const benchSnap = snapshotBenchResources(state);
   const wujiActive = (state.boss ?? 0) === 0 && hasWujiInBag(state) && (isWujiOnField(state) || !hasLiveWeiershi(state));
   // 出战时（早于登场时与帝君之援满血判定，例如天启帝君 帝君之罚/帝君之赐）
   for (const i of sides) {
@@ -1208,6 +1222,7 @@ function runEntry(state, sides = [0, 1], roundNum = 0, outEvents = null) {
       yueyingGrantTianjiOnFoeEntry(state, i, state.data, log);
     }
   }
+  syncBenchGuard(state, benchSnap, log);
   if(outEvents==null){
     if(state.teams) finalizeTeamPhase(state, log, false);
     else if(state.fighters.some(f=>f.hp<=0)) state.result=state.fighters.every(f=>f.hp<=0)?'draw':state.fighters[0].hp<=0?'B':'A';
@@ -1527,7 +1542,9 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     variablePower:extra.variablePower??false,
     selectedMove:extra.selectedMove??null,
     ignoredAttackImmune:extra.ignoredAttackImmune??false,
-    outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:false, ignoreDamageCap:false,
+    ignoreAttackImmune:Boolean(extra.ignoreAttackImmune),
+    ignoreImmunity:Boolean(extra.ignoreImmunity),
+    outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:Boolean(extra.damageSuppress), ignoreDamageCap:false,
     priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
     channel:extra.channel??null, source:extra.source??null, damageAmount:extra.damageAmount??0, reflected:extra.reflected??false,
@@ -1553,6 +1570,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     describeRound:describeRoundEffect,
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
     canStage:(who,delta)=>{
+      if (delta < 0 && who === target && self?._blockAttackDebuffs) return false;
       const selfSide = state.fighters.indexOf(self);
       const bypassStatDown = delta < 0 && who === target && selfSide >= 0 && hasAliveBenchShenhun(state, selfSide, 'statDown');
       if (bypassStatDown) return true;
@@ -1570,6 +1588,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     }, applyTrue:(who,n)=>applyTrueDamage(who,n),
     blocksStatus:(victim,id,opts)=>{
       if (victim) victim._statusAttemptedThisRound = true;
+      if (victim === target && self?._blockAttackDebuffs) return true;
       const selfSide = state.fighters.indexOf(self);
       const vIdx = state.fighters.indexOf(victim);
       if (!state.inBattlePhase && vIdx >= 0 && self === state.fighters[1 - vIdx]) {
@@ -1593,6 +1612,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       return traitBlocks(victim, peerOf(victim), state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts);
     },
     blocksStatDown:victim=>{
+      if (victim === target && self?._blockAttackDebuffs) return true;
       const selfSide = state.fighters.indexOf(self);
       if (victim === target && selfSide >= 0 && hasAliveBenchShenhun(state, selfSide, 'statDown')) return false;
       return traitBlocks(victim, peerOf(victim), state, 'statDown', undefined, null, turnInfoFor(state,victim));
@@ -1634,7 +1654,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if(!act || typeof act!=='object' || act.type!=='switch' || !Number.isInteger(act.slot)) throw Error('阵亡方必须选择存活替补精灵登场');
       const team=state.teams[s];
       if(act.slot<0 || act.slot>=team.length || act.slot===state.active[s] || team[act.slot].hp<=0) throw Error('替补精灵槽位无效或已阵亡');
-      if (state.sideState?.[s]) state.sideState[s].lastOutSlot = state.active[s];
+      ensureSideState(state, s).lastOutSlot = state.active[s];
       state.active[s]=act.slot;
       fs[s]=team[act.slot];
       fs[s].turnsOnField=0;
@@ -1671,8 +1691,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (outgoing.monsterId === 4971 && state.sideState?.[s]) {
       delete state.sideState[s].xuntianjiStatusId;
     }
-    if (state.sideState?.[s]) state.sideState[s].lastOutSlot = state.active[s];
-    resetFighterOnSwitchOut(outgoing);
+    ensureSideState(state, s).lastOutSlot = state.active[s];
+    resetFighterOnSwitchOut(outgoing, {
+      foe: fs[1 - s],
+      log,
+      clearRound: t => clearRoundEffects(t),
+      clearShieldBarrier: t => clearShieldBarrier(t, log),
+    });
     const incoming=state.teams[s][act.switch];
     state.active[s]=act.switch;
     fs[s]=incoming;
@@ -1703,6 +1728,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   const fainted=new Set();
   // Batch 5: rebirth resolves inside onKo, right after the lethal damage; the fighter may fall again later.
   let rebirths=0;
+  let benchSnap = snapshotBenchResources(state);
   function noteKo(f){
     if(f.hp>0||fainted.has(f)) return;
     const koSide = fs.indexOf(f);
@@ -1717,6 +1743,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     fainted.add(f);
     emit('onKo', effectContext(state, log, damage, f, fs[1-fs.indexOf(f)], {}), f.traits);
+    benchSnap = syncBenchGuard(state, benchSnap, log);
     if(f.hp>0){fainted.delete(f);rebirths++;}
     if (f.hp <= 0 && f.monsterId === 4971 && koSide >= 0 && state.sideState?.[koSide]) {
       delete state.sideState[koSide].xuntianjiStatusId;
@@ -1733,8 +1760,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const fSide = fs.indexOf(f);
     const isPink = meta?.channel === 'fixed' || meta?.channel === 'percent';
     const srcSide = meta?.source ? fs.indexOf(meta.source) : (fSide >= 0 ? 1 - fSide : -1);
+    const shenhunBypass = isPink && Boolean(meta?.source) && meta.source !== f
+      && srcSide >= 0 && hasAliveBenchShenhun(state, srcSide, meta.channel);
     const benchBypass = isPink && Boolean(meta?.source) && meta.source !== f
-      && (Boolean(meta?.ignoreImmunity) || (srcSide >= 0 && hasAliveBenchShenhun(state, srcSide, meta.channel)));
+      && (Boolean(meta?.ignoreImmunity) || shenhunBypass);
     if (!benchBypass && fSide >= 0 && (state.sideState?.[fSide]?.xinMarkTurns ?? 0) > 0 && isPink) {
       log(`${f.name} 因辛之印记免疫固定与百分比伤害`);
       return 0;
@@ -1749,8 +1778,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
         amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
       }
-      if (!benchBypass && !meta?.ignoreResistance) {
-        amount = applyDamageResistance(f, amount, meta.channel);
+      if (!shenhunBypass && !meta?.ignoreResistance) {
+        if (hasHunyuanFullPinkResist(f, state, fSide)) {
+          amount = 0;
+          log(`${f.name} 固定/百分比伤害抗性视为 100%，本次伤害归零`);
+        } else {
+          amount = applyDamageResistance(f, amount, meta.channel);
+        }
       }
       const yyRed = f.traitState?.['yingyi:pinkReduce'];
       if (yyRed?.a === 1 && yyRed.b === state.round && yyRed.n > 0) {
@@ -1884,6 +1918,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   // 回合开始时类技能效果（如 39 降 PP）：在先后手判定之前、被挑战方先；被控的一方当回合无法出招，不生效（#34）。
   procRoundStartSkillEffects(fs, selected, (self, target, extra) =>
     effectContext(state, log, damage, self, target, extra), data, experimentalPlan, startSides, f => isControlled(f) || isActionImmobilized(f));
+  benchSnap = syncBenchGuard(state, benchSnap, log);
   order=[challengerOf(state),1-challengerOf(state)];
   const priority=selected.map((m,i)=>actionPriority(fs, i, m, state, data, damage, log, true));
   for (let i = 0; i < 2; i++) {
@@ -2014,6 +2049,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     for(const warning of plan.warnings) log(`实验限制：${warning}`,{side:i,moveId:move.ID,kind:'limitation'});
     const tracker = {actor: self, used: false};
     activeSkillHealTracker.set(state, tracker);
+    if ([1, 2].includes(Number(move.Category)) && mysticBlocksAttackSideDebuff(self, target)) {
+      self._blockAttackDebuffs = true;
+    }
     try {
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
     let negated=false;
@@ -2226,15 +2264,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         const fAlt = strikeEffectiveness(strike, altT, target.type, data);
         if (fAlt > factor) factor = fAlt;
       }
-      // 圣光莫妮卡 宁界之律：将对手与对方上只在场精灵的最优系别作为对手系别计算克制系数
-      if (self.effects?.some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'ningjieOptimalType') || (self.traitState?.['counter:ningjie']?.n ?? 0) >= 5) {
-        const lastSlot = state.sideState?.[1 - i]?.lastOutSlot;
-        const lastFoe = lastSlot != null ? state.teams?.[1 - i]?.[lastSlot] : null;
-        if (lastFoe) {
-          const altFactor = strikeEffectiveness(strike, effectiveMoveType, lastFoe.type, data);
-          if (altFactor > factor) factor = altFactor;
-        }
-      }
+      // 圣光莫妮卡 宁界之律：最优系别计算克制系数（攻方取最高、守方5层取最低，冲突按当前系别）
+      factor = applyNingjieOptimalEffectiveness(factor, effectiveMoveType, self, target, i, state, data, strike, strikeEffectiveness);
       if ((state.boss ?? 0) === 0 && traitHasPassive(target, self, state, 'inkalosTypeCapPassive') && factor > 2) factor = 2;
       let same=strike.forceStab ? 1.5 : stabMultiplier(self.type,effectiveMoveType,data);
       if (self.traitState?.['passive:dragonStab']?.a === 1 && effectiveMoveType === 15) same = 1.5;
@@ -2539,8 +2570,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     } finally {
       activeSkillHealTracker.delete(state);
+      delete self._blockAttackDebuffs;
       delete slot._wasHighestPpAtk;
       delete slot._wasLowestPpAtk;
+      benchSnap = syncBenchGuard(state, benchSnap, log);
     }
     if ((turn === 0 || i === firstSide) && (fs[0].hp <= 0 || fs[1].hp <= 0)) state._firstActorKilled = true;
   }
@@ -2564,8 +2597,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         const avail = (foe?.moves || []).filter(m => m.pp > 0);
         if (avail.length) {
           const pick = avail[Math.floor(battleRandom(state) * avail.length)];
-          pick.pp = 0;
-          log(`${f.name} 星盘转动触发，令 ${foe.name}「${pick.name || pick.id}」PP 归零`);
+          clearMoveSlotsPp(foe, [pick], effectContext(state, log, damage, f, foe, {}));
+          log(`${f.name} 星盘转动触发，尝试令 ${foe.name}「${pick.name || pick.id}」PP 归零`);
         }
       }
     }
@@ -2587,6 +2620,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (f.hp > 0 && f.traits?.length) emit('turnEnd', effectContext(state, log, damage, f, fs[1 - fs.indexOf(f)], {}), f.traits);
   }
   endTraitTurn(endOrder.filter(f => f.hp > 0), state.round);
+  benchSnap = syncBenchGuard(state, benchSnap, log);
   // 蓓丽安特 星执者回合末回血 + 辛之印记/宁界惩罚回合递减 + 蚩庸之锁场下递减 + 亮节回 PP
   for (const s of firstOrder) {
     const ss = state.sideState?.[s];
