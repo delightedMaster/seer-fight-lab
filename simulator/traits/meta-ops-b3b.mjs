@@ -38,7 +38,7 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
         // 首发主位=帝皇之钺(0, +100 atk), 非首发主位=帝皇之御(1, +100 spd)
         const isLead = (ctx.state?.round ?? 0) === 0;
         const role = isLead ? 0 : 1;
-        st['dihuang:role'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: role};
+        st['dihuang:role'] = {k: 'counter', a: 1, p: 100, l: 0, b: 0, e: 0, n: role};
         if (role === 0) ctx.self.stats.atk += 100;
         else ctx.self.stats.spd += 100;
         ctx.log(`${ctx.self.name} 出战，主位担任「${role === 0 ? '帝皇之钺' : '帝皇之御'}」`);

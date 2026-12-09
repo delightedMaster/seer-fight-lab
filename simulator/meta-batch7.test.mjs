@@ -169,10 +169,12 @@ test('龙琰 (4712 / 1914): 虐龙古咒奇偶清回合/消强+龙/邪灵伤害�
   const partner4373 = cfg(4373, null, [10611, 21119, 11904, 11088], {stats: {hp: 800, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 200}});
   const dragonFoe = cfg(4712, null, [28933, 28934, 28935, 28936], {stats: {hp: 2500, atk: 200, def: 250, spAtk: 350, spDef: 250, spd: 300}});
 
-  // 带 4373 时开场冥龙之契全面板 +70
+  // 带 4373 时开场冥龙之契：龙焉(4373)全面板 +70 且攻击无视护盾，龙琰(4712)自身不加面板
   const b0 = createBattle({seed: 41, challenger: 0, teams: [[longyan, partner4373], [dragonFoe]]}, data);
-  assert.equal(b0.fighters[0].maxHp, 970, '带 4373 时应全属性 +70');
-  assert.equal(b0.fighters[0].stats.spd, 450);
+  assert.equal(b0.fighters[0].maxHp, 900, '冥龙之契不应加到 4712 龙琰自身');
+  assert.equal(b0.fighters[0].stats.spd, 380);
+  assert.equal(b0.teams[0][1].maxHp, 870, '带 4373 时冥龙之契应使 4373 龙焉全属性 +70');
+  assert.equal(b0.teams[0][1].stats.spd, 270);
 
   // 首回合前次记录不存在时不触发；第2回合 hp <= prevRoundStartHp 时免控 + 回合末回 1/3 体力
   const c1 = cloneBattleState(b0);

@@ -145,7 +145,7 @@ export function buildMetaBatch2A(h) {
         h.grantTurn(c.target, 2291, a[1], {spec: {op: 'outgoingMul', a: (100 - a[2]) / 100, attacksOnly: true}});
         c.log(`${c.self.name} 武道逆转，${a[1]} 回合内 ${c.target.name} 攻击伤害减少 ${a[2]}%`);
       } else {
-        h.grantTurn(c.target, 2291, a[0], {spec: {op: 'blockHeal'}});
+        h.grantTurn(c.target, 2291, a[0], {bind: 'foe', spec: {op: 'healBlock'}});
         c.log(`${c.self.name} 武道正转，${a[0]} 回合内 ${c.target.name} 无法通过技能恢复体力`);
       }
     }),

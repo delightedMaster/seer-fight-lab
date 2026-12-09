@@ -165,9 +165,21 @@ export function buildMetaBatch3B(h) {
     }),
     2581: after((c, a) => {
       const st = ensureTs(c.self);
-      const nextRole = dihuangRole(c.self) === 0 ? 1 : 0;
-      st['dihuang:role'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: nextRole};
-      const altType = nextRole === 0 ? 61 : 88; // 圣灵战斗(61) / 战斗自然(近似用自然/圣灵自然)
+      const prevRec = st['dihuang:role'];
+      const prevRole = dihuangRole(c.self);
+      const nextRole = prevRole === 0 ? 1 : 0;
+      const bonus = prevRec?.p ?? 0;
+      if (bonus > 0) {
+        if (prevRole === 0) {
+          c.self.stats.atk = Math.max(1, (c.self.stats.atk ?? 0) - bonus);
+          c.self.stats.spd = (c.self.stats.spd ?? 0) + bonus;
+        } else {
+          c.self.stats.spd = Math.max(1, (c.self.stats.spd ?? 0) - bonus);
+          c.self.stats.atk = (c.self.stats.atk ?? 0) + bonus;
+        }
+      }
+      st['dihuang:role'] = {k: 'counter', a: 1, p: bonus, l: 0, b: 0, e: 0, n: nextRole};
+      const altType = nextRole === 0 ? 78 : 74; // 圣灵 战斗(78) / 战斗 自然(74)
       const hits = nextRole === 0 ? a[0] : a[1];
       h.grantTurn(c.self, 2581, null, {hits, spec: {op: 'bestAltType', types: [altType]}});
       c.log(`${c.self.name} 切换主位为「${nextRole === 0 ? '帝皇之钺' : '帝皇之御'}」`);
@@ -325,10 +337,16 @@ export function buildMetaBatch3B(h) {
     }),
     2494: after((c, a) => {
       if ((c.self.lastAttackTaken ?? 0) > 0 && c.target.hp > 0) {
-        const mult = Math.min(4, 2 ** Math.floor((c.self.stats.spAtk ?? 300) / Math.max(1, a[2])));
-        const dmg = a[0] * mult;
-        const fd = h.hurt(c, c.target, {fixed: dmg}, 'fixed');
-        c.log(`${c.self.name} 附加 ${fd} 点电系固定伤害`);
+        const typeId = (c.move?.SideEffect?.includes(2489) && (c.target.statuses?.length ?? 0) > 0)
+          ? 223
+          : (a[1] || 9);
+        const eff = c.effectiveness ? c.effectiveness(typeId, c.target.type) : 1;
+        const doublings = Math.floor((c.self.stats.spAtk ?? 300) / Math.max(1, a[2])) * Math.max(1, a[3] || 1);
+        const mult = 2 ** Math.min(6, doublings);
+        const dmg = Math.floor(a[0] * mult * eff);
+        const fd = dmg > 0 ? h.hurt(c, c.target, {fixed: dmg}, 'direct') : 0;
+        const typeLabel = typeId === 223 ? '神灵' : (typeId === 9 ? '冰' : `系别${typeId}`);
+        c.log(`${c.self.name} 附加 ${fd} 点${typeLabel}系伤害（克制 ×${eff}）`);
       }
     }),
     2495: after((c, a) => {
@@ -345,8 +363,8 @@ export function buildMetaBatch3B(h) {
       }
     }),
     2500: out((c) => {
-      // 自然(20)、光(16)、冰(9)、超能(12)、神灵(223) 最优系别
-      c.bestMoveTypes = [20, 16, 9, 12, 223];
+      // 自然(20)、光(12)、冰(9)、超能(10)、神灵(223) 最优系别
+      c.bestMoveTypes = [20, 12, 9, 10, 223];
     }),
     2501: {
       hooks: ['voided'],
