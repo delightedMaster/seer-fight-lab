@@ -71,7 +71,7 @@ function compileLongyan1914(text) {
   return {
     supported: true,
     families: ['meta-longyan-1914'],
-    assumptions: ['龙琰（1914）：登场重置虐龙古咒(奇数次属性技对敌造成250龙系伤害并清回合，偶数次造成250邪灵系伤害并消强)；回合初体力未高于上回合初(非首回合)则本回合免控且回合末回1/3体力；战始若队中有龙焉(4373)则全属性面板+70且攻击无视护盾'],
+    assumptions: ['龙琰（1914）：登场重置虐龙古咒(奇数次属性技对敌造成250龙系伤害并清回合，偶数次造成250邪灵系伤害并消强)；回合初体力未高于上回合初(非首回合)则本回合免控且回合末回1/3体力；战始若队中有龙焉(4373)则龙焉全属性面板+70且攻击无视护盾'],
     rules: [
       {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'longyanBattleStart'}]},
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'longyanEntry'}]},

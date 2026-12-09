@@ -6,12 +6,12 @@
  *   - qiangxi  (强袭, 5★):     +8% outgoing physical attack damage (multiplicative after REDUCE_TRAIT, works on variable power).
  *   - jingshen (精神, 5★):     +8% outgoing special attack damage (multiplicative after REDUCE_TRAIT, works on variable power).
  *   - jingzhun (精准, 5★):     ×1.10 multiplicative accuracy on all moves (e.g. 93% × 1.10 → 100%).
- *   - shunsha  (瞬杀, 5★):     3% instakill on connecting attack hit (100% under DS-001 算力乱流 unless 算力共振);
+ *   - shunsha  (瞬杀, 5★):     3% instakill on connecting attack hit (disabled under DS-001 算力限制 unless lifted by 算力共振; 100% under 算力乱流);
  *                              resolves pre-red-damage so target `enduresLethal`/`soulSurvive` can respond.
  *   - zhanli   (颤栗, 5★):     8% active-toxic Fear (id 7) on connecting physical hit (100% under DS-001 算力乱流);
  *                              bypasses resistance, 次免, 弹控, 星执转化; blocked by non-reflecting round/closed-loop immunity.
  *   - jingdian (静电, 5★):     8% active-toxic Paralysis (id 5) on connecting physical hit (same rules as 颤栗).
- *   - huishen  (回神, 5★):     8% full HP heal when HP drops to <= 1/8 maxHp (100% under DS-001 算力乱流 unless 算力共振).
+ *   - huishen  (回神, 5★):     8% full HP heal when HP drops to <= 1/8 maxHp (disabled under DS-001 算力限制 unless lifted by 算力共振; 100% under 算力乱流).
  */
 
 export const CHARACTERISTICS = Object.freeze({
@@ -52,7 +52,7 @@ export const CHARACTERISTICS = Object.freeze({
     instakillPct: 3,
     probabilistic: true,
     resonanceGroup: true,
-    description: '攻击技能命中时3%概率瞬杀对手（算力乱流下100%，算力共振下失效）',
+    description: '攻击技能命中时3%概率瞬杀对手（DS-001 算力限制下失效；触发算力共振解除限制，算力乱流下100%）',
   }),
   zhanli: Object.freeze({
     id: 'zhanli',
@@ -83,7 +83,7 @@ export const CHARACTERISTICS = Object.freeze({
     chancePct: 8,
     probabilistic: true,
     resonanceGroup: true,
-    description: '体力降至≤1/8时8%概率回满体力（算力乱流下100%，算力共振下失效）',
+    description: '体力降至≤1/8时8%概率回满体力（DS-001 算力限制下失效；触发算力共振解除限制，算力乱流下100%）',
   }),
 });
 
@@ -167,11 +167,11 @@ export function hasDs001Turbulence(fighter, state) {
 }
 
 /**
- * 极渊DS-001 算力共振:
- * If DS-001 carries 瞬杀/回神/顽强 AND any fighter on the opposing team carries the same characteristic,
- * DS-001's own characteristic is disabled.
+ * 极渊DS-001 算力共振判定（effectDes 295）：
+ * 己方 DS-001 携带瞬杀/回神/顽强，且对方队伍（场上或场下）中存在同特性精灵时满足共振条件；
+ * 触发算力共振后，本次在场解除算力限制并获得 +10% 临时体力上限直到下场。
  */
-export function isDs001ResonanceBlocked(fighter, state, side) {
+export function hasDs001ResonanceMatch(fighter, state, side) {
   if (!fighter || fighter.monsterId !== 4797) return false;
   const ch = fighter.characteristic ? CHARACTERISTICS[fighter.characteristic] : null;
   if (!ch?.resonanceGroup) return false;
@@ -183,11 +183,30 @@ export function isDs001ResonanceBlocked(fighter, state, side) {
   return foeList.some(f => f && f.characteristic === ch.id);
 }
 
+/**
+ * 极渊DS-001 算力限制判定（effectDes 293）：
+ * 处于算力限制时，自身的瞬杀/回神/顽强特性失效；仅在触发算力共振解除算力限制后方可生效。
+ * 若单测未挂载 1987 魂印（无 ds:limit 标记），则默认 DS-001 受算力限制、对方存在同特性触发共振时解除。
+ */
+export function isDs001ComputeLimited(fighter, state, side) {
+  if (!fighter || fighter.monsterId !== 4797) return false;
+  const ch = fighter.characteristic ? CHARACTERISTICS[fighter.characteristic] : null;
+  if (!ch?.resonanceGroup) return false;
+  const limitMark = fighter.traitState?.['ds:limit'];
+  if (limitMark) return limitMark.a === 1;
+  return !hasDs001ResonanceMatch(fighter, state, side);
+}
+
+/** @deprecated Alias kept for backward compatibility; returns whether DS-001's characteristic is disabled by 算力限制. */
+export function isDs001ResonanceBlocked(fighter, state, side) {
+  return isDs001ComputeLimited(fighter, state, side);
+}
+
 /** Effective trigger chance (0..100) for probabilistic characteristics (瞬杀 / 颤栗 / 静电 / 回神). */
 export function effectiveCharacteristicChance(fighter, state, side) {
   const ch = fighter?.characteristic ? CHARACTERISTICS[fighter.characteristic] : null;
   if (!ch?.probabilistic) return 0;
-  if (isDs001ResonanceBlocked(fighter, state, side)) return 0;
+  if (isDs001ComputeLimited(fighter, state, side)) return 0;
   if (hasDs001Turbulence(fighter, state)) return 100;
   return ch.instakillPct ?? ch.chancePct ?? 0;
 }
