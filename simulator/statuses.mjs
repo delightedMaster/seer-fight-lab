@@ -1,6 +1,7 @@
 // Abnormal statuses from client effectDes (kind=2).
 // Batch 0.6: 1–10, 12. Batch 0.7: 11, 13–25 + more inflict SideEffects.
 // Timing follows effectDes text; still needs live-log calibration.
+import {consumeBlockStatusHits} from './effects/spec-op-handlers.mjs';
 
 export const STATUS_DEFS = {
   1:  {id:1,  name:'中毒', tab:2, control:false},
@@ -127,7 +128,7 @@ export function hasLeijie(fighter) {
 
 function consumeStatusImmunityCharge(fighter, log, statusName) {
   const fx = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0);
-  if (!fx) return false;
+  if (!fx) return consumeBlockStatusHits(fighter, log, statusName);
   fx.spec.left -= 1;
   if (fx.spec.left <= 0) fighter.effects = fighter.effects.filter((e) => e !== fx);
   log?.(`${fighter.name} 免疫了本次异常状态，${statusName}未生效`);
