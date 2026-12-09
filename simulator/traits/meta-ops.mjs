@@ -50,6 +50,35 @@ export function consumeGammaCritGuard(target, log, random) {
   return true;
 }
 
+/** 神途之熠 (effectDes 597)：持有神途之熠且系别为神灵系（223）。 */
+export function isShentuDivine(fighter) {
+  return Boolean(fighter) && fighter.hp > 0 && fighter.type === 223 && shentuLayers(fighter) > 0;
+}
+
+/** 神途之熠 (597)：自身为神灵系时，双方无法主动切换精灵。 */
+export function shentuSwitchLock(state) {
+  return Boolean(state?.fighters?.some(f => isShentuDivine(f)));
+}
+
+/** 乔列尼德 (2005)：每存活3只，下1次被致命一击命中时消除自身回合类效果并抵挡之。 */
+export function hasQiaoCritGuard(fighter) {
+  return (fighter?.traitState?.['qiao:critGuard']?.n ?? 0) > 0;
+}
+
+export function consumeQiaoCritGuard(target, log, clearRound) {
+  const rec = target?.traitState?.['qiao:critGuard'];
+  if (!(rec?.n > 0)) return false;
+  rec.n -= 1;
+  const r = typeof clearRound === 'function' ? clearRound(target) : null;
+  log?.(`${target.name} 被致命一击命中，消除自身回合类效果${r?.cleared ? `（${r.cleared} 个）` : ''}并抵挡之（剩余 ${rec.n} 次）`);
+  return true;
+}
+
+/** 乔列尼德 (2005)：衍化类异常（控制类、结束后转化）——冰封/焚烬/诅咒/感染/空定。 */
+export function isEvolvingStatusDef(def) {
+  return Boolean(def) && def.tab === 1 && def.control === true && ['ice', 'ash', 'curse', 'infect', 'kongding'].includes(def.onEnd);
+}
+
 /** Effective stage with 弥沦之镜 (柯尔霍德 2150) and 逆命之威 (乔列尼德 2005). */
 export function mirrorEffectiveStage(fighter, foe, key, rawStage) {
   if (!fighter) return rawStage;
@@ -125,27 +154,31 @@ export function installMetaPrimitives(PRIMITIVES) {
       return false;
     },
 
-    // 战之狂热·英卡洛斯 (879) 圣战祝福（每场限1次）：致死保留1/2最大体力（1回合内持续保留）+等量百分比伤害+消强消回合
-    inkalosHolyBlessing(_node, ctx) {
+    // 战之狂热·英卡洛斯 (879) 出场进入战之狂热形态：伤害抗性（固伤/百分比/暴击伤害减免）额外提高 15%
+    inkalosFrenzyEntry(node, ctx) {
       if (ctx.approx) return false;
       const st = ensureState(ctx.self);
+      const pct = node.pct ?? 15;
+      st['resist:extraPct'] = {k: 'counter', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0, n: pct};
+      ctx.log(`${ctx.self.name} 进入战之狂热形态，伤害抗性减免额外提高 ${pct}%`);
+      return true;
+    },
+
+    // 战之狂热·英卡洛斯 (879) 圣战祝福（effectDes 100，每场 1 次）：自身死亡时恢复最大体力的1/2并造成等量百分比伤害，同时消除对手能力提升状态和回合类效果
+    inkalosHolyBlessing(_node, ctx) {
+      if (ctx.approx || ctx.self.hp > 0) return false;
+      const st = ensureState(ctx.self);
+      if (st['once:inkalosBlessing']?.a === 1) return false;
       const roundNum = ctx.state?.round ?? ctx.round ?? 0;
-      const keep = Math.max(1, Math.floor(ctx.self.maxHp / 2));
-      const rec = st['once:inkalosBlessing'];
-      if (rec?.a === 1) {
-        if (rec.b === roundNum) {
-          ctx.surviveKeep = Math.max(ctx.surviveKeep ?? 0, keep);
-          return true;
-        }
-        return false;
-      }
       st['once:inkalosBlessing'] = {k: 'mark', a: 1, p: 0, l: 1, b: roundNum, e: 0};
-      ctx.surviveKeep = Math.max(ctx.surviveKeep ?? 0, keep);
+      const amount = Math.max(1, Math.floor(ctx.self.maxHp / 2));
+      ctx.self.hp = amount;
+      ctx.log(`${ctx.self.name} 死亡时得到圣战祝福，恢复最大体力的 1/2（${amount}）`);
       if (ctx.foe && ctx.foe.hp > 0) {
-        clearStageSign(ctx.foe, 'up');
+        const dealt = applyChanneledDamage(ctx, ctx.foe, amount, 'percent');
+        const up = clearStageSign(ctx.foe, 'up');
         ctx.clearRound?.(ctx.foe);
-        const dealt = applyChanneledDamage(ctx, ctx.foe, keep, 'percent');
-        ctx.log(`${ctx.self.name} 触发圣战祝福，保留 ${keep} 点体力，消除对手强化与回合类效果并附加 ${dealt} 点百分比伤害`);
+        ctx.log(`${ctx.self.name} 圣战祝福对 ${ctx.foe.name} 造成 ${dealt} 点百分比伤害${up ? '，消除其能力提升' : ''}并消除其回合类效果`);
       }
       return true;
     },
@@ -225,6 +258,45 @@ export function installMetaPrimitives(PRIMITIVES) {
       if (extraHuanggu > 0) {
         st['qiao:extraHuanggu'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: extraHuanggu};
       }
+      // 每存活3只：下1次被致命一击命中时消除自身回合类效果并抵挡之
+      const critGuard = Math.floor(alive / 3);
+      if (critGuard > 0) st['qiao:critGuard'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: critGuard};
+      else delete st['qiao:critGuard'];
+      // 每阵亡2只：下1次被攻击时当回合受到的非真实伤害减半
+      const halfCharges = Math.floor(dead / 2);
+      if (halfCharges > 0) st['qiao:halfCharges'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: halfCharges};
+      else delete st['qiao:halfCharges'];
+      // 每满足2项（六档登场条款中计数≥1者）：下1次进入衍化类异常状态后结束之
+      const satisfied = Math.min(3, Math.max(0, alive)) + Math.min(3, Math.max(0, dead));
+      const evoCharges = Math.floor(satisfied / 2);
+      if (evoCharges > 0) st['qiao:endEvolve'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: evoCharges};
+      else delete st['qiao:endEvolve'];
+      return true;
+    },
+
+    // 乔列尼德 (2005) 每阵亡2只：下1次被攻击时（消耗 1 次）当回合受到的红伤减半
+    qiaolienideIncoming(_node, ctx) {
+      const st = ctx.self.traitState;
+      if (!st) return false;
+      const roundNum = ctx.state?.round ?? ctx.round ?? 0;
+      if (st['qiao:halfRound']?.b === roundNum) {
+        ctx.incomingMul *= 0.5;
+        return true;
+      }
+      if (ctx.approx || !(st['qiao:halfCharges']?.n > 0)) return false;
+      st['qiao:halfCharges'].n -= 1;
+      st['qiao:halfRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
+      ctx.incomingMul *= 0.5;
+      ctx.log(`${ctx.self.name} 被攻击，当回合受到的非真实伤害减半`);
+      return true;
+    },
+
+    // 乔列尼德 (2005) 减半回合内的固伤/百分比等非真实伤害同样减半
+    qiaolienideModifyDamage(_node, ctx) {
+      if (ctx.channel === 'trueDamage') return false;
+      const roundNum = ctx.state?.round ?? ctx.round ?? 0;
+      if (ctx.self.traitState?.['qiao:halfRound']?.b !== roundNum) return false;
+      ctx.incomingMul *= 0.5;
       return true;
     },
 
@@ -310,6 +382,8 @@ export function installMetaPrimitives(PRIMITIVES) {
       const self = ctx.self;
       const foe = ctx.foe;
       if (self.hp > 0 || (self.level ?? 100) < 100 || !foe || foe.hp <= 0) return false;
+      // 原文「自身于战斗阶段内受到致死伤害且死亡时」：回合开始/回合结束阶段的死亡不触发
+      if (ctx.state && ctx.state.inBattlePhase === false) return false;
       const roundNum = ctx.state?.round ?? ctx.round ?? 0;
       const dmg = self.roundSkillDmg?.r === roundNum ? self.roundSkillDmg.n : (self.roundDmg?.r === roundNum ? self.roundDmg.n : 0);
       if (!(dmg > 0)) return false;
