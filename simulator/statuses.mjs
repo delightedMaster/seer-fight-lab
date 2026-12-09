@@ -172,7 +172,8 @@ export function isControlled(fighter) {
 }
 
 export function hasPriorityBlock(fighter) {
-  return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksPriority);
+  return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksPriority)
+    || (fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'priorityBlock');
 }
 
 export function blocksFifthSkill(fighter) {
@@ -208,6 +209,11 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   if (!convert && !reflected && source && source !== fighter) recordInflictAttempt(source, statusId);
   const miZhouCap = !convert && !reflected && source?._miZhouResistCap ? source._miZhouResistCap : 0;
   if (!convert && !reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
+  // 神觉·米斯蒂克 (1878) / 蚩庸之锁 (277): 攻击技能无法附加异常状态
+  if (!convert && !reflected && !activeToxic && source && source !== fighter && source._blockAttackDebuffs) {
+    log(`${source.name} 攻击技能无法附加异常状态，${def.name}未生效`);
+    return false;
+  }
   const bypassImmunity = ignoreImmunity || (!convert && !reflected && source?._shenhunIgnoreStatus === true);
   // Conversions (转化, helper 4002/122 and 130) are not 附加: immunity and reflect do not respond to them.
   if (!convert && !bypassImmunity && !activeToxic && moonNightBlocks(source, fighter, statusId)) {
@@ -281,6 +287,11 @@ export function addWeaknessLayer(fighter, log, source, reflected, random, {ignor
   if (!reflected && source && source !== fighter) recordInflictAttempt(source, 11);
   const miZhouCap = !reflected && source?._miZhouResistCap ? source._miZhouResistCap : 0;
   if (!reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
+  // 神觉·米斯蒂克 (1878) / 蚩庸之锁 (277): 攻击技能无法附加异常状态
+  if (!reflected && source && source !== fighter && source._blockAttackDebuffs) {
+    log(`${source.name} 攻击技能无法附加异常状态，衰弱未生效`);
+    return false;
+  }
   const bypassImmunity = ignoreImmunity || (!reflected && source?._shenhunIgnoreStatus === true);
   if (!bypassImmunity && moonNightBlocks(source, fighter, 11)) {
     log(`${fighter.name} 因没夜之月免疫非限制类异常，衰弱未生效`);

@@ -48,7 +48,7 @@ export function damageAmount(self, target, spec, dealt = 0) {
 }
 
 // direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
-export function applyChanneledDamage(ctx, target, amount, channel) {
+export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = null) {
   let effectiveChannel = channel;
   if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
     ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
@@ -65,6 +65,7 @@ export function applyChanneledDamage(ctx, target, amount, channel) {
     channel: effectiveChannel,
     source: ctx.self,
     ...(benchBypass ? {ignoreImmunity: true, ignoreResistance: true} : {}),
+    ...(extraMeta || {}),
   };
   if (effectiveChannel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount), meta);
   if (effectiveChannel === 'direct') return ctx.damage(target, amount, meta);
@@ -145,30 +146,81 @@ export function resolveStageKey(stat) {
   return [stat];
 }
 
+/**
+ * True when bench fighters on `side` are protected from HP and PP reductions:
+ * - 武心婵 (4500 / 1724, PvP): in either side's team -> protects BOTH sides' benches.
+ * - 圣光莫妮卡 (3711 / 2072 / 487): alive ally with >= 5 layers of 宁界之律 -> protects own side's bench.
+ */
+export function isBenchProtected(state, side) {
+  if (!state || side < 0 || side > 1) return false;
+  if ((state.boss ?? 0) === 0) {
+    const hasWuxin = [0, 1].some(s => {
+      const list = Array.isArray(state.teams?.[s]) ? state.teams[s] : [state.fighters?.[s]];
+      return list.some(m => m?.monsterId === 4500 && (m.traits?.length > 0 || m.soul?.id === 'effectIcon:1724'));
+    });
+    if (hasWuxin) return true;
+  }
+  const myList = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
+  return myList.some(m => m && m.hp > 0 && (m.traitState?.['counter:ningjie']?.n ?? 0) >= 5);
+}
+
 export function clearMoveSlotsPp(target, slots, ctx) {
+  if (ctx?.state?.teams) {
+    const tSide = findFighterSide(ctx.state, target);
+    if (tSide >= 0 && target !== ctx.state.fighters?.[tSide] && isBenchProtected(ctx.state, tSide)) {
+      ctx?.log?.(`场下保护生效，阻止了 ${target.name} 场下 PP 被清除`);
+      return false;
+    }
+  }
   let changed = false;
   const pvp = (ctx?.state?.boss ?? 0) === 0;
   const turnsOnField = target.turnsOnField ?? ctx?.state?.round ?? 1;
   const gemsData = ctx?.state?.data?.gems;
   const random = ctx?.random ?? Math.random;
+  const qhLayers = Math.max(0, Math.min(4, target?.traitState?.['counter:qionghua']?.n ?? 0));
+  let qhTriggered = false;
   for (const slot of slots) {
     if (slot.pp <= 0) continue;
     let keep = 0;
+    let keepByGem = false;
+    let keepByQh = false;
     if (pvp && slot.gemId) {
       const gem = gemById(slot.gemId, gemsData);
       for (const eff of gem?.skillEffects ?? []) {
         const rule = GEM_PP_KEEP[eff.id];
         if (rule && turnsOnField <= rule.rounds && random() * 100 < rule.chancePct) {
-          keep = Math.max(keep, Math.min(slot.pp, rule.keepPp));
+          const gKeep = Math.min(slot.pp, rule.keepPp);
+          if (gKeep > keep) { keep = gKeep; keepByGem = true; }
         }
+      }
+    }
+    if (qhLayers > 0) {
+      const qKeep = Math.min(slot.pp, qhLayers);
+      if (qKeep > 0) {
+        if (qKeep >= keep) { keep = qKeep; keepByQh = true; }
+        qhTriggered = true;
       }
     }
     if (keep > 0) {
       if (slot.pp > keep) { slot.pp = keep; changed = true; }
-      ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
+      if (keepByQh) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发琼华之庇，保留 ${slot.pp} 点 PP`);
+      else if (keepByGem) ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
     } else {
       slot.pp = 0;
       changed = true;
+    }
+  }
+  if (qhTriggered) {
+    const foe = (ctx?.self && ctx.self !== target)
+      ? ctx.self
+      : (ctx?.state?.fighters ? ctx.state.fighters.find(f => f && f !== target) : null);
+    if (foe && foe.hp > 0) {
+      if (!Array.isArray(foe.effects)) foe.effects = [];
+      foe.effects.push({
+        id: 2072, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'target', origin: 'soul',
+        spec: {op: 'priorityBlock'},
+      });
+      ctx?.log?.(`${target.name} 琼华之庇触发成功，${foe.name} 直到下回合结束先制效果失效`);
     }
   }
   return changed;

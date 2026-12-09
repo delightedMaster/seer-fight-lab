@@ -9,6 +9,8 @@ import {incomingStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuse
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor} from './effects/registry.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
+import {resolveGaiaWudaoBlock} from './traits/meta-ops-b2a.mjs';
+import {qionghuaOutgoingMul, qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
 import {
   collectIncomingDefenseSpecs,
   consumeIncomingDefenseCharges,
@@ -174,9 +176,17 @@ export function runAttackDamagePipeline({
   let traitAddReducePct = 0;
   let traitFlat = 0;
   let traitCap = null;
+  const firstMover = firstSide ?? order[0];
   if (target.traits?.length) {
-    const firstMover = firstSide ?? order[0];
-    const guardCtx = effectContext(state, log, damage, target, self, {turnIndex: firstMover === 1 - side ? 0 : 1, move, side: 1 - side, movedFirst: firstMover === 1 - side});
+    const guardCtx = effectContext(state, log, damage, target, self, {
+      turnIndex: firstMover === 1 - side ? 0 : 1,
+      move,
+      side: 1 - side,
+      movedFirst: firstMover === 1 - side,
+      crit: Boolean(strike.critHit),
+      ignoreAttackImmune: Boolean(strike.ignoreAttackImmune),
+      damageSuppress: Boolean(strike.damageSuppress),
+    });
     guardCtx.incoming = baseAmount;
     emit('modifyIncoming', guardCtx, target.traits);
     traitMul = guardCtx.incomingMul;
@@ -217,6 +227,9 @@ export function runAttackDamagePipeline({
   if (targetHasWuzhu && target.hp * 2 > target.maxHp) extraMuls.push(1.5);
   // 狂暴 (id 36)：造成的攻击伤害翻倍
   if (hasKuangbao(self)) extraMuls.push(2);
+  // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，攻击伤害额外提升 8%
+  const qhOut = qionghuaOutgoingMul(self);
+  if (qhOut !== 1) extraMuls.push(qhOut);
   amount = computeAmpExtraPhase(amount, {
     ampExtraMuls: extraMuls,
     auraEntries,
@@ -267,6 +280,9 @@ export function runAttackDamagePipeline({
     extraPenaltyMul *= (100 - cutPct) / 100;
     log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${cutPct}%`);
   }
+  // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，受到的攻击伤害额外减少 4%
+  const qhIn = qionghuaIncomingMul(target);
+  if (qhIn !== 1 && !bypassReduce) extraPenaltyMul *= qhIn;
   const reducePctSpecs = bypassReduce ? specs.filter(e => (e.spec.pct ?? 0) < 0) : specs;
   const effTraitMul = bypassReduce && traitMul < 1 ? 1 : traitMul;
   const effHalveMul = bypassReduce && halveMul < 1 ? 1 : halveMul;
@@ -318,6 +334,21 @@ export function runAttackDamagePipeline({
         if (afterSpecBlock !== afterGuard) {
           amount = afterSpecBlock;
           if (amount === 0) blocked = true;
+        }
+      }
+      if (amount > 0) {
+        const gaiaCtx = effectContext(state, log, damage, target, self, {
+          turnIndex: firstMover === 1 - side ? 0 : 1,
+          move,
+          side: 1 - side,
+          movedFirst: firstMover === 1 - side,
+        });
+        const gaiaRes = resolveGaiaWudaoBlock(target, self, amount, {
+          state, crit: Boolean(strike.critHit), canReflect: !suppressed, log, ctx: gaiaCtx,
+        });
+        if (gaiaRes.blocked) {
+          amount = 0;
+          blocked = true;
         }
       }
     }
