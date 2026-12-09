@@ -32,7 +32,7 @@ import {
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
-import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus} from './traits/index.mjs';
+import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage} from './traits/meta-ops.mjs';
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
@@ -1232,13 +1232,15 @@ export function applyCritDamage(incoming, critDamagePct = 0, critResist = 0) {
   return Math.floor(doubled*(100-(critResist??0))/100);
 }
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
-// Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2).
+// Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2),
+// minus any flat speed ignored by the opponent's active suit/traits (e.g. 晨曦之星战甲 -10 when unstatused at turnStart).
 export function actingSpeed(fighter, foe, state) {
   const bonus = traitSpeedBonus(fighter, foe, state);
   const raw = Math.max(-6, Math.min(6, fighter.stages.spd + (bonus || 0)));
   const eff = mirrorEffectiveStage(fighter, foe, 'spd', raw);
-  if (!bonus && eff === fighter.stages.spd) return stagedStat(fighter, 'spd');
-  return fighter.stats.spd * stageMultiplier(eff);
+  const base = (!bonus && eff === fighter.stages.spd) ? stagedStat(fighter, 'spd') : fighter.stats.spd * stageMultiplier(eff);
+  const ignored = traitIgnoredFoeSpeed(foe, state);
+  return ignored > 0 ? Math.max(0, base - ignored) : base;
 }
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
 export function attackStat(fighter, key, foe, invertSelfDown = false) {

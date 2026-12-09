@@ -132,7 +132,7 @@ test('rl/bridge.mjs supports --build-mode random (2 suits x 3 titles x 4 archety
   try {
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.build_mode, 'random');
-    assert.deepEqual(info.build_spaces.suits, ['huangyu_shenlin', 'yingyi_caijue']);
+    assert.deepEqual(info.build_spaces.suits, ['chenxi_zhixing', 'yingyi_caijue']);
     assert.equal(info.build_spaces.titles.length, 3);
     assert.equal(info.build_spaces.archetypes.length, 4);
     assert.equal(info.build_spaces.resistances.length, 6);
@@ -142,13 +142,16 @@ test('rl/bridge.mjs supports --build-mode random (2 suits x 3 titles x 4 archety
       builds: [
         [
           {suit: 'yingyi_caijue', title: '星光铸就者', archetype: 'atk_spd', primaryRes: '睡眠', secondaryRes: '麻痹'},
-          {suit: 'huangyu_shenlin', title: '神话', archetype: 'bulk', primaryRes: '疲惫', secondaryRes: '害怕'},
+          {suit: 'chenxi_zhixing', title: '神话', archetype: 'bulk', primaryRes: '疲惫', secondaryRes: '害怕'},
         ],
       ],
     });
     assert.equal(reset.ok, true);
     const f0 = reset.obs0[0].fighters[0];
+    assert.equal(f0[64], 0, 'yingyi_caijue fighter should have chenxi bit 0');
     assert.equal(f0[65], 1, 'yingyi_caijue suit bit should be 1');
+    assert.equal(reset.obs0[0].fighters[6][64], 1, 'foe chenxi_zhixing suit bit should be 1');
+    assert.equal(reset.obs0[0].fighters[6][65], 0, 'foe chenxi_zhixing should have yingyi bit 0');
     assert.ok(f0[66] > 0.95, 'primary 睡眠 resistance feature should be ~1.0');
   } finally {
     bridge.close();
@@ -301,12 +304,12 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   const stFast = createBattle({
     seed: 77,
     mode: 'experimental',
-    teams: [mkTeam([0, 1, 2], 'huangyu_shenlin', 1, 5), mkTeam([3, 4, 5], 'yingyi_caijue', 8, 9, 0)],
+    teams: [mkTeam([0, 1, 2], 'chenxi_zhixing', 1, 5), mkTeam([3, 4, 5], 'yingyi_caijue', 8, 9, 0)],
   }, data);
   const stHiddenDiff = createBattle({
     seed: 77,
     mode: 'experimental',
-    teams: [mkTeam([0, 1, 2], 'huangyu_shenlin', 1, 5), mkTeam([3, 4, 5], 'yingyi_caijue', 8, 9, 0)],
+    teams: [mkTeam([0, 1, 2], 'chenxi_zhixing', 1, 5), mkTeam([3, 4, 5], 'yingyi_caijue', 8, 9, 0)],
   }, data);
   // Mutate opponent hidden stats directly on active foe in stHiddenDiff
   stHiddenDiff.fighters[1].stats = {atk: 999, def: 999, spAtk: 999, spDef: 999, spd: 999};

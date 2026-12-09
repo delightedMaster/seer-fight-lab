@@ -118,7 +118,7 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     vec[base + 2] = f.hp > 0 ? 1 : 0; // alive ball visible
     vec[base + 3] = f.hp > 0 ? 1.0 : 0.0; // unknown HP defaults to full if alive
     const suitId = f.equipment?.suit?.id ?? null;
-    vec[base + 64] = suitId === 'huangyu_shenlin' ? 1 : 0;
+    vec[base + 64] = suitId === 'chenxi_zhixing' ? 1 : 0;
     vec[base + 65] = suitId === 'yingyi_caijue' ? 1 : 0;
     vec[base + 82] = 0; // isRevealed = 0
     return;
@@ -268,11 +268,11 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   vec[p++] = f.type === 223 ? 1 : 0;
   vec[p++] = (isSelf || isActive) ? clamp((f.lastAttackTaken ?? 0) / 1000, 0, 2) : 0;
 
-  // Build-awareness features (8): 2 suit one-hot + 6 core resistance levels -> 72
+  // Build-awareness features (8): 2 suit one-hot [chenxi_zhixing, yingyi_caijue] + 6 core resistance levels -> 72
   // User-confirmed live Seer rules: opponent suit is visible on loading screen, and 6 core resistances
   // are visible for revealed monsters!
   const suitId = f.equipment?.suit?.id ?? null;
-  vec[p++] = suitId === 'huangyu_shenlin' ? 1 : 0;
+  vec[p++] = suitId === 'chenxi_zhixing' ? 1 : 0;
   vec[p++] = suitId === 'yingyi_caijue' ? 1 : 0;
   const res = f.resistance;
   for (let i = 0; i < CORE_RES_IDS.length; i++) {

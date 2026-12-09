@@ -2,8 +2,8 @@
   "rule_mode": "sports",
   "games": 2048,
   "suitWeights": [
-    0.6284,
-    0.3716
+    0.5,
+    0.5
   ],
   "titleWeights": [
     0.3617,

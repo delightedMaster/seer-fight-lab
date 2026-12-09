@@ -68,8 +68,8 @@ function buildMatchupSchedule(targetEntry, roster, data, count, baseSeed) {
     const sIdx = (i + 2) % CORE_RESIST_NAMES.length;
     const foePrimary = CORE_RESIST_NAMES[pIdx];
     const foeSecondary = CORE_RESIST_NAMES[sIdx === pIdx ? (sIdx + 1) % CORE_RESIST_NAMES.length : sIdx];
-    const foeSuit = (i % 2 === 0) ? 'huangyu_shenlin' : 'yingyi_caijue';
-    const selfSuit = ((i >> 1) % 2 === 0) ? 'huangyu_shenlin' : 'yingyi_caijue';
+    const foeSuit = (i % 2 === 0) ? 'chenxi_zhixing' : 'yingyi_caijue';
+    const selfSuit = ((i >> 1) % 2 === 0) ? 'chenxi_zhixing' : 'yingyi_caijue';
     const foeArch = ARCHETYPE_IDS[i % ARCHETYPE_IDS.length];
     schedule.push({
       seed: (baseSeed + i * 7919) >>> 0,

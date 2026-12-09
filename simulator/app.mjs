@@ -67,7 +67,7 @@ function renderConfig(i,id){
   natureSelect.value=config[i].natureOverride;natureSelect.addEventListener('change',()=>{config[i].natureOverride=natureSelect.value;applyPresetStats();});natureLabel.append(natureSelect);panel.append(natureLabel);
   const suitLabel=el('label','套装'),suitSelect=el('select');suitSelect.setAttribute('aria-label',side+' 方套装');
   const suitNone=el('option','无套装');suitNone.value='';suitSelect.append(suitNone);
-  for(const suit of listSuits()){const o=el('option',`${suit.name}（体力+${suit.bonus.hp??0} 防御+${suit.bonus.def??0} 特防+${suit.bonus.spDef??0} 速度+${suit.bonus.spd??0}）`);o.value=suit.id;suitSelect.append(o);}
+  for(const suit of listSuits()){const bonusParts=Object.entries(statLabels).filter(([k])=>suit.bonus[k]).map(([k,n])=>`${n}+${suit.bonus[k]}`).join(' ');const o=el('option',`${suit.name}（${bonusParts}）`);o.value=suit.id;suitSelect.append(o);}
   const suitInfo=el('p',undefined,'warning');
   const gogglesLabel=el('label','目镜'),gogglesSelect=el('select');gogglesSelect.setAttribute('aria-label',side+' 方目镜');
   const gogglesNone=el('option','无目镜');gogglesNone.value='';gogglesSelect.append(gogglesNone);
