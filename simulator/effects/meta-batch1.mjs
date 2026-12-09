@@ -235,7 +235,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   def(1470, '天赋值越高技能威力越大', ['power'], (c) => {
     const iv = Number.isInteger(c.self.iv) ? c.self.iv : 31;
-    c.power = Math.max(1, Math.floor((160 * iv) / 31));
+    c.power = Math.max(1, Math.floor((180 * iv) / 31));
     return true;
   });
 

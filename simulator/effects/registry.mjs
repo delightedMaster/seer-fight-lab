@@ -15,6 +15,7 @@ import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
+import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from './meta-batch3b.mjs';
 import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 
@@ -25,12 +26,14 @@ function reg(id, def) {
   SKILL_EFFECTS.set(id, def);
 }
 
-function skillHealBlocked(fighter) {
-  return (fighter.effects || []).some(effect => effect.spec?.op === 'healBlock' && !effect.delay && (effect.turns == null || effect.turns > 0));
+function skillHealBlocked(fighter, ctx = null) {
+  if ((fighter.effects || []).some(effect => effect.spec?.op === 'healBlock' && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
+  if (lianzhuLayers(fighter) > 0 && ctx?.state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) return true;
+  return false;
 }
 
 function skillHeal(ctx, fighter, amount) {
-  if (fighter === ctx.self && skillHealBlocked(fighter)) {
+  if (fighter === ctx.self && skillHealBlocked(fighter, ctx)) {
     ctx.log(`${fighter.name} 无法通过自身技能恢复体力`);
     return 0;
   }
@@ -1330,6 +1333,8 @@ export function procDealtAuras(fighter, ctx) {
 }
 
 export function hasSkillAura(fighter) {
+  if (fighter?.traitState?.['dihuang:starEmperorJoined']?.a === 1) return true;
+  if (fighter?.monsterId === 4950) return true;
   return (fighter.effects || []).some(effect => (effect.gate === 'skill' || effect.spec?.op === 'customSkillAura') && activeTurn(effect));
 }
 
@@ -1339,6 +1344,28 @@ export function procSkillAuras(fighter, ctx) {
     if (effect.spec?.attacksOnly && ![1, 2].includes(Number(ctx.move?.Category))) continue;
     if (effect.spec?.op === 'customSkillAura') runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
     else if (effect.gate === 'skill') runSpec(effect.spec, ctx);
+  }
+  // 帝皇之戎 (4950) 2584 瀚宇星皇支援：常驻星皇之佑 + 行动后星皇之赐（帝皇之戎魂印翻倍 = 1/4 最大体力）
+  if (fighter.hp > 0 && fighter.traitState?.['dihuang:starEmperorJoined']?.a === 1) {
+    applyStarEmperorBlessings(fighter, null);
+    const frac = fighter.monsterId === 4950 ? 4 : 8;
+    const g = skillHeal(ctx, fighter, Math.floor(fighter.maxHp / frac));
+    if (g > 0) ctx.log(`${fighter.name} 触发「星皇之赐」（瀚宇星皇支援），恢复 ${g} 点体力`);
+  }
+  // 帝皇之戎 (4950) 连诛 (ED 578)：帝皇之戎使用攻击技能后，对手场下带连诛的精灵受最大体力 1/8 真实伤害
+  if (fighter.monsterId === 4950 && fighter.hp > 0 && [1, 2].includes(Number(ctx.move?.Category)) && ctx.state?.teams) {
+    const foeSide = ctx.state.fighters?.indexOf(ctx.target) ?? -1;
+    if (foeSide >= 0) {
+      const act = ctx.state.active?.[foeSide];
+      for (let k = 0; k < ctx.state.teams[foeSide].length; k++) {
+        const m = ctx.state.teams[foeSide][k];
+        if (k !== act && m.hp > 0 && lianzhuLayers(m) > 0) {
+          const dmg = Math.max(1, Math.floor(m.maxHp / 8));
+          m.hp = Math.max(0, m.hp - dmg);
+          ctx.log(`${m.name}（场下·连诛）受到 ${fighter.name} 攻击波及，承受 ${dmg} 点真实伤害`);
+        }
+      }
+    }
   }
 }
 
@@ -1477,6 +1504,21 @@ export function procTurnEndEffects(fighter, ctx) {
   if (!fighter?.effects?.length) return;
   for (const effect of [...fighter.effects]) {
     if (fighter.hp <= 0 || ctx.target.hp <= 0) break;
+    if (activeTurn(effect) && effect.spec?.op === 'dihuangTao') {
+      triggerTaoBenchLianzhu(ctx.state, fighter, ctx.log);
+      continue;
+    }
+    if (activeTurn(effect) && effect.spec?.op === 'chenlvTurnEnd') {
+      fighter.effects = fighter.effects.filter(e => e !== effect);
+      ctx.clearRound?.(ctx.target);
+      const upCount = STAT_KEYS.filter(k => (ctx.target.stages?.[k] ?? 0) > 0).length;
+      if (clearStageSign(ctx.target, 'up') && upCount > 0) {
+        procStatUpClearedAuras(ctx.target, fighter, upCount, ctx);
+      }
+      putStatus(ctx, 'foe', 5, null);
+      ctx.log(`${fighter.name} 触发「辰律」回合末效果：消除 ${ctx.target.name} 回合类效果与能力提升并令其麻痹`);
+      continue;
+    }
     if (activeTurn(effect) && effect.spec?.op === 'turnEndStage') {
       applyStageVector(ctx, fighter, effect.spec.vec);
     }
@@ -1635,6 +1677,13 @@ export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
     log?.(`${fighter.name} 因系别攻击无效，「${move.Name}」未生效`);
     return true;
   }
+  const lowPowBlock = (foe?.effects || []).find(
+    e => activeTurn(e) && e.spec?.op === 'lowPowerStatusOrBlock' && (move?.Power ?? 0) > (e.spec.maxPower ?? 150)
+  );
+  if (lowPowBlock) {
+    log?.(`${foe.name} 触发溃梦灵言（技能威力 ${move?.Power ?? 0} > ${lowPowBlock.spec.maxPower ?? 150}），抵挡了「${move.Name}」`);
+    return true;
+  }
   return false;
 }
 
@@ -1670,7 +1719,20 @@ export function procTriggers(holder, ctx, on) {
     if (on === 'foeAttack' && effect.spec?.op === 'lowPowerStatusOrBlock') {
       if ((ctx.move?.Power ?? 0) <= effect.spec.maxPower) {
         const sid = engineStatusFromClient(effect.spec.statusIdx);
-        if (sid) putStatus(ctx, 'foe', sid, null);
+        const inflicted = sid ? putStatus(ctx, 'foe', sid, null) : false;
+        if (!inflicted) {
+          if ((ctx.dealt ?? 0) > 0 && holder.hp > 0) {
+            holder.hp = Math.min(holder.maxHp, holder.hp + ctx.dealt);
+          }
+          ctx.log(`${holder.name} 溃梦灵言异常未触发，抵挡了对手当次攻击`);
+        }
+      } else {
+        if ((ctx.dealt ?? 0) > 0 && holder.hp > 0) {
+          holder.hp = Math.min(holder.maxHp, holder.hp + ctx.dealt);
+        } else {
+          holder.attackImmuneHits = Math.max(holder.attackImmuneHits ?? 0, 1);
+        }
+        ctx.log(`${holder.name} 溃梦灵言未触发低威控场，抵挡了对手当次攻击`);
       }
       continue;
     }

@@ -339,7 +339,11 @@ export function buildMetaBatch2A(h) {
       if (st['wuxin:scales']) { st['wuxin:scales'].n = 0; st['wuxin:scales'].l = 0; }
       if (triCount > 0) {
         c.self.effects.push({id: 821, kind: 'round', turns: triCount, hits: null, shield: null, bind: 'self'});
-        c.log(`${c.self.name} 解放 ${triCount} 种三色龙鳞，获得 ${triCount} 回合回合类与能力提升保护`);
+        h.grantTurn(c.self, 1995, triCount, {spec: {op: 'lockStatUp'}});
+        if (c.target?.hp > 0) {
+          h.grantTurn(c.target, 1995, triCount, {spec: {op: 'lockStatDown'}});
+        }
+        c.log(`${c.self.name} 解放 ${triCount} 种三色龙鳞，获得 ${triCount} 回合回合类与能力提升保护并锁定对手能力下降`);
       }
       if (hadWhite) {
         h.grantTurn(c.self, 1995, null, {hits: 1, spec: {op: 'outgoingMul', a: 2, attacksOnly: true}});
