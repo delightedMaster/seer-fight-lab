@@ -80,6 +80,69 @@ export function hasTao(f) {
 export function lianzhuLayers(f) {
   return Math.max(0, f?.traitState?.['counter:lianzhu']?.n ?? 0);
 }
+export function gainLianzhu(target, delta = 1, log = null) {
+  if (!target || !(delta > 0)) return 0;
+  const st = ensureTs(target);
+  const rec = st['counter:lianzhu'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+  rec.n += delta;
+  st['counter:lianzhu'] = rec;
+  log?.(`${target.name} 获得 ${delta} 层「连诛」（当前 ${rec.n} 层）`);
+  return rec.n;
+}
+export function isOffFieldTargetBlocked(state) {
+  return (state?.fighters || []).some(
+    f => f && f.hp > 0 && (f.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'blockOffFieldTarget'),
+  );
+}
+/** 讨 (ED 577): 当持有「讨」的在场精灵成为己方场下精灵的效果目标时，该场下精灵获得 1 层「连诛」。 */
+export function notifyBenchTargetedActive(state, benchFighter, activeTarget, log = null) {
+  if (!benchFighter || !activeTarget || benchFighter === activeTarget) return 0;
+  if (!hasTao(activeTarget)) return 0;
+  if (isOffFieldTargetBlocked(state)) return 0;
+  return gainLianzhu(benchFighter, 1, log);
+}
+/** 回合末检查持有「讨」的在场精灵是否正受己方场下被动支援（星执者/瀚宇星皇/混沌地王封邪之嶂/圣光灵神SP/显式标记），为对应场下精灵附加 1 层连诛。 */
+export function triggerTaoBenchLianzhu(state, activeVictim, log = null) {
+  if (!state?.teams || !activeVictim || !hasTao(activeVictim) || isOffFieldTargetBlocked(state)) return 0;
+  const side = state.fighters?.indexOf(activeVictim) ?? -1;
+  if (side < 0) return 0;
+  const act = state.active?.[side];
+  const ss = state.sideState?.[side];
+  let granted = 0;
+  for (let k = 0; k < state.teams[side].length; k++) {
+    if (k === act) continue;
+    const m = state.teams[side][k];
+    if (!m) continue;
+    const targetsActive = (m.monsterId === 4643 && ss?.starKeeper?.active && (ss.starKeeper.energy ?? 0) > 0)
+      || (m.hp > 0 && m.monsterId === 3291)
+      || (m.hp > 0 && m.monsterId === 3516 && (m.traitState?.['counter:fengxie']?.n ?? 0) > 0)
+      || (m.hp > 0 && m.monsterId === 13311)
+      || (m.hp > 0 && m._targetedActiveRound === (state.round ?? 0));
+    if (targetsActive) {
+      gainLianzhu(m, 1, log);
+      granted += 1;
+    }
+  }
+  return granted;
+}
+/** 2584 瀚宇星皇支援：挂载常驻「星皇之佑」（免疫异常与能力下降，受帝皇之戎魂印保护回合不减）。 */
+export function applyStarEmperorBlessings(fighter, log = null) {
+  if (!fighter || fighter.hp <= 0) return false;
+  fighter.effects ??= [];
+  if (!fighter.effects.some(e => e.id === 48 && e.turns == null && e.origin === 'soul')) {
+    fighter.effects.push({
+      id: 48, kind: 'round', turns: null, hits: null, shield: null, bind: 'self', origin: 'soul',
+    });
+  }
+  if (!fighter.effects.some(e => e.spec?.op === 'statDownImmune' && e.turns == null)) {
+    fighter.effects.push({
+      id: 47, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', origin: 'soul',
+      spec: {op: 'statDownImmune'},
+    });
+  }
+  log?.(`${fighter.name} 获得「星皇之佑」（免疫异常与能力下降）`);
+  return true;
+}
 
 // 万霆神律·雷伊 雷辰 (0..4) & 觉醒状态 (turns 0..3)
 // 自身点亮的雷辰记录在 counter:leichen（s=1 表示当前连接仍可构成“ㄣ”形）；己方辰律记录在 counter:chenlv（effectDes 568：
@@ -90,8 +153,28 @@ export function ownLeichen(f) {
 export function chenlvPoints(f) {
   return Math.max(0, Math.min(4, f?.traitState?.['counter:chenlv']?.n ?? 0));
 }
+export const chenlvCount = chenlvPoints;
 export function leichenCount(f) {
   return Math.min(4, ownLeichen(f) + chenlvPoints(f));
+}
+export function gainChenlv(c, fighter, delta = 1) {
+  if (!fighter || !(delta > 0)) return 0;
+  const gained = grantChenlv(fighter, delta, c?.state?.round ?? c?.round ?? 0, c?.log);
+  const side = c?.side ?? c?.state?.fighters?.indexOf(fighter) ?? -1;
+  if (side >= 0 && c?.state) {
+    const ss = ensureSideState(c.state, side);
+    ss.chenlv = Math.min(4, (ss.chenlv ?? 0) + gained);
+  }
+  // 辰律 (ED 568)：己方获得的当回合结束后消除对手回合类效果、能力提升并令其麻痹
+  // 与 resolveChenlvTurnEnd 共用 leiyi:chenlvGain.a 标志防双触发
+  fighter.effects ??= [];
+  if (!fighter.effects.some(e => e.spec?.op === 'chenlvTurnEnd')) {
+    fighter.effects.push({
+      id: 2572, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul',
+      spec: {op: 'chenlvTurnEnd'},
+    });
+  }
+  return gained;
 }
 export function leichenShaped(f) {
   return (f?.traitState?.['counter:leichen']?.s ?? 1) === 1;
@@ -244,10 +327,19 @@ export function buildMetaBatch3B(h) {
       }
     }),
     2584: after((c) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        ensureTs(c.self)['dihuang:starEmperorJoined'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-        c.log(`${c.self.name} 击败对手，召唤「瀚宇星皇」支援己方`);
+      if (!(c.targetHpBefore > 0 && c.target.hp <= 0)) return false;
+      const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? -1;
+      const team = side >= 0 ? c.state?.teams?.[side] : null;
+      const alreadyHas = (team && team.some(m => m.monsterId === 3291))
+        || c.self.traitState?.['dihuang:starEmperorJoined']?.a === 1;
+      if (alreadyHas) return false;
+      ensureTs(c.self)['dihuang:starEmperorJoined'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+      if (side >= 0 && c.state) {
+        ensureSideState(c.state, side).starEmperorJoined = true;
       }
+      applyStarEmperorBlessings(c.self, c.log);
+      c.log(`${c.self.name} 击败对手，将「瀚宇星皇」作为额外精灵加入己方背包（触发星皇之赐×2与常驻星皇之佑）`);
+      return true;
     }),
     2585: after((c, a) => {
       if (hasTao(c.target)) c.grantAttackImmune(c.self, {turns: a[0]});
@@ -481,7 +573,7 @@ export function buildMetaBatch3B(h) {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
         applyStatus(c.self, 32, 3, c.log, c.self, false, c.random, {convert: true}); // 雷解 (id 32)
         // 己方获得 1 点辰律（辰律额外视为点亮的雷辰，不再重复点亮自身雷辰）
-        grantChenlv(c.self, 1, c.state?.round ?? 0, c.log);
+        gainChenlv(c, c.self, 1);
         c.log(`${c.self.name} 击败对手，进入雷解并获得 1 点辰律（当前 ${chenlvPoints(c.self)}/4）`);
       }
     }),
