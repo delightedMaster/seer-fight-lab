@@ -82,11 +82,61 @@ export function lianzhuLayers(f) {
 }
 
 // 万霆神律·雷伊 雷辰 (0..4) & 觉醒状态 (turns 0..3)
-export function leichenCount(f) {
+// 自身点亮的雷辰记录在 counter:leichen（s=1 表示当前连接仍可构成“ㄣ”形）；己方辰律记录在 counter:chenlv（effectDes 568：
+// 辰律额外视为点亮的雷辰，上限 4 点）。
+export function ownLeichen(f) {
   return Math.max(0, Math.min(4, f?.traitState?.['counter:leichen']?.n ?? 0));
+}
+export function chenlvPoints(f) {
+  return Math.max(0, Math.min(4, f?.traitState?.['counter:chenlv']?.n ?? 0));
+}
+export function leichenCount(f) {
+  return Math.min(4, ownLeichen(f) + chenlvPoints(f));
+}
+export function leichenShaped(f) {
+  return (f?.traitState?.['counter:leichen']?.s ?? 1) === 1;
 }
 export function isLeiyiAwakened(f) {
   return (f?.traitState?.['leiyi:awaken']?.l ?? 0) > 0;
+}
+/** 点亮 n 颗自身雷辰。shaped=false 表示本次点亮无法保证以“ㄣ”形连接（effectDes 444）。 */
+export function lightLeichen(f, n, {shaped = true} = {}) {
+  if (!f || !(n > 0)) return 0;
+  if (!f.traitState) f.traitState = {};
+  const rec = f.traitState['counter:leichen'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0, s: 1};
+  const before = rec.n ?? 0;
+  rec.n = Math.min(4, before + n);
+  if (rec.s == null) rec.s = 1;
+  if (!shaped && rec.n > before) rec.s = 0;
+  f.traitState['counter:leichen'] = rec;
+  return rec.n - before;
+}
+export function resetLeichen(f) {
+  if (!f?.traitState) return;
+  f.traitState['counter:leichen'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0, s: 1};
+}
+/** 2571 消耗末位的点亮的雷辰：先消耗自身雷辰，再消耗视为点亮雷辰的辰律。 */
+export function consumeLeichen(f, n = 1) {
+  let left = n;
+  const own = f?.traitState?.['counter:leichen'];
+  if (own && own.n > 0 && left > 0) { const d = Math.min(own.n, left); own.n -= d; left -= d; }
+  const cl = f?.traitState?.['counter:chenlv'];
+  if (cl && cl.n > 0 && left > 0) { const d = Math.min(cl.n, left); cl.n -= d; left -= d; }
+  return n - left;
+}
+/**
+ * 己方获得 n 点辰律（上限 4）。记录获得回合，当回合结束后由 resolveChenlvTurnEnd 消除对手回合类效果、能力提升并令其麻痹。
+ */
+export function grantChenlv(holder, n, round, log) {
+  if (!holder || !(n > 0)) return 0;
+  if (!holder.traitState) holder.traitState = {};
+  const cl = holder.traitState['counter:chenlv'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+  const before = cl.n ?? 0;
+  cl.n = Math.min(4, before + n);
+  holder.traitState['counter:chenlv'] = cl;
+  holder.traitState['leiyi:chenlvGain'] = {k: 'mark', a: 1, p: 0, l: 0, b: round ?? 0, e: 0};
+  log?.(`己方获得 ${n} 点辰律（当前 ${cl.n}/4）`);
+  return cl.n - before;
 }
 
 function reverseSelfStatDown(c) {
@@ -422,7 +472,7 @@ export function buildMetaBatch3B(h) {
       const st = ensureTs(c.self);
       const cnt = leichenCount(c.self);
       if (cnt > 0) {
-        st['counter:leichen'].n = cnt - 1;
+        consumeLeichen(c.self, 1);
         st['leiyi:executeTarget'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: c.target.monsterId};
         c.log(`${c.self.name} 消耗 1 颗雷辰，声明 ${c.target.name} 为秒杀对象！`);
       }
@@ -430,14 +480,9 @@ export function buildMetaBatch3B(h) {
     2572: after((c) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
         applyStatus(c.self, 32, 3, c.log, c.self, false, c.random, {convert: true}); // 雷解 (id 32)
-        const st = ensureTs(c.self);
-        const cl = st['counter:chenlv'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-        cl.n = Math.min(4, cl.n + 1);
-        st['counter:chenlv'] = cl;
-        const lc = st['counter:leichen'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-        lc.n = Math.min(4, lc.n + 1);
-        st['counter:leichen'] = lc;
-        c.log(`${c.self.name} 击败对手，进入雷解并获得 1 点辰律（当前 ${cl.n}/4）`);
+        // 己方获得 1 点辰律（辰律额外视为点亮的雷辰，不再重复点亮自身雷辰）
+        grantChenlv(c.self, 1, c.state?.round ?? 0, c.log);
+        c.log(`${c.self.name} 击败对手，进入雷解并获得 1 点辰律（当前 ${chenlvPoints(c.self)}/4）`);
       }
     }),
     2573: pow((c) => {

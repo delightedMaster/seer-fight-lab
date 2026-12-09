@@ -261,13 +261,17 @@ export function runAttackDamagePipeline({
   const halveMul = amount > 0 ? halvingMultiplier(target, move.Category, move.Type, data?.types, log) : 1;
   const foeAuraMul = foeReductionAuraMul(auraEntries);
   let extraPenaltyMul = 1;
+  // 攻击方自身的减伤惩罚（不属于对手的伤害减少效果），单独记录以便 foeReduceCapPct 只限制对手的减伤
+  let selfPenaltyMul = 1;
   // 威怯：自身造成的非真实伤害额外减少 60%（乘算）
   if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
     extraPenaltyMul *= 0.4;
+    selfPenaltyMul *= 0.4;
   }
   // 武诛：自身体力低于 1/2 时造成的攻击伤害额外减少 50%（乘算）
   if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') && self.hp * 2 < self.maxHp) {
     extraPenaltyMul *= 0.5;
+    selfPenaltyMul *= 0.5;
   }
   // 天启星魂星盘转动当回合/下回合 99% 额外减伤（可被无视减伤 100% 穿透）
   const dialGuard = target.traitState?.['star:dialGuard'];
@@ -289,6 +293,11 @@ export function runAttackDamagePipeline({
   const effFoeAuraMul = bypassReduce && foeAuraMul < 1 ? 1 : foeAuraMul;
   const effTraitAddPct = bypassReduce && traitAddReducePct > 0 ? 0 : traitAddReducePct;
   amount = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * extraPenaltyMul, effTraitAddPct);
+  // 万霆神律·雷伊 2146：对手的伤害减少效果（点数 + 百分比）合计比例不超过 foeReduceCapPct
+  if (strike.foeReduceCapPct != null && preMitigate > 0) {
+    const capFloor = Math.floor(preMitigate * selfPenaltyMul * (100 - strike.foeReduceCapPct) / 100);
+    if (amount < capFloor) amount = capFloor;
+  }
   traces.REDUCE_PCT = amount;
 
   // 7. FLOOR (保底伤害 447 / 871 / 魔王咒怨 3%/层：在减伤之后、锁伤与挡伤之前)
