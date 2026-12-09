@@ -184,6 +184,7 @@ export function clearMoveSlotsPp(target, slots, ctx) {
     let keep = 0;
     let keepByGem = false;
     let keepByQh = false;
+    let keepByJin = false;
     if (pvp && slot.gemId) {
       const gem = gemById(slot.gemId, gemsData);
       for (const eff of gem?.skillEffects ?? []) {
@@ -197,13 +198,21 @@ export function clearMoveSlotsPp(target, slots, ctx) {
     if (qhLayers > 0) {
       const qKeep = Math.min(slot.pp, qhLayers);
       if (qKeep > 0) {
-        if (qKeep >= keep) { keep = qKeep; keepByQh = true; }
+        if (qKeep >= keep) { keep = qKeep; keepByQh = true; keepByGem = false; }
         qhTriggered = true;
       }
     }
+    const jinKeep = ctx?.onClearPpKeep ? ctx.onClearPpKeep(target, slot) : 0;
+    if (jinKeep > keep) {
+      keep = jinKeep;
+      keepByJin = true;
+      keepByQh = false;
+      keepByGem = false;
+    }
     if (keep > 0) {
       if (slot.pp > keep) { slot.pp = keep; changed = true; }
-      if (keepByQh) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发琼华之庇，保留 ${slot.pp} 点 PP`);
+      if (keepByJin) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发「金之肃革」，保留 ${slot.pp} 点 PP`);
+      else if (keepByQh) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发琼华之庇，保留 ${slot.pp} 点 PP`);
       else if (keepByGem) ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
     } else {
       slot.pp = 0;
