@@ -5,9 +5,12 @@ import {createBattle,stepBattle,skillPools,support,defaultStats,experimentalPlan
 import {classifyEffectText,familyLabel} from './effect-families.mjs';
 import {SELF_PP_RESTORE_IDS} from './effects/conditional-heal.mjs';
 
-// Effects that legitimately put PP back on the slot that was just used.
-// 1237 zeroes every move's PP (the used one included), so its PP is relaxed like a restore effect.
-const PP_RESTORE_EFFECTS=new Set([598,1237,...SELF_PP_RESTORE_IDS]);
+// Effects that legitimately put PP back on (or zero out) the slot that was just used.
+// 1237 zeroes every move's PP (the used one included); 2295 consumes all PP of the used move (魔王咒怨).
+// 1655 (turn-end PP restore), 2274 (full PP restore), 2493 (PP restore + true dmg), 2591 (un-KO PP restore).
+// 2218 with client status 33 (星赐) restores 2 PP to all skills at round end.
+const PP_RESTORE_EFFECTS=new Set([598,1237,1655,2274,2295,2493,2591,...SELF_PP_RESTORE_IDS]);
+const adjustsUsedMovePp=e=>PP_RESTORE_EFFECTS.has(e.id)||(e.id===2218&&e.args?.[1]===33);
 const RANGES=[{key:'1-2999',min:1,max:2999},{key:'3000-'+MAX_MONSTER_ID,min:3000,max:MAX_MONSTER_ID}];
 const UNSETTLED=/^效果 (\d+) 未结算(?:（[^）]*）)?：(.*)$/;
 
@@ -26,7 +29,7 @@ function smoke(id,monster,pools,move,mode){
   assert.equal(after.round,1);
   const pp=after.fighters[0].moves.find(x=>x.id===id).pp;
   const plan=experimentalPlan(move,data);
-  if(plan.effects.some(e=>PP_RESTORE_EFFECTS.has(e.id))) assert.ok(pp>=0&&pp<=move.MaxPP,`PP ${pp} 超出 0–${move.MaxPP}`);
+  if(plan.effects.some(adjustsUsedMovePp)) assert.ok(pp>=0&&pp<=move.MaxPP,`PP ${pp} 超出 0–${move.MaxPP}`);
   else assert.equal(pp,move.MaxPP-1);
   assert.ok(after.events.some(e=>e.side===0&&e.moveId===id));
   for(const f of after.fighters){

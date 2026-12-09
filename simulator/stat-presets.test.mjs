@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   MINTMARKS_HOLY_WAR_ALPHA,
   applyEquipment,
@@ -15,7 +16,7 @@ import { createBattle, defaultStats } from './engine.mjs';
 import { loadData } from './data.mjs';
 import { buildCatalog } from './catalog.mjs';
 
-const dataRoot = process.env.SEER_DATA_DIR || '/tmp/seer-data-lab';
+const dataRoot = process.env.SEER_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
 const clientMonsters = path.join(dataRoot, 'client-decoded', 'monsters.json');
 
 /** Race values checked against the panels called out for 4439 / 4774 / 4778. */

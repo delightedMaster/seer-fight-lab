@@ -18,13 +18,22 @@ import {
   actingSpeed,
   parseEffects,
   getMoveById,
+  experimentalPlan,
+  support,
 } from '../simulator/engine.mjs';
 import {
   isControlled,
   hasStatusImmunity,
+  hasControlImmunity,
   STATUS_INFLICT,
   STATUS_DEFS,
 } from '../simulator/statuses.mjs';
+import {
+  CHARACTERISTICS,
+  effectiveCharacteristicChance,
+  isDs001ComputeLimited,
+  applyHeroPreceptChance,
+} from '../simulator/equipment/characteristics.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {mirrorCount} from '../simulator/effects/meta-batch1.mjs';
 import {shentuLayers, nimingLayers, huangguLayers} from '../simulator/effects/meta-batch1b.mjs';
@@ -75,8 +84,65 @@ function collectControlStatuses(fighter, moveById) {
   return out;
 }
 
-/** Check whether `fighter` carries any control-inflicting move (including meta custom effects). */
-function hasControlThreat(fighter, moveById) {
+function hasUsableMoveOfCategory(fighter, moveById, categories) {
+  for (const slot of fighter?.moves || []) {
+    if (slot.pp <= 0) continue;
+    const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
+    if (mv && categories.includes(Number(mv.Category))) return true;
+  }
+  return false;
+}
+
+/**
+ * Standing next-turn trigger chance (0..100) for probabilistic characteristics at a leaf state.
+ * Accounts for DS-001 (4797) compute reserve (>= 50 -> next-turn 算力乱流 100%), 算力限制, and 英雄之诫.
+ */
+function standingCharacteristicChance(fighter, state, side) {
+  const ch = fighter?.characteristic ? CHARACTERISTICS[fighter.characteristic] : null;
+  if (!ch?.probabilistic) return 0;
+  if (isDs001ComputeLimited(fighter, state, side)) return 0;
+  const dsNextTurb = fighter.monsterId === 4797 && (fighter.traitState?.['ds:compute']?.n ?? 0) >= 50;
+  const base = dsNextTurb ? 100 : (ch.instakillPct ?? ch.chancePct ?? 0);
+  return applyHeroPreceptChance(fighter, base);
+}
+
+/** Whether `target` blocks active-toxic (颤栗/静电) control statuses (matches simulator/statuses.mjs). */
+function isBlockedFromActiveToxic(target, attacker) {
+  if (!target || target.hp <= 0) return true;
+  if (attacker?._shenhunIgnoreStatus === true) return false;
+  if (hasStatusImmunity(target) && (target.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.id === 48)) {
+    return true;
+  }
+  if (hasControlImmunity(target)) return true;
+  return false;
+}
+
+function activeEndureKeepHp(fighter) {
+  let keep = 0;
+  for (const e of fighter?.effects || []) {
+    if (!e.delay && (e.turns == null || e.turns > 0) && (e.hits == null || e.hits > 0)
+        && e.spec?.op === 'incoming' && e.spec.endure != null && e.spec.endure !== false) {
+      const k = e.spec.endure === true ? 1 : Number(e.spec.endure);
+      if (k > keep) keep = k;
+    }
+  }
+  return keep;
+}
+
+function teamBagZhakesi(state, side) {
+  const list = isTeamBattle(state) ? (state.teams?.[side] || []) : (state.fighters?.[side] ? [state.fighters[side]] : []);
+  return list.filter(f => f && f.monsterId === 4762 && !f.vanished
+    && (f.traits || []).some(t => t.op === 'zhakesiOutgoing'));
+}
+
+/** Check whether `fighter` carries any control-inflicting move (including meta custom effects & active-toxic traits). */
+function hasControlThreat(fighter, moveById, state = null, side = null) {
+  if (!fighter) return false;
+  if ((fighter.characteristic === 'zhanli' || fighter.characteristic === 'jingdian')
+      && hasUsableMoveOfCategory(fighter, moveById, [1])
+      && standingCharacteristicChance(fighter, state, side) > 0) {
+    return true;
+  }
   for (const slot of fighter.moves || []) {
     if (slot.pp <= 0) continue;
     const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
@@ -106,10 +172,11 @@ function resistanceScoreAgainst(defender, attacker, moveById) {
   return best;
 }
 
-function activeTacticalScore(self, foe, state, data, moveById) {
+function activeTacticalScore(self, foe, state, data, moveById, selfSide = null) {
   if (!self || self.hp <= 0) return -0.35;
   let s = 0;
   const hpRatio = clamp(self.hp / Math.max(1, self.maxHp), 0, 1);
+  const foeSide = selfSide != null ? 1 - selfSide : null;
 
   // Active HP matters, with mild concavity (surviving at 35% in Seer can still heal back).
   s += 0.16 * Math.sqrt(hpRatio);
@@ -129,7 +196,7 @@ function activeTacticalScore(self, foe, state, data, moveById) {
   s += 0.022 * clamp(spdStage, -4, 6);
 
   // Control status & status protection (weight protection higher when foe actually has control).
-  const foeCtrl = hasControlThreat(foe, moveById);
+  const foeCtrl = hasControlThreat(foe, moveById, state, foeSide);
   const BENEFICIAL_STATUS = new Set([26, 29, 31, 33]); // 超频, 星赐, 砥砺, 星哲
   if (isControlled(self)) {
     s -= 0.14;
@@ -185,6 +252,29 @@ function activeTacticalScore(self, foe, state, data, moveById) {
   if (gu > 0) s -= Math.min(4, gu) * 0.016;
   const curse = devilCurseLayers(self);
   if (curse > 0) s += Math.min(6, curse) * 0.018;
+
+  // 极渊DS-001 (4797) 算力储备 / 算力乱流 & 概率特性 (瞬杀/回神/颤栗/静电) 持续威胁估值
+  const dsCompute = self.monsterId === 4797 ? (self.traitState?.['ds:compute']?.n ?? 0) : 0;
+  if (dsCompute > 0) {
+    s += 0.015 * Math.min(2, dsCompute / 50);
+  }
+  const standChPct = standingCharacteristicChance(self, state, selfSide);
+  if (standChPct > 0) {
+    const chId = self.characteristic;
+    if (chId === 'zhanli' || chId === 'jingdian') {
+      if (hasUsableMoveOfCategory(self, moveById, [1]) && (!foe || foe.hp <= 0 || !isBlockedFromActiveToxic(foe, self))) {
+        s += standChPct >= 100 ? 0.068 : 0.016 * (standChPct / 8);
+      }
+    } else if (chId === 'shunsha') {
+      const blockedByXuanwu = foe?.traitState?.['xuanwu:immuneKill']?.b === (state?.round ?? -1);
+      const hasBagZks = foeSide != null && teamBagZhakesi(state, foeSide).length > 0;
+      if (hasUsableMoveOfCategory(self, moveById, [1, 2]) && !blockedByXuanwu && !hasBagZks) {
+        s += standChPct >= 100 ? 0.11 : 0.012 * (standChPct / 3);
+      }
+    } else if (chId === 'huishen') {
+      s += standChPct >= 100 ? 0.045 : (hpRatio <= 0.45 ? 0.016 : 0.010) * (standChPct / 8);
+    }
+  }
 
   // Resistance matchup vs foe's control when not currently immune.
   if (foeCtrl && !hasImm) {
@@ -243,8 +333,8 @@ export function evaluatePeakStateA(state, data, moveById) {
   const hpDiff = (hpQualA - hpQualB) / k;
   const ppDiff = clamp((totalPpA - totalPpB) / (k * 20), -1, 1);
 
-  const actA = activeTacticalScore(state.fighters[0], state.fighters[1], state, data, moveById);
-  const actB = activeTacticalScore(state.fighters[1], state.fighters[0], state, data, moveById);
+  const actA = activeTacticalScore(state.fighters[0], state.fighters[1], state, data, moveById, 0);
+  const actB = activeTacticalScore(state.fighters[1], state.fighters[0], state, data, moveById, 1);
   const activeDiff = actA - actB;
 
   // Alive advantage dominates in 6v6; active tactical advantage scales smoothly.
@@ -252,6 +342,187 @@ export function evaluatePeakStateA(state, data, moveById) {
     + (hasTeams ? 0.36 * aliveDiff + 0.16 * hpDiff + 0.34 * Math.tanh(activeDiff * 1.8) + 0.02 * ppDiff
                 : 0.44 * Math.tanh((hpDiff * 0.8 + activeDiff * 1.9)));
   return clamp(raw, 0.01, 0.99);
+}
+
+/**
+ * Deterministic analytical expected-value adjustment on top of a `meanRoll: true` transition.
+ *
+ * `engine.mjs` under `meanRoll: true` already triggers probabilistic characteristics whose effective
+ * chance is >= 100% (e.g. DS-001 算力乱流 + 颤栗/静电 or 算力共振 + 瞬杀/回神, or 英雄之诫 >50% -> 100%),
+ * while skipping <100% random rolls (瞬杀 3%, 颤栗/静电 8%, 回神 8%).
+ * This function adds the exact first-order counterfactual EV `p * (V_triggered - V_base)` for any
+ * skipped <100% probabilistic characteristic without extra rollouts or RNG jitter.
+ */
+export function evaluateTransitionValueA(prevState, pair, nextState, data, moveById, options = {}) {
+  const baseValA = evaluatePeakStateA(nextState, data, moveById);
+  if (options.probTraitEv === false || options.meanRoll === false) return baseValA;
+
+  const f0 = nextState.fighters?.[0];
+  const f1 = nextState.fighters?.[1];
+  const hasProb = Boolean(
+    (f0?.characteristic && CHARACTERISTICS[f0.characteristic]?.probabilistic) ||
+    (f1?.characteristic && CHARACTERISTICS[f1.characteristic]?.probabilistic),
+  );
+  if (!hasProb) return baseValA;
+
+  const round = nextState.round;
+  const hasTeams = isTeamBattle(nextState);
+  let delta = 0;
+
+  for (let s = 0; s < 2; s++) {
+    const opp = 1 - s;
+    const actor = nextState.fighters[s];
+    const target = nextState.fighters[opp];
+    if (!actor || !target) continue;
+
+    // 1. Defender-side 回神 (huishen): triggers when attack damage leaves 0 < hp <= maxHp / 8.
+    if (!nextState.result && actor.characteristic === 'huishen' && actor.hp > 0
+        && actor.hp * 8 <= actor.maxHp
+        && actor.lastAttackTakenRound === round && (actor.lastAttackTaken ?? 0) > 0) {
+      const hsPct = effectiveCharacteristicChance(actor, nextState, s);
+      if (hsPct > 0 && hsPct < 100) {
+        const origHp = actor.hp;
+        let vHeal = baseValA;
+        try {
+          actor.hp = actor.maxHp;
+          vHeal = evaluatePeakStateA(nextState, data, moveById);
+        } finally {
+          actor.hp = origHp;
+        }
+        delta += (hsPct / 100) * (vHeal - baseValA);
+      }
+    }
+
+    // 2. Attacker-side 瞬杀 (shunsha) & 颤栗/静电 (zhanli/jingdian) on connecting attacks.
+    const chId = actor.characteristic;
+    if (chId !== 'shunsha' && chId !== 'zhanli' && chId !== 'jingdian') continue;
+    const act = pair?.[s];
+    if (typeof act !== 'number') continue;
+    const mv = moveById.get(act) ?? getMoveById(data, act);
+    if (!mv) continue;
+    const cat = Number(mv.Category);
+    if (cat !== 1 && cat !== 2) continue;
+    if ((chId === 'zhanli' || chId === 'jingdian') && cat !== 1) continue;
+    if (target.hp <= 0) continue;
+
+    const chPct = effectiveCharacteristicChance(actor, nextState, s);
+    if (!(chPct > 0 && chPct < 100)) continue;
+    if (nextState.sideState?.[s]?.lastRoundAtkImmuned === round) continue;
+
+    const prevActor = prevState?.fighters?.[s];
+    const oppAct = pair?.[opp];
+    const prevDef = (oppAct && typeof oppAct === 'object' && oppAct.type === 'switch')
+      ? target
+      : prevState?.fighters?.[opp];
+    if (prevActor && prevDef && previewAttackDamage(prevActor, prevDef, mv, data).factor <= 0) continue;
+
+    const hitShield = prevDef && prevDef.monsterId === target.monsterId && (prevDef.shield ?? 0) > (target.shield ?? 0);
+    const connected = (target.lastAttackTakenRound === round && (target.lastAttackTaken ?? 0) > 0)
+      || (target.roundSkillDmg?.r === round && target.roundSkillDmg.n > 0)
+      || (actor.roundAtkDealt?.r === round && actor.roundAtkDealt.n > 0)
+      || hitShield;
+    if (!connected) continue;
+
+    const p = chPct / 100;
+
+    if (chId === 'shunsha') {
+      if ((nextState.boss ?? 0) === 0 && target.traitState?.['xuanwu:immuneKill']?.b === round) continue;
+      const bagZks = (nextState.boss ?? 0) === 0 ? teamBagZhakesi(nextState, opp) : [];
+      if (bagZks.length > 0) {
+        // 咤克斯位于对方背包：瞬杀被拦截并转化为对手 咤克斯 +1 层魔王咒怨（对攻击方不利）
+        const sign = s === 0 ? 1 : -1;
+        delta += p * (-sign * 0.018 * bagZks.length);
+        continue;
+      }
+      const keepHp = activeEndureKeepHp(target);
+      const origHp = target.hp;
+      const origResult = nextState.result;
+      let vKill = baseValA;
+      try {
+        target.hp = keepHp > 0 ? Math.min(origHp, keepHp) : 0;
+        if (target.hp <= 0) {
+          if (!hasTeams) {
+            nextState.result = s === 0 ? 'A' : 'B';
+          } else {
+            const oppAlive = (nextState.teams?.[opp] || []).some(m => m && m.hp > 0);
+            if (!oppAlive) nextState.result = s === 0 ? 'A' : 'B';
+          }
+        }
+        vKill = evaluatePeakStateA(nextState, data, moveById);
+      } finally {
+        target.hp = origHp;
+        nextState.result = origResult;
+      }
+      delta += p * (vKill - baseValA);
+    } else if (!nextState.result && actor.hp > 0 && !isControlled(target) && !isBlockedFromActiveToxic(target, actor)) {
+      const ch = CHARACTERISTICS[chId];
+      const statuses = Array.isArray(target.statuses) ? target.statuses : (target.statuses = []);
+      const injected = {id: ch.statusId, turns: 2};
+      let vCtrl = baseValA;
+      try {
+        statuses.push(injected);
+        vCtrl = evaluatePeakStateA(nextState, data, moveById);
+      } finally {
+        const idx = statuses.lastIndexOf(injected);
+        if (idx >= 0) statuses.splice(idx, 1);
+      }
+      // If attacker moved first and target dealt attack damage this turn, active-toxic control also interrupts target's hit.
+      let interruptBonus = 0;
+      if (prevActor && prevDef && actor.lastAttackTakenRound === round && (actor.lastAttackTaken ?? 0) > 0) {
+        const oppMv = typeof oppAct === 'number' ? (moveById.get(oppAct) ?? getMoveById(data, oppAct)) : null;
+        const myPrio = Number(mv.Priority ?? 0);
+        const oppPrio = oppMv ? Number(oppMv.Priority ?? 0) : 0;
+        const movedFirst = myPrio > oppPrio
+          || (myPrio === oppPrio && actingSpeed(prevActor, prevDef, prevState) > actingSpeed(prevDef, prevActor, prevState));
+        if (movedFirst) {
+          const sign = s === 0 ? 1 : -1;
+          interruptBonus = sign * 0.06 * clamp(actor.lastAttackTaken / Math.max(1, actor.maxHp), 0, 1);
+        }
+      }
+      delta += p * (clamp(vCtrl + interruptBonus, 0.01, 0.99) - baseValA);
+    }
+  }
+
+  if (delta === 0) return baseValA;
+  return clamp(baseValA + delta, 0.01, 0.99);
+}
+
+/**
+ * Audit every monster in `roster` for unimplemented move limitations so RL bridges/workers using
+ * `skipLimitations: true` on the hot reset path never silently swallow real core-pool warnings.
+ */
+export function auditRosterMoveLimitations(roster, data) {
+  const moveById = new Map((data?.moves || []).map(m => [m.ID, m]));
+  const issues = [];
+  for (const entry of roster || []) {
+    for (const moveId of entry.moveIds || []) {
+      const mv = moveById.get(moveId);
+      if (!mv) {
+        issues.push({
+          monsterId: entry.id,
+          monsterName: entry.name,
+          moveId,
+          moveName: null,
+          warnings: [`技能 ${moveId} 不存在`],
+          supportReason: 'missing-move',
+        });
+        continue;
+      }
+      const sup = support(mv, data);
+      const plan = experimentalPlan(mv, data);
+      if (!sup.ok || plan.warnings.length > 0) {
+        issues.push({
+          monsterId: entry.id,
+          monsterName: entry.name,
+          moveId,
+          moveName: mv.Name,
+          warnings: plan.warnings,
+          supportReason: sup.ok ? null : sup.reason,
+        });
+      }
+    }
+  }
+  return issues;
 }
 
 /** Score a switch-in candidate `cand` against active `foe`. */
@@ -356,6 +627,12 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
   // 3. Best utility / control / buff / immunity / heal move
   let bestUtilAct = null, bestUtilScore = -1;
 
+  const foeStandChPct = standingCharacteristicChance(foe, state, foeSide);
+  const foeToxicCtrl = (foe.characteristic === 'zhanli' || foe.characteristic === 'jingdian')
+    && foeStandChPct > 0 && !isBlockedFromActiveToxic(target, foe);
+  const foeShunshaThreat = foe.characteristic === 'shunsha' && foeStandChPct > 0
+    && !((state.boss ?? 0) === 0 && target.traitState?.['xuanwu:immuneKill']?.b === state.round);
+
   for (const a of legal) {
     if (a >= 5) continue;
     const slot = a < 4 ? regSlots[a] : fifthSlot;
@@ -366,13 +643,15 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
 
     const prio = Number(mv.Priority ?? 0);
     if (prio > 0 && [1, 2].includes(Number(mv.Category))) {
-      const ps = prio * 100 + dmg * 0.5;
+      const ps = prio * 100 + dmg * 0.5 + (foeToxicCtrl && Number(mv.Category) === 1 ? (foeStandChPct >= 100 ? 180 : 40) : 0);
       if (ps > bestPrioScore) { bestPrioScore = ps; bestPrioAct = a; }
     }
 
     const effs = mv.SideEffect || [];
     let u = 0;
     if (Number(mv.Category) === 4) u += 1.5;
+    if (foeToxicCtrl && Number(mv.Category) === 1) u += foeStandChPct >= 100 ? 3.2 : 1.4;
+    if (foeShunshaThreat && [1, 2].includes(Number(mv.Category))) u += foeStandChPct >= 100 ? 3.5 : 0.8;
     if (effs.some(id => CONTROL_MOVE_EFFECTS.has(id))) u += hasStatusImmunity(target) ? 0.4 : 3.0;
     if (effs.some(id => IMMUNE_OR_REFLECT_EFFECTS.has(id))) u += hasStatusImmunity(foe) ? 0.3 : 2.5;
     if (effs.some(id => BUFF_EFFECTS.has(id))) u += 2.0;
@@ -408,7 +687,9 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
 }
 
 /** Fast 1-ply value estimate of a non-terminal child state (used as the 2nd ply of selective lookahead). */
-function fastSecondPlyValue(childState, side, data, moveById) {
+function fastSecondPlyValue(childState, side, data, moveById, options = {}) {
+  const meanRoll = options.meanRoll !== false;
+  const stepOpts = {silent: true, meanRoll};
   if (childState.result) {
     const va = evaluatePeakStateA(childState, data, moveById);
     return side === 0 ? va : 1 - va;
@@ -429,7 +710,7 @@ function fastSecondPlyValue(childState, side, data, moveById) {
       const sw1 = rankSwitchActions(childState, 1, l1, data, moveById, 1)[0] ?? l1[0];
       a1 = actionIndexToEngine(childState, 1, sw1);
     }
-    const postSw = stepBattle(childState, [a0, a1], data, undefined, {silent: true, meanRoll: true});
+    const postSw = stepBattle(childState, [a0, a1], data, undefined, stepOpts);
     const va = evaluatePeakStateA(postSw, data, moveById);
     return side === 0 ? va : 1 - va;
   }
@@ -444,8 +725,8 @@ function fastSecondPlyValue(childState, side, data, moveById) {
     for (const fa of foeCands) {
       const foeEng = actionIndexToEngine(childState, 1 - side, fa);
       const pair = side === 0 ? [myEng, foeEng] : [foeEng, myEng];
-      const next2 = stepBattle(childState, pair, data, undefined, {silent: true, meanRoll: true});
-      const va = evaluatePeakStateA(next2, data, moveById);
+      const next2 = stepBattle(childState, pair, data, undefined, stepOpts);
+      const va = evaluateTransitionValueA(childState, pair, next2, data, moveById, options);
       const v = side === 0 ? va : 1 - va;
       if (v < worst) worst = v;
     }
@@ -460,6 +741,8 @@ function fastSecondPlyValue(childState, side, data, moveById) {
 export function getTeacherPolicy(state, side, data, moveById, options = {}) {
   const depth2 = options.depth2 !== false;
   const iterations = options.iterations ?? 300;
+  const meanRoll = options.meanRoll !== false;
+  const stepOpts = {silent: true, meanRoll};
   const K = isTeamBattle(state) ? state.teams[side].length : 1;
   const mask = getLegalActionMask(state, side, K);
   const legal = [];
@@ -484,8 +767,8 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
     for (const a of swLegal) {
       const eng = actionIndexToEngine(state, side, a);
       const pair = side === 0 ? [eng, null] : [null, eng];
-      const postSw = stepBattle(state, pair, data, undefined, {silent: true, meanRoll: true});
-      const v = fastSecondPlyValue(postSw, side, data, moveById);
+      const postSw = stepBattle(state, pair, data, undefined, stepOpts);
+      const v = fastSecondPlyValue(postSw, side, data, moveById, options);
       const heur = scoreSwitchCandidate(state.teams[side][a - 7], state.fighters[1 - side], state, data, moveById);
       const combined = v + 0.04 * heur;
       if (combined > bestScore) { bestScore = combined; bestAct = a; }
@@ -507,8 +790,8 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
     for (let j = 0; j < m; j++) {
       const foeEng = actionIndexToEngine(state, 1 - side, foeCands[j]);
       const pair = side === 0 ? [myEng, foeEng] : [foeEng, myEng];
-      const next = stepBattle(state, pair, data, undefined, {silent: true, meanRoll: true});
-      const va = evaluatePeakStateA(next, data, moveById);
+      const next = stepBattle(state, pair, data, undefined, stepOpts);
+      const va = evaluateTransitionValueA(state, pair, next, data, moveById, options);
       matrix[i][j] = side === 0 ? va : 1 - va;
       nextStates[i][j] = next;
     }
@@ -534,7 +817,7 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
       for (const j of topCols) {
         const child = nextStates[i][j];
         if (!child || child.result) continue;
-        const v2 = fastSecondPlyValue(child, side, data, moveById);
+        const v2 = fastSecondPlyValue(child, side, data, moveById, options);
         matrix[i][j] = 0.35 * matrix[i][j] + 0.65 * v2;
       }
     }

@@ -1,10 +1,11 @@
 // Requires SEER_DATA_DIR (or default data/) with client-decoded battle data; see docs/simulator.md.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { loadData } from './data.mjs';
 import { createBattle, stepBattle, support, parseEffects, skillPools } from './engine.mjs';
 
-const dataRoot = process.env.SEER_DATA_DIR || '/tmp/seer-data-lab';
+const dataRoot = process.env.SEER_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
 
 function fourMoves(monster, data, includeId) {
   const pools = skillPools(monster);
