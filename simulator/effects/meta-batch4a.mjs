@@ -1,6 +1,6 @@
 // Meta Top 30 Batch 4A skill SideEffects:
 // 帝录天锋 (4903), 帝皇铠甲 (4930), 魂帝·天循道 (3847), 圣灵守护奥斯卡 (3425), 魔灵王·斯摩亚蒂 (3541).
-import {STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown, typeComponents} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
@@ -105,6 +105,151 @@ export function grantWuxingMark(state, side, key, turns, log) {
   return true;
 }
 
+// =================== 魂帝·天循道 咽咎尸骸 (effectDes:530 / SE 2526) ===================
+export function yanjiuCount(f) {
+  return Math.max(0, f?.traitState?.['counter:yanjiu']?.n ?? 0);
+}
+
+export function yanjiuBonusDamage(f) {
+  return Math.max(0, f?.traitState?.['yanjiu:bonusDmg']?.n ?? 0);
+}
+
+export function summonYanjiuCorpse(f, delta = 1, log) {
+  if (!f || !(delta > 0)) return 0;
+  const st = ensureTs(f);
+  const rec = st['counter:yanjiu'] ?? {k: 'counter', a: 1, p: 0, l: 1, b: 0, e: 0, n: 0};
+  rec.n += delta;
+  rec.l = 1; // 下场保留
+  st['counter:yanjiu'] = rec;
+  log?.(`${f.name} 召唤 ${delta} 具「咽咎尸骸」（当前 ${rec.n} 具）`);
+  return rec.n;
+}
+
+export function vanishOneDeadForYanjiu(state, self, log) {
+  if (!state?.teams || !self) return false;
+  for (const s of [0, 1]) {
+    for (const mate of state.teams[s] || []) {
+      if (mate && mate !== self && mate.hp <= 0 && !mate.vanished) {
+        mate.vanished = true;
+        const n = summonYanjiuCorpse(self, 1, null);
+        log?.(`${self.name} 登场令阵亡的 ${mate.name} 消逝，召唤 1 具「咽咎尸骸」（当前 ${n} 具）`);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function recordYanjiuTypeStrip(self, strippedSingleCount, log) {
+  if (!self || yanjiuCount(self) <= 0 || !(strippedSingleCount > 0)) return 0;
+  const st = ensureTs(self);
+  const rec = st['yanjiu:bonusDmg'] ?? {k: 'counter', a: 1, p: 0, l: 1, b: 0, e: 0, n: 0};
+  const add = strippedSingleCount * 50;
+  rec.n += add;
+  rec.l = 1;
+  st['yanjiu:bonusDmg'] = rec;
+  log?.(`${self.name}「咽咎尸骸」响应系别剥离（${strippedSingleCount} 种单系别），本场咒骸魂契伤害 +${add}（累计 +${rec.n}）`);
+  return rec.n;
+}
+
+export function procYanjiuLethalBoost(self, state, log) {
+  if (!self || yanjiuCount(self) <= 0) return false;
+  const st = ensureTs(self);
+  const round = state?.round ?? 0;
+  if (st['yanjiu:lethalRound']?.a === 1 && st['yanjiu:lethalRound']?.b === round) return false;
+  st['yanjiu:lethalRound'] = {k: 'mark', a: 1, p: 0, l: 1, b: round, e: 0};
+  if (self.stats) {
+    for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) {
+      if (typeof self.stats[k] === 'number') self.stats[k] += 50;
+    }
+  }
+  if (typeof self.maxHp === 'number') self.maxHp += 50;
+  if (self.hp > 0) self.hp = Math.min(self.maxHp, self.hp + 50);
+  log?.(`${self.name}「咽咎尸骸」触发：本回合首次造成致死伤害，所有能力值 +50`);
+  return true;
+}
+
+export function procYanjiuActionEnd(c) {
+  const self = c?.self;
+  const target = c?.target;
+  if (!self || !target || self.hp <= 0 || target.hp <= 0) return false;
+  if (yanjiuCount(self) <= 0) return false;
+  const distinct = new Set((target.statuses || []).map(s => s.id)).size;
+  if (distinct < 6) return false;
+  const st = ensureTs(self);
+  st['counter:yanjiu'].n = Math.max(0, (st['counter:yanjiu']?.n ?? 1) - 1);
+  if (c.damage) {
+    c.damage(target, target.hp, {channel: 'trueDamage', source: self, instantKill: true});
+  } else {
+    target.hp = 0;
+  }
+  c.log?.(`${self.name} 消耗 1 具「咽咎尸骸」（剩余 ${st['counter:yanjiu'].n} 具），对手异常状态达 ${distinct} 种，触发秒杀！`);
+  return true;
+}
+
+// =================== 圣灵守护奥斯卡 星界圣令加护 (effectDes:561-563 / SE 2556) ===================
+export const OSCAR_BLESSINGS = [
+  {key: 'rong', name: '熔之加护', ids: [3, 20]},   // 烧伤(3)、焚烬(20)
+  {key: 'shuang', name: '霜之加护', ids: [2, 16]}, // 冻伤(2)、冰封(16)
+  {key: 'can', name: '灿之加护', ids: [10, 5]},    // 混乱(10)、麻痹(5)
+];
+
+function isOscarCarrier(f) {
+  return Boolean(f && (f.monsterId === 3425 || (f.moves || []).some(m => m.id === 38525)));
+}
+
+export function initOscarBlessings(state, side, log) {
+  if (!state || side == null || side < 0) return false;
+  const ss = ensureSideState(state, side);
+  if (ss.oscarBlessings && typeof ss.oscarBlessings === 'object') return false;
+  ss.oscarBlessings = {rong: true, shuang: true, can: true};
+  log?.('己方战斗开始获得「熔之加护」「霜之加护」「灿之加护」');
+  return true;
+}
+
+export function procOscarBlessingsEntry(state, side, fighter, log) {
+  if (!state || side == null || side < 0 || !isOscarCarrier(fighter)) return false;
+  const ss = ensureSideState(state, side);
+  if (!ss.oscarBlessings || typeof ss.oscarBlessings !== 'object') {
+    ss.oscarBlessings = {rong: true, shuang: true, can: true};
+    return true;
+  }
+  let restored = false;
+  for (const b of OSCAR_BLESSINGS) {
+    if (!ss.oscarBlessings[b.key]) {
+      ss.oscarBlessings[b.key] = true;
+      restored = true;
+    }
+  }
+  if (restored) log?.(`${fighter.name} 登场，已失效的星界加护重新生效`);
+  return restored;
+}
+
+export function procOscarBlessingsTurnEnd(state, side, log) {
+  if (!state || side == null || side < 0) return false;
+  const bl = state.sideState?.[side]?.oscarBlessings;
+  if (!bl || typeof bl !== 'object') return false;
+  const active = state.fighters?.[side];
+  if (!active || active.hp <= 0 || !active.statuses?.length) return false;
+  const oscarOnField = isOscarCarrier(active);
+  let any = false;
+  for (const b of OSCAR_BLESSINGS) {
+    if (!bl[b.key]) continue;
+    const matched = active.statuses.some(s => b.ids.includes(s.id));
+    if (!matched) continue;
+    active.statuses = active.statuses.filter(s => !b.ids.includes(s.id));
+    if (oscarOnField) {
+      active.nextPriority = (active.nextPriority ?? 0) + 1;
+      log?.(`${active.name} 触发「${b.name}」解除对应异常，下回合奥斯卡先制 +1`);
+    } else {
+      bl[b.key] = false;
+      log?.(`${active.name} 触发「${b.name}」解除对应异常（奥斯卡不在场，该加护失效直至奥斯卡登场）`);
+    }
+    any = true;
+  }
+  return any;
+}
+
 export function buildMetaBatch4A(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
   const out = apply => ({hooks: ['outgoing'], apply});
@@ -117,7 +262,15 @@ export function buildMetaBatch4A(h) {
       c.log(`${c.self.name} ${a[0]} 回合内造成的固定/百分比伤害提升 ${a[1]}%`);
     }),
     1655: after((c, a) => {
-      h.grantTurn(c.self, 1655, a[0], {spec: {op: 'turnEndRestoreAllPp', amount: a[2]}});
+      const foeDrain = a[1] > 0 ? a[1] : 0;
+      h.grantTurn(c.self, 1655, a[0], {
+        spec: {op: 'turnEndRestoreAllPp', amount: a[2], foeDrain},
+      });
+      if (foeDrain > 0) {
+        c.log(`${c.self.name} ${a[0]} 回合内每回合末降低对手全技能 ${foeDrain} 点 PP 并恢复自身全技能 ${a[2]} 点 PP`);
+      } else {
+        c.log(`${c.self.name} ${a[0]} 回合内每回合末恢复自身全技能 ${a[2]} 点 PP`);
+      }
     }),
     1959: {
       hooks: ['outgoing', 'afterAttack'],
@@ -134,7 +287,7 @@ export function buildMetaBatch4A(h) {
       },
     },
     2231: after((c, a) => {
-      h.delayedAura(c, 2231, a[0], {op: 'customSkillAura', kind: 'selfHpPink', frac: a[1]});
+      h.delayedAura(c, 2231, a[0], {op: 'customSkillAura', kind: 'selfHpPink', frac: a[1], attacksOnly: true});
     }),
     2269: {
       hooks: ['voided'],
@@ -152,15 +305,36 @@ export function buildMetaBatch4A(h) {
         const extra = a[0] > 0 ? Math.max(0, Math.floor((selfFifthPp - foeFifthPp) / a[0])) : 0;
         if (c.hook === 'priority') {
           if (extra > 0) c.priorityAdd += extra;
-          return;
+          return extra > 0;
+        }
+        if (extra <= 0) {
+          c.clearRound(c.target);
+          return true;
         }
         const pool = a.slice(1, 7).map(eng).filter(Boolean);
+        const totalPicks = extra * Math.max(1, a[7]);
+        const baseTurns = Math.max(1, a[8]);
         let any = false;
-        for (let k = 0; k < Math.max(1, a[7]) && pool.length; k++) {
-          const pick = pool[Math.floor(c.random() * pool.length)];
-          if (putStatus(c, 'foe', pick, a[8] || 1)) any = true;
+        const appliedIds = [];
+        if (pool.length) {
+          const distinctCount = Math.min(pool.length, totalPicks);
+          const chosen = h.pickSome(pool, distinctCount, c.random);
+          for (const sid of chosen) {
+            if (putStatus(c, 'foe', sid, baseTurns)) {
+              any = true;
+              appliedIds.push(sid);
+            }
+          }
+          // 若 PP 差推算次数超出异常池上限，将剩余步数的回合数累加至已附加异常上
+          const overflow = totalPicks - distinctCount;
+          for (let k = 0; k < overflow && appliedIds.length; k++) {
+            const sid = appliedIds[Math.floor(c.random() * appliedIds.length)];
+            const stEntry = (c.target.statuses || []).find(s => s.id === sid);
+            if (stEntry && stEntry.turns != null) stEntry.turns += baseTurns;
+          }
         }
         if (!any) c.clearRound(c.target);
+        return true;
       },
     },
     2477: after((c, a) => {
@@ -199,13 +373,11 @@ export function buildMetaBatch4A(h) {
       c.log(`${c.self.name} ${a[0]} 回合内免疫并反弹固定与百分比伤害`);
     }),
     1874: out((c) => {
-      // 攻击时将自身能力下降视为能力提升
-      let hasNeg = false;
-      for (const k of ['atk', 'spAtk']) if ((c.self.stages?.[k] ?? 0) < 0) hasNeg = true;
-      if (hasNeg) c.invertSelfDown = true;
+      // 攻击时将自身全属性能力下降视为相应的能力提升状态（覆盖全部 STAT_KEYS，不止 atk/spAtk）
+      if (STAT_KEYS.some(k => (c.self.stages?.[k] ?? 0) < 0)) c.invertSelfDown = true;
     }),
     1926: after((c, a) => {
-      h.grantTurn(c.self, 1926, null, {hits: a[0], spec: {op: 'ignoreAttackImmune'}});
+      h.grantTurn(c.self, 1926, null, {hits: a[0], spec: {op: 'ignoreAttackImmune', attacksOnly: true}});
     }),
     2040: after((c, a) => {
       if (!c.state) return;
@@ -231,14 +403,14 @@ export function buildMetaBatch4A(h) {
       const tot = wuxingTotalTurns(c.state);
       const t = a[0] > 0 ? Math.min(5, Math.floor(tot / a[0]) * a[1]) : 0;
       if (t > 0) {
-        h.grantTurn(c.self, 2527, t, {spec: {op: 'immunePink'}});
+        h.grantTurn(c.self, 2527, t, {spec: {op: 'incoming', kind: 'pink', pct: 100}});
         c.log(`${c.self.name} 借五行印记 ${t} 回合内免疫固定与百分比伤害`);
       }
     }),
     2528: after((c, a) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
         ensureTs(c.self)['armor:koHeal'] = {k: 'mark', a: 1, p: 0, l: 1, b: c.state?.round ?? 0, e: 0, n: a[0]};
-        h.grantTurn(c.self, 2528, null, {hits: 1, spec: {op: 'outgoingBonusPinkFromHeal', pct: a[1]}});
+        h.grantTurn(c.self, 2528, null, {hits: 1, spec: {op: 'outgoingBonusPinkFromHeal', pct: a[1], healFrac: a[0]}});
       }
     }),
     2529: after((c, a) => {
@@ -321,28 +493,76 @@ export function buildMetaBatch4A(h) {
       if ((c.rawFactor ?? 1) > 1) c.priorityAdd += 1;
     }),
     2284: after((c, a) => {
-      if (c.target.hp <= 0) return;
-      const sid = CTRL_IDS[Math.floor(c.random() * CTRL_IDS.length)];
-      const ok = sid && putStatus(c, 'foe', sid, null);
-      if (!ok) {
-        const dealt = h.hurt(c, c.target, {fixed: a[1]}, 'fixed');
-        c.log(`${c.self.name} 触发咒骸魂契，附加 ${dealt} 点固定伤害`);
+      if (c.target.hp <= 0) return false;
+      // 若对手不为普通系(8)则剥夺对手的系别，每剥夺1种单系别附1种控制异常；咽咎尸骸每剥夺1种单系别令本场咒骸魂契+50伤害
+      if (c.target.type === 8) return false;
+      const stripped = typeComponents(c.target.type, c.state?.data?.types ?? c.state?.data);
+      const count = Math.max(1, stripped.length);
+      if (!c.target.typeLocked) {
+        c.target.baseType ??= c.target.type;
+        c.target.type = 8;
+        c.log(`${c.self.name} 剥夺了 ${c.target.name} 的系别（变为普通系）`);
       }
+      recordYanjiuTypeStrip(c.self, count, c.log);
+      const bonus = yanjiuBonusDamage(c.self);
+      let any = false;
+      for (let i = 0; i < count && c.target.hp > 0; i++) {
+        const sid = CTRL_IDS[Math.floor(c.random() * CTRL_IDS.length)];
+        const ok = sid && putStatus(c, 'foe', sid, null);
+        if (ok) {
+          any = true;
+        } else {
+          const eff = (stripped[i] != null && c.effectiveness) ? c.effectiveness(stripped[i], c.target.type) : 1;
+          const raw = Math.floor((a[1] + bonus) * eff);
+          const dealt = h.hurt(c, c.target, {fixed: raw}, 'fixed');
+          c.log(`${c.self.name} 触发咒骸魂契，附加 ${dealt} 点伤害（基础 ${a[1]} + 咽咎增益 ${bonus}）`);
+          if (dealt > 0) any = true;
+        }
+      }
+      return any;
     }),
     2456: after((c, a) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
         c.self.hp = c.self.maxHp;
         for (const sl of c.self.moves || []) if (sl.maxPp != null) sl.pp = sl.maxPp;
         c.log(`${c.self.name} 击败对手，恢复全部体力与 PP`);
+        if (a[0] > 1) h.grantTurn(c.self, 2456, null, {hits: a[0] - 1, spec: {op: 'onKoFullRestore'}});
       } else {
         h.grantTurn(c.self, 2456, null, {hits: a[0], spec: {op: 'onKoFullRestore'}});
       }
     }),
-    2526: after((c) => {
-      const st = ensureTs(c.self);
-      const rec = st['counter:yanjiu'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      if (rec.n < 3) { rec.n += 1; st['counter:yanjiu'] = rec; }
-    }),
+    2526: {
+      hooks: ['onBattleStart', 'onEntry', 'onLethal', 'actionEnd', 'afterAttack'],
+      apply(c) {
+        if (c.hook === 'onBattleStart') {
+          const st = ensureTs(c.self);
+          if (st['yanjiu:battleInit']?.a === 1) return false;
+          st['yanjiu:battleInit'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+          summonYanjiuCorpse(c.self, 1, c.log);
+          return true;
+        }
+        if (c.hook === 'onEntry') {
+          return vanishOneDeadForYanjiu(c.state, c.self, c.log);
+        }
+        if (c.hook === 'onLethal') {
+          return procYanjiuLethalBoost(c.self, c.state, c.log);
+        }
+        if (c.hook === 'actionEnd') {
+          return procYanjiuActionEnd(c);
+        }
+        if (c.hook === 'afterAttack') {
+          let did = false;
+          if (c.targetHpBefore > 0 && c.target.hp <= 0) {
+            did = procYanjiuLethalBoost(c.self, c.state, c.log) || did;
+          }
+          if (c.target?.hp > 0 && new Set((c.target.statuses || []).map(s => s.id)).size >= 6) {
+            did = procYanjiuActionEnd(c) || did;
+          }
+          return did;
+        }
+        return false;
+      },
+    },
 
     // =================== 圣灵守护奥斯卡 (3425) ===================
     792: after((c) => {
@@ -356,15 +576,22 @@ export function buildMetaBatch4A(h) {
       }
     }),
     1226: after((c, a) => {
-      h.grantTurn(c.self, 1226, a[0], {spec: {op: 'flatIncoming', amount: a[1]}});
+      h.grantTurn(c.self, 1226, a[0], {spec: {op: 'incoming', kind: 'attack', flat: a[1]}});
       h.grantTurn(c.self, 1226, a[0], {spec: {op: 'turnEndNoHitDrain', amount: a[2]}});
     }),
     2125: after(() => {}), // passive check in Oscar's soul (increases blockStatus chance to 100%)
-    2556: after((c) => {
-      if (!c.state) return;
-      const side = c.side ?? c.state.fighters.indexOf(c.self);
-      if (side >= 0) ensureSideState(c.state, side).oscarBlessings = true;
-    }),
+    2556: {
+      hooks: ['onBattleStart', 'onEntry', 'turnEnd'],
+      apply(c) {
+        if (!c.state) return false;
+        const side = c.side ?? c.state.fighters?.indexOf(c.self);
+        if (side == null || side < 0) return false;
+        if (c.hook === 'onBattleStart') return initOscarBlessings(c.state, side, c.log);
+        if (c.hook === 'onEntry') return procOscarBlessingsEntry(c.state, side, c.self, c.log);
+        if (c.hook === 'turnEnd') return procOscarBlessingsTurnEnd(c.state, side, c.log);
+        return false;
+      },
+    },
     2557: after((c, a) => {
       const res = c.clearRound(c.target);
       if (!res.blocked && res.cleared > 0) {
@@ -385,7 +612,11 @@ export function buildMetaBatch4A(h) {
 
     // =================== 魔灵王·斯摩亚蒂 (3541) ===================
     571: after((c, a) => {
-      h.grantTurn(c.target, 571, a[0], {spec: {op: 'delayedFixedBomb', amount: a[1]}});
+      // 重复使用无法叠加
+      const exists = (c.target.effects || []).some(e => e.spec?.op === 'delayedFixedBomb' && (e.turns == null || e.turns > 0));
+      if (exists) return false;
+      h.grantTurn(c.target, 571, a[0], {spec: {op: 'delayedFixedBomb', amount: a[1], sourceSide: c.side}});
+      return true;
     }),
     944: after((c, a) => {
       h.grantTurn(c.self, 944, a[0], {spec: {op: 'onFoeAttackDefPink', pct: a[1]}});
