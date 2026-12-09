@@ -52,8 +52,24 @@ SUIT_CN = {"chenxi_zhixing": "晨曦之星战甲", "yingyi_caijue": "影翼裁�
 TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
 TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
 ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]
-ARCH_CN = {"atk_spd": "攻速流", "atk_hp": "攻体流", "hp_spd": "体速流", "bulk": "盾体流"}
+ARCH_CN = {
+    "atk_spd": "攻速流",
+    "atk_hp": "攻体流",
+    "hp_spd": "体速流",
+    "bulk": "盾体流",
+    "press_def": "压防攻体流",
+    "star_spec_bulk": "特攻三无限盾体",
+    "star_phys_bulk": "物攻三无限盾体",
+    "star_pure_bulk": "狂妄纯盾体",
+}
 CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
+
+
+def _monster_archetypes(roster_entry: dict) -> list[str]:
+    archs = roster_entry.get("archetypes")
+    if isinstance(archs, list) and len(archs) > 0:
+        return [str(a) for a in archs]
+    return list(ARCHETYPES)
 
 
 def _softmax_weights(scores: np.ndarray, temp: float = 0.06, floor: float = 0.10) -> list[float]:
@@ -195,12 +211,18 @@ def _sample_random_build_for_team(
     team: list[int],
     allowed_archs: dict[int, list[str]] | None = None,
     allowed_res: dict[int, list[str]] | None = None,
+    roster: list[dict] | None = None,
 ) -> tuple[str, str, list[dict[str, str]]]:
     suit = SUITS[int(rng.integers(0, len(SUITS)))]
     title = TITLES[int(rng.integers(0, len(TITLES)))]
     specs: list[dict[str, str]] = []
     for m_idx in team:
-        a_pool = allowed_archs[m_idx] if allowed_archs else ARCHETYPES
+        if allowed_archs is not None:
+            a_pool = allowed_archs[m_idx]
+        elif roster is not None:
+            a_pool = _monster_archetypes(roster[m_idx])
+        else:
+            a_pool = ARCHETYPES
         r_pool = allowed_res[m_idx] if allowed_res else CORE_RES
         arch = a_pool[int(rng.integers(0, len(a_pool)))]
         prim = r_pool[int(rng.integers(0, len(r_pool)))]
@@ -233,8 +255,8 @@ def _make_stage_jobs(
         tb = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode)
         rng.shuffle(ta)
         rng.shuffle(tb)
-        sa, tla, ba = _sample_random_build_for_team(rng, ta, allowed_archs, allowed_res)
-        sb, tlb, bb = _sample_random_build_for_team(rng, tb, allowed_archs, allowed_res)
+        sa, tla, ba = _sample_random_build_for_team(rng, ta, allowed_archs, allowed_res, roster=roster)
+        sb, tlb, bb = _sample_random_build_for_team(rng, tb, allowed_archs, allowed_res, roster=roster)
         jobs.append({
             "id": g,
             "teamA": ta,
@@ -272,8 +294,9 @@ def _aggregate_stage(
     mon_nm_w = np.zeros(n)  # non-mirror wins
     mon_nm_c = np.zeros(n)  # non-mirror appearances
 
-    mon_arch_w = np.zeros((n, len(ARCHETYPES)))
-    mon_arch_c = np.zeros((n, len(ARCHETYPES)))
+    mon_archs_list = [_monster_archetypes(r) for r in roster]
+    mon_arch_w = [np.zeros(len(archs)) for archs in mon_archs_list]
+    mon_arch_c = [np.zeros(len(archs)) for archs in mon_archs_list]
     mon_res_w = np.zeros((n, len(CORE_RES)))
     mon_res_c = np.zeros((n, len(CORE_RES)))
 
@@ -323,10 +346,10 @@ def _aggregate_stage(
                 if m_idx not in opp_set:
                     mon_nm_w[m_idx] += side_sc
                     mon_nm_c[m_idx] += 1.0
-                ai = ARCHETYPES.index(sp["archetype"])
+                ai = mon_archs_list[m_idx].index(sp["archetype"])
                 ri = CORE_RES.index(sp["primaryRes"])
-                mon_arch_w[m_idx, ai] += side_sc
-                mon_arch_c[m_idx, ai] += 1.0
+                mon_arch_w[m_idx][ai] += side_sc
+                mon_arch_c[m_idx][ai] += 1.0
                 mon_res_w[m_idx, ri] += side_sc
                 mon_res_c[m_idx, ri] += 1.0
                 res_w[ri] += side_sc
@@ -604,11 +627,13 @@ def main() -> None:
         top2_archs: dict[int, list[str]] = {}
         top2_res: dict[int, list[str]] = {}
         for m_idx in range(n):
+            mon_archs = _monster_archetypes(roster[m_idx])
             awr = (st1["mon_arch_w"][m_idx] + 2.0) / (st1["mon_arch_c"][m_idx] + 4.0)
             rwr = (st1["mon_res_w"][m_idx] + 2.0) / (st1["mon_res_c"][m_idx] + 4.0)
             a_ord = np.argsort(-awr)
             r_ord = np.argsort(-rwr)
-            top2_archs[m_idx] = [ARCHETYPES[int(a_ord[0])], ARCHETYPES[int(a_ord[1])]]
+            k_top = min(2, len(mon_archs))
+            top2_archs[m_idx] = [mon_archs[int(a_ord[j])] for j in range(k_top)]
             top2_res[m_idx] = [CORE_RES[int(r_ord[0])], CORE_RES[int(r_ord[1])]]
 
         # ==================== STAGE 2A: full teacher FINE RANKING ====================
@@ -646,20 +671,22 @@ def main() -> None:
         per_monster_profile: dict[str, Any] = {}
 
         for m_idx, r in enumerate(roster):
-            # Combine Stage 2 (weight 1.0) + Stage 1 (weight 0.35) for robust posterior on all 4 archetypes
+            mon_archs = _monster_archetypes(r)
+            # Combine Stage 2 (weight 1.0) + Stage 1 (weight 0.35) for robust posterior on all allowed archetypes
             comb_aw = st2["mon_arch_w"][m_idx] + 0.35 * st1["mon_arch_w"][m_idx] + 2.0
             comb_ac = st2["mon_arch_c"][m_idx] + 0.35 * st1["mon_arch_c"][m_idx] + 4.0
             comb_awr = comb_aw / comb_ac
 
             # Fine-ranked winner strictly between Stage 1 Top-2 using Stage 2 teacher (tie-break by combined)
-            cands_a = [ARCHETYPES.index(a) for a in top2_archs[m_idx]]
+            cands_a = [mon_archs.index(a) for a in top2_archs[m_idx]]
             s2_a_scores = []
             for ai in cands_a:
-                wr_s2 = (st2["mon_arch_w"][m_idx, ai] + 1.5) / (st2["mon_arch_c"][m_idx, ai] + 3.0)
+                wr_s2 = (st2["mon_arch_w"][m_idx][ai] + 1.5) / (st2["mon_arch_c"][m_idx][ai] + 3.0)
                 s2_a_scores.append((wr_s2, comb_awr[ai], ai))
             s2_a_scores.sort(reverse=True)
             best_ai = s2_a_scores[0][2]
-            best_arch_by_mon[m_idx] = ARCHETYPES[best_ai]
+            best_arch_name = mon_archs[best_ai]
+            best_arch_by_mon[m_idx] = best_arch_name
 
             cands_r = [CORE_RES.index(x) for x in top2_res[m_idx]]
             comb_rw = st2["mon_res_w"][m_idx] + 0.35 * st1["mon_res_w"][m_idx] + 2.0
@@ -702,17 +729,17 @@ def main() -> None:
                 "real_ban_share": round(float(priors[m_idx]["ban_share"]), 4),
                 "diff_teacher_vs_real": round(t_nm_wr - real_wr, 4),
                 "stage1_top2_arch": top2_archs[m_idx],
-                "best_arch": ARCHETYPES[best_ai],
-                "best_arch_cn": ARCH_CN[ARCHETYPES[best_ai]],
-                "arch_d1_wr": {ARCHETYPES[i]: round(float(st1["mon_arch_w"][m_idx, i] / max(1.0, st1["mon_arch_c"][m_idx, i])), 4) for i in range(len(ARCHETYPES))},
+                "best_arch": best_arch_name,
+                "best_arch_cn": ARCH_CN.get(best_arch_name, best_arch_name),
+                "arch_d1_wr": {mon_archs[i]: round(float(st1["mon_arch_w"][m_idx][i] / max(1.0, st1["mon_arch_c"][m_idx][i])), 4) for i in range(len(mon_archs))},
                 "arch_teacher_wr": {
-                    ARCHETYPES[i]: (
-                        round(float(st2["mon_arch_w"][m_idx, i] / st2["mon_arch_c"][m_idx, i]), 4)
-                        if st2["mon_arch_c"][m_idx, i] > 0 else None
+                    mon_archs[i]: (
+                        round(float(st2["mon_arch_w"][m_idx][i] / st2["mon_arch_c"][m_idx][i]), 4)
+                        if st2["mon_arch_c"][m_idx][i] > 0 else None
                     )
-                    for i in range(len(ARCHETYPES))
+                    for i in range(len(mon_archs))
                 },
-                "arch_teacher_n": {ARCHETYPES[i]: int(st2["mon_arch_c"][m_idx, i]) for i in range(len(ARCHETYPES))},
+                "arch_teacher_n": {mon_archs[i]: int(st2["mon_arch_c"][m_idx][i]) for i in range(len(mon_archs))},
                 "best_primary_res": CORE_RES[best_ri],
                 "best_secondary_res": CORE_RES[sec_ri],
                 "res_teacher_wr": {
@@ -725,7 +752,8 @@ def main() -> None:
             })
             per_monster_profile[str(r["id"])] = {
                 "name": r["name"],
-                "bestArchetype": ARCHETYPES[best_ai],
+                "archetypes": mon_archs,
+                "bestArchetype": best_arch_name,
                 "bestPrimaryRes": CORE_RES[best_ri],
                 "archetypeWeights": _softmax_weights(comb_awr, temp=0.06, floor=0.10),
                 "primaryResWeights": _softmax_weights(comb_rwr, temp=0.06, floor=0.12),

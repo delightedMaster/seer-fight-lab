@@ -549,11 +549,19 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     },
 
     starSoulPrio(_node, ctx) {
-      if (ctx.move && Number(ctx.move.Category) === 2) {
+      if (!ctx.move) return false;
+      let effCat = Number(ctx.move.Category);
+      if (ctx.move.SideEffect?.includes(2210) || ctx.move.ID === 28810) {
+        const hasXingci = (ctx.self?.statuses || []).some(s => s.id === 29);
+        const hasXingzhe = (ctx.self?.statuses || []).some(s => s.id === 33);
+        if (hasXingzhe && !hasXingci) effCat = 2;
+        else if (hasXingci && !hasXingzhe) effCat = 1;
+      }
+      if (effCat === 2) {
         ctx.priorityAdd += 1;
         return true;
       }
-        return false;
+      return false;
     },
 
     starSoulOutgoing(_node, ctx) {
@@ -570,13 +578,21 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
 
     starSoulAfterAttack(_node, ctx) {
       if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
-      if (ctx.move && Number(ctx.move.Category) === 1) {
+      if (!ctx.move) return false;
+      let effCat = Number(ctx.move.Category);
+      if (ctx.move.SideEffect?.includes(2210) || ctx.move.ID === 28810) {
+        const hasXingci = (ctx.self?.statuses || []).some(s => s.id === 29);
+        const hasXingzhe = (ctx.self?.statuses || []).some(s => s.id === 33);
+        if (hasXingci && !hasXingzhe) effCat = 1;
+        else if (hasXingzhe && !hasXingci) effCat = 2;
+      }
+      if (effCat === 1) {
         const amt = Math.floor(((ctx.foe.stats.def + ctx.foe.stats.spDef) * 30) / 100);
         const d = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
         if (d > 0) ctx.heal(ctx.self, d);
         return true;
       }
-        return false;
+      return false;
     },
 
     starSoulTurnEnd(_node, ctx) {

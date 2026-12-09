@@ -49,6 +49,53 @@ export const MINTMARKS_HOLY_WAR_ALPHA = {
   },
 };
 
+/**
+ * Additional Peak PvP α mintmarks verified against `data/client-decoded/mintmark.json`
+ * (`MaxAttriValue` + `ExtraAttriValue`, stat order `[Atk, Def, SpAtk, SpDef, Spd, HP]`).
+ */
+export const MINTMARKS_SPECIAL_ALPHA = {
+  heng_juren_alpha: {
+    id: 'heng_juren_alpha',
+    wikiPageId: 41317,
+    name: '衡·巨刃α',
+    bonus: { hp: 115, atk: 58, def: 0, spAtk: 0, spDef: 0, spd: 0 },
+    source:
+      'mintmark.json 41317: 体力110+5, 攻击55+3, 总173（两角攻体刻印）',
+  },
+  wuxian_alpha: {
+    id: 'wuxian_alpha',
+    wikiPageId: 42319,
+    name: '圣战之无限α',
+    bonus: { hp: 113, atk: 50, def: 25, spAtk: 50, spDef: 25, spd: 0 },
+    source:
+      'mintmark.json 42319: 体力110+3, 攻击45+5, 防御25+0, 特攻45+5, 特防25+0, 总263',
+  },
+  yanyue_alpha: {
+    id: 'yanyue_alpha',
+    wikiPageId: 41325,
+    name: '偃月之云α',
+    bonus: { hp: 95, atk: 0, def: 52, spAtk: 0, spDef: 52, spd: 0 },
+    source:
+      'mintmark.json 41325: 体力90+5, 防御50+2, 特防50+2, 总199（纯三角盾体刻印）',
+  },
+};
+
+/** Unified mintmark table (original 4 Holy War α + 3 special α mintmarks). */
+export const MINTMARKS = {
+  ...MINTMARKS_HOLY_WAR_ALPHA,
+  ...MINTMARKS_SPECIAL_ALPHA,
+};
+
+export function mintmarkById(mintmarkId) {
+  if (mintmarkId == null || mintmarkId === '') return null;
+  if (MINTMARKS[mintmarkId]) return MINTMARKS[mintmarkId];
+  const num = Number(mintmarkId);
+  if (Number.isInteger(num)) {
+    return Object.values(MINTMARKS).find((m) => m.wikiPageId === num) ?? null;
+  }
+  return null;
+}
+
 /** Non-neutral natures: ±10% on two non-HP stats (4399 / classic Seer formula). */
 /** Twenty ±10% natures (excludes 害羞/认真/坦率/实干/平衡等无修正性格). */
 export const NATURES = [
@@ -243,7 +290,7 @@ export function applyNature(stats, natureId) {
 }
 
 export function applyMintmark(stats, mintmarkId) {
-  const mark = MINTMARKS_HOLY_WAR_ALPHA[mintmarkId];
+  const mark = mintmarkById(mintmarkId);
   if (!mark) return { ...stats };
   const out = { ...stats };
   for (const k of Object.keys(mark.bonus)) out[k] = (out[k] ?? 0) + (mark.bonus[k] ?? 0);
@@ -294,7 +341,7 @@ export function speedBuildBonus(monster, options = {}) {
   if (!monster || options.mode === 'plain') return 0;
   const level = options.level ?? 100;
   const markIds = resolveMintmarkIds(monster, options);
-  const markSpd = markIds.reduce((s, id) => s + (MINTMARKS_HOLY_WAR_ALPHA[id]?.bonus?.spd ?? 0), 0);
+  const markSpd = markIds.reduce((s, id) => s + (mintmarkById(id)?.bonus?.spd ?? 0), 0);
   const evSpd = options.evs?.spd ?? options.ev ?? 0;
   const evBonus = evSpd > 0 ? Math.floor((Math.floor(evSpd / 4) * level) / 100) : 0;
   return markSpd + evBonus;

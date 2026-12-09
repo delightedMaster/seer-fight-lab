@@ -1,0 +1,157 @@
+"""Unit tests for per-monster archetype whitelists in rl/evolve_builds.py and rl/analyze_teacher_meta.py."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+RL_DIR = Path(__file__).resolve().parent
+ROOT_DIR = RL_DIR.parent
+if str(RL_DIR) not in sys.path:
+    sys.path.insert(0, str(RL_DIR))
+
+import evolve_builds
+import analyze_teacher_meta
+
+
+def _synthetic_special_roster() -> list[dict]:
+    return [
+        {"idx": 0, "id": 3056, "name": "圣甲·盖亚", "limit": "限3", "archetypes": ["press_def"]},
+        {"idx": 1, "id": 3637, "name": "不灭地威·萨瑞卡", "limit": None, "archetypes": ["press_def"]},
+        {
+            "idx": 2,
+            "id": 4677,
+            "name": "星辰万象·天启星魂",
+            "limit": "限2",
+            "archetypes": ["star_spec_bulk", "star_phys_bulk", "star_pure_bulk"],
+        },
+        {"idx": 3, "id": 4186, "name": "镇世·乔特鲁德", "limit": "限2", "archetypes": ["atk_spd", "atk_hp", "hp_spd", "bulk"]},
+        {"idx": 4, "id": 3311, "name": "圣光灵神", "limit": None},  # legacy entry without `archetypes`
+        {"idx": 5, "id": 4950, "name": "帝皇之戎", "limit": "限3", "archetypes": ["atk_spd", "atk_hp", "hp_spd", "bulk"]},
+    ]
+
+
+class TestSpecialBuildsPython(unittest.TestCase):
+    def test_arch_cn_labels_complete(self) -> None:
+        expected = {
+            "press_def": "压防攻体流",
+            "star_spec_bulk": "特攻三无限盾体",
+            "star_phys_bulk": "物攻三无限盾体",
+            "star_pure_bulk": "狂妄纯盾体",
+        }
+        for k, v in expected.items():
+            self.assertEqual(evolve_builds.ARCH_CN.get(k), v)
+            self.assertEqual(analyze_teacher_meta.ARCH_CN.get(k), v)
+
+    def test_evolve_builds_make_random_team_build_enforces_whitelist(self) -> None:
+        roster = _synthetic_special_roster()
+        rng = np.random.default_rng(20261209)
+        team = [0, 1, 2, 3, 4, 5]
+
+        seen_4677: set[str] = set()
+        seen_4186: set[str] = set()
+        seen_3311: set[str] = set()
+
+        for _ in range(150):
+            suit, title, specs = evolve_builds._make_random_team_build(rng, roster, team, {})
+            self.assertIn(suit, evolve_builds.SUITS)
+            self.assertIn(title, evolve_builds.TITLES)
+            self.assertEqual(len(specs), 6)
+
+            # 3056 & 3637 strictly locked to press_def
+            self.assertEqual(specs[0]["archetype"], "press_def")
+            self.assertEqual(specs[1]["archetype"], "press_def")
+
+            # 4677 strictly within its 3 star archetypes
+            a4677 = specs[2]["archetype"]
+            self.assertIn(a4677, {"star_spec_bulk", "star_phys_bulk", "star_pure_bulk"})
+            seen_4677.add(a4677)
+
+            # Normal monsters & legacy entry without `archetypes` use default 4 archetypes
+            a4186 = specs[3]["archetype"]
+            a3311 = specs[4]["archetype"]
+            self.assertIn(a4186, evolve_builds.ARCHETYPES)
+            self.assertIn(a3311, evolve_builds.ARCHETYPES)
+            seen_4186.add(a4186)
+            seen_3311.add(a3311)
+
+        self.assertEqual(seen_4677, {"star_spec_bulk", "star_phys_bulk", "star_pure_bulk"})
+        self.assertEqual(seen_4186, set(evolve_builds.ARCHETYPES))
+        self.assertEqual(seen_3311, set(evolve_builds.ARCHETYPES))
+
+    def test_analyze_teacher_meta_sampling_and_aggregation_with_variable_archetypes(self) -> None:
+        roster = _synthetic_special_roster()
+        rng = np.random.default_rng(77)
+        team_a = [0, 1, 2, 3, 4, 5]
+        team_b = [5, 4, 3, 2, 1, 0]
+
+        meta = []
+        results = []
+        for g in range(30):
+            sa, tla, ba = analyze_teacher_meta._sample_random_build_for_team(rng, team_a, roster=roster)
+            sb, tlb, bb = analyze_teacher_meta._sample_random_build_for_team(rng, team_b, roster=roster)
+            self.assertEqual(ba[0]["archetype"], "press_def")
+            self.assertEqual(ba[1]["archetype"], "press_def")
+            self.assertIn(ba[2]["archetype"], {"star_spec_bulk", "star_phys_bulk", "star_pure_bulk"})
+            meta.append({"ta": team_a, "tb": team_b, "sa": sa, "tla": tla, "ba": ba, "sb": sb, "tlb": tlb, "bb": bb})
+            results.append({"id": g, "outcome": "A" if g % 2 == 0 else "B", "steps": 12})
+
+        agg = analyze_teacher_meta._aggregate_stage(roster, meta, results)
+        # Per-monster archetype arrays have variable lengths matching each monster's whitelist
+        self.assertEqual(len(agg["mon_arch_w"][0]), 1)  # 3056
+        self.assertEqual(len(agg["mon_arch_w"][1]), 1)  # 3637
+        self.assertEqual(len(agg["mon_arch_w"][2]), 3)  # 4677
+        self.assertEqual(len(agg["mon_arch_w"][3]), 4)  # 4186
+        self.assertEqual(int(agg["mon_arch_c"][0][0]), 60)
+        self.assertEqual(int(agg["mon_arch_c"][1][0]), 60)
+        self.assertEqual(int(agg["mon_arch_c"][2].sum()), 60)
+
+    def test_live_bridge_info_exposes_special_archetypes_for_evolve_builds(self) -> None:
+        proc = subprocess.Popen(
+            ["node", str(RL_DIR / "bridge.mjs"), "--envs", "1", "--team-size", "6"],
+            cwd=str(ROOT_DIR),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(json.dumps({"cmd": "info"}) + "\n")
+            proc.stdin.flush()
+            info = json.loads(proc.stdout.readline())
+            self.assertTrue(info.get("ok"))
+            self.assertEqual(info["dims"]["fighter"], 112)
+            by_id = {int(r["id"]): r for r in info["roster"]}
+            self.assertEqual(by_id[3056]["archetypes"], ["press_def"])
+            self.assertEqual(by_id[3637]["archetypes"], ["press_def"])
+            self.assertEqual(by_id[4677]["archetypes"], ["star_spec_bulk", "star_phys_bulk", "star_pure_bulk"])
+            self.assertEqual(by_id[4186]["archetypes"], ["atk_spd", "atk_hp", "hp_spd", "bulk"])
+
+            # Feed real bridge roster directly into _make_random_team_build
+            rng = np.random.default_rng(1234)
+            team = [by_id[3056]["idx"], by_id[3637]["idx"], by_id[4677]["idx"], by_id[4186]["idx"]]
+            for _ in range(40):
+                _, _, specs = evolve_builds._make_random_team_build(rng, info["roster"], team, {})
+                self.assertEqual(specs[0]["archetype"], "press_def")
+                self.assertEqual(specs[1]["archetype"], "press_def")
+                self.assertIn(specs[2]["archetype"], {"star_spec_bulk", "star_phys_bulk", "star_pure_bulk"})
+                self.assertIn(specs[3]["archetype"], evolve_builds.ARCHETYPES)
+        finally:
+            if proc.stdin:
+                proc.stdin.close()
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

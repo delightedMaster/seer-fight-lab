@@ -96,7 +96,13 @@ rl.on('line', (line) => {
     if (req.cmd === 'info') {
       process.stdout.write(JSON.stringify({
         ok: true,
-        roster: roster.map((r, i) => ({idx: i, id: r.id, name: r.name, limit: r.limit ?? null})),
+        roster: roster.map((r, i) => ({
+          idx: i,
+          id: r.id,
+          name: r.name,
+          limit: r.limit ?? null,
+          archetypes: r.archetypes,
+        })),
         roster_limitations: rosterLimitations,
       }) + '\n');
       return;

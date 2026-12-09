@@ -110,23 +110,83 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  // ---- Special monster-exclusive archetypes ----
+  press_def: {
+    id: 'press_def',
+    name: '压防攻体流',
+    resolve() {
+      return {
+        evs: {atk: 255, hp: 255},
+        natureId: 'adamant',
+        mintmarkIds: ['heng_juren_alpha', 'heng_juren_alpha', 'heng_juren_alpha'],
+        critPct: 0,
+      };
+    },
+  },
+  star_spec_bulk: {
+    id: 'star_spec_bulk',
+    name: '特攻三无限盾体',
+    resolve() {
+      return {
+        evs: {hp: 255, def: 128, spDef: 127},
+        natureId: 'quiet',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
+  star_phys_bulk: {
+    id: 'star_phys_bulk',
+    name: '物攻三无限盾体',
+    resolve() {
+      return {
+        evs: {hp: 255, def: 128, spDef: 127},
+        natureId: 'brave',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
+  star_pure_bulk: {
+    id: 'star_pure_bulk',
+    name: '狂妄纯盾体',
+    resolve() {
+      return {
+        evs: {hp: 255, def: 128, spDef: 127},
+        natureId: 'sassy',
+        mintmarkIds: ['yanyue_alpha', 'yanyue_alpha', 'yanyue_alpha'],
+      };
+    },
+  },
 };
+
+/** Per-monster archetype whitelist overrides; unlisted monsters use the 4 standard `ARCHETYPE_IDS`. */
+export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
+  3056: Object.freeze(['press_def']),                                       // 圣甲·盖亚（锁定压防攻体流）
+  3637: Object.freeze(['press_def']),                                       // 不灭地威·萨瑞卡（锁定压防攻体流）
+  4677: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']), // 星辰万象·天启星魂（专属3流派池）
+});
+
+export function allowedArchetypesFor(monsterId) {
+  const custom = ALLOWED_ARCHETYPES_BY_ID[Number(monsterId)];
+  return custom ? [...custom] : [...ARCHETYPE_IDS];
+}
 
 /** Sensible per-monster default build archetype when buildMode === 'fixed'. */
 const DEFAULT_ARCHETYPE_BY_ID = {
-  3673: 'hp_spd', // 艾夏拉
-  3788: 'hp_spd', // 混元天尊
-  3056: 'bulk',   // 圣甲·盖亚
-  3516: 'bulk',   // 混沌地王莱茵哈特
-  4946: 'atk_spd', // 万霆神律·雷伊
-  4950: 'atk_spd', // 帝皇之戎
-  4800: 'atk_spd', // 无极圣武
-  4500: 'atk_spd', // 武心婵
-  3432: 'atk_spd', // 柯尔霍德
-  4126: 'atk_spd', // 乌拉诺斯（极速爆攻，神王血契按面板速度70%结算）
-  4712: 'bulk',   // 龙琰（盾体/慢速盾体）
-  3741: 'bulk',   // 上古魔尊·库贝萨（盾体流）
-  4971: 'hp_spd', // 黄月英（体速/盾速流）
+  3673: 'hp_spd',         // 艾夏拉
+  3788: 'hp_spd',         // 混元天尊
+  3056: 'press_def',      // 圣甲·盖亚（压双防攻体）
+  3637: 'press_def',      // 不灭地威·萨瑞卡（压双防攻体）
+  4677: 'star_spec_bulk', // 星辰万象·天启星魂（特攻三无限盾体；3专属流派均参与random/进化）
+  3516: 'bulk',           // 混沌地王莱茵哈特
+  4946: 'atk_spd',        // 万霆神律·雷伊
+  4950: 'atk_spd',        // 帝皇之戎
+  4800: 'atk_spd',        // 无极圣武
+  4500: 'atk_spd',        // 武心婵
+  3432: 'atk_spd',        // 柯尔霍德
+  4126: 'atk_spd',        // 乌拉诺斯（极速爆攻，神王血契按面板速度70%结算）
+  4712: 'bulk',           // 龙琰（盾体/慢速盾体）
+  3741: 'bulk',           // 上古魔尊·库贝萨（盾体流）
+  4971: 'hp_spd',         // 黄月英（体速/盾速流）
 };
 
 export function isPhysicalMonster(monster) {
@@ -136,7 +196,7 @@ export function isPhysicalMonster(monster) {
 }
 
 export function defaultArchetypeFor(monsterId) {
-  return DEFAULT_ARCHETYPE_BY_ID[monsterId] ?? 'atk_hp';
+  return DEFAULT_ARCHETYPE_BY_ID[Number(monsterId)] ?? 'atk_hp';
 }
 
 /**
@@ -150,7 +210,10 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     awakenDetails: spec.awakenDetails,
   });
   const isPhys = isPhysicalMonster(statsMonster);
-  const archId = BUILD_ARCHETYPES[spec.archetype] ? spec.archetype : defaultArchetypeFor(baseEntry.id);
+  const allowed = allowedArchetypesFor(baseEntry.id);
+  const archId = (spec.archetype && BUILD_ARCHETYPES[spec.archetype] && allowed.includes(spec.archetype))
+    ? spec.archetype
+    : defaultArchetypeFor(baseEntry.id);
   const arch = BUILD_ARCHETYPES[archId].resolve(isPhys);
   const moveIds = Array.isArray(spec.moveIds) && [4, 5].includes(spec.moveIds.length)
     ? spec.moveIds.slice()
@@ -178,6 +241,10 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
 
   const primaryRes = spec.primaryRes === undefined ? '睡眠' : spec.primaryRes;
   const secondaryRes = spec.secondaryRes === undefined ? '疲惫' : spec.secondaryRes;
+  const monNumId = Number(baseEntry.id);
+  const defaultCritPct = (archId === 'press_def' || arch.critPct === 0 || monNumId === 3056 || monNumId === 3637)
+    ? 0
+    : 35;
   const resistance = spec.resistance === null
     ? null
     : peakResistance({
@@ -185,7 +252,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
         secondary: secondaryRes === primaryRes ? null : secondaryRes,
         fixedPct: spec.fixedPct ?? 35,
         percentPct: spec.percentPct ?? 35,
-        critPct: spec.critPct ?? 35,
+        critPct: spec.critPct ?? defaultCritPct,
       });
 
   const characteristic = spec.characteristic !== undefined
@@ -219,6 +286,24 @@ function pickWeighted(items, weights, rand) {
   return items[items.length - 1];
 }
 
+function resolveArchetypeWeights(monProf, allowed) {
+  const weights = monProf?.archetypeWeights;
+  if (!Array.isArray(weights) || weights.length !== allowed.length) return null;
+  if (Array.isArray(monProf.archetypes)) {
+    if (monProf.archetypes.length !== allowed.length) return null;
+    for (let i = 0; i < allowed.length; i++) {
+      if (monProf.archetypes[i] !== allowed[i]) return null;
+    }
+    return weights;
+  }
+  // Legacy build_profile (no `archetypes` array): only apply weights when `allowed` matches default ARCHETYPE_IDS.
+  if (allowed.length !== ARCHETYPE_IDS.length) return null;
+  for (let i = 0; i < ARCHETYPE_IDS.length; i++) {
+    if (allowed[i] !== ARCHETYPE_IDS[i]) return null;
+  }
+  return weights;
+}
+
 /**
  * Sample a team-level loadout (shared suit + title) and per-monster (archetype + 55%/18% resistance).
  * Optional `profile` JSON (from outer co-evolution) biases sampling toward the evolving meta distribution.
@@ -232,7 +317,9 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
     const key = String(entry.id);
     const monProf = profile?.perMonster?.[key];
     const monPreset = presets?.byId?.[key];
-    const archetype = pickWeighted(ARCHETYPE_IDS, monProf?.archetypeWeights, rand);
+    const allowed = allowedArchetypesFor(entry.id);
+    const archWeights = resolveArchetypeWeights(monProf, allowed);
+    const archetype = pickWeighted(allowed, archWeights, rand);
     const primaryRes = pickWeighted(CORE_RESIST_NAMES, monProf?.primaryResWeights ?? profile?.primaryResWeights, rand);
     const secPool = CORE_RESIST_NAMES.filter(n => n !== primaryRes);
     const secondaryRes = secPool[Math.floor(rand() * secPool.length)];
