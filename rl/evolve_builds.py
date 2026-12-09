@@ -29,8 +29,24 @@ SUIT_CN = {"chenxi_zhixing": "晨曦之星战甲", "yingyi_caijue": "影翼裁�
 TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
 TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
 ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]
-ARCH_CN = {"atk_spd": "攻速流", "atk_hp": "攻体流", "hp_spd": "体速流", "bulk": "盾体流"}
+ARCH_CN = {
+    "atk_spd": "攻速流",
+    "atk_hp": "攻体流",
+    "hp_spd": "体速流",
+    "bulk": "盾体流",
+    "press_def": "压防攻体流",
+    "star_spec_bulk": "特攻三无限盾体",
+    "star_phys_bulk": "物攻三无限盾体",
+    "star_pure_bulk": "狂妄纯盾体",
+}
 CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
+
+
+def _monster_archetypes(roster_entry: dict) -> list[str]:
+    archs = roster_entry.get("archetypes")
+    if isinstance(archs, list) and len(archs) > 0:
+        return [str(a) for a in archs]
+    return list(ARCHETYPES)
 
 
 def _softmax_weights(scores: np.ndarray, temp: float = 0.08, floor: float = 0.05) -> list[float]:
@@ -63,8 +79,10 @@ def _make_random_team_build(
     title = TITLES[int(rng.integers(0, len(TITLES)))]
     specs = []
     for m_idx in team_indices:
-        mon_id = str(roster[m_idx]["id"])
-        arch = ARCHETYPES[int(rng.integers(0, len(ARCHETYPES)))]
+        mon_entry = roster[m_idx]
+        mon_id = str(mon_entry["id"])
+        mon_archs = _monster_archetypes(mon_entry)
+        arch = mon_archs[int(rng.integers(0, len(mon_archs)))]
         p_idx = int(rng.integers(0, len(CORE_RES)))
         sec_pool = [i for i in range(len(CORE_RES)) if i != p_idx]
         s_idx = sec_pool[int(rng.integers(0, len(sec_pool)))]
@@ -136,8 +154,9 @@ def run_build_coevolution(
         title_c = np.zeros(len(TITLES))
         res_w = np.zeros(len(CORE_RES))
         res_c = np.zeros(len(CORE_RES))
-        mon_arch_w = np.zeros((n, len(ARCHETYPES)))
-        mon_arch_c = np.zeros((n, len(ARCHETYPES)))
+        mon_archs_list = [_monster_archetypes(r) for r in roster]
+        mon_arch_w = [np.zeros(len(archs)) for archs in mon_archs_list]
+        mon_arch_c = [np.zeros(len(archs)) for archs in mon_archs_list]
         mon_res_w = np.zeros((n, len(CORE_RES)))
         mon_res_c = np.zeros((n, len(CORE_RES)))
         mon_stone_w = [np.zeros(len(presets_by_id.get(str(r["id"]), {}).get("stoneVariants") or [])) for r in roster]
@@ -198,10 +217,10 @@ def run_build_coevolution(
                     title_w[ti] += side_sc
                     title_c[ti] += 1
                     for m_idx, sp in zip(t_idx, b_list):
-                        ai = ARCHETYPES.index(sp["archetype"])
+                        ai = mon_archs_list[m_idx].index(sp["archetype"])
                         ri = CORE_RES.index(sp["primaryRes"])
-                        mon_arch_w[m_idx, ai] += side_sc
-                        mon_arch_c[m_idx, ai] += 1
+                        mon_arch_w[m_idx][ai] += side_sc
+                        mon_arch_c[m_idx][ai] += 1
                         mon_res_w[m_idx, ri] += side_sc
                         mon_res_c[m_idx, ri] += 1
                         res_w[ri] += side_sc
@@ -235,13 +254,16 @@ def run_build_coevolution(
         per_monster = {}
         print("\n【各精灵最优刷法与主抗推荐】")
         for m_idx, r in enumerate(roster):
+            mon_archs = mon_archs_list[m_idx]
             awr = (mon_arch_w[m_idx] + 1.5) / (mon_arch_c[m_idx] + 3.0)
             rwr = (mon_res_w[m_idx] + 1.5) / (mon_res_c[m_idx] + 3.0)
             best_a = int(np.argmax(awr))
             best_r = int(np.argmax(rwr))
+            best_arch_name = mon_archs[best_a]
             entry_out = {
                 "name": r["name"],
-                "bestArchetype": ARCHETYPES[best_a],
+                "archetypes": mon_archs,
+                "bestArchetype": best_arch_name,
                 "bestPrimaryRes": CORE_RES[best_r],
                 "archetypeWeights": _softmax_weights(awr, temp=0.06, floor=0.12),
                 "primaryResWeights": _softmax_weights(rwr, temp=0.06, floor=0.15),
@@ -267,7 +289,7 @@ def run_build_coevolution(
                     extra_txt += f" | 宝石: {gp[best_g]['id']}({gwr[best_g]*100:4.1f}%)"
             per_monster[str(r["id"])] = entry_out
             print(
-                f"  {r['name']:10s} | 推荐刷法: {ARCH_CN[ARCHETYPES[best_a]]} ({awr[best_a]*100:5.1f}%) "
+                f"  {r['name']:10s} | 推荐刷法: {ARCH_CN.get(best_arch_name, best_arch_name)} ({awr[best_a]*100:5.1f}%) "
                 f"| 推荐主抗: {CORE_RES[best_r]} ({rwr[best_r]*100:5.1f}%){extra_txt}"
             )
 

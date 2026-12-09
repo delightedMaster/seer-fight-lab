@@ -507,6 +507,7 @@ rl.on('line', async (line) => {
           exclusiveGroup: r.exclusiveGroup ?? null,
           soulId: r.soulId,
           moveIds: r.moveIds,
+          archetypes: r.archetypes,
         })),
         exclusive_groups: exclusiveGroups,
         monster_vocab: Object.fromEntries(monsterVocab),

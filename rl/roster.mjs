@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {loadData, defaultDataRoot} from '../simulator/data.mjs';
 import {support, skillPools} from '../simulator/engine.mjs';
 import {soulOptions} from '../simulator/souls/catalog.mjs';
-import {buildPeakFighterConfig} from './builds.mjs';
+import {allowedArchetypesFor, buildPeakFighterConfig} from './builds.mjs';
 
 const META_PATH = fileURLToPath(new URL('../simulator/meta-top20.json', import.meta.url));
 
@@ -173,6 +173,7 @@ export function loadReadyRoster(data = null) {
       soulId: soul.id,
       soulMode: soul.support,
       moveIds,
+      archetypes: allowedArchetypesFor(entry.id),
       monster: mon,
     };
     const fighterConfig = buildPeakFighterConfig(baseEntry, mon);
