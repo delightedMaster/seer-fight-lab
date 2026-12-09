@@ -50,7 +50,7 @@ export function sanitizeGemsForMoveIds(gems, moveIds) {
   return count > 0 ? out : null;
 }
 
-export const SUIT_POOL = ['huangyu_shenlin', 'yingyi_caijue'];
+export const SUIT_POOL = ['chenxi_zhixing', 'yingyi_caijue'];
 export const TITLE_POOL = ['shenhua', 'xingguang_zhilv', 'xingguang_zhujiuzhe'];
 export const GOGGLES_DEFAULT = 'rover_ah';
 export const ARCHETYPE_IDS = ['atk_spd', 'atk_hp', 'hp_spd', 'bulk'];
@@ -145,7 +145,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
   const moveIds = Array.isArray(spec.moveIds) && [4, 5].includes(spec.moveIds.length)
     ? spec.moveIds.slice()
     : baseEntry.moveIds.slice();
-  const suit = spec.suit === undefined ? 'huangyu_shenlin' : spec.suit;
+  const suit = spec.suit === undefined ? 'chenxi_zhixing' : spec.suit;
   const title = spec.title === undefined ? 'xingguang_zhilv' : spec.title;
   const goggles = spec.goggles === undefined ? GOGGLES_DEFAULT : spec.goggles;
   const gems = sanitizeGemsForMoveIds(spec.gems, moveIds);

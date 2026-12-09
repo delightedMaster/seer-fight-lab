@@ -40,7 +40,7 @@ def _sample_battle() -> dict:
         "players": {
             "player": {
                 "user_id": 1,
-                "suit": {"id": 429, "name": "皇御神临战甲"},
+                "suit": {"id": 447, "name": "晨曦之星战甲"},
                 "pets": [
                     {
                         "pet_id": 4903, "name": "帝录天锋", "level": 100, "hp": 1000, "max_hp": 1000,
@@ -131,6 +131,9 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(s0["revealed_slots"], [True, False])
         self.assertEqual(s0["obs"]["fighter_ids"][3], 0)
         self.assertEqual(s0["obs"]["fighters"][3][66:72], [0.0] * 6)
+        self.assertEqual(s0["obs"]["fighters"][0][64], 1.0)  # player suit chenxi_zhixing encoded at slot 64
+        self.assertEqual(s0["obs"]["fighters"][0][65], 0.0)
+        self.assertEqual(s0["obs"]["fighters"][3][64], 0.0)
         self.assertEqual(s0["obs"]["fighters"][3][65], 1.0)  # enemy suit yingyi_caijue visible on bench
         # Starter enemy 3673 (slot 0) IS revealed with encoded core resistances [睡眠10, 害怕55, 疲惫18]
         foe0 = s0["obs"]["fighters"][2]

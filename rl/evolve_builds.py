@@ -1,7 +1,7 @@
 """Outer Co-Evolution Build & Resistance Optimizer for Seer Peak 6v6.
 
 Evaluates and evolves:
-  - Team-level loadout: Suit (皇御神临 vs 影翼裁决) x Title (神话 / 星光之旅 / 星光铸就者)
+  - Team-level loadout: Suit (晨曦之星战甲 vs 影翼裁决) x Title (神话 / 星光之旅 / 星光铸就者)
   - Per-monster build archetype: 攻速流 (atk_spd) / 攻体流 (atk_hp) / 体速流 (hp_spd) / 盾体流 (bulk)
   - Environment-responsive primary (55%) & secondary (18%) resistance from the 6 core controls:
       ['睡眠', '害怕', '疲惫', '麻痹', '冰封', '焚烬']
@@ -24,8 +24,8 @@ from env import SeerVecEnv
 from model import load_checkpoint
 from train import _pick_curriculum_action
 
-SUITS = ["huangyu_shenlin", "yingyi_caijue"]
-SUIT_CN = {"huangyu_shenlin": "皇御神临战甲", "yingyi_caijue": "影翼裁决"}
+SUITS = ["chenxi_zhixing", "yingyi_caijue"]
+SUIT_CN = {"chenxi_zhixing": "晨曦之星战甲", "yingyi_caijue": "影翼裁决"}
 TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
 TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
 ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]
