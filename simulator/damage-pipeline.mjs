@@ -21,6 +21,11 @@ import {
   applyDefenseCap,
   applyDefenseBlocks,
 } from './effects/conditional-defense.mjs';
+import {
+  applyCapAndReflectSpec,
+  applyPartialIgnoreReduce,
+  extraFlatIncomingFromSpec,
+} from './effects/spec-op-handlers.mjs';
 
 export const DAMAGE_PHASES = Object.freeze([
   'GUARD_DETECT',
@@ -166,6 +171,7 @@ export function runAttackDamagePipeline({
   applySkillHook,
   applyBlockGuards,
   applyShieldGuards,
+  applyPink,
   damage,
 }) {
   const traces = {};
@@ -254,17 +260,19 @@ export function runAttackDamagePipeline({
 
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
   const specs = collectIncomingDefenseSpecs(target, 'attack', move);
-  const bypassReduce = (strike.ignoreReduce ?? 0) >= 100;
+  const ignoreReducePct = Math.max(0, Math.min(100, strike.ignoreReduce ?? 0));
+  const bypassReduce = ignoreReducePct >= 100;
   // 火土之烈岩 (effectDes 553)：己方精灵攻击无视对手伤害减少类效果至 50%
   const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && hasHuotuMark(state, side);
   const preMitigate = amount;
+  const specFlat = extraFlatIncomingFromSpec(target);
   if (!bypassReduce) {
     if (huotuPierce50) {
-      const afterFullFlat = applyDefenseFlat(specs, amount, traitFlat);
+      const afterFullFlat = applyDefenseFlat(specs, amount, traitFlat + specFlat);
       const flatCut = amount - afterFullFlat;
       amount = Math.max(0, amount - Math.floor(flatCut * 0.5));
     } else {
-      amount = applyDefenseFlat(specs, amount, traitFlat);
+      amount = applyDefenseFlat(specs, amount, traitFlat + specFlat);
     }
   }
   traces.REDUCE_FLAT = amount;
@@ -272,33 +280,31 @@ export function runAttackDamagePipeline({
   // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/额外减伤魂印/威怯/武诛低半血连乘)
   const halveMul = amount > 0 ? halvingMultiplier(target, move.Category, move.Type, data?.types, log) : 1;
   const foeAuraMul = foeReductionAuraMul(auraEntries);
-  let extraPenaltyMul = 1;
-  // 攻击方自身的减伤惩罚（不属于对手的伤害减少效果），单独记录以便 foeReduceCapPct 只限制对手的减伤
+  // 攻击方自身的减伤惩罚（不属于对手的伤害减少效果），单独记录以便 foeReduceCapPct 与部分无视减伤只限制对手的减伤
   let selfPenaltyMul = 1;
   // 威怯：自身造成的非真实伤害额外减少 60%（乘算）
   if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
-    extraPenaltyMul *= 0.4;
     selfPenaltyMul *= 0.4;
   }
   // 武诛：自身体力低于 1/2 时造成的攻击伤害额外减少 50%（乘算）
   if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') && self.hp * 2 < self.maxHp) {
-    extraPenaltyMul *= 0.5;
     selfPenaltyMul *= 0.5;
   }
+  let foeExtraMul = 1;
   // 天启星魂星盘转动当回合/下回合 99% 额外减伤（可被无视减伤 100% 穿透）
   const dialGuard = target.traitState?.['star:dialGuard'];
   if (dialGuard?.a === 1 && dialGuard.l > 0 && !bypassReduce) {
-    extraPenaltyMul *= 0.01;
+    foeExtraMul *= 0.01;
   }
   // 乌拉诺斯 神王血盾：登场首回合受到的攻击伤害随机减少 25%-50%
   if ((target.traitState?.['uranus:bloodShield']?.n ?? 0) > 0 && (target.turnsOnField ?? 1) <= 1 && !bypassReduce) {
     const cutPct = 25 + Math.floor(random() * 26);
-    extraPenaltyMul *= (100 - cutPct) / 100;
+    foeExtraMul *= (100 - cutPct) / 100;
     log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${cutPct}%`);
   }
   // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，受到的攻击伤害额外减少 4%
   const qhIn = qionghuaIncomingMul(target);
-  if (qhIn !== 1 && !bypassReduce) extraPenaltyMul *= qhIn;
+  if (qhIn !== 1 && !bypassReduce) foeExtraMul *= qhIn;
   const reducePctSpecs = bypassReduce
     ? specs.filter(e => (e.spec.pct ?? 0) < 0)
     : (huotuPierce50
@@ -311,7 +317,13 @@ export function runAttackDamagePipeline({
   const effTraitAddPct = bypassReduce && traitAddReducePct > 0
     ? 0
     : (huotuPierce50 && traitAddReducePct > 0 ? traitAddReducePct * 0.5 : traitAddReducePct);
-  amount = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * extraPenaltyMul, effTraitAddPct);
+  if (ignoreReducePct > 0 && ignoreReducePct < 100) {
+    const afterFoeReduce = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * foeExtraMul, effTraitAddPct);
+    const restored = applyPartialIgnoreReduce(preMitigate, afterFoeReduce, ignoreReducePct);
+    amount = selfPenaltyMul === 1 ? restored : Math.max(0, Math.floor(restored * selfPenaltyMul));
+  } else {
+    amount = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * foeExtraMul * selfPenaltyMul, effTraitAddPct);
+  }
   // 万霆神律·雷伊 2146：对手的伤害减少效果（点数 + 百分比）合计比例不超过 foeReduceCapPct
   if (strike.foeReduceCapPct != null && preMitigate > 0) {
     const capFloor = Math.floor(preMitigate * selfPenaltyMul * (100 - strike.foeReduceCapPct) / 100);
@@ -324,14 +336,17 @@ export function runAttackDamagePipeline({
   if (floorN > 0 && amount > 0) amount = Math.max(amount, floorN);
   traces.FLOOR = amount;
 
-  // 8. CAP (锁伤 125/766 与魂印 damageCap：697 / 魂印「无视伤害限制」可穿透)
-  const capSpecsPresent = specs.some(e => e.spec.cap != null) || traitCap != null;
+  // 8. CAP (锁伤 125/766、1834 capAndReflectPink 与魂印 damageCap：697 / 魂印「无视伤害限制」可穿透)
+  const capSpecsPresent = specs.some(e => e.spec.cap != null) || traitCap != null
+    || (target.effects || []).some(e => !e.delay && (e.hits == null || e.hits > 0) && e.spec?.op === 'capAndReflectPink');
   const preCap = amount;
   amount = applyDefenseCap(specs, amount, Boolean(strike.ignoreDamageCap));
   if (!strike.ignoreDamageCap && traitCap != null && amount > traitCap) {
     amount = traitCap;
     log(`${target.name} 的特性将受到的伤害限制为 ${traitCap} 点`);
   }
+  const capReflect = applyCapAndReflectSpec(target, amount, {ignoreDamageCap: Boolean(strike.ignoreDamageCap), log});
+  amount = capReflect.amount;
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
   if (strike.ignoreDamageCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
     log(`${self.name} 无视了伤害上限限制`);
@@ -357,7 +372,7 @@ export function runAttackDamagePipeline({
       blocked = true;
       log(`${target.name} 免疫了致命一击造成的伤害`);
     } else if (amount > 0) {
-      const afterGuard = applyBlockGuards(target, amount, log, {ignoreAttackImmune: strike.ignoreAttackImmune, critHit: Boolean(strike.critHit)});
+      const afterGuard = applyBlockGuards(target, amount, log, {ignoreAttackImmune: strike.ignoreAttackImmune, critHit: Boolean(strike.critHit), attacker: self});
       if (afterGuard === 0) {
         amount = 0;
         blocked = true;
@@ -400,6 +415,14 @@ export function runAttackDamagePipeline({
     critReflected = damage(self, strike.critReflectAmount);
     if (critReflected > 0) log(`${self.name} 受到反弹的致命一击伤害 ${critReflected} 点`);
   }
+  let capPinkReflected = 0;
+  if (canReflect && !blocked && capReflect.reflectPink > 0 && self.hp > 0) {
+    const pinkAmt = applyPink ? applyPink(self, capReflect.reflectPink) : capReflect.reflectPink;
+    if (pinkAmt > 0) {
+      capPinkReflected = damage(self, pinkAmt, {channel: 'percent', source: target, reflected: true});
+      if (capPinkReflected > 0) log(`${target.name} 反弹超出上限部分，对 ${self.name} 造成 ${capPinkReflected} 点百分比伤害`);
+    }
+  }
   traces.DETECT = amount;
 
   // 11. FINAL_CORRECT (最终修正与 49 / 资源护盾吸收；不被 damageSuppress 打断)
@@ -410,5 +433,5 @@ export function runAttackDamagePipeline({
   amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});
   traces.FINAL_CORRECT = amount;
 
-  return {amount, preShieldAmount, blocked, blockedAmount, canReflect, critReflected, phases: traces};
+  return {amount, preShieldAmount, blocked, blockedAmount, canReflect, critReflected, capPinkReflected, phases: traces};
 }
