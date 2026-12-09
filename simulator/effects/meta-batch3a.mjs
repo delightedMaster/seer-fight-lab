@@ -204,10 +204,21 @@ export function buildMetaBatch3A(h) {
             for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) mate.stats[k] += 65;
             mate.maxHp += 65;
             mate.hp += 65;
-            if (mate.resistance) mate.resistance.primaryPct = 100;
+            // 英雄之诫（下场保留）：特性概率 ≤50%→0% / >50%→100%、最高异常抗性 100%、失去全免抗性
+            ensureTs(mate)['wuji:heroPrecept'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+            if (mate.resistance) {
+              const priPct = mate.resistance.primary != null ? (mate.resistance.primaryPct ?? 0) : -1;
+              const secPct = mate.resistance.secondary != null ? (mate.resistance.secondaryPct ?? 0) : -1;
+              if (secPct > priPct && mate.resistance.secondary != null) {
+                mate.resistance.secondaryPct = 100;
+              } else if (mate.resistance.primary != null) {
+                mate.resistance.primaryPct = 100;
+              }
+              mate.resistance.otherPct = 0; // 失去全免抗性
+            }
           }
         }
-        c.log(`${c.self.name} 耀武辉遗消逝，为己方队友附加「英雄之诫」（全能力+65）`);
+        c.log(`${c.self.name} 耀武辉遗消逝，为己方队友附加「英雄之诫」（全能力+65、特性概率极化、最高异常抗性100%、失去全免抗性）`);
       }
       c.damage(c.self, c.self.hp, {channel: 'recoil', source: c.self});
     }),
