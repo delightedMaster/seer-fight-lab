@@ -1988,7 +1988,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       return 0;
     }
     if(f.traits?.length&&n>0){
-      const mod=effectContext(state,log,damage,f,fs[1-fs.indexOf(f)],{
+      const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
+      const mod=effectContext(state,log,damage,f,foeF,{
         channel: meta?.channel ?? null,
         source: meta?.source ?? null,
         damageAmount: n,
