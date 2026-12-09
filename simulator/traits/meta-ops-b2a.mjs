@@ -1,8 +1,148 @@
 // Meta Top 20 Batch 2A soul primitives: 灭战神决·盖亚 (1967), 混元天尊 (1061), 武心婵 (1724).
-import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS, isBenchProtected} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {getWudao, evolveWudao, isXinAlive, isXinDead, getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
+
+export {isBenchProtected};
+
+/** 英雄圣殿成员 (effectDes 190): 含圣光灵王、圣光灵皇、圣光灵神、重生之翼、瀚宇星皇、天启帝君、混元天尊、帝皇之钺、帝皇之御、天启星魂、凌波清芙、缥缈幽芙、空洄星徒、星辰万象·天启星魂 */
+export const HERO_TEMPLE_IDS = new Set([
+  2607, 2873, 3311, 2987, 3291, 3550, 3788, 3404, 3512, 3661, 3888, 4069, 4682, 4677,
+]);
+const HERO_TEMPLE_NAMES = new Set([
+  '圣光灵王', '圣光灵皇', '圣光灵神', '重生之翼', '瀚宇星皇', '天启帝君',
+  '混元天尊', '帝皇之钺', '帝皇之御', '天启星魂', '凌波清芙', '缥缈幽芙',
+  '空洄星徒', '星辰万象·天启星魂',
+]);
+
+export function isHeroTempleMember(fighter) {
+  if (!fighter) return false;
+  return HERO_TEMPLE_IDS.has(fighter.monsterId) || HERO_TEMPLE_NAMES.has(fighter.name);
+}
+
+/** 混元天尊 (effectDes 403 辛阵亡 / 75 辛之印记): 固定伤害与百分比伤害抗性始终视为 100%（穿透免疫但不穿透抗性时仍生效）。 */
+export function hasHunyuanFullPinkResist(fighter, state, side) {
+  if (!fighter || (state?.boss ?? 0) !== 0) return false;
+  if (isXinDead(fighter)) return true;
+  return side >= 0 && (state?.sideState?.[side]?.xinMarkTurns ?? 0) > 0;
+}
+
+function hasAnyBenchGuardCandidate(state) {
+  if (!Array.isArray(state?.teams)) return false;
+  for (let s = 0; s < 2; s++) {
+    for (const m of state.teams[s] || []) {
+      if (!m) continue;
+      if (m.monsterId === 4500 && (m.traits?.length > 0 || m.soul?.id === 'effectIcon:1724')) return true;
+      if (m.monsterId === 3711 || (m.traitState?.['counter:ningjie']?.n ?? 0) > 0) return true;
+    }
+  }
+  return false;
+}
+
+/** Snapshot bench HP & move PP for global bench protection (武心婵 1724 / 圣光莫妮卡 宁界之律 5 层). */
+export function snapshotBenchResources(state) {
+  if (!hasAnyBenchGuardCandidate(state)) return null;
+  const sides = [[], []];
+  for (let s = 0; s < 2; s++) {
+    const act = state.active?.[s];
+    const team = state.teams[s] || [];
+    for (let k = 0; k < team.length; k++) {
+      if (k === act) continue;
+      const m = team[k];
+      sides[s].push({
+        slot: k,
+        fighter: m,
+        hp: m.hp,
+        pps: (m.moves || []).map(sl => sl.pp),
+      });
+    }
+  }
+  return {sides};
+}
+
+/** Restore any decreased HP or PP on protected bench slots and return a refreshed snapshot. */
+export function syncBenchGuard(state, snap, log) {
+  if (snap && Array.isArray(state?.teams)) {
+    for (let s = 0; s < 2; s++) {
+      if (!isBenchProtected(state, s)) continue;
+      const curAct = state.active?.[s];
+      for (const entry of snap.sides[s]) {
+        if (entry.slot === curAct) continue;
+        const m = entry.fighter;
+        let hpBlocked = false;
+        let ppBlocked = false;
+        if (m.hp < entry.hp) {
+          m.hp = entry.hp;
+          hpBlocked = true;
+        }
+        for (let j = 0; j < entry.pps.length; j++) {
+          if (m.moves?.[j] && m.moves[j].pp < entry.pps[j]) {
+            m.moves[j].pp = entry.pps[j];
+            ppBlocked = true;
+          }
+        }
+        if (hpBlocked || ppBlocked) {
+          const what = hpBlocked && ppBlocked ? '体力与 PP' : (hpBlocked ? '体力' : 'PP');
+          log?.(`场下保护生效，阻止了 ${m.name} 场下${what}减少`);
+        }
+      }
+    }
+  }
+  return snapshotBenchResources(state);
+}
+
+/** 武心婵 (effectDes 215): 离场清除白色龙鳞时，正确触发消除对手回合类效果、能力提升及护盾护罩。 */
+export function clearWuxinWhiteScaleOnSwitchOut(f, foe, {clearRound, clearShieldBarrier, log} = {}) {
+  const sc = f?.traitState?.['wuxin:scales'];
+  if (!sc) return false;
+  const hadWhite = Boolean(sc.n & 8) && (sc.l ?? 0) > 0;
+  sc.n &= ~8;
+  sc.l = 0;
+  if (!hadWhite) return false;
+  log?.(`${f.name} 离场，白色龙鳞消失，消除对手回合类效果、能力提升与护盾护罩`);
+  if (foe && foe.hp > 0) {
+    clearRound?.(foe);
+    clearStageSign(foe, 'up');
+    clearShieldBarrier?.(foe);
+  }
+  return true;
+}
+
+/**
+ * 灭战神决·盖亚 (1967 / effectDes 446-449, 555): 规范挡伤时点 (Phase 9 BLOCK) 结算武道挡伤与逆转轨迹弹伤。
+ * - 正转：抵挡本次攻击伤害（归零），累计正转抵挡伤害供 2292 战·日月逆行反馈，并正序衍化（血→邪→天→血）。
+ * - 逆转：抵挡行为改为以 100% 百分比伤害反弹当次攻击伤害（实机仍保留条件挡伤，不累计正转存伤），并逆序衍化（血→天→邪→血）。
+ */
+export function resolveGaiaWudaoBlock(target, attacker, amount, {state, crit = false, canReflect = true, log, ctx}) {
+  if ((state?.boss ?? 0) !== 0 || !(amount > 0)) return {blocked: false};
+  if (!target?.traits?.length || target.monsterId !== 4766) return {blocked: false};
+  const wd = getWudao(target);
+  if (!wd) return {blocked: false};
+  const st = ensureTs(target);
+  const totalRounds = st['wudao:totalRounds']?.n ?? target.turnsOnField ?? 1;
+  const shouldBlock =
+    (wd.path === 0 && totalRounds <= 10) ||
+    (wd.path === 1 && (attacker?.turnsOnField ?? 1) > 2) ||
+    (wd.path === 2 && !crit);
+  if (!shouldBlock) return {blocked: false};
+
+  const dmgAmt = Math.floor(amount);
+  if (wd.reversed) {
+    // 逆转轨迹：挡伤并反弹当次攻击伤害 100% 的百分比伤害（不计入正转抵挡存伤）
+    if (canReflect && attacker && attacker.hp > 0 && ctx) {
+      const ref = applyChanneledDamage(ctx, attacker, dmgAmt, 'percent', {reflected: true});
+      log?.(`${target.name} 武道逆转轨迹触发，抵挡并反弹 ${ref} 点百分比伤害`);
+    } else {
+      log?.(`${target.name} 武道逆转轨迹触发，抵挡本次 ${dmgAmt} 点攻击伤害`);
+    }
+  } else {
+    st['wudao:state'].l = (st['wudao:state'].l ?? 0) + dmgAmt;
+    log?.(`${target.name} 武道抵挡本次 ${dmgAmt} 点攻击伤害`);
+  }
+  evolveWudao(target, ctx || {log});
+  return {blocked: true};
+}
 
 function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
@@ -68,10 +208,9 @@ export function installMetaB2APrimitives(PRIMITIVES) {
     gaia1967Entry(_node, ctx) {
       if (ctx.approx) return false;
       const st = ensureTs(ctx.self);
-      if (!st['wudao:state']) {
-        st['wudao:state'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0}; // 血之道, 正转
-        ctx.log(`${ctx.self.name} 开启武道，初始为「血之道」`);
-      }
+      // 每次登场均重新开启武道并初始化为血之道（正转），累计在场回合数 wudao:totalRounds 跨登场保留
+      st['wudao:state'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+      ctx.log(`${ctx.self.name} 开启武道，初始为「血之道」`);
       return true;
     },
 
@@ -109,35 +248,9 @@ export function installMetaB2APrimitives(PRIMITIVES) {
       return gained > 0;
     },
 
-    gaia1967Incoming(_node, ctx) {
-      if (ctx.approx) return false;
-      const wd = getWudao(ctx.self);
-      if (!wd) return false;
-      const base = ctx.incoming ?? ctx.incomingBase ?? 0;
-      if (!(base > 0)) return false;
-      const st = ensureTs(ctx.self);
-      const totalRounds = st['wudao:totalRounds']?.n ?? ctx.self.turnsOnField ?? 1;
-      const shouldBlock =
-        (wd.path === 0 && totalRounds <= 10) ||                   // 血之道：累计在场前10回合抵挡攻击
-        (wd.path === 1 && (ctx.foe?.turnsOnField ?? 1) > 2) ||    // 邪之道：抵挡在场超过2回合的对手攻击
-        (wd.path === 2 && !ctx.crit);                             // 天之道：抵挡非致命一击
-      if (!shouldBlock) return false;
-
-      if (wd.reversed) {
-        // 逆转轨迹：同样抵挡伤害并反弹 100% 百分比伤害
-        ctx.incomingMul = 0;
-        st['wudao:state'].l = (st['wudao:state'].l ?? 0) + Math.floor(base);
-        if (ctx.foe && ctx.foe.hp > 0) {
-          const ref = applyChanneledDamage(ctx, ctx.foe, base, 'percent', {reflected: true});
-          ctx.log(`${ctx.self.name} 武道逆转触发，抵挡并反弹 ${ref} 点百分比伤害`);
-        }
-      } else {
-        ctx.incomingMul = 0;
-        st['wudao:state'].l = (st['wudao:state'].l ?? 0) + Math.floor(base);
-        ctx.log(`${ctx.self.name} 武道抵挡本次 ${Math.floor(base)} 点攻击伤害`);
-      }
-      evolveWudao(ctx.self, ctx);
-      return true;
+    gaia1967Incoming() {
+      // 武道挡伤与逆转轨迹弹伤统一在 damage-pipeline Phase 9 (BLOCK) 由 resolveGaiaWudaoBlock 结算
+      return false;
     },
 
     // =================== 混元天尊 (1061) ===================
@@ -167,11 +280,6 @@ export function installMetaB2APrimitives(PRIMITIVES) {
     hunyuanTurnStart(_node, ctx) {
       if (ctx.approx) return false;
       const st = ensureTs(ctx.self);
-      if (st['xin:expelNext']?.a === 1) {
-        st['xin:expelNext'].a = 0;
-        const foeSide = ctx.state?.fighters?.indexOf(ctx.foe);
-        if (foeSide >= 0 && ctx.state?.teams) ctx.forceExpel?.(foeSide);
-      }
       if (!isXinAlive(ctx.self)) return false;
       // 异常状态 -> 对手随机1技能PP归0
       if ((ctx.self.statuses?.length ?? 0) > 0 && ctx.foe?.moves?.length) {
@@ -205,8 +313,9 @@ export function installMetaB2APrimitives(PRIMITIVES) {
 
     hunyuanShareDamage(_node, ctx) {
       if (ctx.approx) return false;
-      // 荒神融合：辛死亡后免疫固定伤害与百分比伤害
+      // 荒神融合：辛死亡后免疫固定伤害与百分比伤害（若对手穿透免疫则由 engine 100% 固/粉伤抗性兜底）
       if (isXinDead(ctx.self) && ['fixed', 'percent'].includes(ctx.channel)) {
+        if (ctx.ignoreImmunity) return false;
         ctx.incomingMul = 0;
         ctx.log(`${ctx.self.name} 荒神融合免疫固定与百分比伤害`);
         return true;
@@ -222,8 +331,9 @@ export function installMetaB2APrimitives(PRIMITIVES) {
       ctx.incomingMul *= Math.max(0, (amount - shared) / amount);
       ctx.log(`「辛」替 ${ctx.self.name} 承受 ${shared} 点伤害（辛剩余体力 ${rec.n}）`);
       if (rec.n <= 0) {
-        ensureTs(ctx.self)['xin:expelNext'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-        ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（免疫固/粉伤与能力下降，下回合驱逐对手）`);
+        ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（即时驱逐对手，本场免疫固/粉伤与能力下降且固/粉伤抗性视为 100%）`);
+        const foeSide = ctx.state?.fighters?.indexOf(ctx.foe);
+        if (foeSide >= 0 && ctx.state?.teams) ctx.forceExpel?.(foeSide);
       }
       return true;
     },
@@ -231,7 +341,9 @@ export function installMetaB2APrimitives(PRIMITIVES) {
     hunyuanDodge(_node, ctx) {
       const dead = ctx.self.teamDead ?? 0;
       if (dead > 0) {
-        ctx.dodgePct = (ctx.dodgePct ?? 0) + Math.min(60, dead * 6);
+        const base = Math.min(60, dead * 6);
+        const bonus = isHeroTempleMember(ctx.foe) ? base * 2 : base;
+        ctx.dodgePct = Math.min(100, (ctx.dodgePct ?? 0) + bonus);
         return true;
       }
       return false;
