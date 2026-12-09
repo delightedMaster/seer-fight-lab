@@ -160,8 +160,8 @@ test('ordered conditions follow priority then speed and break equal-speed ties r
   assert.deepEqual([...results].sort(),[0,1]);
 });
 
-test('opponent item, miss or control retains the documented scheduled-order model',()=>{
-  const item=fixture(392);assert.equal(pink(stepBattle(item.state,[3,{type:'item',item:'hp'}],item.data)),1);
+test('opponent item grants first-strike right; miss or control retains scheduled-order model',()=>{
+  const item=fixture(392,{slow:true});assert.equal(pink(stepBattle(item.state,[3,{type:'item',item:'hp'}],item.data)),0);
   for(const cause of ['miss','controlled']){
     const x=fixture(392,{slow:true});
     if(cause==='miss')Object.assign(x.data.moves[0],{Accuracy:0,MustHit:0});

@@ -153,6 +153,7 @@ export function runAttackDamagePipeline({
   turn,
   side,
   order,
+  firstSide,
   random,
   log,
   strike,
@@ -174,7 +175,8 @@ export function runAttackDamagePipeline({
   let traitFlat = 0;
   let traitCap = null;
   if (target.traits?.length) {
-    const guardCtx = effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - side, movedFirst: order[0] === 1 - side});
+    const firstMover = firstSide ?? order[0];
+    const guardCtx = effectContext(state, log, damage, target, self, {turnIndex: firstMover === 1 - side ? 0 : 1, move, side: 1 - side, movedFirst: firstMover === 1 - side});
     guardCtx.incoming = baseAmount;
     emit('modifyIncoming', guardCtx, target.traits);
     traitMul = guardCtx.incomingMul;

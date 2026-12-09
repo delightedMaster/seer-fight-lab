@@ -78,6 +78,86 @@ export const NEUTRAL_NATURE_IDS = new Set(['bashful', 'docile', 'hardy', 'quirky
 
 const NATURE_BY_ID = Object.fromEntries(NATURES.map((n) => [n.id, n]));
 
+/**
+ * Awakened racial bases (`NewRace`: [HP, Atk, Def, SpAtk, SpDef, Spd]) and awakened effectIcon IDs
+ * from `data/client-decoded/awakendetail.json` (all 28 entries). Used as browser-safe / offline
+ * fallback whenever `data.awakenDetails` is not explicitly supplied.
+ */
+export const AWAKEN_RACES = Object.freeze({
+  3156: { advEffectId: 1819, race: { HP: 168, Atk: 70,  Def: 114, SpAtk: 138, SpDef: 114, Spd: 136 } },
+  3171: { advEffectId: 1918, race: { HP: 174, Atk: 133, Def: 112, SpAtk: 70,  SpDef: 112, Spd: 134 } },
+  3311: { advEffectId: 638,  race: { HP: 180, Atk: 160, Def: 120, SpAtk: 80,  SpDef: 120, Spd: 140 } },
+  3388: { advEffectId: 1697, race: { HP: 169, Atk: 140, Def: 110, SpAtk: 70,  SpDef: 110, Spd: 136 } },
+  3407: { advEffectId: 2093, race: { HP: 163, Atk: 145, Def: 132, SpAtk: 80,  SpDef: 132, Spd: 138 } },
+  3432: { advEffectId: 2150, race: { HP: 180, Atk: 143, Def: 124, SpAtk: 80,  SpDef: 124, Spd: 139 } },
+  3506: { advEffectId: 1685, race: { HP: 175, Atk: 145, Def: 111, SpAtk: 70,  SpDef: 111, Spd: 138 } },
+  3507: { advEffectId: 1718, race: { HP: 170, Atk: 141, Def: 112, SpAtk: 70,  SpDef: 112, Spd: 135 } },
+  3514: { advEffectId: 1646, race: { HP: 173, Atk: 70,  Def: 110, SpAtk: 145, SpDef: 110, Spd: 132 } },
+  3516: { advEffectId: 1985, race: { HP: 168, Atk: 130, Def: 141, SpAtk: 80,  SpDef: 141, Spd: 130 } },
+  3524: { advEffectId: 2005, race: { HP: 183, Atk: 141, Def: 124, SpAtk: 80,  SpDef: 124, Spd: 138 } },
+  3613: { advEffectId: 1825, race: { HP: 185, Atk: 80,  Def: 125, SpAtk: 140, SpDef: 125, Spd: 135 } },
+  3623: { advEffectId: 1863, race: { HP: 167, Atk: 144, Def: 111, SpAtk: 70,  SpDef: 111, Spd: 137 } },
+  3670: { advEffectId: 1710, race: { HP: 170, Atk: 70,  Def: 113, SpAtk: 144, SpDef: 113, Spd: 135 } },
+  3704: { advEffectId: 1666, race: { HP: 169, Atk: 140, Def: 113, SpAtk: 70,  SpDef: 113, Spd: 135 } },
+  3705: { advEffectId: 1781, race: { HP: 167, Atk: 70,  Def: 112, SpAtk: 138, SpDef: 115, Spd: 138 } },
+  3711: { advEffectId: 2072, race: { HP: 175, Atk: 80,  Def: 118, SpAtk: 165, SpDef: 118, Spd: 134 } },
+  3716: { advEffectId: 1769, race: { HP: 175, Atk: 72,  Def: 115, SpAtk: 134, SpDef: 115, Spd: 129 } },
+  3724: { advEffectId: 1756, race: { HP: 182, Atk: 140, Def: 113, SpAtk: 70,  SpDef: 113, Spd: 132 } },
+  3729: { advEffectId: 1900, race: { HP: 166, Atk: 142, Def: 112, SpAtk: 70,  SpDef: 112, Spd: 138 } },
+  3740: { advEffectId: 1932, race: { HP: 182, Atk: 80,  Def: 120, SpAtk: 153, SpDef: 120, Spd: 135 } },
+  3766: { advEffectId: 1952, race: { HP: 168, Atk: 137, Def: 110, SpAtk: 70,  SpDef: 115, Spd: 135 } },
+  3886: { advEffectId: 1971, race: { HP: 175, Atk: 146, Def: 125, SpAtk: 80,  SpDef: 125, Spd: 139 } },
+  3941: { advEffectId: 1834, race: { HP: 177, Atk: 80,  Def: 122, SpAtk: 152, SpDef: 122, Spd: 137 } },
+  3954: { advEffectId: 1730, race: { HP: 170, Atk: 70,  Def: 112, SpAtk: 136, SpDef: 112, Spd: 135 } },
+  4004: { advEffectId: 2121, race: { HP: 175, Atk: 151, Def: 122, SpAtk: 80,  SpDef: 122, Spd: 140 } },
+  4125: { advEffectId: 2051, race: { HP: 177, Atk: 145, Def: 125, SpAtk: 80,  SpDef: 125, Spd: 138 } },
+  4186: { advEffectId: 2028, race: { HP: 199, Atk: 80,  Def: 117, SpAtk: 141, SpDef: 117, Spd: 136 } },
+});
+
+const _awakenIndexCache = new WeakMap();
+function getAwakenEntry(monsterId, awakenDetails) {
+  if (Array.isArray(awakenDetails) && awakenDetails.length > 0) {
+    let map = _awakenIndexCache.get(awakenDetails);
+    if (!map) {
+      map = new Map();
+      for (const task of awakenDetails) {
+        const adv = task?.Advances;
+        const id = adv?.MonsterId;
+        const nr = adv?.Race?.NewRace;
+        if (!Number.isInteger(id) || !Array.isArray(nr) || nr.length < 6) continue;
+        map.set(id, {
+          advEffectId: adv?.AdvEffect?.Id ?? null,
+          race: { HP: nr[0], Atk: nr[1], Def: nr[2], SpAtk: nr[3], SpDef: nr[4], Spd: nr[5] },
+        });
+      }
+      _awakenIndexCache.set(awakenDetails, map);
+    }
+    const found = map.get(monsterId);
+    if (found) return found;
+  }
+  return AWAKEN_RACES[monsterId] ?? null;
+}
+
+/**
+ * Return a monster record with awakened `NewRace` applied when the configuration represents an
+ * awakened form (`isAdv === 1`, awakened `soulId`, or awakened `effectIconIds`). Explicit `isAdv === 0`
+ * keeps the unawakened `OldRace`.
+ */
+export function resolveAwakenedMonster(monster, { isAdv, soulId, effectIconIds, awakenDetails } = {}) {
+  if (!monster || typeof monster !== 'object') return monster;
+  if (isAdv === 0) return monster;
+  const monsterId = monster.ID ?? monster.id;
+  if (!Number.isInteger(monsterId)) return monster;
+  const entry = getAwakenEntry(monsterId, awakenDetails);
+  if (!entry) return monster;
+  const matchedSoul = entry.advEffectId != null && (
+    soulId === `effectIcon:${entry.advEffectId}`
+    || (Array.isArray(effectIconIds) && effectIconIds.includes(entry.advEffectId))
+  );
+  if (isAdv !== 1 && !matchedSoul) return monster;
+  return { ...monster, ...entry.race };
+}
+
 /** Level-100, IV 31, EV 0; matches existing engine `defaultStats` before nature/mintmark. */
 function hasRacialBases(monster) {
   return monster != null && (monster.HP != null || monster.Hp != null || monster.Atk != null || monster.SpAtk != null);

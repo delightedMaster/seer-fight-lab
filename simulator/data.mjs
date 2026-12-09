@@ -22,6 +22,7 @@ export function loadData({dataRoot = defaultDataRoot()} = {}) {
   const supplemental=fs.existsSync(supplementalPath)?JSON.parse(fs.readFileSync(supplementalPath,'utf8')):null;
   return {monsters:read('monsters').Monsters.Monster.filter(m=>isPlayableMonsterId(m.ID)), moves:read('moves').MovesTbl.Moves.Move,
     types:read('skillTypes').root.item, relations:read('typesRelation').Root.Relation,
-    effects:read('skill_effect').data, gems:readOptional('gems')?.Gems?.Gem ?? [], supplemental, soulCatalog:loadSoulData(dataRoot)};
+    effects:read('skill_effect').data, gems:readOptional('gems')?.Gems?.Gem ?? [],
+    awakenDetails:readOptional('awakendetail')?.root?.Task ?? [], supplemental, soulCatalog:loadSoulData(dataRoot)};
 }
 
