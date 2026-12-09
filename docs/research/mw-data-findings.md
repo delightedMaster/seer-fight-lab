@@ -14,7 +14,7 @@
 
 - 下载页面：[腾飞网 MW 手册页面](https://www.qqtf.com/azrj/135082.html)。这是第三方下载站，本次未找到能够独立确认的作者官方下载页。
 - 实际链接：`https://qz.697539.com/q5/com.peekay.mw_manual.apk`。
-- 文件：`D:/seerFight/Seer/MW/MW-manual-24.02.25.2007.apk`。
+- 文件：`Seer/MW/MW-manual-24.02.25.2007.apk`。
 - 大小：12,069,875 字节。
 - Manifest 包名：`com.peekay.mw_manual`。
 - 实际版本名：`24.02.25.2007`；版本号：`54`。

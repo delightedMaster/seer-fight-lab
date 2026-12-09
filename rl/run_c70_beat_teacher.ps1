@@ -1,13 +1,14 @@
 $ErrorActionPreference = "Stop"
-Set-Location "D:\seer-fight-lab\rl"
+$rlDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $rlDir
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
-$py = "D:\conda_envs\academic\python.exe"
+$py = if ($env:SEER_PYTHON) { $env:SEER_PYTHON } elseif (Test-Path (Join-Path $rlDir ".venv\Scripts\python.exe")) { Join-Path $rlDir ".venv\Scripts\python.exe" } else { (Get-Command python).Source }
 $src = "checkpoints_30p_6v6_sports"
 $base = "checkpoints_30p_6v6_bc_ppo"
 $dst = "checkpoints_30p_6v6_beat_teacher"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-$log = "D:\seer-fight-lab\rl\$dst\train_beat_teacher.log"
+$log = Join-Path (Resolve-Path $dst).Path "train_beat_teacher.log"
 
 "=== [Stage 1: Beat Teacher] Resuming from $base/best_upd500_6v6.pt (350 updates, striped teacher+teacher_d1+PFSP+SP, lr=7.5e-5, kl=0.01) ===" | Out-File -FilePath $log -Encoding utf8
 & $py -u train.py `

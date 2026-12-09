@@ -287,7 +287,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Build a Chongju move script from replay stats")
     p.add_argument("--in", dest="inp", type=Path, default=RL_DIR / "chongju_analysis_2026-12-08.json")
     p.add_argument("--out", type=Path, default=REPO_ROOT / "docs" / "chongju-script-2026-12-08")
-    p.add_argument("--name", default="复盘出招——000000000")
+    p.add_argument("--name", default="复盘出招——custom")
     args = p.parse_args()
 
     payload = json.loads(args.inp.read_text(encoding="utf-8"))

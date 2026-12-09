@@ -16,7 +16,6 @@ def resolve_seer_data(launcher_arg: str) -> pathlib.Path:
         candidates.extend([p, p / 'Games/NewSeer/Seer_Data', p / 'NewSeer/Seer_Data', p / 'Seer_Data'])
     candidates.extend([
         ROOT / 'Seer/Seer/SeerLauncher/Games/NewSeer/Seer_Data',
-        pathlib.Path(r'D:\game\SeerLauncher\Games\NewSeer\Seer_Data'),
     ])
     for c in candidates:
         if (c / 'yoo/ConfigPackage').exists():

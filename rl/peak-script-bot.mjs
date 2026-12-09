@@ -30,7 +30,8 @@ import {
 } from './encoder.mjs';
 
 export const DEFAULT_OPEN_SOURCE_PEAK_DIR =
-  'D:/game/seer/seer_cfg/Peak/重聚脚本备份/开源狂野出招——rfioly&Randy';
+  process.env.SEER_PEAK_SCRIPT_DIR ||
+  path.resolve('Seer/seer_cfg/Peak/开源狂野出招');
 export const DEFAULT_COMBO_SUPPLEMENT_PATH =
   fileURLToPath(new URL('./peak-combos-30p.json', import.meta.url));
 

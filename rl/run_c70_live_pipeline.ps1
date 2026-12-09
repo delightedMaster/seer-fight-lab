@@ -1,13 +1,14 @@
 $ErrorActionPreference = "Stop"
-Set-Location "D:\seer-fight-lab\rl"
+$rlDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $rlDir
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
-$py = "D:\conda_envs\academic\python.exe"
+$py = if ($env:SEER_PYTHON) { $env:SEER_PYTHON } elseif (Test-Path (Join-Path $rlDir ".venv\Scripts\python.exe")) { Join-Path $rlDir ".venv\Scripts\python.exe" } else { (Get-Command python).Source }
 $src = "checkpoints_30p_6v6_sports"
 $oldBest = "checkpoints_30p_6v6_bc_ppo\best_upd500_6v6.pt"
 $dst = "checkpoints_30p_6v6_live"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-$log = "D:\seer-fight-lab\rl\$dst\live_pipeline.log"
+$log = Join-Path (Resolve-Path $dst).Path "live_pipeline.log"
 
 "=== [Step 1/5] Asymmetric Distillation: Collect 100k LIVE Fog-of-War Teacher samples (40w x 4e) ===" | Out-File -FilePath $log -Encoding utf8
 & $py -u collect_teacher_data.py `

@@ -1,13 +1,14 @@
 $ErrorActionPreference = "Stop"
-Set-Location "D:\seer-fight-lab\rl"
+$rlDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $rlDir
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
-$py = "D:\conda_envs\academic\python.exe"
+$py = if ($env:SEER_PYTHON) { $env:SEER_PYTHON } elseif (Test-Path (Join-Path $rlDir ".venv\Scripts\python.exe")) { Join-Path $rlDir ".venv\Scripts\python.exe" } else { (Get-Command python).Source }
 $src = "checkpoints_30p_6v6_sports"
 $oldBest = "checkpoints_30p_6v6_bc_ppo\best_upd500_6v6.pt"
 $dst = "checkpoints_30p_6v6_live_v2"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-$log = "D:\seer-fight-lab\rl\$dst\live_v2_polish.log"
+$log = Join-Path (Resolve-Path $dst).Path "live_v2_polish.log"
 
 "=== [Live v2 Polish] Warm-start from 63.09% live-capable $oldBest (14->24, 82->90 zero-pad) ===" | Out-File -FilePath $log -Encoding utf8
 "=== Config: obs_mode=live, 500 updates, lr=7e-5->1.4e-5, ent=0.008->0.0024, clip=0.15, kl=0.0, pbrs=0.10->0@20%, eval_teacher=64 ===" | Out-File -FilePath $log -Append -Encoding utf8

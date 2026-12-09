@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
-const text = fs.readFileSync('D:/game/seer/seer_cfg/json/effectDes.ini', 'utf8');
+const CFG_JSON_DIR = process.env.SEER_CFG_JSON_DIR || path.resolve('Seer/seer_cfg/json');
+const text = fs.readFileSync(path.join(CFG_JSON_DIR, 'effectDes.ini'), 'utf8');
 const blocks = [...text.matchAll(/\[(\d+)\]\r?\n([\s\S]*?)(?=\r?\n\[\d+]|$)/g)];
 const items = blocks.map(([, id, body]) => {
   const get = (k) => (body.match(new RegExp(`^${k}=(.*)$`, 'm')) || [])[1]?.trim() ?? '';
@@ -23,8 +25,8 @@ const tabGroups = {
   noTab: kind2.filter((i) => i.tab === 0),
 };
 
-const skillText = fs.readFileSync('D:/game/seer/seer_cfg/json/skill_effect.ini', 'utf8');
-const sideText = fs.readFileSync('D:/game/seer/seer_cfg/json/SideEffects.ini', 'utf8');
+const skillText = fs.readFileSync(path.join(CFG_JSON_DIR, 'skill_effect.ini'), 'utf8');
+const sideText = fs.readFileSync(path.join(CFG_JSON_DIR, 'SideEffects.ini'), 'utf8');
 const applyIds = [10, 11, 12, 14, 15, 16, 20, 22];
 const applies = {};
 for (const id of applyIds) {
@@ -58,7 +60,7 @@ fs.writeFileSync(new URL('../docs/status-catalog.json', import.meta.url), JSON.s
 const md = [];
 md.push('# 异常状态目录（来自客户端 effectDes）');
 md.push('');
-md.push(`统计日期依据本地 \`D:/game/seer/seer_cfg/json/effectDes.ini\`。`);
+md.push(`统计日期依据本地 \`seer_cfg/json/effectDes.ini\`。`);
 md.push('');
 md.push(`- effectDes 总条目：${items.length}`);
 md.push(`- **kind=2（异常状态）**：${kind2.length} 个`);

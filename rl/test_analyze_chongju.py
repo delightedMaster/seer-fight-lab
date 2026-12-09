@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -16,13 +17,15 @@ from analyze_chongju_records import (
 )
 
 
-SAMPLE_REAL_FILE = Path(r"D:\game\seer\seer_cfg\user\巅峰记录\失败000000000-2026年12月8日20时51分12秒.txt")
-SAMPLE_PVE_FILE = Path(r"D:\game\seer\seer_cfg\user\巅峰记录\胜利000000000-2026年12月8日20时45分50秒.txt")
+_RECORDS_DIR = Path(os.environ.get("SEER_PEAK_RECORDS_DIR", ""))
+SAMPLE_REAL_FILE = Path(os.environ.get("SEER_CHONGJU_SAMPLE_PVP", ""))
+SAMPLE_PVE_FILE = Path(os.environ.get("SEER_CHONGJU_SAMPLE_PVE", ""))
 
 
 class ChongjuRecordAnalyzerTests(unittest.TestCase):
     def test_parse_real_49turn_pvp_battle(self) -> None:
-        self.assertTrue(SAMPLE_REAL_FILE.exists(), f"Missing sample file {SAMPLE_REAL_FILE}")
+        if not (SAMPLE_REAL_FILE.is_file()):
+            self.skipTest("Set SEER_CHONGJU_SAMPLE_PVP to a local Chongju PVP log file to run this integration test")
         b = parse_chongju_file(SAMPLE_REAL_FILE)
         self.assertIsNotNone(b)
         assert b is not None
@@ -62,7 +65,8 @@ class ChongjuRecordAnalyzerTests(unittest.TestCase):
         )
 
     def test_pve_filtering_and_rule_convergence(self) -> None:
-        self.assertTrue(SAMPLE_PVE_FILE.exists(), f"Missing sample file {SAMPLE_PVE_FILE}")
+        if not (SAMPLE_REAL_FILE.is_file() and SAMPLE_PVE_FILE.is_file()):
+            self.skipTest("Set SEER_CHONGJU_SAMPLE_PVP and SEER_CHONGJU_SAMPLE_PVE to run this integration test")
         pve = parse_chongju_file(SAMPLE_PVE_FILE)
         self.assertIsNotNone(pve)
         assert pve is not None

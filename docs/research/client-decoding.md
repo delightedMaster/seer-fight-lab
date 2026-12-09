@@ -10,7 +10,7 @@
 
 解码依据是实际缓存的 `GameLogic.dll` 中的配置 `Parse` 方法及字段签名，未执行游戏程序集。不是通过中文文本或固定字节位置猜测字段。
 
-输出目录：`D:/seerFight/data/client-decoded/`。
+输出目录：`data/client-decoded/`。
 
 | 表 | 顶层记录数 | 主要字段 |
 |---|---:|---|

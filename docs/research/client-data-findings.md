@@ -12,7 +12,7 @@
 
 ## 客户端与来源
 
-- 客户端根目录：`D:/seerFight/Seer/Seer/SeerLauncher/Games/NewSeer`。
+- 客户端根目录：`Seer/Seer/SeerLauncher/Games/NewSeer`（本地安装目录）。
 - 资源包头中的 Unity 版本：`2022.3.51f1c1`。
 - `StreamingAssets/build_info`：`Build from NEWSEER-PUB at 2026/5/22 19:02:55`。这是基础构建标记，不代表热更新数据日期。
 - 当前本地配置清单：`Seer_Data/yoo/ConfigPackage/ManifestFiles/PackageManifest_ConfigPackage_20260930183512.bytes`。
@@ -22,7 +22,7 @@
 
 ## 已提取的数据
 
-原始数据位于 `D:/seerFight/data/client-extracted/`，`inventory.json` 保存每份资源的名称、字节数和 SHA-256。
+原始数据位于 `data/client-extracted/`，`inventory.json` 保存每份资源的名称、字节数和 SHA-256。
 
 | 文件 | 字节数 | 已观察到的内容与用途 |
 |---|---:|---|

@@ -1,6 +1,6 @@
 # 异常状态目录（来自客户端 effectDes）
 
-数据来源：本地 `D:/game/seer/seer_cfg/json/effectDes.ini`（`kind=2` 视为异常状态）。
+数据来源：本地客户端 `seer_cfg/json/effectDes.ini`（`kind=2` 视为异常状态）。
 
 - effectDes 总条目：**581**
 - **异常状态（kind=2）：49**

@@ -19,3 +19,14 @@ __pycache__/
 /rl/runs/
 /docs/mindmaps/
 /.tmp/
+
+# 个人对局复盘日志、第三方脚本方案与临时运行时检测产物，不提交至公开仓库。
+/docs/chongju-script-*/
+/docs/chongju-*-report.md
+/docs/chongju-*-note.md
+/rl/chongju_analysis*.json
+/rl/chongju_curated*.json
+/rl/chongju_deep_stats*.json
+/rl/chongju_model_eval*.json
+/rl/chongju_battles*/
+/repair/runtime-check*.txt

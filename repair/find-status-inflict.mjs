@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import path from 'node:path';
+
+const CFG_JSON_DIR = process.env.SEER_CFG_JSON_DIR || path.resolve('Seer/seer_cfg/json');
 
 function decode(buf) {
   const utf8 = buf.toString('utf8');
@@ -6,8 +9,8 @@ function decode(buf) {
   return new TextDecoder('gbk').decode(buf);
 }
 
-const side = decode(fs.readFileSync('D:/game/seer/seer_cfg/json/SideEffects.ini'));
-const skill = decode(fs.readFileSync('D:/game/seer/seer_cfg/json/skill_effect.ini'));
+const side = decode(fs.readFileSync(path.join(CFG_JSON_DIR, 'SideEffects.ini')));
+const skill = decode(fs.readFileSync(path.join(CFG_JSON_DIR, 'skill_effect.ini')));
 
 const keywords = [
   '衰弱', '感染', '束缚', '失神', '冰封', '瘫痪', '失明', '易燃', '焚烬', '诅咒',

@@ -1,12 +1,13 @@
 $ErrorActionPreference = "Stop"
-Set-Location "D:\seer-fight-lab\rl"
+$rlDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $rlDir
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
-$py = "D:\conda_envs\academic\python.exe"
+$py = if ($env:SEER_PYTHON) { $env:SEER_PYTHON } elseif (Test-Path (Join-Path $rlDir ".venv\Scripts\python.exe")) { Join-Path $rlDir ".venv\Scripts\python.exe" } else { (Get-Command python).Source }
 $src = "checkpoints_30p_6v6_sports"
 $dst = "checkpoints_30p_6v6_bc_ppo"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-$log = "D:\seer-fight-lab\rl\$dst\train_bc_ppo.log"
+$log = Join-Path (Resolve-Path $dst).Path "train_bc_ppo.log"
 
 "=== [Stage 1] BC->PPO Fine-Tuning (upd 1 -> 500, 16.38M steps, lr=1e-4, pbrs=0.4->0.0) ===" | Out-File -FilePath $log -Encoding utf8
 & $py -u train.py `
