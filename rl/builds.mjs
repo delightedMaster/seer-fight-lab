@@ -123,6 +123,10 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   4800: 'atk_spd', // 无极圣武
   4500: 'atk_spd', // 武心婵
   3432: 'atk_spd', // 柯尔霍德
+  4126: 'atk_spd', // 乌拉诺斯（极速爆攻，神王血契按面板速度70%结算）
+  4712: 'bulk',   // 龙琰（盾体/慢速盾体）
+  3741: 'bulk',   // 上古魔尊·库贝萨（盾体流）
+  4971: 'hp_spd', // 黄月英（体速/盾速流）
 };
 
 export function isPhysicalMonster(monster) {
@@ -139,8 +143,9 @@ export function defaultArchetypeFor(monsterId) {
  * Build a complete full-build Peak fighter config (510 EVs + 3x mintmarks + suit + goggles + title + resistance).
  */
 export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
+  const isAdv = spec.isAdv ?? baseEntry.isAdv;
   const statsMonster = resolveAwakenedMonster(monster, {
-    isAdv: spec.isAdv ?? baseEntry.isAdv,
+    isAdv,
     soulId: spec.soulId ?? baseEntry.soulId,
     awakenDetails: spec.awakenDetails,
   });
@@ -192,6 +197,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     moveIds,
     stats,
     soul: {mode: baseEntry.soulMode ?? 'model', id: baseEntry.soulId},
+    ...(isAdv != null ? {isAdv} : {}),
     ...(equipment ? {equipment} : {}),
     ...(resistance ? {resistance} : {}),
     ...(characteristic ? {characteristic} : {}),

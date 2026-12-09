@@ -12,9 +12,9 @@ function fullCfg(monsterId, soulId, moveIds, extra = {}) {
   return {monsterId, moveIds, soul: {mode: 'model', id: soulId}, ...extra};
 }
 
-test('All 30 READY roster monsters load with upgraded optimal move sets and strict support', () => {
+test('All READY roster monsters load with upgraded optimal move sets and strict support', () => {
   const {roster} = loadReadyRoster(data);
-  assert.equal(roster.length, 30, 'expected all 30 READY monsters');
+  assert.ok(roster.length >= 30, `expected >=30 READY monsters, got ${roster.length}`);
   const expectedFirst = new Map([
     [4186, [38148, 38147, 29188, 29187, 37295]],
     [3550, [31577, 25898, 25899, 31581, 31582]],

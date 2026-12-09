@@ -41,9 +41,79 @@ LEAD_AFFINITY_BY_ID: dict[int, float] = {
     4766: 0.020,  # 灭战神决·盖亚: 血之道起手挡伤转邪
     3311: 0.015,  # 圣光灵神: 首发万金油
     4800: 0.015,  # 无极圣武: 登场挂武诛+砥砺/威怯
+    4126: 0.015,  # 乌拉诺斯: 极速首发/主切传神王血契
+    4971: 0.010,  # 黄月英: 登场消强盾罩异常+封属
+    13311: 0.010, # 圣光灵神SP: 首发神魂之器穿免体系
     4000: -0.015, # 薇尔诗: 站位/残局收益更偏中后盘
     4946: -0.010, # 万霆神律·雷伊: 残血觉醒/中后盘收割
 }
+
+# Dual-form / shared-slot monsters that cannot coexist in the same bag or battle team (any rule_mode)
+EXCLUSIVE_ID_GROUPS: tuple[frozenset[int], ...] = (
+    frozenset({3311, 13311}),  # 圣光灵神 & 圣光灵神SP 共用背包位
+)
+
+
+def _exclusive_key(entry: dict) -> str | None:
+    grp = entry.get("exclusiveGroup")
+    if grp is not None and grp != "":
+        return f"group:{grp}"
+    mid = entry.get("id")
+    if mid is None:
+        return None
+    mid_int = int(mid)
+    for gi, id_group in enumerate(EXCLUSIVE_ID_GROUPS):
+        if mid_int in id_group:
+            return f"ids:{gi}"
+    return None
+
+
+def has_exclusive_conflict(indices: Sequence[int], roster: list[dict]) -> bool:
+    """Return True if `indices` contains duplicate monster IDs or mutually exclusive forms (e.g. 3311 & 13311)."""
+    seen_ids: set[int] = set()
+    seen_groups: set[str] = set()
+    for i in indices:
+        entry = roster[i]
+        mid = entry.get("id")
+        if mid is not None:
+            mid_int = int(mid)
+            if mid_int in seen_ids:
+                return True
+            seen_ids.add(mid_int)
+        key = _exclusive_key(entry)
+        if key is not None:
+            if key in seen_groups:
+                return True
+            seen_groups.add(key)
+    return False
+
+
+def conflicts_with_selected(candidate_idx: int, selected: Sequence[int], roster: list[dict]) -> bool:
+    """Return True if adding `candidate_idx` to `selected` creates a duplicate ID or exclusive-group conflict."""
+    cand = roster[candidate_idx]
+    cand_id = int(cand["id"]) if cand.get("id") is not None else None
+    cand_key = _exclusive_key(cand)
+    for i in selected:
+        if i == candidate_idx:
+            return True
+        other = roster[i]
+        other_id = int(other["id"]) if other.get("id") is not None else None
+        if cand_id is not None and other_id is not None and cand_id == other_id:
+            return True
+        if cand_key is not None and _exclusive_key(other) == cand_key:
+            return True
+    return False
+
+
+def _filter_legal_team_combos(teams: np.ndarray, roster: list[dict]) -> np.ndarray:
+    """Filter out any Pick-6 combinations containing mutually exclusive forms (e.g. 3311 & 13311)."""
+    if len(teams) == 0:
+        return teams
+    uniq = np.unique(teams).tolist()
+    if not has_exclusive_conflict(uniq, roster):
+        return teams
+    keep = [row for row in teams if not has_exclusive_conflict(row.tolist(), roster)]
+    return np.asarray(keep, dtype=teams.dtype) if keep else teams
 
 
 def is_legal_bag(
@@ -52,13 +122,15 @@ def is_legal_bag(
     rule_mode: str = "sports",
     expected_size: int | None = 12,
 ) -> bool:
-    """Validate distinctness, size, and competitive restriction pool caps (限2<=2, 限3<=3)."""
+    """Validate distinctness, size, mutual exclusion (3311/13311), and sports restriction caps (限2<=2, 限3<=3)."""
     if expected_size is not None and len(indices) != expected_size:
         return False
     if len(set(indices)) != len(indices):
         return False
     n = len(roster)
     if any(i < 0 or i >= n for i in indices):
+        return False
+    if has_exclusive_conflict(indices, roster):
         return False
     if rule_mode != "sports":
         return True
@@ -139,6 +211,7 @@ def sample_legal_bag(
             i for i in pool
             if not (roster[i].get("limit") == "限2" and c2 >= max_l2)
             and not (roster[i].get("limit") == "限3" and c3 >= max_l3)
+            and not conflicts_with_selected(i, bag, roster)
         ]
         if not elig:
             raise ValueError(f"Cannot complete legal bag of size {size} in {rule_mode} mode from {n} monsters")
@@ -366,6 +439,9 @@ def solve_pick6(
         teams_a = np.array(list(itertools.combinations(arr_a.tolist(), ka)), dtype=np.int32)
         teams_b = np.array(list(itertools.combinations(arr_b.tolist(), kb)), dtype=np.int32)
 
+    teams_a = _filter_legal_team_combos(teams_a, model.roster)
+    teams_b = _filter_legal_team_combos(teams_b, model.roster)
+
     P = model.eval_pick_matrix(teams_a, teams_b)  # (84, 84)
     val, mix_a, mix_b = solve_zero_sum_nash(P, iters=nash_iters)
 
@@ -449,14 +525,18 @@ class Ban3Result:
 def _top_pick6_candidates(rem_self: Sequence[int], rem_opp: Sequence[int], model: MatchupModel, top_k: int) -> np.ndarray:
     """Fast shortlist of the top-K Pick-6 subsets from 9 remaining monsters vs opponent's remaining 9."""
     arr = np.asarray(rem_self, dtype=np.int32)
-    all_picks = arr[COMB_9_6]  # (84, 6)
+    all_picks = _filter_legal_team_combos(arr[COMB_9_6], model.roster)
     if top_k >= len(all_picks):
         return all_picks
     opp_arr = np.asarray(rem_opp, dtype=np.int32)
     # Score each monster by its average matchup + max counter value against opp_arr
     sub = model.M[np.ix_(arr, opp_arr)]  # (9, 9)
     mon_val = 0.65 * sub.mean(axis=1) + 0.35 * sub.max(axis=1)
-    pick_scores = mon_val[COMB_9_6].sum(axis=1)
+    if len(all_picks) == len(COMB_9_6):
+        pick_scores = mon_val[COMB_9_6].sum(axis=1)
+    else:
+        val_by_id = {int(m): float(v) for m, v in zip(arr.tolist(), mon_val.tolist())}
+        pick_scores = np.array([sum(val_by_id[int(m)] for m in row) for row in all_picks], dtype=np.float64)
     idx = np.argpartition(-pick_scores, top_k)[:top_k]
     return all_picks[idx]
 

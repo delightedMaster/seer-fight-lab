@@ -33,7 +33,63 @@ export const RULE_MODES = {
   wild: {maxLimit2: 99, maxLimit3: 99},
 };
 
-export function isLegalSelection(entries, ruleMode = 'sports') {
+/** Forms sharing a backpack slot that cannot coexist in the same bag or battle team (e.g. 3311 & 13311 SP). */
+export const EXCLUSIVE_GROUPS = Object.freeze([
+  Object.freeze([3311, 13311]),
+]);
+
+function entryMonsterId(entry) {
+  const id = entry?.id ?? entry?.monsterId ?? null;
+  return id == null ? null : Number(id);
+}
+
+function exclusiveKeyFor(entry, exclusiveGroups = EXCLUSIVE_GROUPS) {
+  if (!entry) return null;
+  if (entry.exclusiveGroup != null && entry.exclusiveGroup !== '') {
+    return `group:${entry.exclusiveGroup}`;
+  }
+  const id = entryMonsterId(entry);
+  if (id == null) return null;
+  for (let i = 0; i < exclusiveGroups.length; i++) {
+    if (exclusiveGroups[i].includes(id)) return `ids:${i}`;
+  }
+  return null;
+}
+
+export function hasExclusiveConflict(entries, exclusiveGroups = EXCLUSIVE_GROUPS) {
+  const seenIds = new Set();
+  const seenGroups = new Set();
+  for (const e of entries) {
+    if (!e) continue;
+    const id = entryMonsterId(e);
+    if (id != null) {
+      if (seenIds.has(id)) return true;
+      seenIds.add(id);
+    }
+    const key = exclusiveKeyFor(e, exclusiveGroups);
+    if (key != null) {
+      if (seenGroups.has(key)) return true;
+      seenGroups.add(key);
+    }
+  }
+  return false;
+}
+
+export function conflictsWithSelection(candidate, selectedEntries, exclusiveGroups = EXCLUSIVE_GROUPS) {
+  if (!candidate) return false;
+  const candId = entryMonsterId(candidate);
+  const candKey = exclusiveKeyFor(candidate, exclusiveGroups);
+  for (const e of selectedEntries) {
+    if (!e) continue;
+    const eid = entryMonsterId(e);
+    if (candId != null && eid != null && candId === eid) return true;
+    if (candKey != null && exclusiveKeyFor(e, exclusiveGroups) === candKey) return true;
+  }
+  return false;
+}
+
+export function isLegalSelection(entries, ruleMode = 'sports', exclusiveGroups = EXCLUSIVE_GROUPS) {
+  if (hasExclusiveConflict(entries, exclusiveGroups)) return false;
   const lim = RULE_MODES[ruleMode] ?? RULE_MODES.sports;
   let c2 = 0, c3 = 0;
   for (const e of entries) {
@@ -43,9 +99,48 @@ export function isLegalSelection(entries, ruleMode = 'sports') {
   return c2 <= lim.maxLimit2 && c3 <= lim.maxLimit3;
 }
 
+export function sampleLegalTeamIndices(
+  roster,
+  teamSize,
+  {ruleMode = 'sports', rand = Math.random, exclusiveGroups = EXCLUSIVE_GROUPS} = {},
+) {
+  const lim = RULE_MODES[ruleMode] ?? RULE_MODES.sports;
+  const pool = Array.from({length: roster.length}, (_, i) => i);
+  const out = [];
+  const selected = [];
+  let c2 = 0, c3 = 0;
+  for (let i = 0; i < teamSize; i++) {
+    const noConflictPool = pool.filter(idx => !conflictsWithSelection(roster[idx], selected, exclusiveGroups));
+    const eligible = noConflictPool.filter(idx => {
+      const l = roster[idx].limit;
+      if (l === '限2' && c2 >= lim.maxLimit2) return false;
+      if (l === '限3' && c3 >= lim.maxLimit3) return false;
+      return true;
+    });
+    const src = eligible.length ? eligible : (noConflictPool.length ? noConflictPool : pool);
+    if (src.length === 0) {
+      const fallback = roster.findIndex(r => !conflictsWithSelection(r, selected, exclusiveGroups));
+      const pick = fallback >= 0 ? fallback : Math.floor(rand() * roster.length);
+      out.push(pick);
+      selected.push(roster[pick]);
+    } else {
+      const pick = src[Math.floor(rand() * src.length)];
+      pool.splice(pool.indexOf(pick), 1);
+      if (roster[pick].limit === '限2') c2++;
+      else if (roster[pick].limit === '限3') c3++;
+      out.push(pick);
+      selected.push(roster[pick]);
+    }
+  }
+  return out;
+}
+
 export function loadReadyRoster(data = null) {
   const resolvedData = data ?? loadData({dataRoot: defaultDataRoot()});
   const meta = JSON.parse(fs.readFileSync(META_PATH, 'utf8'));
+  const exclusiveGroups = Array.isArray(meta.exclusiveGroups) && meta.exclusiveGroups.length
+    ? meta.exclusiveGroups.map(g => g.map(Number))
+    : EXCLUSIVE_GROUPS.map(g => [...g]);
   const monById = new Map(resolvedData.monsters.map(m => [m.ID, m]));
   const moveById = new Map(resolvedData.moves.map(m => [m.ID, m]));
 
@@ -72,6 +167,9 @@ export function loadReadyRoster(data = null) {
       id: entry.id,
       name: mon.DefName,
       limit: entry.limit ?? null,
+      tier: entry.tier ?? null,
+      exclusiveGroup: entry.exclusiveGroup ?? null,
+      ...(entry.isAdv != null ? {isAdv: entry.isAdv} : {}),
       soulId: soul.id,
       soulMode: soul.support,
       moveIds,
@@ -96,5 +194,6 @@ export function loadReadyRoster(data = null) {
     roster,
     monsterVocab,
     moveVocab,
+    exclusiveGroups,
   };
 }

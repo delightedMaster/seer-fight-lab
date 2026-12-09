@@ -1,6 +1,26 @@
 import { skillPools, defaultStats, parseEffects } from './engine.mjs';
 import { STATUS_DEFS, STATUS_INFLICT } from './statuses.mjs';
 
+/**
+ * Node-side lookup of explicit peak coreMoveIds from meta-top20.json so callers passing raw
+ * `loadData()` monsters (without `buildCatalog()`) still get the exact meta default 4 regular moves.
+ * Skipped in browsers where `buildCatalog()` already attaches `monster.coreMoveIds`.
+ */
+let META_CORE_MOVES = null;
+if (typeof process !== 'undefined' && process.versions?.node) {
+  try {
+    const fs = await import('node:fs');
+    const meta = JSON.parse(fs.readFileSync(new URL('./meta-top20.json', import.meta.url), 'utf8'));
+    META_CORE_MOVES = new Map(
+      (meta.monsters || [])
+        .filter((entry) => Array.isArray(entry.coreMoveIds) && entry.coreMoveIds.length)
+        .map((entry) => [entry.id, entry.coreMoveIds]),
+    );
+  } catch {
+    META_CORE_MOVES = null;
+  }
+}
+
 /** effect 4 args[0] uses game numbering: 0 atk, 2 spAtk, 4 spd, 5 accuracy. */
 const ATK_STAT_INDEX = 0;
 const SPATK_STAT_INDEX = 2;
@@ -195,9 +215,12 @@ export function defaultRegularMoveIds(monster, data, { allowed = () => true } = 
     result.push(move.ID);
   };
 
-  if (Array.isArray(monster.coreMoveIds) && monster.coreMoveIds.length) {
+  const coreMoveIds = Array.isArray(monster.coreMoveIds)
+    ? monster.coreMoveIds
+    : META_CORE_MOVES?.get(monster.ID);
+  if (Array.isArray(coreMoveIds) && coreMoveIds.length) {
     const moveById = new Map(data.moves.map((m) => [m.ID, m]));
-    for (const id of monster.coreMoveIds) {
+    for (const id of coreMoveIds) {
       if (!regular.has(id) || chosen.has(id)) continue;
       const move = moveById.get(id);
       if (move && allowed(move)) {

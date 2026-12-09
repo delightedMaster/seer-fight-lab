@@ -5,7 +5,7 @@ import {createBattle, stepBattle, isTeamBattle} from '../simulator/engine.mjs';
 import {isControlled, hasStatusImmunity} from '../simulator/statuses.mjs';
 import {evaluateStateValue} from '../simulator/strategy-search.mjs';
 import {analyzeStrategy} from '../simulator/strategy.mjs';
-import {loadReadyRoster, RULE_MODES} from './roster.mjs';
+import {loadReadyRoster, RULE_MODES, sampleLegalTeamIndices} from './roster.mjs';
 import {
   SUIT_POOL, TITLE_POOL, ARCHETYPE_IDS, CORE_RESIST_NAMES,
   buildPeakFighterConfig, sampleTeamBuildConfigs,
@@ -59,7 +59,7 @@ function getPeakScriptCfg() {
 const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
-const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
+const {data, roster, monsterVocab, moveVocab, exclusiveGroups} = loadReadyRoster();
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
 const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
 const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
@@ -89,29 +89,7 @@ const liveMemories = new Array(NUM_ENVS).fill(null);
 const peakMemories = Array.from({length: NUM_ENVS}, () => createPeakScriptMemory());
 
 function sampleTeamIndices(k) {
-  const lim = RULE_MODES[RULE_MODE] ?? RULE_MODES.sports;
-  const pool = Array.from({length: roster.length}, (_, i) => i);
-  const out = [];
-  let c2 = 0, c3 = 0;
-  for (let i = 0; i < k; i++) {
-    const eligible = pool.filter(idx => {
-      const l = roster[idx].limit;
-      if (l === '限2' && c2 >= lim.maxLimit2) return false;
-      if (l === '限3' && c3 >= lim.maxLimit3) return false;
-      return true;
-    });
-    const src = eligible.length ? eligible : pool;
-    if (src.length === 0) {
-      out.push(Math.floor(nextRand() * roster.length));
-    } else {
-      const pick = src[Math.floor(nextRand() * src.length)];
-      pool.splice(pool.indexOf(pick), 1);
-      if (roster[pick].limit === '限2') c2++;
-      else if (roster[pick].limit === '限3') c3++;
-      out.push(pick);
-    }
-  }
-  return out;
+  return sampleLegalTeamIndices(roster, k, {ruleMode: RULE_MODE, rand: nextRand, exclusiveGroups});
 }
 
 function teamHpSum(state, side) {
@@ -509,7 +487,16 @@ rl.on('line', async (line) => {
         dims: {global: GLOBAL_DIM, fighter: FIGHTER_DIM, action: ACTION_DIM, num_fighters: NUM_FIGHTERS, num_actions: NUM_ACTIONS},
         monster_vocab_size: monsterVocab.size + 1,
         move_vocab_size: moveVocab.size + 1,
-        roster: roster.map((r, i) => ({idx: i, id: r.id, name: r.name, limit: r.limit ?? null, soulId: r.soulId, moveIds: r.moveIds})),
+        roster: roster.map((r, i) => ({
+          idx: i,
+          id: r.id,
+          name: r.name,
+          limit: r.limit ?? null,
+          exclusiveGroup: r.exclusiveGroup ?? null,
+          soulId: r.soulId,
+          moveIds: r.moveIds,
+        })),
+        exclusive_groups: exclusiveGroups,
         monster_vocab: Object.fromEntries(monsterVocab),
         move_vocab: Object.fromEntries(moveVocab),
       });
