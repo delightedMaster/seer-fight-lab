@@ -103,6 +103,25 @@ function statByClientCode(f, code) {
   return k === 'hp' ? f.maxHp : (f.stats?.[k] ?? 300);
 }
 
+/** 实机 id1470 / id2210 天赋分级威力表（0~10:100, 11~20:120, 21~25:140, 26~30:160, 31:180）。 */
+export function ivTierPower(iv) {
+  const v = Number.isInteger(iv) ? iv : 31;
+  if (v <= 10) return 100;
+  if (v <= 20) return 120;
+  if (v <= 25) return 140;
+  if (v <= 30) return 160;
+  return 180;
+}
+
+/** id2210 魂·天忤太虚：单持星赐(29)转物攻(1)，单持星哲(33)转特攻(2)，双持或均无时不转化(null)。 */
+export function resolveTianwuCategory(self) {
+  const hasXingci = (self?.statuses || []).some(s => s.id === 29);
+  const hasXingzhe = (self?.statuses || []).some(s => s.id === 33);
+  if (hasXingci && !hasXingzhe) return 1;
+  if (hasXingzhe && !hasXingci) return 2;
+  return null;
+}
+
 export function buildMetaBatch4B(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
   const out = apply => ({hooks: ['outgoing'], apply});
@@ -226,14 +245,15 @@ export function buildMetaBatch4B(h) {
     2505: after((c, a) => {
       const st = ensureTs(c.self);
       const used = st['aiou:2505used']?.n ?? 0;
-      if (used >= Math.max(1, a[3])) return;
       const val = statByClientCode(c.self, a[2]);
-      if (val >= Math.max(1, a[1])) {
-        const sid = eng(a[0]);
-        if (sid && putStatus(c, 'foe', sid, null)) {
-          st['aiou:2505used'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: used + 1};
-        }
+      const maxUses = Math.floor(val / Math.max(1, a[1])) * Math.max(1, a[3]);
+      if (used >= maxUses) return false;
+      const sid = eng(a[0]);
+      if (sid && putStatus(c, 'foe', sid, null)) {
+        st['aiou:2505used'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: used + 1};
+        return true;
       }
+      return false;
     }),
 
     // =================== 星辰万象·天启星魂 (4677) ===================
@@ -290,16 +310,43 @@ export function buildMetaBatch4B(h) {
         }
       }
     }),
-    2210: after((c) => {
-      // 魂·天忤太虚: 处于星赐/星哲时按天赋值造成额外强力伤害
-      const hasXingci = (c.self.statuses || []).some(s => s.id === 29);
-      const hasXingzhe = (c.self.statuses || []).some(s => s.id === 33);
-      if ((hasXingci || hasXingzhe) && c.target.hp > 0) {
-        const dmg = Math.floor((c.self.stats.atk + c.self.stats.spAtk) * 0.45);
-        const dealt = h.applyPink(c, c.target, dmg);
-        c.log(`${c.self.name} 星魂转化「天忤太虚」，造成 ${dealt} 点伤害`);
-      }
-    }),
+    2210: {
+      hooks: ['power', 'afterAttack'],
+      apply(c) {
+        const cat = resolveTianwuCategory(c.self);
+        if (cat == null) return false;
+        const powVal = ivTierPower(c.self.iv);
+        if (c.hook === 'power') {
+          c.overrideCategory = cat;
+          c.overrideMoveType = c.self.type;
+          c.power = powVal;
+          return true;
+        }
+        // 兜底：若当前 engine 尚未消费 overrideCategory（Cat 4 未进入攻击伤害管线），按实机攻伤公式结算；
+        // 若 engine 已按 overrideCategory 结算并置 c._convertedAttackResolved = true，则跳过避免重复伤害。
+        if (c.hook === 'afterAttack' && Number(c.move?.Category) === 4 && !c._convertedAttackResolved && c.target.hp > 0) {
+          const stageMul = n => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
+          const atkKey = cat === 1 ? 'atk' : 'spAtk';
+          const defKey = cat === 1 ? 'def' : 'spDef';
+          const baseAtk = c.self.monsterId === 4677
+            ? ((c.self.stats?.atk ?? 300) + (c.self.stats?.spAtk ?? 300))
+            : (c.self.stats?.[atkKey] ?? 300);
+          const atk = baseAtk * stageMul(c.self.stages?.[atkKey] ?? 0);
+          const def = Math.max(1, (c.target.stats?.[defKey] ?? 300) * stageMul(c.target.stages?.[defKey] ?? 0));
+          const factor = c.effectiveness ? c.effectiveness(c.self.type, c.target.type) : 1;
+          if (factor <= 0) return false;
+          const lv = c.self.level ?? 100;
+          const base = ((lv * 0.4 + 2) * powVal * atk) / def / 50 + 2;
+          const typed = Math.floor(base * factor * 1.5); // 转化后系别与自身相同 -> 1.5 倍本系加成
+          const r = 217 + Math.floor(c.random() * 39);
+          const dmg = Math.max(1, Math.floor((typed * r) / 255));
+          const dealt = c.damage(c.target, dmg, {channel: 'attack', source: c.self});
+          c.log(`${c.self.name}「魂·天忤太虚」转化为${cat === 1 ? '物理' : '特殊'}攻击（威力 ${powVal}），造成 ${dealt} 点伤害`);
+          return dealt > 0;
+        }
+        return false;
+      },
+    },
     2218: after((c, a) => {
       const sid = eng(a[1]);
       if (!sid) return;
@@ -369,11 +416,18 @@ export function buildMetaBatch4B(h) {
       }
     }),
     2157: out((c) => {
-      // 防御/特防强化视为攻击/特攻强化
-      const defUp = Math.max(0, c.self.stages?.def ?? 0);
-      const spDefUp = Math.max(0, c.self.stages?.spDef ?? 0);
-      const use = Number(c.move?.Category) === 2 ? spDefUp : defUp;
-      if (use > 0) c.outgoingMul *= (2 + use) / 2;
+      // id2157：将自身的防御/特防能力提升分别视为攻击/特攻能力提升：与自身已有强弱化相加，上限 +6
+      const isSp = Number(c.move?.Category) === 2;
+      const atkKey = isSp ? 'spAtk' : 'atk';
+      const defKey = isSp ? 'spDef' : 'def';
+      const defUp = Math.max(0, c.self.stages?.[defKey] ?? 0);
+      if (defUp <= 0) return;
+      const rawAtkStage = c.self.stages?.[atkKey] ?? 0;
+      const baseStage = (c.invertSelfDown && rawAtkStage < 0) ? -rawAtkStage : rawAtkStage;
+      const effStage = Math.min(6, baseStage + defUp);
+      if (effStage === baseStage) return;
+      const stageMul = n => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
+      c.outgoingMul *= stageMul(effStage) / stageMul(baseStage);
     }),
     2271: after((c, a) => {
       h.grantTurn(c.self, 2271, a[0], {
@@ -414,7 +468,7 @@ export function buildMetaBatch4B(h) {
       const sid = eng(a[1]);
       if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       h.skillHeal(c, c.self, Math.floor(c.self.maxHp / Math.max(1, a[2])));
-      h.grantTurn(c.self, 803, a[3], {spec: {op: 'damageCap', max: a[4]}});
+      h.grantTurn(c.self, 803, a[3], {spec: {op: 'incoming', kind: 'attack', cap: a[4]}});
     }),
     2295: after((c) => {
       // 绝灭·万物哀鸣: 废除此技能、回满对手血、耗尽全部PP转为魔王咒怨；层数>5直接秒杀对手!
