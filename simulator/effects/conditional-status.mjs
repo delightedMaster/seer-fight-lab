@@ -2,7 +2,7 @@
 // 消除 -> inflict, and inflict-on-hit auras. Registered through conditional.mjs.
 import {hasStatDown, clearStageSign, applyOutgoingAmp} from './ops.mjs';
 import {
-  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer,
+  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, finalizeStatusChance,
 } from '../statuses.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 
@@ -70,7 +70,7 @@ export function putStatus(c, side, id, turns = null) {
 export function runHitSpec(spec, ctx) {
   if (ctx.target.hp <= 0) return;
   if (spec.min != null && !(ctx.dealt > spec.min)) return;
-  if (spec.chance < 100 && !(ctx.random() * 100 < spec.chance)) return;
+  if (spec.chance < 100 && !(ctx.random() * 100 < finalizeStatusChance(ctx.self, spec.chance, ctx.log))) return;
   putStatus(ctx, 'foe', spec.status, spec.turns ?? null);
 }
 
@@ -92,7 +92,7 @@ export function buildStatus(h, k) {
   // random from a fixed list
   const randomList = (id, {chance, count}) => (c, a) => {
     const list = STATUS_LISTS[id];
-    if (chance && !roll(c, chance(a))) return fail(c, '随机异常');
+    if (chance && !roll(c, finalizeStatusChance(c.self, chance(a), c.log))) return fail(c, '随机异常');
     const ids = list.names.map(engineByName);
     let applied = false;
     for (const pick of h.pickSome(ids, count ? a[count] : 1, c.random)) applied = putStatus(c, 'foe', pick) || applied;
