@@ -202,11 +202,21 @@ export function isDs001ResonanceBlocked(fighter, state, side) {
   return isDs001ComputeLimited(fighter, state, side);
 }
 
+/** 英雄之诫（4800 耀武辉遗，下场保留）：所有特性中概率 ≤50% 的效果降至 0%，>50% 的效果提至 100%。 */
+export function hasHeroPrecept(fighter) {
+  return fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
+}
+
+export function applyHeroPreceptChance(fighter, chance) {
+  if (!hasHeroPrecept(fighter)) return chance;
+  return chance <= 50 ? 0 : 100;
+}
+
 /** Effective trigger chance (0..100) for probabilistic characteristics (瞬杀 / 颤栗 / 静电 / 回神). */
 export function effectiveCharacteristicChance(fighter, state, side) {
   const ch = fighter?.characteristic ? CHARACTERISTICS[fighter.characteristic] : null;
   if (!ch?.probabilistic) return 0;
   if (isDs001ComputeLimited(fighter, state, side)) return 0;
-  if (hasDs001Turbulence(fighter, state)) return 100;
-  return ch.instakillPct ?? ch.chancePct ?? 0;
+  const base = hasDs001Turbulence(fighter, state) ? 100 : (ch.instakillPct ?? ch.chancePct ?? 0);
+  return applyHeroPreceptChance(fighter, base);
 }

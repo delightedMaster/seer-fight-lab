@@ -1,6 +1,6 @@
 // Meta Top 20 Batch 1B skill SideEffects (战之狂热·英卡洛斯 3586, 圣光灵神 3311, 乔列尼德 3524).
 import {
-  STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp,
+  STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage,
 } from './ops.mjs';
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient,
@@ -330,24 +330,89 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(2610, '储存神途之熠（上限7层，受致死伤害获1层）', ['power'], () => true);
 
-  def(2468, '按神途之熠层数叠加7个前序技能25%威力与效果', ['power', 'afterAttack'], (c) => {
+  def(2468, '按神途之熠层数叠加7个前序技能25%威力与效果', ['priority', 'power', 'afterAttack'], (c) => {
     const layers = shentuLayers(c.self);
+    if (layers <= 0) return false;
+    if (c.hook === 'priority') {
+      // 4层 诛魔杀阵 (610 [1]): 遇到天敌时先制+1
+      if (layers >= 4 && c.foeCounters === true) {
+        c.priorityAdd += 1;
+        return true;
+      }
+      return false;
+    }
     if (c.hook === 'power') {
-      if (layers <= 0) return false;
       let total = 0;
       for (let i = 0; i < Math.min(layers, SHENTU_SKILL_POWERS.length); i++) {
         total += SHENTU_SKILL_POWERS[i] * 0.25;
       }
       c.power = Math.floor(total);
+      // 2层 圣世锋芒斩 (609 [7]): 若对手疲惫，技能威力翻倍
+      const tiredId = eng(7);
+      if (layers >= 2 && tiredId && (c.target?.statuses || []).some(s => s.id === tiredId)) {
+        c.power *= 2;
+      }
       return c.power > 0;
     }
-    // afterAttack: apply representative progressive effects per unlocked layer
-    if (layers >= 1) clearStageSign(c.target, 'up'); // 辟邪斩: 消强
-    if (layers >= 3) h.grantTurn(c.self, 491, 2, {spec: {op: 'incoming', kind: 'attack', pct: 50}}); // 神圣领域: 2回合减伤50%
-    if (layers >= 5) h.buffAll(c, 1, c.self); // 光辉审判: 强化
-    if (layers >= 6) h.grantTurn(c.self, 48, 3, {}); // 王凌盛世: 3回合免控
-    if (layers >= 7) h.applyStageVector(c, c.self, [1, 0, 0, 0, 0, 0]); // 神诏之救赎: 攻+1
-    return layers > 0;
+    const grantImmuneRound = (turns) => {
+      c.self.effects = (c.self.effects || []).filter(e => e.id !== 48);
+      const created = c.createRound
+        ? c.createRound(48, [turns])
+        : {id: 48, kind: 'round', turns, hits: null, shield: null, bind: 'self'};
+      c.self.effects.push(created);
+      c.log(`${c.self.name} 获得 ${turns} 回合免疫异常状态`);
+    };
+    // 1层 辟邪斩 (48 [2], 33 []): 2回合免疫异常 + 消除对手能力提升
+    if (layers >= 1) {
+      grantImmuneRound(2);
+      const upCount = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
+      if (clearStageSign(c.target, 'up')) {
+        c.log(`${c.target.name} 的能力提升被清除`);
+        if (upCount > 0) procStatUpClearedAuras(c.target, c.self, upCount, c);
+      }
+    }
+    // 2层 圣世锋芒斩 (609 [7]): 已在 power 钩子结算（对手疲惫时威力翻倍）
+    // 3层 神圣领域 (433 [3,1,0,0,0,1,1], 491 [2,50], 690 [3]): 3回合每回合攻/速/命+1 + 2回合减伤50% + 下3回合强消封属
+    if (layers >= 3) {
+      h.turnGate(c, 433, 3, {op: 'stageVec', vec: [1, 0, 0, 0, 1, 1]});
+      h.grantTurn(c.self, 491, 2, {spec: {op: 'incoming', kind: 'attack', pct: 50}});
+      h.delayedAura(c, 690, 3, {op: 'onStatUpClearedBlockStatusSkill', blockTurns: 2}, c.self);
+    }
+    // 4层 诛魔杀阵 (807 [], 776 [2], 610 [1]): 附加对手上次伤害等额固伤 + 下2回合攻击伤害翻倍（610 已在 priority 钩子结算）
+    if (layers >= 4) {
+      const lastAmt = c.target.lastDamageDealt ?? 0;
+      if (lastAmt > 0 && c.target.hp > 0) {
+        const n = h.hurt(c, c.target, {fixed: lastAmt}, 'fixed');
+        c.log(`${c.target.name} 受到对手上次造成伤害等额的固定伤害 ${n} 点`);
+      }
+      h.delayedAura(c, 776, 2, {op: 'outgoingMul', a: 2, attacksOnly: true}, c.self);
+    }
+    // 5层 光辉审判 (125 [2,250], 626 [1,1]): 2回合被攻击伤害上限250 + 随机1项能力+1
+    if (layers >= 5) {
+      h.grantTurn(c.self, 125, 2, {spec: {op: 'incoming', kind: 'attack', cap: 250}});
+      const [pickedStat] = h.pickSome(STAT_KEYS, 1, c.random);
+      if (pickedStat) {
+        addStage(c.self, pickedStat, 1);
+        c.log(`${c.self.name} 的 1 项能力变化 +1`);
+      }
+    }
+    // 6层 王凌盛世 (1124 [2,100], 48 [3]): 消回合成功则下2回合额外增伤100% + 3回合免疫异常
+    if (layers >= 6) {
+      if (clearedRound(c)) {
+        h.delayedAura(c, 1124, 2, {op: 'outgoingMul', a: 2, attacksOnly: true, extra: true}, c.self);
+      }
+      grantImmuneRound(3);
+    }
+    // 7层 神诏之救赎 (679 [3], 523 [1,0,0,0,0,0], 1128 [1]): 3回合禁疗 + 攻击+1 + 击败令对手下1次攻击技无效
+    if (layers >= 7) {
+      h.grantTurn(c.target, 679, 3, {bind: 'foe', spec: {op: 'healBlock'}});
+      h.applyStageVector(c, c.self, [1, 0, 0, 0, 0, 0]);
+      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
+        h.grantTurn(c.self, 1128, null, {countBased: true, spec: {op: 'blockAttack', chance: 100, actsOn: 'foe', left: 1}});
+        c.log('击败对手，对方下 1 次攻击技能无效');
+      }
+    }
+    return true;
   });
 
   // ---- 乔列尼德 (3524) ----

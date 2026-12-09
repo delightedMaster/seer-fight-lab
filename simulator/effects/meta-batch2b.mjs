@@ -1,6 +1,6 @@
 // Meta Top 20 Batch 2B skill SideEffects: 神觉·米斯蒂克 (4676), 极渊DS-001 (4797), 圣光莫妮卡 (3711), 蓓丽安特 (4643).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp} from './ops.mjs';
-import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus} from '../statuses.mjs';
+import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus, consumeStatusChanceBoost} from '../statuses.mjs';
 import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
@@ -141,7 +141,15 @@ export function buildMetaBatch2B(h) {
     }),
     1827: after((c, a) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        h.grantTurn(c.target, 1827, a[0], {spec: {op: 'blockStatus', chance: 100}});
+        if (c.self.hp > 0) {
+          h.grantTurn(c.self, 1827, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe', left: a[0]}});
+        } else if (c.state?.teams) {
+          const foeSide = c.state.fighters?.indexOf(c.target) ?? -1;
+          const nextFoe = foeSide >= 0 ? c.state.teams[foeSide]?.find(m => m !== c.target && m.hp > 0) : null;
+          if (nextFoe) {
+            h.grantTurn(nextFoe, 1827, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, left: a[0]}});
+          }
+        }
         c.log(`${c.self.name} 击败对手，对手下 ${a[0]} 次属性技能无效`);
       }
     }),
@@ -184,16 +192,17 @@ export function buildMetaBatch2B(h) {
       apply(c, a) {
         const layers = chiyongLayers(c.target);
         if (layers <= 0) return;
-        const atkWithPp = (c.target.moves || []).filter(m => m.pp > 0);
+        const moveCat = m => Number(m._cat ?? m.Category ?? m.category ?? c.data?.movesById?.get?.(m.id)?.Category ?? 0);
+        const atkWithPp = (c.target.moves || []).filter(m => m.pp > 0 && moveCat(m) !== 4);
         if (c.hook === 'outgoing') {
           if (atkWithPp.length < layers) {
             applyOutgoingAmp(c, a[0], false);
-            c.log(`${c.target.name} 可清零技能不足 ${layers} 个，${c.self.name} 伤害提升 ${a[0]}%`);
+            c.log(`${c.target.name} 可清零攻击技能不足 ${layers} 个，${c.self.name} 伤害提升 ${a[0]}%`);
           }
         } else if (c.hook === 'afterAttack') {
           const picked = h.pickSome(atkWithPp, layers, c.random);
           const n = clearMoveSlotsPp(c.target, picked, c);
-          if (n > 0) c.log(`蚩庸之锁触发，令 ${c.target.name} ${n} 个技能 PP 归零`);
+          if (n > 0) c.log(`蚩庸之锁触发，令 ${c.target.name} ${n} 个攻击技能 PP 归零`);
         }
       },
     },
@@ -287,7 +296,8 @@ export function buildMetaBatch2B(h) {
     }),
     1047: after((c, a) => {
       const sid = eng(a[1]);
-      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      const chance = consumeStatusChanceBoost(c.self, a[0], c.log);
+      if (sid && roll(c, chance) && putStatus(c, 'foe', sid, null)) return;
       const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[2]));
       h.logDrain(c, removed, gained);
     }),
@@ -435,6 +445,7 @@ export function buildMetaBatch2B(h) {
       h.buffAll(c, isCtrl ? a[0] * 2 : a[0], c.self);
       if (!isCtrl) {
         c.self.effects.push({id: 821, kind: 'round', turns: a[1], hits: null, shield: null, bind: 'self'});
+        h.grantTurn(c.self, 2169, a[1], {spec: {op: 'lockStatUp'}});
       }
     }),
   };

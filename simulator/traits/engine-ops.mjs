@@ -62,7 +62,13 @@ export function statUpCount(fighter) {
 }
 
 export function isHealBlocked(fighter, state) {
-  return fighter.healBlockRound != null && fighter.healBlockRound === (state?.round ?? 0);
+  if (fighter.healBlockRound != null && fighter.healBlockRound === (state?.round ?? 0)) return true;
+  // 帝皇之戎 (4950) 连诛：帝皇之戎在场时，位于场上的连诛携带者无法恢复体力
+  if ((fighter?.traitState?.['counter:lianzhu']?.n ?? 0) > 0
+      && state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) {
+    return true;
+  }
+  return false;
 }
 
 /** Ends every timed shield/barrier whose last round has passed. Called from endTraitTurn. */
