@@ -2,7 +2,7 @@
 // 消除 -> inflict, and inflict-on-hit auras. Registered through conditional.mjs.
 import {hasStatDown, clearStageSign, applyOutgoingAmp} from './ops.mjs';
 import {
-  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, finalizeStatusChance,
+  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost,
 } from '../statuses.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 
@@ -66,16 +66,29 @@ export function putStatus(c, side, id, turns = null) {
   return applyStatusResult(victim, id, turns, c.log, source, c.random, {ignoreImmunity}).succeeded;
 }
 
+/**
+ * Unified probabilistic foe-status roll:
+ * 1. consumeStatusChanceBoost (秘咒 2511..2515 -> finalizeStatusChance -> 雷伊辰律 observer + 无极圣武亮节)
+ * 2. c.onStatusChance (玄武气吞山河 + 帝皇铠甲木之伸曲)
+ * 3. roll against final chance; clear `_miZhouResistCap` if blocked or missed so resist-pierce never leaks.
+ */
+export function rollStatusChance(c, baseChance, {attacker = c.self, victim = c.target} = {}) {
+  const ch = consumeStatusChanceBoost(attacker, baseChance, c.log);
+  if (c.onStatusChance?.(attacker, victim, ch)?.blocked) {
+    if (attacker?._miZhouResistCap) attacker._miZhouResistCap = 0;
+    return false;
+  }
+  const ok = c.random() * 100 < ch;
+  if (!ok && attacker?._miZhouResistCap) attacker._miZhouResistCap = 0;
+  return ok;
+}
+
 /** Interpreter for `inflictOnHit` auras (run after each landed attack by registry.procDealtAuras). */
 export function runHitSpec(spec, ctx) {
   if (ctx.target.hp <= 0) return;
   if (spec.min != null && !(ctx.dealt > spec.min)) return;
   const rawCh = spec.chance ?? 100;
-  if (rawCh < 100) {
-    const ch = finalizeStatusChance(ctx.self, rawCh, ctx.log);
-    if (ctx.onStatusChance?.(ctx.self, ctx.target, ch)?.blocked) return;
-    if (!(ctx.random() * 100 < ch)) return;
-  }
+  if (rawCh < 100 && !rollStatusChance(ctx, rawCh)) return;
   putStatus(ctx, 'foe', spec.status, spec.turns ?? null);
 }
 
@@ -97,11 +110,7 @@ export function buildStatus(h, k) {
   // random from a fixed list
   const randomList = (id, {chance, count}) => (c, a) => {
     const list = STATUS_LISTS[id];
-    if (chance) {
-      const ch = finalizeStatusChance(c.self, chance(a), c.log);
-      if (c.onStatusChance?.(c.self, c.target, ch)?.blocked) return fail(c, '随机异常');
-      if (!roll(c, ch)) return fail(c, '随机异常');
-    }
+    if (chance && !rollStatusChance(c, chance(a))) return fail(c, '随机异常');
     const ids = list.names.map(engineByName);
     let applied = false;
     for (const pick of h.pickSome(ids, count ? a[count] : 1, c.random)) applied = putStatus(c, 'foe', pick) || applied;
@@ -223,7 +232,7 @@ export function buildStatus(h, k) {
     defs.set(id, {hooks: ['onUse', 'afterAttack'], apply(c, a) {
       if (c.hook === 'onUse') return bumpStreak(c);
       const chance = Math.min(a[3], a[0] + (streakCount(c) - 1) * a[2]);
-      if (!roll(c, chance)) return fail(c, statusLabel(engineStatusFromClient(a[1])));
+      if (!rollStatusChance(c, chance)) return fail(c, statusLabel(engineStatusFromClient(a[1])));
       return putStatus(c, 'foe', engineStatusFromClient(a[1]));
     }});
   }

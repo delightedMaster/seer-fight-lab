@@ -1,7 +1,7 @@
 // Meta Top 20 Batch 2B skill SideEffects: 神觉·米斯蒂克 (4676), 极渊DS-001 (4797), 圣光莫妮卡 (3711), 蓓丽安特 (4643).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp} from './ops.mjs';
-import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus, consumeStatusChanceBoost} from '../statuses.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus} from '../statuses.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 
@@ -296,8 +296,7 @@ export function buildMetaBatch2B(h) {
     }),
     1047: after((c, a) => {
       const sid = eng(a[1]);
-      const chance = consumeStatusChanceBoost(c.self, a[0], c.log);
-      if (sid && roll(c, chance) && putStatus(c, 'foe', sid, null)) return;
+      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[2]));
       h.logDrain(c, removed, gained);
     }),
@@ -566,7 +565,7 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   }
   if (s.kind === 'statusOrDrain') {
     const sid = eng(s.statusIdx);
-    if (sid && roll(ctx, s.chance) && putStatus(ctx, 'foe', sid, null)) return true;
+    if (sid && rollStatusChance(ctx, s.chance) && putStatus(ctx, 'foe', sid, null)) return true;
     const {removed, gained} = h.skillDrain(ctx, ctx.target, Math.floor(ctx.target.maxHp / s.frac));
     h.logDrain(ctx, removed, gained);
     return true;
@@ -580,7 +579,7 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     return true;
   }
   if (s.kind === 'randomWeakStatus') {
-    if (roll(ctx, s.chance) && ctx.target.hp > 0) {
+    if (ctx.target.hp > 0 && rollStatusChance(ctx, s.chance)) {
       const pool = [...WEAK_RANDOM_IDS];
       for (let i = 0; i < s.count && pool.length; i++) {
         const j = Math.floor(ctx.random() * pool.length);

@@ -2,7 +2,7 @@
 // 帝录天锋 (4903), 帝皇铠甲 (4930), 魂帝·天循道 (3847), 圣灵守护奥斯卡 (3425), 魔灵王·斯摩亚蒂 (3541).
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown, typeComponents} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 
@@ -281,7 +281,7 @@ export function buildMetaBatch4A(h) {
           const res = c.clearRound(c.target);
           if (!res.blocked && res.cleared > 0) {
             const sid = eng(a[1]);
-            if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+            if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
           }
           // 未触发则下一次/本回合伤害翻倍标记
           h.grantTurn(c.self, 1959, 1, {spec: {op: 'outgoingMul', a: 2, attacksOnly: true}});
@@ -420,7 +420,7 @@ export function buildMetaBatch4A(h) {
     }),
     2530: after((c, a) => {
       const sid = eng(a[1]);
-      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       if (c.self.statuses?.length) {
         c.self.statuses = [];
         c.log(`${c.self.name} 异常未触发，解除了自身异常状态`);

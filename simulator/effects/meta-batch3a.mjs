@@ -1,7 +1,7 @@
 // Meta BP Batch 3A skill SideEffects: 镇世·乔特鲁德 (4186), 无极圣武 (4800), 混沌地王莱茵哈特 (3516).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp} from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
-import {putStatus} from './conditional-status.mjs';
+import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 import {procShieldBreakAuras} from './meta-batch1b.mjs';
 
@@ -137,7 +137,7 @@ export function buildMetaBatch3A(h) {
     1670: after((c, a) => {
       const bonus = c.foeCounters ? a[2] : 0;
       const sid = eng(a[1]);
-      if (sid && roll(c, Math.min(100, a[0] + bonus)) && putStatus(c, 'foe', sid, null)) return;
+      if (sid && rollStatusChance(c, Math.min(100, a[0] + bonus)) && putStatus(c, 'foe', sid, null)) return;
       c.clearRound(c.target);
     }),
     1672: after((c, a) => {

@@ -26,6 +26,7 @@ export {
   DEFAULT_GEMS,
   GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI,
   GEM_ZHEN_MU, GEM_MI_ZHOU, GEM_PP_KEEP,
+  GEM_GEN2_CONTROL_EFFECT_ID, isGen2ControlGemEffect,
   gemById, listGems, listGemFamilies, resolveGemEffects,
 } from './gems.mjs';
 export {

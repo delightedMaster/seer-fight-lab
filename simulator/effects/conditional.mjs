@@ -3,8 +3,8 @@
 // `buildConditional(h)` receives the registry helpers so this module never imports the registry.
 import {hasStatUp, applyOutgoingAmp} from './ops.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
-import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, statusLabel} from './conditional-status.mjs';
-import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost} from '../statuses.mjs';
+import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, rollStatusChance, statusLabel} from './conditional-status.mjs';
+import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
 import {DAMAGE_SHAPES, buildConditionalDamage} from './conditional-damage.mjs';
 import {STAGE_SHAPES, buildConditionalStage} from './conditional-stage.mjs';
 import {DEFENSE_SHAPES, buildConditionalDefense} from './conditional-defense.mjs';
@@ -136,10 +136,12 @@ export function buildConditional(h) {
   const inflict = (side, status, {chance, turns, x2} = {}) => (c, a, k) => {
     const id = engineStatusFromClient(status(a));
     if (chance) {
-      let raw = Math.min(100, chance(a, c) * (x2 ? k : 1));
-      if (side === 'foe') raw = consumeStatusChanceBoost(c.self, raw, c.log);
-      if (side === 'foe' && c.onStatusChance?.(c.self, c.target, raw)?.blocked) return fail(c, statusLabel(id));
-      if (!roll(c, raw)) return fail(c, statusLabel(id));
+      const raw = Math.min(100, chance(a, c) * (x2 ? k : 1));
+      if (side === 'foe') {
+        if (!rollStatusChance(c, raw)) return fail(c, statusLabel(id));
+      } else if (!roll(c, raw)) {
+        return fail(c, statusLabel(id));
+      }
     }
     return putStatus(c, side, id, turns ? turns(a) : null);
   };
