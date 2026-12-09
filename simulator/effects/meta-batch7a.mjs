@@ -75,7 +75,8 @@ export function countStatusSkillBlocks(fighter) {
     if (e.delay) continue;
     if (e.turns != null && e.turns <= 0) continue;
     if (e.hits != null && e.hits <= 0) continue;
-    if (e.spec?.op === 'blockStatus' && !e.spec.actsOn) n++;
+    if (e.spec?.left != null && e.spec.left <= 0) continue;
+    if (e.spec?.op === 'blockStatus' || e.spec?.op === 'kubesaRuneCurse') n++;
   }
   return n;
 }
@@ -91,7 +92,7 @@ export function installRuneChainOrCurse(c, mult = 2) {
     c.log?.(`${self.name} 获得 3 回合「符文咒印」`);
     return true;
   }
-  c.grantTurn?.(self, 34, 1, {spec: {op: 'reflect', scale: mult}});
+  c.grantTurn?.(self, 34, 1, {spec: {op: 'damageReflect', divisor: 1 / Math.max(1, mult)}});
   c.log?.(`${self.name} 本回合将所受攻击伤害的 ${mult} 倍反馈给对手`);
   return true;
 }
