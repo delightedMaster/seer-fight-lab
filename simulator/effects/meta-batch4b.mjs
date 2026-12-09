@@ -236,7 +236,8 @@ export function buildMetaBatch4B(h) {
 
     // =================== 星辰万象·天启星魂 (4677) ===================
     802: after((c, a) => {
-      h.grantTurn(c.self, 802, a[0], {spec: {op: 'immuneControlStatus'}});
+      h.grantTurn(c.self, 802, a[0], {spec: {op: 'immuneControl'}});
+      c.log(`${c.self.name} ${a[0]} 回合内免疫控制类异常状态`);
     }),
     976: after((c, a) => {
       const res = c.clearRound(c.target);

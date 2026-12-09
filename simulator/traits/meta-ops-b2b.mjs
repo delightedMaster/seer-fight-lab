@@ -2,6 +2,7 @@
 import {applyChanneledDamage, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
 import {addChiyongLock, ningjieLayers} from '../effects/meta-batch2b.mjs';
+import {hasDs001ResonanceMatch} from '../equipment/characteristics.mjs';
 
 function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
@@ -119,6 +120,13 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
     ds001Entry(_node, ctx) {
       if (ctx.approx) return false;
       const st = ensureTs(ctx.self);
+      // 算力共振临时体力上限直到下场；若上次离场未清则重新登场时回退
+      const prevRes = st['ds:resonance'];
+      if (prevRes?.a === 1 && prevRes.n > 0) {
+        ctx.self.maxHp = Math.max(1, ctx.self.maxHp - prevRes.n);
+        ctx.self.hp = Math.min(ctx.self.hp, ctx.self.maxHp);
+      }
+      delete st['ds:resonance'];
       st['ds:compute'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 100};
       st['ds:limit'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
       ctx.log(`${ctx.self.name} 登场获得 100 点算力并进入算力限制`);
@@ -133,6 +141,15 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       comp.n -= 50;
       st['ds:turbulence'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
       ctx.log(`${ctx.self.name} 消耗 50 点算力触发「算力乱流」（剩余 ${comp.n} 点）`);
+      // 算力共振（effectDes 295）：若对方与自身均拥有算力限制中的同一特性（瞬杀/回神/顽强），
+      // 本次在场解除自身的算力限制并增加最大体力 10% 的临时体力上限直到下场
+      if (st['ds:resonance']?.a !== 1 && hasDs001ResonanceMatch(ctx.self, ctx.state, ctx.side)) {
+        st['ds:limit'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
+        const bonus = Math.floor(ctx.self.maxHp * 0.1);
+        if (bonus > 0) ctx.self.maxHp += bonus;
+        st['ds:resonance'] = {k: 'counter', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0, n: bonus};
+        ctx.log(`${ctx.self.name} 触发「算力共振」：解除算力限制并增加 ${bonus} 点临时体力上限`);
+      }
       return true;
     },
 

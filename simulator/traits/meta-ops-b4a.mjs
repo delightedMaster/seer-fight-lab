@@ -221,29 +221,33 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       return true;
     },
 
-    // =================== 圣灵守护奥斯卡 (1030) ===================
-    oscarTurnStart(_node, ctx) {
+    // =================== 圣灵守护奥斯卡 (740 / 1030) ===================
+    oscarTurnStart(node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
       const st = ensureTs(ctx.self);
+      const round = ctx.state?.round ?? 0;
       const has2125 = ctx.self.moves?.some(m => m.id === 37198);
-      const guaranteed = has2125 || st['oscar:guaranteeBlock']?.a === 1;
+      const prevGuar = st['oscar:guaranteeBlock'];
+      const guarActive = prevGuar?.a === 1 && (!node.nextRoundOnly || prevGuar.b === round);
+      const guaranteed = has2125 || guarActive;
       const chance = guaranteed ? 100 : 50;
       if (ctx.random() * 100 < chance) {
         st['oscar:guaranteeBlock'] = {k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0};
         ctx.foe.effects.push({
-          id: 1030, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul',
+          id: node.soulId ?? 1030, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul',
           spec: {op: 'blockStatus', chance: 100},
         });
       } else {
-        st['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
+        st['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
       }
       return true;
     },
 
-    oscarOutgoing(_node, ctx) {
+    oscarOutgoing(node, ctx) {
       const round = ctx.state?.round ?? 0;
       if (ctx.self.traitState?.['oscar:doubleNext']?.b === round) {
-        ctx.outgoingMul *= 2;
+        const ampPct = node.ampPct ?? 100;
+        ctx.outgoingMul *= 1 + ampPct / 100;
         return true;
       }
       return false;

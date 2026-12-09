@@ -174,7 +174,7 @@ test('镇世·乔特鲁德 (4186 / 2028): 受异常尝试分支、免控收窄�
   assert.equal(b6.fighters[1].shield, 0, '2360 应消除对手护盾');
   assert.equal(hasKuangbao(b6.fighters[0]), true, '1414 断回合成功应令自身狂暴');
   assert.equal(hasKuangbao(b6.fighters[1]), true, '1414 断回合成功应令对手狂暴');
-  assert.ok(b6.fighters[0].attackImmuneHits >= 1, '2360 消除成功应获得免疫下次攻击伤害');
+  assert.ok(b6.fighters[0].attackDamageImmuneHits >= 1, '2360 消除成功应获得免疫下次攻击伤害（走伤害管线以触发弹伤）');
 });
 
 test('伽玛星魂 二律背反 (1784): 通用挡非暴击伤且后出手延续到下回合', () => {

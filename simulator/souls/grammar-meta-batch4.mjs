@@ -48,17 +48,26 @@ function compileHundi1620(text) {
   };
 }
 
-function compileOscar1030(text) {
+function compileOscarSoul(text) {
   const healPart = text.includes('每次攻击造成伤害的50%恢复自身体力') || text.includes('造成的攻击伤害50%额外恢复至自身体力');
   const blockPart = text.includes('100%令对手的属性技能失效') || text.includes('100%令对手的属性技能无效');
   if (!healPart || !blockPart) return null;
+  const is740 = text.includes('攻击伤害提升50%');
+  const is1030 = text.includes('攻击伤害提升100%');
+  if (!is740 && !is1030) return null;
+  const ampPct = is740 ? 50 : 100;
+  const soulId = is740 ? 740 : 1030;
   return {
     supported: true,
-    families: ['meta-oscar-1030'],
-    assumptions: ['圣灵守护奥斯卡（1030）：攻伤 50% 回血（<300 则下回合伤害与吸血翻倍）；50% 封对手属性技（未触发则下次必封，携带圣元遗光阵时恒定 100%）。'],
+    families: [is740 ? 'meta-oscar-740' : 'meta-oscar-1030'],
+    assumptions: [
+      is740
+        ? '圣灵守护奥斯卡（740）：攻伤 50% 回血（<300 则下回合增伤 50% 且吸血翻倍）；50% 封对手属性技（未触发则下回合必封，携带圣元遗光阵时恒定 100%）。'
+        : '圣灵守护奥斯卡（1030）：攻伤 50% 回血（<300 则下回合增伤 100% 且吸血翻倍）；50% 封对手属性技（未触发则下次必封，携带圣元遗光阵时恒定 100%）。',
+    ],
     rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'oscarTurnStart'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'oscarOutgoing'}]},
+      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'oscarTurnStart', soulId, nextRoundOnly: is740}]},
+      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'oscarOutgoing', ampPct}]},
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'oscarAfterAttack'}]},
     ],
   };
@@ -118,7 +127,7 @@ function compileStarSoul1879(text) {
   return {
     supported: true,
     families: ['meta-starsoul-1879'],
-    assumptions: ['星辰万象·天启星魂（1879）：双攻合并计算，特攻先+1，物攻后吸对手双防 30%；登场星启（星赐免疲惫/星哲免害怕/双持免控）；异常流转转动星盘，12 刻进入回返免攻并附真伤。'],
+    assumptions: ['星辰万象·天启星魂（1879）：双攻合并计算，特攻先+1，物攻后吸对手双防 30%；登场星启（星赐免疲惫/星哲免害怕/双持免控）；异常流转转动星盘，12 刻进入回返免攻并每回合触发覆宙星回（120 神秘·轮回系伤害）。'],
     rules: [
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulEntry'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulPrio'}]},
@@ -164,7 +173,7 @@ export function compileMetaBatch4Soul(text) {
   return compileDilu2090(text)
     || compileEmperorArmor2125(text)
     || compileHundi1620(text)
-    || compileOscar1030(text)
+    || compileOscarSoul(text)
     || compileMoling847(text)
     || compileTianqi849(text)
     || compileAiou2097(text)
