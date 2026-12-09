@@ -95,8 +95,8 @@ if (-not (Test-Path $finalMilestone)) {
   } else {
     $resumeArgs = "--resume `"$dst\bc_live_200k.pt`" --reset-update"
   }
-  Run-Step "Step 5/6: LIVE PPO ($Updates updates, Permanent PFSP + Moving KL + Const LR + DoubleBuf + AsyncEval)" `
-    "`"$py`" -u train.py --obs-mode live --team-size 6 --rule-mode sports --build-mode random $profileArg $resumeArgs --workers $TrainWorkers --envs-per-worker 16 --rollout-steps 64 --updates $Updates --d-model 256 --layers 4 --nhead 8 --ff-mult 4 --minibatch 2048 --lr 1e-4 --lr-schedule constant --clip-eps 0.15 --ent-coef 0.012 --kl-coef 0.015 --kl-refresh-every 100 --snapshot-interval 5 --league-pin-every 50 --league-max-recent 32 --league-max-pinned 64 --league-opps 4 --double-buffer --async-eval --eval-workers $EvalWorkers --shaping 0.25 --shaping-end-frac 0.25 --teacher-per-worker 1 --teacher-d1-per-worker 3 --peak-script-per-worker 1 --eval-interval 25 --save-milestone-every 100 --eval-episodes 64 --eval-teacher 64 --save-dir `"$dst`""
+  Run-Step "Step 5/6: LIVE PPO ($Updates updates, Permanent PFSP + Moving KL + DoubleBuf + AsyncEval)" `
+    "`"$py`" -u train.py --obs-mode live --team-size 6 --rule-mode sports --build-mode random $profileArg $resumeArgs --workers $TrainWorkers --envs-per-worker 16 --rollout-steps 64 --updates $Updates --d-model 256 --layers 4 --nhead 8 --ff-mult 4 --minibatch 2048 --lr 1e-4 --clip-eps 0.15 --ent-coef 0.012 --kl-coef 0.015 --kl-refresh-every 100 --snapshot-interval 5 --league-pin-every 50 --league-max-recent 32 --league-max-pinned 64 --league-opps 4 --double-buffer --async-eval --eval-workers $EvalWorkers --shaping 0.25 --shaping-end-frac 0.25 --teacher-per-worker 1 --teacher-d1-per-worker 3 --peak-script-per-worker 1 --eval-interval 25 --save-milestone-every 100 --eval-episodes 64 --eval-teacher 64 --save-dir `"$dst`""
 } else {
   Log-Line "=== [Step 5/6] Skipped (already exists: $finalMilestone) ==="
 }

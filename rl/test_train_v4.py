@@ -86,7 +86,6 @@ class TestTrainV4(unittest.TestCase):
                 "--nhead", "4",
                 "--ff-mult", "4",
                 "--lr", "1e-4",
-                "--lr-schedule", "constant",
                 "--kl-coef", "0.015",
                 "--kl-refresh-every", "1",
                 "--snapshot-interval", "1",

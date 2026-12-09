@@ -527,7 +527,7 @@ def train(args: argparse.Namespace) -> None:
             f"[seer-rl] total_envs={total_B} ({args.workers} workers x {args.envs_per_worker} envs, "
             f"double_buf={use_double_buffer}, async_eval={args.async_eval}) | "
             f"dims={env0.dims} | rollout={rollout_steps} gamma={gamma} gae={gae_lambda} "
-            f"pbrs={shaping_start}->0.0@{int(shaping_end_frac*100)}% | lr={args.lr:.1e} ({args.lr_schedule})"
+            f"pbrs={shaping_start}->0.0@{int(shaping_end_frac*100)}%"
         )
 
         dims = env0.dims
@@ -744,10 +744,7 @@ def train(args: argparse.Namespace) -> None:
         for update in range(start_update, args.updates + 1):
             progress = (update - 1) / max(1, args.updates)
             frac = 1.0 - progress
-            if args.lr_schedule == "linear":
-                lr_now = args.lr * (0.2 + 0.8 * frac)
-            else:
-                lr_now = args.lr
+            lr_now = args.lr * (0.2 + 0.8 * frac)
             ent_coef = args.ent_coef * (0.3 + 0.7 * frac)
             if shaping_end_frac > 0.0 and progress < shaping_end_frac:
                 shaping_now = shaping_start * (1.0 - progress / shaping_end_frac)
@@ -1112,7 +1109,6 @@ def main() -> None:
     p.add_argument("--nhead", type=int, default=None, help="Attention heads (default: inherit on --resume, else 8 if divisible by 8 else 4)")
     p.add_argument("--ff-mult", type=int, default=None, help="FFN hidden multiplier (default: inherit on --resume, else 4x standard Transformer)")
     p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--lr-schedule", type=str, default="constant", choices=["constant", "linear"], help="LR schedule: constant (no annealing) or linear")
     p.add_argument("--gamma", type=float, default=None, help="Discount factor (default: 0.995 for team battles, 0.99 for 1v1)")
     p.add_argument("--gae-lambda", type=float, default=None, help="GAE lambda (default: 0.97 for team battles, 0.95 for 1v1)")
     p.add_argument("--clip-eps", type=float, default=0.2)
