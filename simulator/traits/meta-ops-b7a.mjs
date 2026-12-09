@@ -156,6 +156,7 @@ export function installMetaB7APrimitives(PRIMITIVES) {
       return true;
     },
 
+    // 原文：攻击伤害「大于」阈值回满、「小于」阈值附加伤害 50% 的百分比伤害；恰好等于阈值两支均不触发。
     saruikaOnHit(node, ctx) {
       if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.channel != null || ctx.self.hp <= 0) return false;
       const dmg = ctx.dealt ?? ctx.damageAmount ?? 0;
@@ -167,8 +168,8 @@ export function installMetaB7APrimitives(PRIMITIVES) {
       }
       if (dmg > 0 && dmg < threshold && ctx.foe && ctx.foe.hp > 0) {
         const amt = Math.floor(dmg * 0.5);
-        const dealt = ctx.damage(ctx.foe, amt, {channel: 'fixed', source: ctx.self});
-        ctx.log?.(`${ctx.self.name} 受攻伤害 ${dmg} < ${threshold}，反伤 ${dealt} 点固定伤害`);
+        const dealt = ctx.damage(ctx.foe, amt, {channel: 'percent', source: ctx.self});
+        ctx.log?.(`${ctx.self.name} 受攻伤害 ${dmg} < ${threshold}，附加 ${dealt} 点百分比伤害`);
         return dealt > 0;
       }
       return false;

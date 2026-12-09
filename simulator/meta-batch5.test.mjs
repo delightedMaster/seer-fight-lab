@@ -206,8 +206,9 @@ test('13311 造成伤害视为致死伤害(不放大非致死扣血) + 真致死
   b0.fighters[0].stages.spAtk = 2; // 圣战祝福 clears foe statUp when triggered (keep spAtk distinct from atk stolen by 2444)
   const r1 = stepBattle(b0, [38624, wait], data);
   assert.ok(r1.fighters[1].hp > 500 && r1.fighters[1].hp < 1000, `non-lethal hit should NOT drop 3586 to 500 HP (got ${r1.fighters[1].hp})`);
-  assert.ok(r1.events.some(e => e.text.includes('触发圣战祝福')), '圣战祝福 triggered on treatAsLethal');
-  assert.equal(r1.fighters[1].traitState['once:inkalosBlessing']?.a, 1, '圣战祝福 once mark consumed');
+  // 879 圣战祝福 is「自身死亡时」(onKo) per effectIcon 879 / effectDes 100: a non-lethal hit merely *treated as* lethal does not kill, so it must not fire.
+  assert.ok(!r1.events.some(e => e.text.includes('圣战祝福')), '圣战祝福 only fires on actual death, not on treatAsLethal');
+  assert.equal(r1.fighters[1].traitState?.['once:inkalosBlessing']?.a, undefined, '圣战祝福 once mark untouched');
   assert.equal(r1.fighters[0].attackImmuneHits, 0, 'non-lethal hit must NOT grant attackImmuneHits');
 
   // 2) Turn-start: 4 items -> next round slots 0..3 ignore PP restriction

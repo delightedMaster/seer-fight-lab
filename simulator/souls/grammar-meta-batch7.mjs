@@ -9,7 +9,7 @@ function compileSaruika(text) {
   return {
     supported: true,
     families: ['meta-saruika'],
-    assumptions: [`萨瑞卡（${threshold}）：回合开始双防/速度各+1且对手各-1；存活受攻>${threshold}全回复，<${threshold}反伤50%固定伤害`],
+    assumptions: [`萨瑞卡（${threshold}）：回合开始双防/速度各+1且对手各-1；存活受攻>${threshold}全回复，<${threshold}附加伤害50%的百分比伤害（恰好等于${threshold}两支均不触发）`],
     rules: [
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaTurnStart'}]},
       {hook: 'onDamaged', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaOnHit', threshold}]},
