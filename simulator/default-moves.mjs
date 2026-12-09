@@ -195,6 +195,18 @@ export function defaultRegularMoveIds(monster, data, { allowed = () => true } = 
     result.push(move.ID);
   };
 
+  if (Array.isArray(monster.coreMoveIds) && monster.coreMoveIds.length) {
+    const moveById = new Map(data.moves.map((m) => [m.ID, m]));
+    for (const id of monster.coreMoveIds) {
+      if (!regular.has(id) || chosen.has(id)) continue;
+      const move = moveById.get(id);
+      if (move && allowed(move)) {
+        take(move);
+        if (result.length === 4) return result;
+      }
+    }
+  }
+
   take(pickAttack(moves, monster, chosen, ordered));
   take(pickSelfBuff(moves, monster, chosen, ordered));
   take(pickOpponentAbnormal(moves, chosen, ordered));

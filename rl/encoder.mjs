@@ -8,6 +8,7 @@ import {
 } from '../simulator/engine.mjs';
 import {
   resolveGemEffects, GEM_POWER_BONUS, GEM_JI_FENG, GEM_XUN_LEI,
+  characteristicHardnessMul, characteristicOffenseMul, characteristicAccuracyMul,
 } from '../simulator/equipment/index.mjs';
 import {
   blocksFifthSkill, hasOverclock, hasSubjugated, hasStatusImmunity,
@@ -414,7 +415,9 @@ export function previewAttackDamage(self, target, move, data, slot = null) {
       }
     }
   }
-  const raw = Math.floor(attackRollRaw(self.level ?? 100, power, atk, def, factor, stab, 236 / 255, mult));
+  const hardMul = characteristicHardnessMul(target);
+  const offCharMul = characteristicOffenseMul(self, move.Category);
+  const raw = Math.floor(attackRollRaw(self.level ?? 100, power, atk, def, factor, stab, 236 / 255, mult) * hardMul * offCharMul);
   const afterShield = Math.max(0, raw - (target.shield ?? 0));
   return {dmg: raw, afterShield, factor, stab};
 }
@@ -744,7 +747,8 @@ export function encodeObservationInto(
         aOut[aBase + 6] = a === 4 ? 1 : 0;
         aOut[aBase + 7] = clamp(((move.Power ?? 0) + gemPow) / 160, 0, 1.5);
         aOut[aBase + 8] = clamp(effPrio / 5, -1, 1);
-        aOut[aBase + 9] = clamp((move.Accuracy ?? 100) / 100, 0, 1);
+        const effAcc = Math.min(100, (move.Accuracy ?? 100) * characteristicAccuracyMul(self));
+        aOut[aBase + 9] = clamp(effAcc / 100, 0, 1);
         aOut[aBase + 10] = move.MustHit ? 1 : 0;
         aOut[aBase + 11] = clamp(slot.pp / Math.max(1, move.MaxPP ?? 5), 0, 1);
         aOut[aBase + 12] = slot.pp <= 1 ? 1 : 0;

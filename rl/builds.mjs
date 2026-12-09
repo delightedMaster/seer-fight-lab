@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildPresetStats, resolveRacialBases} from '../simulator/stat-presets.mjs';
 import {peakResistance, RESISTANCE_CORE_NAMES} from '../simulator/resistance.mjs';
+import {defaultCharacteristicFor} from '../simulator/equipment/index.mjs';
 
 const DEFAULT_LOADOUT_PRESETS_PATH = fileURLToPath(new URL('./loadout-presets-30p.json', import.meta.url));
 let _cachedLoadoutPresets = undefined;
@@ -177,6 +178,10 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
         critPct: spec.critPct ?? 35,
       });
 
+  const characteristic = spec.characteristic !== undefined
+    ? spec.characteristic
+    : defaultCharacteristicFor(baseEntry.id);
+
   return {
     monsterId: baseEntry.id,
     moveIds,
@@ -184,6 +189,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     soul: {mode: baseEntry.soulMode ?? 'model', id: baseEntry.soulId},
     ...(equipment ? {equipment} : {}),
     ...(resistance ? {resistance} : {}),
+    ...(characteristic ? {characteristic} : {}),
   };
 }
 

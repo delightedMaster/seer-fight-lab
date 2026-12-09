@@ -163,3 +163,34 @@ test('1030 feeds self stat drops to foe and inflicts status on success', () => {
   assert.equal(s1.fighters[1].stages.atk, -2);
   assert.equal(s1.fighters[1].statuses.length, 1);
 });
+
+test('1359 feeds self stat drops to foe and buffs all stats on success, or clears self drops on failure', () => {
+  // No self drops -> neither buff nor feed
+  const noDrops = run({m1: withFx(ATTACK, 1359, [1])}, [[1, 3]]);
+  assert.equal(noDrops.fighters[0].stages.atk, 0);
+  assert.equal(noDrops.fighters[1].stages.atk, 0);
+
+  // Has self drops & foe receives them -> clears self drops, feeds to foe, gains +1 all stats
+  const fed = setup({m1: withFx(ATTACK, 1359, [1])});
+  fed.state.fighters[0].stages.spAtk = -2;
+  fed.state.fighters[0].stages.spd = -1;
+  const sFed = stepBattle(fed.state, [1, 3], fed.data);
+  assert.equal(sFed.fighters[1].stages.spAtk, -2);
+  assert.equal(sFed.fighters[1].stages.spd, -1);
+  for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd', 'accuracy']) {
+    assert.equal(sFed.fighters[0].stages[k], 1, `expected +1 ${k} after successful 1359 feed`);
+  }
+
+  // Foe already immune to stat drops (effect 47 on foe via round aura) -> feedback fails, clears self drops without buff
+  const blocked = setup({
+    m1: withFx(ATTACK, 1359, [1]),
+    m2: {ID: 2, Name: '免弱', Category: 4, Power: 0, Priority: 5, MustHit: true, Accuracy: 100, SideEffect: [1260], SideEffectArg: [2]},
+  });
+  blocked.state.fighters[0].stages.spAtk = -2;
+  // Give foe statDownImmune directly via effect 47 aura
+  blocked.state.fighters[1].effects.push({id: 47, turns: 2, spec: {op: 'statDownImmune'}});
+  const sBlocked = stepBattle(blocked.state, [1, 3], blocked.data);
+  assert.equal(sBlocked.fighters[0].stages.spAtk, 0, 'failed 1359 feedback still clears self stat drops');
+  assert.equal(sBlocked.fighters[0].stages.atk, 0, 'failed 1359 feedback must not grant +1 all stats');
+  assert.equal(sBlocked.fighters[1].stages.spAtk, 0, 'immune foe should not get stat drops');
+});

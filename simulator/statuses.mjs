@@ -200,7 +200,7 @@ function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0)
   return Math.max(0, Math.min(100, base - ignore));
 }
 
-export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false, ignoreImmunity = false} = {}) {
+export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false, ignoreImmunity = false, activeToxic = false} = {}) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
@@ -210,19 +210,23 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   if (!convert && !reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
   const bypassImmunity = ignoreImmunity || (!convert && !reflected && source?._shenhunIgnoreStatus === true);
   // Conversions (转化, helper 4002/122 and 130) are not 附加: immunity and reflect do not respond to them.
-  if (!convert && !bypassImmunity && moonNightBlocks(source, fighter, statusId)) {
+  if (!convert && !bypassImmunity && !activeToxic && moonNightBlocks(source, fighter, statusId)) {
     log(`${fighter.name} 因没夜之月免疫非限制类异常，${def.name}未生效`);
     return false;
   }
   if (!convert && !bypassImmunity && hasStatusImmunity(fighter)) {
-    log(`${fighter.name} 免疫异常，${def.name}未生效`);
-    return false;
+    // 主动毒（颤栗/静电）穿透弹控型免控（如 191/弹控），但仍被无弹控的常规回合免控（48 等）拦截
+    const onlyReflectImm = activeToxic && !(fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.id === 48);
+    if (!onlyReflectImm) {
+      log(`${fighter.name} 免疫异常，${def.name}未生效`);
+      return false;
+    }
   }
   if (!convert && !bypassImmunity && def.control && hasControlImmunity(fighter)) {
     log(`${fighter.name} 免控生效，${def.name}未生效`);
     return false;
   }
-  if (!convert && !bypassImmunity && hasExceptStatusImmunity(fighter, statusId)) {
+  if (!convert && !bypassImmunity && !activeToxic && hasExceptStatusImmunity(fighter, statusId)) {
     if (!reflected && source && source !== fighter) {
       log(`${fighter.name} 免疫并反弹${def.name}`);
       applyStatus(source, statusId, turns, log, fighter, true, random);
@@ -231,23 +235,23 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     }
     return false;
   }
-  if (!convert && !bypassImmunity && consumeStatusImmunityCharge(fighter, log, def.name)) {
+  if (!convert && !bypassImmunity && !activeToxic && consumeStatusImmunityCharge(fighter, log, def.name)) {
     return false;
   }
-  if (!convert && !bypassImmunity && fighter.resistance) {
+  if (!convert && !bypassImmunity && !activeToxic && fighter.resistance) {
     const resPct = effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap);
     if (resPct > 0 && battleRandomOrThrow(random)() * 100 < resPct) {
       log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
       return false;
     }
   }
-  if (!convert && !bypassImmunity && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter, statusId)) {
+  if (!convert && !bypassImmunity && !activeToxic && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter, statusId)) {
     log(`${fighter.name} 免疫并反弹${def.name}`);
     applyStatus(source, statusId, turns, log, fighter, true, random);
     return false;
   }
-  // 蓓丽安特 星执/星执者: convert matching (or any) incoming status into 3-turn 星赐 (id 29)
-  if (!convert && statusId !== 29 && fighter._starConvertStatus) {
+  // 蓓丽安特 星执/星执者: convert matching (or any) incoming status into 3-turn 星赐 (id 29); 主动毒穿透星执转化
+  if (!convert && !activeToxic && statusId !== 29 && fighter._starConvertStatus) {
     const conv = fighter._starConvertStatus;
     if (conv === 'all' || conv === statusId) {
       log(`${fighter.name} 触发星执转化，将${def.name}转化为 3 回合星赐`);
