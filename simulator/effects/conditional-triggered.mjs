@@ -16,7 +16,7 @@
 // does not fire 'foeStatus' / 'foeAttack' / 'hit'. Feeding effects (63 / 813 / 1192 / 1260) act on the user's afterAttack.
 import {engineStatusFromClient, CLIENT_STATUS_NAMES} from '../statuses.mjs';
 import {GAME_STAT_KEYS, clearStageSign} from './ops.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 
 export const TRIGGERED_SHAPES = {
@@ -90,12 +90,12 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   def(1019, '高伤害则属性技能无效', ['afterAttack'], (c, a) => (c.dealt > a[0] ? block(c, 1019, a[1], 100) : false));
   // 936: the status roll; if it does not apply (roll failed or immune), the restriction applies instead.
   def(936, '概率异常，未触发则属性技能无效', ['afterAttack'], (c, a) => {
-    if (roll(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
+    if (rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
     return block(c, 936, a[2], 100);
   });
 
   // ---- foe's move triggers: `c.self` is the holder, `c.target` is the foe that just moved.
-  const foeStatusInflict = (c, a) => roll(c, a[1]) && putStatus(c, 'foe', eng(a[2]));
+  const foeStatusInflict = (c, a) => rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2]));
   trig(469, '对手属性技能触发异常', 'foeStatus', foeStatusInflict);
   trig(152, '对方属性技能触发异常', 'foeStatus', foeStatusInflict);
   trig(703, '对手属性技能触发降体力', 'foeStatus', (c, a) => pinkFoe(c, c.target.maxHp / a[1]));
@@ -125,8 +125,8 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   trig(775, '受大伤害回满体力', 'hit', (c, a) => (c.dealt > a[1] ? heal(c, c.self, c.self.maxHp - c.self.hp) : false));
   // 1188 / 1200 / 1195: the status (or stat / clear) branch runs only when the one before it did not apply.
   trig(1188, '受击令对手异常，未触发则吸取', 'hit', (c, a) => (putStatus(c, 'foe', eng(a[1])) ? true : drainFoe(c, c.target.maxHp / a[2])));
-  trig(1200, '受击概率令对手异常，未触发则消除', 'hit', (c, a) => (roll(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : clearedRound(c)));
-  trig(1195, '受击概率令对手异常，未触发则固伤', 'hit', (c, a) => (roll(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : fixedTo(c, c.target, a[3])));
+  trig(1200, '受击概率令对手异常，未触发则消除', 'hit', (c, a) => (rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : clearedRound(c)));
+  trig(1195, '受击概率令对手异常，未触发则固伤', 'hit', (c, a) => (rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : fixedTo(c, c.target, a[3])));
   trig(545, '受大伤害则令对手异常', 'hit', (c, a) => (c.dealt > a[1] ? putStatus(c, 'foe', eng(a[2])) : false));
   trig(462, '受攻击反弹固定伤害', 'hit', (c, a) => (c.dealt > 0 ? fixedTo(c, c.target, a[1]) : false));
   trig(580, '受伤害百分比反馈', 'hit', (c, a) => {

@@ -51,12 +51,13 @@ test('圣光莫妮卡 (3711 / 2072) 琼华之庇: 清 PP 保留 1/层且锁对�
   assert.equal(slot0.pp, 1, '1 layer 琼华之庇 must preserve 1 PP on PP clear');
   assert.equal(hasPriorityBlock(b2.fighters[1]), true, 'foe must have priority locked after 琼华之庇 triggers');
 
-  // Verify foe's priority +3 move (19366 狂绝冲撞) loses priority to mate's priority 0 move (19369)
-  b2.fighters[1].stats.spd = 999;
-  b2.fighters[0].stats.spd = 100;
+  // Verify foe's priority +3 move (19366 狂绝冲撞) has its priority nullified to 0 under 琼华之庇,
+  // so faster mate (spd 999) using priority 0 (19369) moves BEFORE slower foe (spd 100) using +3 (19366).
+  b2.fighters[0].stats.spd = 999;
+  b2.fighters[1].stats.spd = 100;
   const b3 = stepBattle(b2, [19369, 19366], data);
   const firstUse = b3.events.find(e => e.moveId === 19369 || e.moveId === 19366);
-  assert.equal(firstUse?.moveId, 19369, 'priority-locked foe using +3 move must move AFTER priority-0 mate');
+  assert.equal(firstUse?.moveId, 19369, 'priority-locked slower foe using +3 move (nullified to 0) must move AFTER faster priority-0 mate');
   // After round ends (turns 2 -> 1), still locked through next round!
   assert.equal(hasPriorityBlock(b3.fighters[1]), true, 'priority lock persists until end of next round');
   const b4 = stepBattle(b3, [{type: 'item', item: 'hp'}, {type: 'item', item: 'hp'}], data);

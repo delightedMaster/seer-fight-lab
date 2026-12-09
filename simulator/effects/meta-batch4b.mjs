@@ -2,7 +2,7 @@
 // 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 
@@ -227,7 +227,7 @@ export function buildMetaBatch4B(h) {
     }),
     2176: after((c, a) => {
       const sid = eng(a[1]);
-      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       const best = (c.target.moves || []).filter(m => m.pp > 0).sort((x, y) => (y.power ?? 0) - (x.power ?? 0))[0];
       if (best) {
         best.pp = 0;
@@ -367,7 +367,7 @@ export function buildMetaBatch4B(h) {
       if (c1 || c2) h.delayedAura(c, 1119, a[0], {op: 'priority', a: a[1]});
     }),
     1447: after((c, a) => {
-      if (c.self.hp * a[0] > c.self.maxHp && roll(c, a[1])) {
+      if (c.self.hp * a[0] > c.self.maxHp && rollStatusChance(c, a[1])) {
         const sid = eng(a[2]);
         if (sid) putStatus(c, 'foe', sid, null);
       }
@@ -466,7 +466,7 @@ export function buildMetaBatch4B(h) {
     }),
     803: after((c, a) => {
       const sid = eng(a[1]);
-      if (sid && roll(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       h.skillHeal(c, c.self, Math.floor(c.self.maxHp / Math.max(1, a[2])));
       h.grantTurn(c.self, 803, a[3], {spec: {op: 'incoming', kind: 'attack', cap: a[4]}});
     }),

@@ -54,9 +54,10 @@ test('stage changes respect bounds and affect speed on subsequent turns',()=>{
   let s=createBattle(config(),d);s=stepBattle(s,[10001,20002],d);assert.equal(s.fighters[0].stages.spd,6);
   s=stepBattle(s,[10001,20002],d);assert.equal(s.events.filter(e=>e.round===2&&e.moveId)[0].side,0);
 });
-test('recoil and damage resolve before simultaneous knockout draw',()=>{
+test('recoil and damage resolve with anti-mutual-KO keeping acting side at 1 HP',()=>{
   const d=structuredClone(data);const m=d.moves.find(m=>m.ID===10001);m.Power=10000;m.Priority=20;m.MustHit=1;m.SideEffect=[6];m.SideEffectArg=[1];
-  let s=createBattle(config(),d);s.fighters.forEach(f=>f.hp=1);s=stepBattle(s,[10001,10004],d);assert.equal(s.result,'draw');
+  let s=createBattle(config(),d);s.fighters.forEach(f=>f.hp=1);s=stepBattle(s,[10001,10004],d);
+  assert.equal(s.fighters[0].hp,1);assert.equal(s.fighters[1].hp,0);assert.equal(s.result,'A');
 });
 test('an action transcript replays to the identical final state',()=>{
   const c=config(),actions=[];let s=createBattle(c,data);while(!s.result){const a=[10012,10004];actions.push(a);s=stepBattle(s,a,data);}

@@ -1,7 +1,7 @@
 // Meta Top 20 Batch 2A skill SideEffects: 灭战神决·盖亚 (4766), 混元天尊 (3788), 武心婵 (4500).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 
 export const META_BATCH2A_SHAPES = {
   // 灭战神决·盖亚 (4766)
@@ -188,7 +188,7 @@ export function buildMetaBatch2A(h) {
     }),
     2300: after((c, a) => {
       // 攻击伤害被限制（被免疫/抵挡/护盾吸收导致实际扣血为0或低于预期）
-      if (c.hit && c.dealt === 0 && c.target.hp > 0 && roll(c, a[0])) {
+      if (c.hit && c.dealt === 0 && c.target.hp > 0 && rollStatusChance(c, a[0])) {
         const sid = eng(a[1]);
         if (sid) putStatus(c, 'foe', sid, null);
       }

@@ -5,7 +5,7 @@
 // 34, 479, 785, 1394, 1400, 2395, 1978, 2393, 2388, 2394, 1393.
 import {clearStageSign, clearMoveSlotsPp, typeComponents} from './ops.mjs';
 import {engineStatusFromClient, STATUS_DEFS, CLIENT_STATUS_NAMES} from '../statuses.mjs';
-import {putStatus, STATUS_LISTS} from './conditional-status.mjs';
+import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 
 export const META_BATCH7A_SHAPES = {
@@ -294,7 +294,7 @@ export function buildMetaBatch7A(h) {
 
     // 1762: 出手时若自身体力低于对手则{0}%令对手{1}，未触发则令自身下回合所有技能先制+{2}
     1762: after((c, a) => {
-      if (c.self.hp < c.target.hp && roll(c, a[0])) {
+      if (c.self.hp < c.target.hp && rollStatusChance(c, a[0])) {
         const sid = eng(a[1]);
         if (sid && putStatus(c, 'foe', sid, null)) return true;
       }
@@ -414,7 +414,7 @@ export function buildMetaBatch7A(h) {
       if (clearStageSign(c.target, 'up')) {
         c.log(`${c.target.name} 的能力提升被消除`);
         const sid = eng(a[1]);
-        if (sid && roll(c, a[0])) putStatus(c, 'foe', sid, null);
+        if (sid && rollStatusChance(c, a[0])) putStatus(c, 'foe', sid, null);
         return true;
       }
       const n = h.hurt(c, c.target, {fixed: Math.floor(c.self.maxHp / a[2])}, 'percent');
