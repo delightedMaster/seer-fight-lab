@@ -89,7 +89,8 @@ export const PREDICATES = {
   },
   damagingAttack(node, ctx) {
     const move = ctx.move;
-    if (!move || ![1, 2].includes(move.Category)) return false;
+    const cat = ctx.overrideCategory ?? move?.Category;
+    if (!move || ![1, 2].includes(Number(cat))) return false;
     const power = ctx.power ?? move.Power ?? 0;
     return power > 0;
   },

@@ -239,12 +239,56 @@ test('3. 4677 星辰万象·天启星魂 3 套专属流派在晨曦与影翼下�
     const foeActIdx = bSpec1.events.findIndex(e => e.text?.includes(bSpec.fighters[1].name) && e.text?.includes('使用'));
     assert.ok(starActIdx >= 0 && (foeActIdx < 0 || starActIdx < foeActIdx), `star_spec_bulk (${suit}) 28810 (+1 prio) must act before faster prio-0 foe`);
 
-    // (b) star_phys_bulk: 开局星启单星赐(29)，第五 28810 转物攻(Category 1)
+    // (b) star_phys_bulk: 开局星启单星赐(29)，第五 28810 转物攻(Category 1) -> 无先制+1，且触发 starSoulAfterAttack 吸双防 30%
     const bPhys = createBattle({seed: 702, mode: 'experimental', fighters: [physCfg, structuredClone(foeCfg)]}, data);
     const fPhys = bPhys.fighters[0];
     assert.ok(fPhys.statuses.some(s => s.id === 29), `star_phys_bulk (${suit}) entry must grant 星赐(29)`);
     assert.equal(fPhys.statuses.some(s => s.id === 33), false, `star_phys_bulk (${suit}) entry must NOT grant 星哲(33)`);
     assert.equal(resolveTianwuCategory(fPhys), 1, `star_phys_bulk (${suit}) fifth move 28810 converts to Physical(1)`);
+    bPhys.fighters[1].stats.spd = 999;
+    bPhys.fighters[0].stats.spd = 100;
+    const bPhys1 = stepBattle(bPhys, [28810, foePrio0Move], data, undefined, {meanRoll: true});
+    const physStarActIdx = bPhys1.events.findIndex(e => e.text?.includes('魂·天忤太虚'));
+    const physFoeActIdx = bPhys1.events.findIndex(e => e.text?.includes(bPhys.fighters[1].name) && e.text?.includes('使用'));
+    assert.ok(physFoeActIdx >= 0 && physStarActIdx > physFoeActIdx, `star_phys_bulk (${suit}) 28810 (Physical) must NOT get +1 prio over faster foe`);
+
+    // Verify starSoulAfterAttack (30% foe def+spDef drain) and starSoulOutgoing (atk+spAtk dual-attack sum) on converted 28810
+    const makePunchBag = () => ({
+      monsterId: foeEntry.id,
+      moveIds: foeEntry.moveIds.slice(),
+      stats: {hp: 5000, atk: 100, def: 400, spAtk: 100, spDef: 400, spd: 50},
+      resistance: null,
+    });
+    const bPhysDrain = createBattle({seed: 704, mode: 'experimental', fighters: [structuredClone(physCfg), makePunchBag()]}, data);
+    const bPhysZeroSp = createBattle({seed: 704, mode: 'experimental', fighters: [structuredClone(physCfg), makePunchBag()]}, data);
+    bPhysZeroSp.fighters[0].stats.spAtk = 0; // Keep 星赐(29) from entry, zero out spAtk to compare single-atk vs dual-atk sum
+    const rPhysDual = stepBattle(bPhysDrain, [28810, {type: 'item', item: 'hp'}], data, undefined, {meanRoll: true});
+    const rPhysSingle = stepBattle(bPhysZeroSp, [28810, {type: 'item', item: 'hp'}], data, undefined, {meanRoll: true});
+    const redDualPhys = rPhysDual.events.find(e => e.damage != null)?.damage ?? 0;
+    const redSinglePhys = rPhysSingle.events.find(e => e.damage != null)?.damage ?? 0;
+    assert.ok(
+      redDualPhys > redSinglePhys * 1.5,
+      `star_phys_bulk (${suit}) 28810 must trigger starSoulOutgoing dual-attack sum (dual=${redDualPhys} vs single=${redSinglePhys})`,
+    );
+
+    // Same dual-attack sum check for star_spec_bulk (zero out atk while keeping 星哲(33))
+    const bSpecDual = createBattle({seed: 704, mode: 'experimental', fighters: [structuredClone(specCfg), makePunchBag()]}, data);
+    const bSpecZeroAtk = createBattle({seed: 704, mode: 'experimental', fighters: [structuredClone(specCfg), makePunchBag()]}, data);
+    bSpecZeroAtk.fighters[0].stats.atk = 0;
+    const rSpecDual = stepBattle(bSpecDual, [28810, {type: 'item', item: 'hp'}], data, undefined, {meanRoll: true});
+    const rSpecSingle = stepBattle(bSpecZeroAtk, [28810, {type: 'item', item: 'hp'}], data, undefined, {meanRoll: true});
+    const redDualSpec = rSpecDual.events.find(e => e.damage != null)?.damage ?? 0;
+    const redSingleSpec = rSpecSingle.events.find(e => e.damage != null)?.damage ?? 0;
+    assert.ok(
+      redDualSpec > redSingleSpec * 1.5,
+      `star_spec_bulk (${suit}) 28810 must trigger starSoulOutgoing dual-attack sum (dual=${redDualSpec} vs single=${redSingleSpec})`,
+    );
+    // Physical 28810 triggers starSoulAfterAttack 30% foe (def+spDef) = floor((400+400)*0.30) = 240 extra drain vs Special 28810
+    assert.equal(
+      rSpecDual.fighters[1].hp - rPhysDual.fighters[1].hp,
+      240,
+      `star_phys_bulk (${suit}) 28810 (Physical) must drain exact 240 (30% of 400+400) compared to star_spec_bulk (Special)`,
+    );
 
     // (c) star_pure_bulk: 开局星启双持星赐(29)+星哲(33)，全免控
     const bPure = createBattle({seed: 703, mode: 'experimental', fighters: [pureCfg, structuredClone(foeCfg)]}, data);

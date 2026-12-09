@@ -568,12 +568,13 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       // 计算攻击伤害时双攻视为二者之和
       const a = ctx.self.stats?.atk ?? 300;
       const sa = ctx.self.stats?.spAtk ?? 300;
-      const used = Number(ctx.move?.Category) === 2 ? sa : a;
+      const effCat = Number(ctx.overrideCategory ?? ctx.move?.Category);
+      const used = effCat === 2 ? sa : a;
       if (used > 0) {
         ctx.outgoingMul *= (a + sa) / used;
         return true;
       }
-        return false;
+      return false;
     },
 
     starSoulAfterAttack(_node, ctx) {
