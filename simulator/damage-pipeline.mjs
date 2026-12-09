@@ -9,6 +9,8 @@ import {incomingStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuse
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor} from './effects/registry.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
+import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
+import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
 import {
   collectIncomingDefenseSpecs,
   consumeIncomingDefenseCharges,
@@ -240,8 +242,18 @@ export function runAttackDamagePipeline({
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
   const specs = collectIncomingDefenseSpecs(target, 'attack', move);
   const bypassReduce = (strike.ignoreReduce ?? 0) >= 100;
+  // 火土之烈岩 (effectDes 553)：己方精灵攻击无视对手伤害减少类效果至 50%
+  const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && hasHuotuMark(state, side);
   const preMitigate = amount;
-  if (!bypassReduce) amount = applyDefenseFlat(specs, amount, traitFlat);
+  if (!bypassReduce) {
+    if (huotuPierce50) {
+      const afterFullFlat = applyDefenseFlat(specs, amount, traitFlat);
+      const flatCut = amount - afterFullFlat;
+      amount = Math.max(0, amount - Math.floor(flatCut * 0.5));
+    } else {
+      amount = applyDefenseFlat(specs, amount, traitFlat);
+    }
+  }
   traces.REDUCE_FLAT = amount;
 
   // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/额外减伤魂印/威怯/武诛低半血连乘)
@@ -267,11 +279,18 @@ export function runAttackDamagePipeline({
     extraPenaltyMul *= (100 - cutPct) / 100;
     log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${cutPct}%`);
   }
-  const reducePctSpecs = bypassReduce ? specs.filter(e => (e.spec.pct ?? 0) < 0) : specs;
-  const effTraitMul = bypassReduce && traitMul < 1 ? 1 : traitMul;
-  const effHalveMul = bypassReduce && halveMul < 1 ? 1 : halveMul;
-  const effFoeAuraMul = bypassReduce && foeAuraMul < 1 ? 1 : foeAuraMul;
-  const effTraitAddPct = bypassReduce && traitAddReducePct > 0 ? 0 : traitAddReducePct;
+  const reducePctSpecs = bypassReduce
+    ? specs.filter(e => (e.spec.pct ?? 0) < 0)
+    : (huotuPierce50
+      ? specs.map(e => (e.spec?.pct > 0 ? {...e, spec: {...e.spec, pct: e.spec.pct * 0.5}} : e))
+      : specs);
+  const softenMul = m => (huotuPierce50 && m < 1 ? 1 - (1 - m) * 0.5 : m);
+  const effTraitMul = bypassReduce && traitMul < 1 ? 1 : softenMul(traitMul);
+  const effHalveMul = bypassReduce && halveMul < 1 ? 1 : softenMul(halveMul);
+  const effFoeAuraMul = bypassReduce && foeAuraMul < 1 ? 1 : softenMul(foeAuraMul);
+  const effTraitAddPct = bypassReduce && traitAddReducePct > 0
+    ? 0
+    : (huotuPierce50 && traitAddReducePct > 0 ? traitAddReducePct * 0.5 : traitAddReducePct);
   amount = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * extraPenaltyMul, effTraitAddPct);
   traces.REDUCE_PCT = amount;
 
@@ -304,7 +323,11 @@ export function runAttackDamagePipeline({
   const blockDisabled = suppressed || hasShiyanNoImmune(target);
   if (!blockDisabled) {
     const preBlock = amount;
-    if (strike.foeCritImmune) {
+    if (hasBafangZhenwudi(target) && amount > 0) {
+      amount = 0;
+      blocked = true;
+      log(`${target.name} 处于「八方真武帝」，免疫了本次攻击伤害`);
+    } else if (strike.foeCritImmune) {
       amount = 0;
       blocked = true;
       log(`${target.name} 免疫了致命一击造成的伤害`);

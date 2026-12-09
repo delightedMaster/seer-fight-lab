@@ -7,12 +7,13 @@ function compileDilu2090(text) {
   return {
     supported: true,
     families: ['meta-dilu-2090'],
-    assumptions: ['帝录天锋（2090）：按出场次数依次叠加 1~5 阶 2 回合登场增益；高血回合初降攻速（未触发重触登场+解异），低血先+1威力翻倍与0伤反吸；攻伤>300吸1/3，否则回合末特攻速度+1。'],
+    assumptions: ['帝录天锋（2090）：按出场次数依次叠加 1~6 阶 2 回合登场增益（含第 6 阶固/粉伤 +30%，触发满 6 次锁登场、回合初未降弱可突破）；高血回合初降攻速（未触发重触登场+解异），低血先+1威力翻倍与0伤反吸；攻伤>300吸1/3，否则回合末特攻速度+1。'],
     rules: [
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluTurnStart'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluPrio'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'diluPower'}]},
+      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluIncoming'}]},
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluAfterAttack'}]},
       {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluTurnEnd'}]},
     ],
@@ -24,7 +25,7 @@ function compileEmperorArmor2125(text) {
   return {
     supported: true,
     families: ['meta-emperor-armor-2125'],
-    assumptions: ['帝皇铠甲（2125）：登场联动场上五行印记依次消回合/消强/解异并附五行异常（未触发封技 1 回合/回 100 血），衔接击败回血与五行增伤/免粉。'],
+    assumptions: ['帝皇铠甲（2125）：背包内按 4 项条件附加五行印记（金之肃革留5PP、木之伸曲阻≤50%异常、水之掩藏取消场下指向在场、火土之烈岩50%穿透减伤与唯一最高抗性100%）；登场附加全 4 印记，若此前场上已有印记则按新增数执行断回合/消强/解控并追控或补偿回血/封技。'],
     rules: [
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'emperorArmorEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'emperorArmorTurnStart'}]},
@@ -37,12 +38,15 @@ function compileHundi1620(text) {
   return {
     supported: true,
     families: ['meta-hundi-1620'],
-    assumptions: ['魂帝·天循道（1620）：回合初对手异常则当回合命中吸 1/3 体力；受攻伤>300消回合+100%粉伤反弹+疲惫，≤300则下回合先+1且增伤100%。'],
+    assumptions: ['魂帝·天循道（1620）：回合初对手异常则当回合命中吸 1/3 体力；受攻伤>300消回合+100%粉伤反弹+疲惫，<300则下回合先+1且增伤100%；联动咽咎尸骸（2526）开局/登场召唤、致死伤害全能力+50及6异常消耗秒杀。'],
     rules: [
+      {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiBattleStart'}]},
+      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiTurnStart'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiPrio'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'hundiOutgoing'}]},
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterAttack'}]},
+      {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterSkill'}]},
       {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterHit'}]},
     ],
   };
@@ -111,7 +115,7 @@ function compileAiou2097(text) {
   return {
     supported: true,
     families: ['meta-aiou-2097'],
-    assumptions: ['星光·艾欧丽娅（2097）：登场挂骑士决斗；高血回合初全属性+1且回4PP，低血先+1且无视对手强化；最后存活受致死时牺牲 170 速度留 1 血（速度归 0 失效）。'],
+    assumptions: ['星光·艾欧丽娅（2097）：登场双方无决斗类状态则挂骑士决斗（进场解异、强制下次技能转第五、无第五禁动；阵亡/主动下场转骑士决斗·落败，己方危机感+1、封击败/被击败类效果、最后1只失效、自身仅持续4回合）；高血回合初全属性+1且回4PP，低血先+1且无视对手强化；最后存活受致死牺牲170速度留1血。'],
     rules: [
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'aiouEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'aiouTurnStart'}]},
@@ -143,11 +147,15 @@ function compileXuanwu2144(text) {
   return {
     supported: true,
     families: ['meta-xuanwu-2144'],
-    assumptions: ['镇世神岳·玄武（2144）：开局双防 15% 累加至速度外全能力；无强化回合初免下 1 次异常；先手削对手最低 PP 技能（为 0 回满自身 PP），后手回双防 25% 血并附等量粉伤（免粉改石化）。'],
+    assumptions: ['镇世神岳·玄武（2144）：开局双防 15% 累加至速度外全能力；在包内双方主动下场视作驱逐且己方系别不可被剥离；无强化回合初免下 1 次异常且当回合免秒杀；对手执行<100%异常获气吞山河（±20%/层，满5层永久八方真武帝）；双方先手削最低PP首位（为0回满PP+2回合八方真武帝），双方后手回双防25%并附粉伤（免粉改石化+2回合八方真武帝）。'],
     rules: [
+      {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuBattleStart'}]},
       {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuEntry'}]},
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuTurnStart'}]},
-      {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuAfterAttack'}]},
+      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'xuanwuOutgoing'}]},
+      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuIncoming'}]},
+      {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuDamageBlock'}]},
+      {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xuanwuAfterSkill'}]},
     ],
   };
 }
@@ -157,8 +165,9 @@ function compileZhakesi1973(text) {
   return {
     supported: true,
     families: ['meta-zhakesi-1973'],
-    assumptions: ['湮灭之主·咤克斯（1973）：受击满血消对手回合与强化，残血获已损血 50% 护盾护罩且回合末回等量血；击败全能力+35 并获 2 层魔王咒怨；阵亡削对手 35% 体力上限。'],
+    assumptions: ['湮灭之主·咤克斯（1973）：开局对方每有1只瞬杀特性精灵获1层魔王咒怨；在包内对方秒杀改使自身获1层；触发秒杀额外选中对方所有同体力精灵；受击满血消对手回合与强化，残血获已损血 50% 护盾护罩且回合末回等量血；击败全能力+35 并获 2 层魔王咒怨；阵亡削对手 35% 体力上限。'],
     rules: [
+      {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiBattleStart'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'zhakesiOutgoing'}]},
       {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiIncoming'}]},
       {hook: 'beforeFoeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiAfterHit'}]},

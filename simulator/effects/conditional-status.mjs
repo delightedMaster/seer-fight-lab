@@ -70,7 +70,9 @@ export function putStatus(c, side, id, turns = null) {
 export function runHitSpec(spec, ctx) {
   if (ctx.target.hp <= 0) return;
   if (spec.min != null && !(ctx.dealt > spec.min)) return;
-  if (spec.chance < 100 && !(ctx.random() * 100 < spec.chance)) return;
+  const ch = spec.chance ?? 100;
+  if (ch < 100 && ctx.onStatusChance?.(ctx.self, ctx.target, ch)?.blocked) return;
+  if (ch < 100 && !(ctx.random() * 100 < ch)) return;
   putStatus(ctx, 'foe', spec.status, spec.turns ?? null);
 }
 
@@ -92,7 +94,11 @@ export function buildStatus(h, k) {
   // random from a fixed list
   const randomList = (id, {chance, count}) => (c, a) => {
     const list = STATUS_LISTS[id];
-    if (chance && !roll(c, chance(a))) return fail(c, '随机异常');
+    if (chance) {
+      const ch = chance(a);
+      if (c.onStatusChance?.(c.self, c.target, ch)?.blocked) return fail(c, '随机异常');
+      if (!roll(c, ch)) return fail(c, '随机异常');
+    }
     const ids = list.names.map(engineByName);
     let applied = false;
     for (const pick of h.pickSome(ids, count ? a[count] : 1, c.random)) applied = putStatus(c, 'foe', pick) || applied;
