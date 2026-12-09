@@ -3,6 +3,13 @@
 import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
 import {findFighterSide, hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
+import {
+  applyPinkOutgoingAmp,
+  hasLockStatDown,
+  hasLockStatUp,
+  isOffFieldTargetBlocked,
+  markPpCleared,
+} from './spec-op-handlers.mjs';
 
 export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
 export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
@@ -60,15 +67,23 @@ export function applyChanneledDamage(ctx, target, amount, channel) {
   const attSide = ctx.side ?? findFighterSide(ctx.state, ctx.self);
   const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
     && attSide >= 0
+    && !isOffFieldTargetBlocked(ctx.state)
     && hasAliveBenchShenhun(ctx.state, attSide, effectiveChannel);
+  let effectiveAmount = amount;
+  let pinkAmped = false;
+  if (effectiveChannel === 'fixed' || effectiveChannel === 'percent') {
+    effectiveAmount = applyPinkOutgoingAmp(ctx.self, effectiveAmount);
+    pinkAmped = true;
+  }
   const meta = {
     channel: effectiveChannel,
     source: ctx.self,
+    ...(pinkAmped ? {_pinkAmped: true} : {}),
     ...(benchBypass ? {ignoreImmunity: true, ignoreResistance: true} : {}),
   };
-  if (effectiveChannel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, amount), meta);
-  if (effectiveChannel === 'direct') return ctx.damage(target, amount, meta);
-  const dealt = ctx.damage(target, ctx.applyPink(target, amount), meta);
+  if (effectiveChannel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, effectiveAmount), meta);
+  if (effectiveChannel === 'direct') return ctx.damage(target, effectiveAmount, meta);
+  const dealt = ctx.damage(target, ctx.applyPink(target, effectiveAmount), meta);
   if (effectiveChannel === 'fixed' && dealt > 0 && ctx.state) {
     ctx.state.roundFixedDmg = (ctx.state.roundFixedDmg ?? 0) + dealt;
   }
@@ -99,16 +114,20 @@ export function hasStatDown(fighter) {
 }
 
 export function clearStageSign(fighter, direction) {
-  if (direction === 'down' && (fighter?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'forbidClearReverseStatDown')) {
-    return false;
-  }
+  if (direction === 'down' && hasLockStatDown(fighter)) return false;
+  if (direction === 'up' && hasLockStatUp(fighter)) return false;
   let changed = false;
+  let clearedCount = 0;
   for (const key of STAT_KEYS) {
     const drop = direction === 'down' ? fighter.stages[key] < 0 : fighter.stages[key] > 0;
     if (drop) {
       fighter.stages[key] = 0;
       changed = true;
+      clearedCount += 1;
     }
+  }
+  if (direction === 'up' && clearedCount > 0) {
+    fighter._statUpClearedCount = (fighter._statUpClearedCount ?? 0) + clearedCount;
   }
   return changed;
 }
@@ -170,6 +189,9 @@ export function clearMoveSlotsPp(target, slots, ctx) {
       slot.pp = 0;
       changed = true;
     }
+  }
+  if (changed && ctx?.self !== target) {
+    markPpCleared(target, ctx?.state?.round ?? ctx?.round);
   }
   return changed;
 }
