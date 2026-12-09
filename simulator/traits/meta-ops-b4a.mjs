@@ -2,8 +2,10 @@
 // 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 圣灵守护奥斯卡 (1030), 魔灵王·斯摩亚蒂 (847).
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage} from '../effects/ops.mjs';
 import {applyStatusResult} from '../statuses.mjs';
-import {wuxingMarkCount, grantWuxingMark} from '../effects/meta-batch4a.mjs';
-import {executeInstantKill} from './meta-ops-b4b.mjs';
+import {
+  wuxingMarkCount, grantWuxingMark,
+  yanjiuCount, yanjiuBonusDamage, recordYanjiuTypeStrip,
+} from '../effects/meta-batch4a.mjs';
 
 export const WUXING_MARKS = Object.freeze({
   JIN: '金之肃革',
@@ -151,43 +153,10 @@ export function onAttackDamageZeroedByDefense(state, attackerSide, log) {
 }
 
 // =================== 魂帝·天循道 (1620 / 2526 咽咎尸骸) Helpers ===================
-
-function hasYanjiuMove(fighter, data = null) {
-  if (!fighter || fighter.monsterId !== 3847) return false;
-  return (fighter.moves || []).some(sl => {
-    if (sl.id === 38455) return true;
-    const mv = data?.moves?.find?.(m => m.ID === sl.id);
-    return Boolean(mv?.SideEffect?.includes?.(2526));
-  });
-}
-
-export function yanjiuCount(fighter) {
-  return Math.max(0, fighter?.traitState?.['counter:yanjiu']?.n ?? 0);
-}
-
-export function recordHundiTypeStrip(self, strippedSingleCount, log) {
-  if (!self || !(strippedSingleCount > 0) || yanjiuCount(self) <= 0) return 0;
-  const st = ensureTs(self);
-  const rec = st['counter:yanjiuBonus'] ?? {k: 'counter', a: 1, p: 0, l: 1, b: 0, e: 0, n: 0};
-  const add = strippedSingleCount * 50;
-  rec.n += add;
-  st['counter:yanjiuBonus'] = rec;
-  log?.(`${self.name}「咽咎尸骸」响应系别剥离，咒骸魂契本场伤害 +${add}（累计 +${rec.n}）`);
-  return rec.n;
-}
-
-export function getYanjiuContractBonus(self) {
-  return Math.max(0, self?.traitState?.['counter:yanjiuBonus']?.n ?? 0);
-}
-
-function summonYanjiu(self, delta, log, reason = '') {
-  const st = ensureTs(self);
-  const rec = st['counter:yanjiu'] ?? {k: 'counter', a: 1, p: 0, l: 1, b: 0, e: 0, n: 0};
-  rec.n += delta;
-  st['counter:yanjiu'] = rec;
-  log?.(`${self.name} ${reason ? reason + '，' : ''}召唤 ${delta} 具「咽咎尸骸」（当前 ${rec.n} 具）`);
-  return rec.n;
-}
+// 2526 咽咎尸骸的尸骸数量与增伤键名统一归口于 simulator/effects/meta-batch4a.mjs（counter:yanjiu / yanjiu:bonusDmg）。
+export {yanjiuCount};
+export const recordHundiTypeStrip = recordYanjiuTypeStrip;
+export const getYanjiuContractBonus = yanjiuBonusDamage;
 
 function triggerDiluEntryEffects(ctx, count) {
   const self = ctx.self;
@@ -410,26 +379,13 @@ export function installMetaB4APrimitives(PRIMITIVES) {
     },
 
     // =================== 魂帝·天循道 (1620 / 2526 咽咎尸骸) ===================
-    hundiBattleStart(_node, ctx) {
-      if (ctx.approx || !hasYanjiuMove(ctx.self, ctx.data)) return false;
-      const st = ensureTs(ctx.self);
-      if (st['once:hundiYanjiuStart']) return false;
-      st['once:hundiYanjiuStart'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      summonYanjiu(ctx.self, 1, ctx.log, '战斗开始');
-      return true;
+    // 2526 咽咎尸骸全生命周期（开战召唤/登场消逝/首致死+50/6异常秒杀）已统一由
+    // meta-batch4a.mjs SE 2526 携带技钩子驱动，魂印侧不再重复触发。
+    hundiBattleStart() {
+      return false;
     },
 
-    hundiEntry(_node, ctx) {
-      if (ctx.approx || !ctx.state?.teams || !hasYanjiuMove(ctx.self, ctx.data)) return false;
-      // 自身登场时，令双方 1 只阵亡精灵消逝以召唤 1 具咽咎尸骸
-      for (const s of [0, 1]) {
-        const dead = ctx.state.teams[s]?.find(m => m && m.hp <= 0 && !m.vanished);
-        if (dead) {
-          dead.vanished = true;
-          summonYanjiu(ctx.self, 1, ctx.log, `令阵亡的 ${dead.name} 消逝`);
-          return true;
-        }
-      }
+    hundiEntry() {
       return false;
     },
 
@@ -473,33 +429,8 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       return false;
     },
 
-    hundiAfterSkill(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const count = yanjiuCount(ctx.self);
-      if (count <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const round = ctx.state?.round ?? 0;
-      let fired = false;
-      // 咽咎尸骸 (effectDes 530)：魂帝每回合首次造成致死伤害时，所有能力值提升 50 点
-      const dealtLethal = !ctx.koEffectsBlocked && ctx.targetHpBefore > 0
-        && (ctx.foe?.hp <= 0 || (ctx.strikeDamage ?? ctx.dealt ?? 0) >= ctx.targetHpBefore);
-      if (dealtLethal && st['hundi:lethalBoostRound']?.b !== round) {
-        st['hundi:lethalBoostRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0};
-        for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) ctx.self.stats[k] += 50;
-        ctx.self.maxHp += 50;
-        ctx.self.hp += 50;
-        ctx.log(`${ctx.self.name}「咽咎尸骸」响应本回合首次致死伤害，所有能力值提升 50 点`);
-        fired = true;
-      }
-      // 咽咎尸骸 (effectDes 530)：魂帝行动阶段结束时，若对手所处的异常状态达到 6 种，则消耗 1 具并秒杀对手
-      if (ctx.foe?.hp > 0 && (ctx.foe.statuses?.length ?? 0) >= 6 && yanjiuCount(ctx.self) > 0) {
-        st['counter:yanjiu'].n -= 1;
-        ctx.log(`${ctx.self.name} 消耗 1 具「咽咎尸骸」（剩余 ${st['counter:yanjiu'].n} 具），对身处 ${ctx.foe.statuses.length} 种异常的 ${ctx.foe.name} 触发秒杀！`);
-        if (ctx.instantKill) ctx.instantKill(ctx.foe);
-        else executeInstantKill(ctx.state, ctx.self, ctx.foe, ctx.log);
-        fired = true;
-      }
-      return fired;
+    hundiAfterSkill() {
+      return false;
     },
 
     hundiAfterHit(_node, ctx) {
