@@ -32,14 +32,17 @@ function genderOf(value) {
 
 export const PREDICATES = {
   gender(node, ctx) {
-    return genderOf(subject(ctx, node.who ?? 'foe').gender) === genderOf(node.value);
+    const fighter = subject(ctx, node.who ?? 'foe');
+    return fighter ? genderOf(fighter.gender) === genderOf(node.value) : false;
   },
   hpBelow(node, ctx) {
     const fighter = subject(ctx, node.who ?? 'self');
+    if (!fighter) return false;
     const line = node.fraction != null ? fighter.maxHp / node.fraction : fighter.maxHp * node.percent / 100;
     return compare(relation(node), fighter.hp, line);
   },
   hpCompare(node, ctx) {
+    if (!ctx.self || !ctx.foe) return false;
     const line = node.fraction != null ? ctx.foe.maxHp / node.fraction : ctx.foe.hp;
     return compare(relation(node), ctx.self.hp, line);
   },
