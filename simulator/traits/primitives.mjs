@@ -101,9 +101,11 @@ export const PRIMITIVES = {
     if (ctx.approx) return false;
     const chance = node.chance ?? 100;
     if (chance <= 0) return false;
-    if (chance < 100 && ctx.random() * 100 >= chance) return false;
     const victim = who(ctx, node.target ?? 'foe');
-    if(victim.hp<=0)return false;
+    if (victim.hp <= 0) return false;
+    const source = victim === ctx.self ? ctx.foe : ctx.self;
+    if (chance < 100 && victim !== source && ctx.onStatusChance?.(source, victim, chance)?.blocked) return false;
+    if (chance < 100 && ctx.random() * 100 >= chance) return false;
     const id = statusId(node.status);
     // bypassTraitImmunity (soul note "无视boss特效中的免疫异常状态") skips only trait/soul immunity, not skill effects.
     // Batch 29 r2 (321): a boss-tier (高级) immunity is not bypassed; only low-tier immunity is.
@@ -112,7 +114,6 @@ export const PRIMITIVES = {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
-    const source = victim === ctx.self ? ctx.foe : ctx.self;
     return applyStatusResult(victim, id, node.turns ?? null, ctx.log, source, ctx.random).succeeded;
   },
   immuneStatus() {

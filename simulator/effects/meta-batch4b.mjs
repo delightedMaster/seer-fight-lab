@@ -219,7 +219,9 @@ export function buildMetaBatch4B(h) {
       if ((c.self.teamAlive ?? 1) === 1) c.priorityAdd += 1;
     }),
     2503: out((c) => {
-      if (c.target.traitState?.['aiou:duel']?.a === 1) c.ignoreReduce = 100;
+      if (c.target.traitState?.['aiou:duel']?.a === 1 || (c.target.traitState?.['aiou:duelDefeat']?.a === 1 && (c.target.teamAlive ?? 1) > 1)) {
+        c.ignoreReduce = 100;
+      }
     }),
     2505: after((c, a) => {
       const st = ensureTs(c.self);
@@ -421,9 +423,9 @@ export function buildMetaBatch4B(h) {
       if (c.target.hp > 0) c.target.hp = c.target.maxHp;
       const layers = addDevilCurse(c.self, pp, c.log);
       if (layers > 5 && c.target.hp > 0) {
-        const kill = c.target.hp;
-        c.damage(c.target, kill, {channel: 'trueDamage', source: c.self});
         c.log(`${c.self.name} 魔王咒怨（${layers} 层 > 5）触发绝灭秒杀！`);
+        if (c.instantKill) c.instantKill(c.target);
+        else c.damage(c.target, c.target.hp, {channel: 'trueDamage', source: c.self});
       }
     }),
     2296: after((c) => {

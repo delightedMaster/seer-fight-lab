@@ -154,6 +154,7 @@ export function clearMoveSlotsPp(target, slots, ctx) {
   for (const slot of slots) {
     if (slot.pp <= 0) continue;
     let keep = 0;
+    let keepByJin = false;
     if (pvp && slot.gemId) {
       const gem = gemById(slot.gemId, gemsData);
       for (const eff of gem?.skillEffects ?? []) {
@@ -163,9 +164,16 @@ export function clearMoveSlotsPp(target, slots, ctx) {
         }
       }
     }
+    const jinKeep = ctx?.onClearPpKeep ? ctx.onClearPpKeep(target, slot) : 0;
+    if (jinKeep > keep) {
+      keep = jinKeep;
+      keepByJin = true;
+    }
     if (keep > 0) {
       if (slot.pp > keep) { slot.pp = keep; changed = true; }
-      ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
+      ctx?.log?.(keepByJin
+        ? `${target.name} 的 ${slot.name || slot.id} 触发「金之肃革」，保留 ${slot.pp} 点 PP`
+        : `${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
     } else {
       slot.pp = 0;
       changed = true;
