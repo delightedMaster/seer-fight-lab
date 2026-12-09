@@ -70,6 +70,22 @@ export const MINTMARKS_SPECIAL_ALPHA = {
     source:
       'mintmark.json 42319: 体力110+3, 攻击45+5, 防御25+0, 特攻45+5, 特防25+0, 总263',
   },
+  jie_alpha: {
+    id: 'jie_alpha',
+    wikiPageId: 42316,
+    name: '圣战之界α',
+    bonus: { hp: 90, atk: 32, def: 40, spAtk: 0, spDef: 40, spd: 28 },
+    source:
+      'mintmark.json 42316: 体力85+5, 攻击30+2, 防御35+5, 特防35+5, 速度28+0, 总230（圣战物攻盾体刻印）',
+  },
+  zhen_alpha: {
+    id: 'zhen_alpha',
+    wikiPageId: 42317,
+    name: '圣战之阵α',
+    bonus: { hp: 90, atk: 0, def: 40, spAtk: 32, spDef: 40, spd: 28 },
+    source:
+      'mintmark.json 42317: 体力85+5, 特攻30+2, 防御35+5, 特防35+5, 速度28+0, 总230（圣战特攻盾体刻印）',
+  },
   yanyue_alpha: {
     id: 'yanyue_alpha',
     wikiPageId: 41325,
