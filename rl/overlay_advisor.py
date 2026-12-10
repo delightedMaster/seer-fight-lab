@@ -36,6 +36,7 @@ from auto_clicker import (
     get_pixel_rgb,
     send_mouse_click,
 )
+from bp_engine import LiveBPAdvisor
 from capture_translator import LiveAdvisorEngine
 
 WINDOW_TITLE = "Seer AI 军师"
@@ -314,7 +315,7 @@ class LiveBattleRecorder:
                 ui = advice.get("ui") or {}
                 sa = ui.get("self_active") or {}
                 ea = ui.get("enemy_active") or {}
-                self._advice_history.append({
+                entry = {
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
                     "round": int(advice.get("round") or 0),
                     "phase": str(advice.get("phase") or ""),
@@ -325,7 +326,11 @@ class LiveBattleRecorder:
                     "self_in_vocab": bool(ui.get("self_in_vocab", False)),
                     "enemy_in_vocab": bool(ui.get("enemy_in_vocab", False)),
                     "recommendations": recs,
-                })
+                }
+                rr = advice.get("oov_rerank")
+                if isinstance(rr, dict) and rr.get("applied"):
+                    entry["oov_rerank"] = rr
+                self._advice_history.append(entry)
 
         if trigger == "battle_end" or battle.get("result") is not None:
             self._finalized = True
@@ -688,9 +693,12 @@ class OverlayHUD:
         replay_interval: float = 1.2,
         recorder: LiveBattleRecorder | None = None,
         profile_path: str | Path = DEFAULT_PROFILE_PATH,
+        bp_advisor: LiveBPAdvisor | None = None,
+        enable_bp: bool = True,
     ):
         enable_dpi_awareness()
         self.engine = engine
+        self.bp_advisor = bp_advisor if bp_advisor is not None else (LiveBPAdvisor() if enable_bp else None)
         self.host = host
         self.port = port
         self.replay_path = replay_path
@@ -718,6 +726,8 @@ class OverlayHUD:
         self.current_round = 0
         self.current_battle_id = 0
         self.latest_advice: dict[str, Any] | None = None
+        self.in_bp_mode = False
+        self.latest_bp_advice: dict[str, Any] | None = None
 
         self.root = tk.Tk()
         self.root.title(WINDOW_TITLE)
@@ -1056,10 +1066,13 @@ class OverlayHUD:
         if self.replay_path:
             self.ac_status_lbl.config(text="离线回放模式下禁止点击", fg="#fbbf24")
             return
+        if self.in_bp_mode:
+            self.ac_status_lbl.config(text="BP禁选阶段暂不支持自动点击，请按建议手动点选", fg="#fbbf24")
+            return
         self.auto_clicker.execute_rec_index(0)
 
     def _on_click_rec_row(self, idx: int) -> None:
-        if self.replay_path:
+        if self.replay_path or self.in_bp_mode:
             return
         if self.auto_clicker.mode == "manual":
             self.ac_status_lbl.config(text="当前为手动模式；切到「单步」或按 F10 执行点击", fg="#fbbf24")
@@ -1098,7 +1111,7 @@ class OverlayHUD:
                     self._refresh_ac_mode_button()
                 if self._poll_key_edge(VK_F9):
                     self._toggle_click_through()
-                if self._poll_key_edge(VK_F10) and not self.replay_path:
+                if self._poll_key_edge(VK_F10) and not self.replay_path and not self.in_bp_mode:
                     self.auto_clicker.execute_rec_index(0)
             except Exception:
                 pass
@@ -1131,13 +1144,15 @@ class OverlayHUD:
 
     def _poll_queue(self) -> None:
         snapshots: list[dict[str, Any]] = []
+        bp_snapshots: list[dict[str, Any]] = []
+        last_kind: str = ""
         while True:
             try:
                 msg = self.in_q.get_nowait()
             except queue.Empty:
                 break
             if msg.get("_hud_event") == "connected":
-                self.status_lbl.config(text="● 已连抓包 | 等待进战", fg="#4ade80")
+                self.status_lbl.config(text="● 已连抓包 | 等待BP/进战", fg="#4ade80")
             elif msg.get("_hud_event") == "disconnected":
                 self.status_lbl.config(text="○ 未连抓包 (重连中...)", fg="#fbbf24")
             elif msg.get("_hud_event") == "replay_start":
@@ -1147,8 +1162,12 @@ class OverlayHUD:
                 self._refresh_ac_mode_button()
             elif msg.get("type") == "c2s_action_ack":
                 self.auto_clicker.on_c2s_ack(msg)
+            elif msg.get("type") == "bp_snapshot" and msg.get("bp"):
+                bp_snapshots.append(msg["bp"])
+                last_kind = "bp"
             elif msg.get("type") == "battle_snapshot" and msg.get("battle"):
                 snapshots.append(msg["battle"])
+                last_kind = "battle"
 
         latest_advice: dict[str, Any] | None = None
         for snap in snapshots:
@@ -1162,13 +1181,213 @@ class OverlayHUD:
                 if self.recorder is not None:
                     self.recorder.record_snapshot(snap, None)
 
-        if latest_advice is not None:
+        if last_kind == "bp" and bp_snapshots and self.bp_advisor is not None:
+            try:
+                bp_adv = self.bp_advisor.advise(bp_snapshots[-1])
+                self._render_bp_advice(bp_adv)
+            except Exception as e:
+                self.status_lbl.config(text=f"× BP解析异常: {str(e)[:24]}", fg="#f87171")
+        elif latest_advice is not None:
+            self.in_bp_mode = False
             self._render_advice(latest_advice)
             if not self.replay_path:
                 self.auto_clicker.on_advice(latest_advice)
+        elif bp_snapshots and self.bp_advisor is not None:
+            try:
+                bp_adv = self.bp_advisor.advise(bp_snapshots[-1])
+                self._render_bp_advice(bp_adv)
+            except Exception as e:
+                self.status_lbl.config(text=f"× BP解析异常: {str(e)[:24]}", fg="#f87171")
 
         if not self._stop:
             self.root.after(60, self._poll_queue)
+
+    def _set_rec_row(self, idx: int, tag_text: str, tag_bg: str, label_text: str, right_text: str = "") -> None:
+        if 0 <= idx < len(self.rec_rows):
+            tag, nl, pl = self.rec_rows[idx]
+            tag.config(text=tag_text, bg=tag_bg)
+            nl.config(text=label_text)
+            pl.config(text=right_text)
+
+    def _render_bp_advice(self, bp: dict[str, Any]) -> None:
+        self.in_bp_mode = True
+        self.latest_bp_advice = bp
+        phase = str(bp.get("phase") or "ban")
+        fmt_name = str(bp.get("format_name") or "6v6")
+        ban_cnt = int(bp.get("ban_count") or 3)
+        pick_cnt = int(bp.get("pick_count") or 6)
+        backup_cnt = max(1, pick_cnt - 1)
+
+        if phase == "matched":
+            self.status_lbl.config(text=f"● BP({fmt_name}) · 匹配成功,读取背包", fg="#38bdf8")
+        elif phase == "ban":
+            if bp.get("actual_opp_bans"):
+                self.status_lbl.config(text=f"● BP({fmt_name}) · 敌已禁我! 请Ban{ban_cnt}", fg="#fb923c")
+            else:
+                self.status_lbl.config(text=f"● BP({fmt_name}) · 请Ban对面{ban_cnt}宠", fg="#f472b6")
+        elif phase == "wait_opp_ban":
+            self.status_lbl.config(text=f"● BP({fmt_name}) · 已提交Ban,等对手", fg="#38bdf8")
+        elif phase == "starter":
+            self.status_lbl.config(text=f"● BP({fmt_name}) · 请选首发 (1号位)", fg="#fbbf24")
+        elif phase == "lineup":
+            self.status_lbl.config(text=f"● BP({fmt_name}) · 请选后备{backup_cnt}宠", fg="#4ade80")
+        elif phase == "locked":
+            self.status_lbl.config(text=f"● BP({fmt_name}) · 阵容已锁,等进战", fg="#38bdf8")
+        else:
+            self.status_lbl.config(text=f"● BP({fmt_name}) · 准备中", fg="#38bdf8")
+
+        wp = bp.get("nash_win_prob")
+        self.win_bar.delete("all")
+        w = max(240, self.win_bar.winfo_width())
+        if wp is not None:
+            self.win_lbl.config(text=f"BP预计胜率 {wp * 100:.1f}%")
+            bar_color = "#22c55e" if wp >= 0.55 else ("#eab308" if wp >= 0.45 else "#ef4444")
+            self.win_bar.create_rectangle(0, 0, int(w * wp), 6, fill=bar_color, outline="")
+        else:
+            self.win_lbl.config(text="BP胜率 计算中...")
+
+        oov = bp.get("oov_counts") or {}
+        ms = int(round(float(bp.get("elapsed_ms") or 0.0)))
+        unk = int(oov.get("opp_unknown", 0)) + int(oov.get("self_unknown", 0))
+        meta = int(oov.get("opp_meta", 0)) + int(oov.get("self_meta", 0))
+        if unk > 0:
+            self.oov_lbl.config(text=f"BP·含{unk}未知 {ms}ms", bg="#475569", fg="#fde68a")
+        elif meta > 0:
+            self.oov_lbl.config(text=f"BP·矩阵+天梯 {ms}ms", bg="#0e7490", fg="#e0f2fe")
+        else:
+            self.oov_lbl.config(text=f"BP·{bp.get('base_roster_size', 37)}宠矩阵 {ms}ms", bg="#0f766e", fg="#ccfbf1")
+        self.oov_lbl.pack(side="right")
+
+        for i in range(4):
+            self._set_rec_row(i, "", "#192230", "", "")
+
+        if not bp.get("ready"):
+            msg = "等待读取双方12宠背包..."
+            if bp.get("my_bag_count", 0) == 0:
+                msg = "未缓存我方背包(开局43706后自动更新)"
+            self._set_rec_row(0, "BP", "#334155", msg, "")
+            self.enemy_lbl.config(text=f"我方背包:{bp.get('my_bag_count', 0)} | 敌方精灵池:{bp.get('opp_pool_count', 0)}")
+            self.res_lbl.config(text="")
+            self.buff_lbl.config(text="")
+            self.roster_lbl.config(text="")
+            self.slim_lbl.config(text=f"BP({fmt_name}) · {msg}")
+        elif phase in ("matched", "ban", "wait_opp_ban"):
+            bans = bp.get("recommended_bans") or []
+            ban_str = " · ".join(f"#{p['slot']}{p['short']}" for p in bans)
+            wp_str = f"{wp * 100:4.1f}%" if wp is not None else ""
+            if phase == "wait_opp_ban" and bp.get("actual_my_bans"):
+                my_b = " · ".join(p["short"] for p in bp["actual_my_bans"])
+                self._set_rec_row(0, "禁", "#2563eb", f"已Ban: {my_b}", wp_str)
+            else:
+                self._set_rec_row(0, "禁", "#dc2626", f"★ Ban: {ban_str}", wp_str)
+
+            alts = bp.get("alt_ban_combos") or []
+            if len(alts) >= 2 and phase != "wait_opp_ban":
+                alt_s = " · ".join(p["short"] for p in alts[1]["pets"])
+                self._set_rec_row(1, "备", "#475569", f"备选: {alt_s}", f"{alts[1]['ev_win_prob'] * 100:4.1f}%")
+            else:
+                lineup = bp.get("recommended_lineup") or []
+                if lineup:
+                    self._set_rec_row(1, "预", "#7c3aed", "预演6宠: " + "·".join(p["short"] for p in lineup[:5]), "")
+
+            if bp.get("actual_opp_bans"):
+                ob = " · ".join(p["short"] for p in bp["actual_opp_bans"])
+                self._set_rec_row(2, "防", "#d97706", f"敌已Ban我: {ob}", "")
+            elif bp.get("opp_ban_risk"):
+                rk = " · ".join(p["short"] for p in bp["opp_ban_risk"])
+                self._set_rec_row(2, "防", "#92400e", f"防敌Ban我: {rk}", "")
+
+            sts = bp.get("recommended_starters") or []
+            if sts:
+                st0 = sts[0]
+                rsn = f" [{st0['lead_reason']}]" if st0.get("lead_reason") else ""
+                self._set_rec_row(3, "首", "#0d9488", f"预演首发: {st0['short']}{rsn}", "")
+
+            self.slim_lbl.config(text=f"BP·Ban({wp_str}): {ban_str}")
+
+        elif phase == "starter":
+            sts = bp.get("recommended_starters") or []
+            wp_str = f"{wp * 100:4.1f}%" if wp is not None else ""
+            if sts:
+                st0 = sts[0]
+                rsn = f" [{st0['lead_reason']}]" if st0.get("lead_reason") else ""
+                self._set_rec_row(0, "首", "#16a34a", f"★ 首发: {st0['short']}{rsn}", wp_str)
+            if len(sts) >= 2:
+                alt_sts = " / ".join(
+                    f"{p['short']}{'[' + p['lead_reason'] + ']' if p.get('lead_reason') else ''}"
+                    for p in sts[1:3]
+                )
+                self._set_rec_row(1, "备", "#0d9488", f"备选首发: {alt_sts}", "")
+            bks = bp.get("recommended_backups") or []
+            if bks:
+                self._set_rec_row(2, "选", "#7c3aed", "后备: " + " · ".join(p["short"] for p in bks), "")
+            drops = bp.get("bench_drop") or []
+            if drops:
+                self._set_rec_row(3, "弃", "#475569", "不选: " + " · ".join(p["short"] for p in drops), "")
+            self.slim_lbl.config(text=f"BP·首发({wp_str}): ★ {sts[0]['short'] if sts else '-'} | 弃:{'/'.join(p['short'] for p in drops)}")
+
+        elif phase == "lineup":
+            wp_str = f"{wp * 100:4.1f}%" if wp is not None else ""
+            lk = bp.get("locked_starter")
+            bks = bp.get("recommended_backups") or []
+            drops = bp.get("bench_drop") or []
+            self._set_rec_row(0, "锁", "#2563eb", f"已锁首发: {lk['short'] if lk else '-'}", wp_str)
+            if bks:
+                split_n = min(3, len(bks))
+                self._set_rec_row(1, "选", "#16a34a", "★ 选后备: " + " · ".join(p["short"] for p in bks[:split_n]), "")
+                if len(bks) > split_n:
+                    self._set_rec_row(2, "选", "#15803d", "★ 选后备: " + " · ".join(p["short"] for p in bks[split_n:]), "")
+            if drops:
+                self._set_rec_row(3, "弃", "#475569", "不选: " + " · ".join(p["short"] for p in drops), "")
+            self.slim_lbl.config(text=f"BP·后备({wp_str}): {'/'.join(p['short'] for p in bks)} | 弃:{'/'.join(p['short'] for p in drops)}")
+
+        elif phase == "locked":
+            wp_str = f"{wp * 100:4.1f}%" if wp is not None else ""
+            lk = bp.get("locked_starter")
+            bks = bp.get("recommended_backups") or []
+            ol = bp.get("opp_likely_lead")
+            ot = bp.get("opp_likely_team") or []
+            self._set_rec_row(0, "锁", "#2563eb", f"首发: {lk['short'] if lk else '-'}", wp_str)
+            if bks:
+                self._set_rec_row(1, "阵", "#7c3aed", "后备: " + " · ".join(p["short"] for p in bks), "")
+            if ol:
+                self._set_rec_row(2, "敌", "#dc2626", f"预测敌首发: {ol['short']}", "")
+            if ot:
+                self._set_rec_row(3, "敌", "#475569", "敌常选: " + " · ".join(p["short"] for p in ot[:5]), "")
+            self.slim_lbl.config(text=f"BP·已锁({wp_str}): 首发 {lk['short'] if lk else '-'} vs {ol['short'] if ol else '?'}")
+
+        if bp.get("ready"):
+            pool = bp.get("opp_pool_summary") or []
+            rem_cnt = sum(1 for p in pool if not p.get("banned"))
+            self.enemy_lbl.config(text=f"敌精灵池 ({rem_cnt}/{len(pool)} 可选)")
+            ol = bp.get("opp_likely_lead")
+            ot = bp.get("opp_likely_team") or []
+            tip = bp.get("positional_tip") or ""
+            tip_part = f" | 提示:{tip}" if tip else ""
+            if ol:
+                self.res_lbl.config(text=f"预测敌首发: {ol['short']}{tip_part}")
+            elif tip:
+                self.res_lbl.config(text=f"站位提示: {tip}")
+            else:
+                self.res_lbl.config(text="")
+
+            if ot:
+                self.buff_lbl.config(text="敌大概率出战: " + " · ".join(p["short"] for p in ot))
+            else:
+                self.buff_lbl.config(text="")
+
+            pills = []
+            for p in pool:
+                mark = "×" if p.get("banned") else ("?" if p.get("source") == "unknown" else "")
+                pills.append(f"#{p['slot']}{mark}{p['short']}")
+            self.roster_lbl.config(text=" ".join(pills))
+
+        self.footer_lbl.config(
+            text=self._footer_text(),
+            fg="#fbbf24" if self.click_through else "#64748b",
+        )
+        if not self.collapsed:
+            self.root.geometry(f"{self.WIDTH}x{self.root.winfo_reqheight()}")
 
     def _render_advice(self, adv: dict[str, Any]) -> None:
         self.latest_advice = adv
@@ -1197,13 +1416,19 @@ class OverlayHUD:
         else:
             self.win_lbl.config(text="胜率 --")
 
-        if phase in ("battle", "switch") and (not ui.get("self_in_vocab") or not ui.get("enemy_in_vocab")):
+        rr = adv.get("oov_rerank") or {}
+        if phase in ("battle", "switch") and rr.get("applied"):
+            ms = int(round(float(rr.get("elapsed_ms") or 0.0)))
+            mark = "改" if rr.get("changed_top1") else "核"
+            self.oov_lbl.config(text=f"🔍模拟{mark} {ms}ms", bg="#0e7490", fg="#e0f2fe")
+            self.oov_lbl.pack(side="right")
+        elif phase in ("battle", "switch") and (not ui.get("self_in_vocab") or not ui.get("enemy_in_vocab")):
             miss = []
             if not ui.get("self_in_vocab"):
                 miss.append("我方")
             if not ui.get("enemy_in_vocab"):
                 miss.append("敌方")
-            self.oov_lbl.config(text=f"OOV({'+'.join(miss)})")
+            self.oov_lbl.config(text=f"OOV({'+'.join(miss)}·未实装)", bg="#475569", fg="#fde68a")
             self.oov_lbl.pack(side="right")
         else:
             self.oov_lbl.pack_forget()
@@ -1344,6 +1569,10 @@ def main() -> None:
     p.add_argument("--profile", default=str(DEFAULT_PROFILE_PATH), help="Auto-clicker calibration profile JSON")
     p.add_argument("--replay", default="", help="Replay a battle_*.json step-by-step on the HUD")
     p.add_argument("--interval", type=float, default=1.2, help="Seconds per turn in --replay mode")
+    p.add_argument("--no-oov-rerank", action="store_true", help="Disable 1-ply simulator lookahead rerank on OOV monsters")
+    p.add_argument("--bp-matrix", default="", help="Optional matchup matrix JSON for live Peak BP advisor")
+    p.add_argument("--bp-rule", default="sports", choices=["sports", "wild"], help="Peak BP rule mode for ladder priors")
+    p.add_argument("--no-bp", action="store_true", help="Disable live Peak BP Ban/Pick/Lead HUD mode")
     p.add_argument("--headless-smoke", default="", help="Verify live engine on a battle JSON without UI")
     args = p.parse_args()
 
@@ -1357,7 +1586,7 @@ def main() -> None:
             print(f"  R{r['round']:2d} [{r['trigger']:12s} {r['phase']:6s}] V={r['win_prob']} top1={top1} foe={ea['name'] if ea else None}")
         return
 
-    engine = LiveAdvisorEngine(args.ckpt, side=args.side, obs_mode=args.obs_mode)
+    engine = LiveAdvisorEngine(args.ckpt, side=args.side, obs_mode=args.obs_mode, oov_rerank=(not args.no_oov_rerank))
     save_enabled = (not args.no_save) and (not args.replay or args.save_replay)
     recorder = LiveBattleRecorder(
         save_dir=args.save_dir,
@@ -1366,11 +1595,16 @@ def main() -> None:
         obs_mode=args.obs_mode,
         enabled=save_enabled,
     )
+    bp_advisor = None if args.no_bp else LiveBPAdvisor(
+        matrix_path=(args.bp_matrix or None),
+        rule_mode=args.bp_rule,
+    )
     print(
         f"[Seer AI 军师] 模型={Path(args.ckpt).parent.name}/{Path(args.ckpt).name} "
         f"dims=({engine.cfg['global_dim']}/{engine.cfg['fighter_dim']}/{engine.cfg['action_dim']}) "
         f"vocab={len(engine.meta.get('monster_vocab', {}))}宠/{len(engine.meta.get('move_vocab', {}))}技 "
-        f"obs_mode={args.obs_mode}"
+        f"obs_mode={args.obs_mode} oov_rerank={'ON' if engine.oov_rerank else 'OFF'} "
+        f"bp={'ON(' + str(bp_advisor.base_roster_size) + 'p)' if bp_advisor else 'OFF'}"
     )
     if save_enabled:
         print(f"[Seer AI 军师] 对局自动保存目录: {Path(args.save_dir).resolve()}")
@@ -1385,6 +1619,8 @@ def main() -> None:
         replay_interval=args.interval,
         recorder=recorder,
         profile_path=args.profile,
+        bp_advisor=bp_advisor,
+        enable_bp=(not args.no_bp),
     )
     hud.run()
 

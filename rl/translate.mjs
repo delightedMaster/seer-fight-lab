@@ -8,11 +8,12 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 import {loadData, defaultDataRoot} from '../simulator/data.mjs';
-import {skillPools, isTeamBattle} from '../simulator/engine.mjs';
+import {skillPools, isTeamBattle, createBattle, stepBattle, isPlayableMonsterId, getMoveById} from '../simulator/engine.mjs';
+import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
 import {engineStatusFromClient} from '../simulator/statuses.mjs';
 import {loadReadyRoster} from './roster.mjs';
 import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
-import {encodeObservation, numActionsForTeamSize, numFightersForTeamSize} from './encoder.mjs';
+import {encodeObservation, actionIndexToEngine, numActionsForTeamSize, numFightersForTeamSize} from './encoder.mjs';
 
 const SUIT_NAME_TO_ID = new Map([
   ['晨曦之星战甲', 'chenxi_zhixing'],
@@ -413,9 +414,11 @@ export function createTranslatorContext({monsterVocabOverride = null, moveVocabO
   const moveById = new Map(data.moves.map(m => [m.ID, m]));
   const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
   const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
+  const rosterById = new Map(roster.map(r => [r.id, r]));
   return {
     data,
     roster,
+    rosterById,
     monsterVocab: resolvedMonsterVocab,
     moveVocab: resolvedMoveVocab,
     moveById,
@@ -1018,7 +1021,7 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
   const selfSnapUi = switchedSideInPending.has(sideIdx) ? null : lastTurnState?.[side === 'enemy' ? 'enemy' : 'player'];
   const foeSnapUi = switchedSideInPending.has(foeIdx) ? null : lastTurnState?.[side === 'enemy' ? 'player' : 'enemy'];
 
-  return {
+  const res = {
     battle_id: battle.battle_id ?? 0,
     team_size: K,
     obs_mode: obsMode,
@@ -1037,7 +1040,380 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
       enemy_slots: enemyRosterSlots,
       self_in_vocab: selfF ? ctx.monsterVocab.has(selfF.monsterId) : false,
       enemy_in_vocab: (foeF && hasStarted) ? ctx.monsterVocab.has(foeF.monsterId) : false,
+      self_sim_ready: selfF ? ctx.rosterById.has(selfF.monsterId) : false,
+      enemy_sim_ready: (foeF && hasStarted) ? ctx.rosterById.has(foeF.monsterId) : false,
     },
+  };
+  ctx._lastLive = canEncode && !effectivelyOver ? {
+    state,
+    liveView,
+    sideIdx,
+    foeIdx,
+    K,
+    obsMode,
+    encCtx,
+    battleId: res.battle_id,
+    round: res.round,
+    phase: res.phase,
+    trigger,
+  } : null;
+  return res;
+}
+
+function buildSimFighterConfig(liveF, isSelf, ctx) {
+  const rawId = Number(liveF?.monsterId ?? 0);
+  const rawMon = ctx.monsterById.get(rawId);
+  const rawPools = rawMon ? skillPools(rawMon) : null;
+  const playable = isPlayableMonsterId(rawId) && Boolean(rawMon) && (rawPools?.regular?.length ?? 0) >= 4;
+  const monId = playable ? rawId : (ctx.roster?.[0]?.monsterId ?? 1);
+  const mon = ctx.monsterById.get(monId);
+  const entry = playable ? (ctx.rosterById?.get(monId) ?? null) : null;
+
+  // Build exactly 4 distinct regular moves (+ optional 5th move) accepted by createBattle()
+  const pools = mon ? skillPools(mon) : {regular: [], fifth: []};
+  const regularSet = new Set(pools.regular);
+  const fifthSet = new Set(pools.fifth);
+  const regIds = [];
+  let fifthId = null;
+  let stoneCount = 0;
+
+  const pushMoveId = id => {
+    const mid = Number(id);
+    if (!mid) return;
+    if (fifthSet.has(mid)) {
+      if (fifthId == null && ctx.moveById.has(mid)) fifthId = mid;
+      return;
+    }
+    if (isMoveStoneMoveId(mid)) {
+      if (stoneCount < 1 && getMoveById(ctx.data, mid) && !regIds.includes(mid) && regIds.length < 4) {
+        regIds.push(mid);
+        stoneCount++;
+      }
+      return;
+    }
+    if (regularSet.has(mid) && ctx.moveById.has(mid) && !regIds.includes(mid) && regIds.length < 4) {
+      regIds.push(mid);
+    }
+  };
+
+  // Start with live/revealed moves in exact order to preserve move-slot alignment
+  if (playable) {
+    for (const m of liveF?.moves || []) pushMoveId(m.id);
+  }
+  // Fill missing slots (unrevealed enemy moves or incomplete bench snapshots) from canonical roster, then pool
+  if (entry?.moveIds) {
+    for (const id of entry.moveIds) {
+      if (regIds.length >= 4 && (isSelf || fifthId != null)) break;
+      if (isSelf && fifthSet.has(Number(id))) continue;
+      pushMoveId(id);
+    }
+  }
+  if (regIds.length < 4) {
+    for (let i = pools.regular.length - 1; i >= 0 && regIds.length < 4; i--) {
+      pushMoveId(pools.regular[i]);
+    }
+  }
+  if (fifthId == null && pools.fifth.length > 0 && !isSelf) {
+    pushMoveId(pools.fifth[pools.fifth.length - 1]);
+  }
+  const moveIds = fifthId != null ? [...regIds, fifthId] : regIds;
+
+  const cfg = {
+    monsterId: monId,
+    level: Number(liveF?.level || 100),
+    moveIds,
+    stats: {
+      hp: Math.max(1, Number(liveF?.maxHp || 1000)),
+      atk: Math.max(1, Number(liveF?.stats?.atk || 380)),
+      def: Math.max(1, Number(liveF?.stats?.def || 320)),
+      spAtk: Math.max(1, Number(liveF?.stats?.spAtk || 380)),
+      spDef: Math.max(1, Number(liveF?.stats?.spDef || 320)),
+      spd: Math.max(1, Number(liveF?.stats?.spd || 340)),
+    },
+  };
+  if (entry?.config?.soul) {
+    cfg.soul = {...entry.config.soul};
+  } else if (entry?.soulId) {
+    cfg.soul = {id: entry.soulId, mode: entry.soulMode || 'complete'};
+  }
+  if (entry?.isAdv != null) {
+    cfg.isAdv = entry.isAdv;
+  }
+  if (liveF?.equipment?.suit?.id) {
+    cfg.equipment = {suit: liveF.equipment.suit.id};
+  }
+  if (liveF?.resistance) {
+    cfg.resistance = liveF.resistance;
+  }
+  return cfg;
+}
+
+function hydrateSimState(live, ctx, seed) {
+  const {state: liveState, sideIdx} = live;
+  const teamCfgs = [
+    liveState.teams[0].map(f => buildSimFighterConfig(f, sideIdx === 0, ctx)),
+    liveState.teams[1].map(f => buildSimFighterConfig(f, sideIdx === 1, ctx)),
+  ];
+  const sim = createBattle({
+    teams: teamCfgs,
+    seed: (seed >>> 0),
+    mode: 'experimental',
+    maxRounds: liveState.maxRounds || 50,
+    challenger: liveState.challenger ?? 0,
+    skipLimitations: true,
+  }, ctx.data);
+
+  for (let s = 0; s < 2; s++) {
+    for (let i = 0; i < liveState.teams[s].length; i++) {
+      const lf = liveState.teams[s][i];
+      const sf = sim.teams[s][i];
+      if (!lf || !sf) continue;
+      sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
+      sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
+      sf.stages = {...sf.stages, ...(lf.stages || {})};
+      sf.shield = Number(lf.shield ?? 0);
+      sf.barrier = Number(lf.barrier ?? 0);
+      sf.turnsOnField = Number(lf.turnsOnField ?? 0);
+      if (Array.isArray(lf.statuses) && lf.statuses.length) {
+        sf.statuses = lf.statuses.map(st => ({...st}));
+      }
+      if (Array.isArray(lf.effects) && lf.effects.length) {
+        sf.effects = [...(sf.effects || []), ...lf.effects.map(ef => ({...ef}))];
+      }
+      if (lf.traitState && Object.keys(lf.traitState).length) {
+        sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
+      }
+      if (s === sideIdx && Array.isArray(lf.moves) && lf.moves.length) {
+        const ppById = new Map(lf.moves.map(m => [Number(m.id), Number(m.pp ?? 0)]));
+        for (const sm of sf.moves || []) {
+          if (ppById.has(Number(sm.id))) {
+            sm.pp = Math.max(0, ppById.get(Number(sm.id)));
+          }
+        }
+      }
+      if (lf.resistance) {
+        sf.resistance = structuredClone(lf.resistance);
+      }
+    }
+  }
+  sim.active = [...liveState.active];
+  sim.fighters = [sim.teams[0][sim.active[0]], sim.teams[1][sim.active[1]]];
+  sim.phase = liveState.phase;
+  sim.pendingSwitch = [...(liveState.pendingSwitch || [false, false])];
+  sim.round = liveState.round ?? 0;
+  sim.result = null;
+  return sim;
+}
+
+function cloneLiveView(lv) {
+  if (!lv) return null;
+  return {
+    K: lv.K,
+    revealed: [...lv.revealed],
+    lastSeenHp: [...lv.lastSeenHp],
+    lastSeenMaxHp: [...lv.lastSeenMaxHp],
+    revealedMoves: lv.revealedMoves.map(s => new Set(s)),
+    selfCastCounts: [...lv.selfCastCounts],
+    foeCastCounts: [...lv.foeCastCounts],
+    speedRel: new Map(lv.speedRel),
+    history: lv.history.map(h => ({...h})),
+    lastTurn: lv.lastTurn ? {...lv.lastTurn} : null,
+  };
+}
+
+function updateLiveViewAfterSim(lv, beforeSim, afterSim, sideIdx, foeIdx, myActIdx, oppActIdx) {
+  if (!lv) return null;
+  const nl = cloneLiveView(lv);
+  const fSlot = afterSim.active[foeIdx];
+  const foeAfter = afterSim.teams[foeIdx][fSlot];
+  if (foeAfter) {
+    nl.revealed[fSlot] = true;
+    nl.lastSeenHp[fSlot] = foeAfter.hp;
+    nl.lastSeenMaxHp[fSlot] = foeAfter.maxHp;
+  }
+  for (let k = 0; k < afterSim.teams[foeIdx].length; k++) {
+    if (afterSim.teams[foeIdx][k].hp <= 0) nl.lastSeenHp[k] = 0;
+  }
+  const myBefore = beforeSim.fighters[sideIdx];
+  const foeBefore = beforeSim.fighters[foeIdx];
+  const myHpAfter = afterSim.teams[sideIdx][beforeSim.active[sideIdx]]?.hp ?? 0;
+  const foeHpAfter = afterSim.teams[foeIdx][beforeSim.active[foeIdx]]?.hp ?? 0;
+  const selfDmgRatio = Math.max(0, Math.min(1, (foeBefore.hp - foeHpAfter) / Math.max(1, foeBefore.maxHp)));
+  const foeDmgRatio = Math.max(0, Math.min(1, (myBefore.hp - myHpAfter) / Math.max(1, myBefore.maxHp)));
+  nl.history.unshift({
+    valid: 1,
+    mySlot: beforeSim.active[sideIdx],
+    foeSlot: beforeSim.active[foeIdx],
+    myPetId: Number(myBefore.monsterId ?? 0),
+    foePetId: Number(foeBefore.monsterId ?? 0),
+    myActKind: myActIdx < 5 ? 0 : (myActIdx >= 7 ? 1 : 2),
+    foeActKind: oppActIdx < 5 ? 0 : (oppActIdx >= 7 ? 1 : 2),
+    myMoveId: myActIdx < 5 ? Number(myBefore.moves?.[myActIdx]?.id ?? 0) : 0,
+    foeMoveId: oppActIdx < 5 ? Number(foeBefore.moves?.[oppActIdx]?.id ?? 0) : 0,
+    selfWentFirst: 0,
+    equalPrioRace: 0,
+    selfDmgRatio,
+    foeDmgRatio,
+    selfDied: myHpAfter <= 0 ? 1 : 0,
+    foeDied: foeHpAfter <= 0 ? 1 : 0,
+  });
+  if (nl.history.length > HISTORY_LEN) nl.history.length = HISTORY_LEN;
+  return nl;
+}
+
+/**
+ * 1-ply simulator lookahead rollout for OOV turns where at least one active monster is
+ * missing from the RL checkpoint vocabulary yet implemented in the local simulator.
+ */
+export function simulate1PlyLive(req, ctx) {
+  let live = ctx._lastLive;
+  if (req.battle && (!live || live.battleId !== (req.battle.battle_id ?? 0))) {
+    translateLiveSnapshot(req.battle, ctx, {side: req.side || 'player', obsMode: req.obs_mode || 'live'});
+    live = ctx._lastLive;
+  }
+  if (!live || live.phase === 'over' || live.phase === 'ready') {
+    return {phase: live?.phase ?? 'ready', opp_actions: [], rollouts: []};
+  }
+  const {sideIdx, foeIdx, encCtx, obsMode, liveView} = live;
+  const candActions = Array.isArray(req.candidate_actions) ? req.candidate_actions.map(Number) : [];
+  const seedsPerPair = Math.max(1, Math.min(4, Number(req.seeds_per_pair ?? 2)));
+  const baseSeed = ((live.battleId * 131 + live.round * 977 + 20261210) >>> 0) || 1;
+
+  // Hydrate once to inspect opponent legal move indices
+  const probeSim = hydrateSimState(live, ctx, baseSeed);
+  const foeF = probeSim.fighters[foeIdx];
+  const oppActions = [];
+  if (foeF && foeF.hp > 0) {
+    const reg = (foeF.moves || []).filter(m => !m.fifth);
+    for (let i = 0; i < Math.min(4, reg.length); i++) {
+      if ((reg[i].pp ?? 1) > 0) oppActions.push(i);
+    }
+    const fifth = (foeF.moves || []).find(m => m.fifth);
+    if (fifth && (fifth.pp ?? 1) > 0) oppActions.push(4);
+  }
+  if (oppActions.length === 0) oppActions.push(0);
+
+  const rollouts = [];
+  const mySideName = sideIdx === 0 ? 'A' : 'B';
+  const oppSideName = sideIdx === 0 ? 'B' : 'A';
+
+  for (const myActIdx of candActions) {
+    if (live.phase === 'switch') {
+      // Forced switch: first bring teammate in (triggers entry souls), then probe 1 turn against opponent attacks
+      for (let si = 0; si < seedsPerPair; si++) {
+        const seed = (baseSeed + myActIdx * 31 + si * 7919) >>> 0;
+        try {
+          const sim0 = hydrateSimState(live, ctx, seed);
+          const swAct = actionIndexToEngine(sim0, sideIdx, myActIdx);
+          const pairSw = sideIdx === 0 ? [swAct, null] : [null, swAct];
+          const afterSw = stepBattle(sim0, pairSw, ctx.data, undefined, {silent: true});
+          if (afterSw.result || afterSw.phase !== 'battle') {
+            const nl = updateLiveViewAfterSim(liveView, sim0, afterSw, sideIdx, foeIdx, myActIdx, -1);
+            const nextObs = afterSw.result ? null : encodeObservation(afterSw, sideIdx, encCtx, obsMode === 'live' ? nl : null);
+            rollouts.push({
+              action: myActIdx,
+              opp_action: -1,
+              seed_idx: si,
+              terminal: Boolean(afterSw.result),
+              winner: afterSw.result === mySideName ? 'self' : (afterSw.result === oppSideName ? 'enemy' : (afterSw.result ? 'draw' : null)),
+              self_ko: afterSw.fighters[sideIdx].hp <= 0,
+              foe_ko: afterSw.fighters[foeIdx].hp <= 0,
+              self_hp_frac: afterSw.fighters[sideIdx].hp / Math.max(1, afterSw.fighters[sideIdx].maxHp),
+              foe_hp_frac: afterSw.fighters[foeIdx].hp / Math.max(1, afterSw.fighters[foeIdx].maxHp),
+              self_zero_pp: (afterSw.fighters[sideIdx].moves || []).every(m => (m.pp ?? 0) <= 0),
+              obs: nextObs,
+            });
+            continue;
+          }
+          // Pick our switched-in pet's highest-priority usable move as its default reply on the follow-up turn
+          const inF = afterSw.fighters[sideIdx];
+          let replyIdx = 0;
+          let bestPrio = -99;
+          const inReg = (inF.moves || []).filter(m => !m.fifth);
+          for (let i = 0; i < Math.min(4, inReg.length); i++) {
+            if ((inReg[i].pp ?? 0) > 0) {
+              const pr = Number(ctx.moveById.get(inReg[i].id)?.Priority ?? 0);
+              if (pr > bestPrio) { bestPrio = pr; replyIdx = i; }
+            }
+          }
+          const inFifth = (inF.moves || []).find(m => m.fifth);
+          if (bestPrio < -50 && inFifth && (inFifth.pp ?? 0) > 0) replyIdx = 4;
+          if (bestPrio < -50 && !(inFifth && (inFifth.pp ?? 0) > 0)) replyIdx = 6; // 0-PP pet must drink PP or struggle
+
+          for (const oppActIdx of oppActions) {
+            try {
+              const myReply = actionIndexToEngine(afterSw, sideIdx, replyIdx);
+              const oppMove = actionIndexToEngine(afterSw, foeIdx, oppActIdx);
+              const pair2 = sideIdx === 0 ? [myReply, oppMove] : [oppMove, myReply];
+              const next = stepBattle(afterSw, pair2, ctx.data, undefined, {silent: true});
+              const nl = updateLiveViewAfterSim(liveView, afterSw, next, sideIdx, foeIdx, replyIdx, oppActIdx);
+              const nextObs = next.result ? null : encodeObservation(next, sideIdx, encCtx, obsMode === 'live' ? nl : null);
+              const sf = next.teams[sideIdx][afterSw.active[sideIdx]];
+              const ef = next.teams[foeIdx][afterSw.active[foeIdx]];
+              rollouts.push({
+                action: myActIdx,
+                opp_action: oppActIdx,
+                seed_idx: si,
+                terminal: Boolean(next.result),
+                winner: next.result === mySideName ? 'self' : (next.result === oppSideName ? 'enemy' : (next.result ? 'draw' : null)),
+                self_ko: (sf?.hp ?? 0) <= 0,
+                foe_ko: (ef?.hp ?? 0) <= 0,
+                self_hp_frac: (sf?.hp ?? 0) / Math.max(1, sf?.maxHp ?? 1),
+                foe_hp_frac: (ef?.hp ?? 0) / Math.max(1, ef?.maxHp ?? 1),
+                self_zero_pp: (sf?.moves || []).every(m => (m.pp ?? 0) <= 0),
+                obs: nextObs,
+              });
+            } catch {
+              // skip invalid individual branch
+            }
+          }
+        } catch {
+          // skip invalid switch branch
+        }
+      }
+      continue;
+    }
+
+    // Normal battle phase: simulate simultaneous 1-ply turn against each plausible opponent move
+    for (const oppActIdx of oppActions) {
+      for (let si = 0; si < seedsPerPair; si++) {
+        const seed = (baseSeed + myActIdx * 131 + oppActIdx * 17 + si * 7919) >>> 0;
+        try {
+          const sim0 = hydrateSimState(live, ctx, seed);
+          const myEng = actionIndexToEngine(sim0, sideIdx, myActIdx);
+          const oppEng = actionIndexToEngine(sim0, foeIdx, oppActIdx);
+          const pair = sideIdx === 0 ? [myEng, oppEng] : [oppEng, myEng];
+          const next = stepBattle(sim0, pair, ctx.data, undefined, {silent: true});
+          const nl = updateLiveViewAfterSim(liveView, sim0, next, sideIdx, foeIdx, myActIdx, oppActIdx);
+          const nextObs = next.result ? null : encodeObservation(next, sideIdx, encCtx, obsMode === 'live' ? nl : null);
+          const mySlotAfter = next.active[sideIdx];
+          const sf = next.teams[sideIdx][mySlotAfter];
+          const ef = next.teams[foeIdx][next.active[foeIdx]];
+          const myAliveMoves = (sf?.moves || []).filter(m => (m.pp ?? 0) > 0).length;
+          rollouts.push({
+            action: myActIdx,
+            opp_action: oppActIdx,
+            seed_idx: si,
+            terminal: Boolean(next.result),
+            winner: next.result === mySideName ? 'self' : (next.result === oppSideName ? 'enemy' : (next.result ? 'draw' : null)),
+            self_ko: (sf?.hp ?? 0) <= 0,
+            foe_ko: (ef?.hp ?? 0) <= 0,
+            self_hp_frac: (sf?.hp ?? 0) / Math.max(1, sf?.maxHp ?? 1),
+            foe_hp_frac: (ef?.hp ?? 0) / Math.max(1, ef?.maxHp ?? 1),
+            self_zero_pp: sf && sf.hp > 0 && (sf.moves?.length > 0) && myAliveMoves === 0,
+            obs: nextObs,
+          });
+        } catch {
+          // skip individual failed branch without breaking rerank
+        }
+      }
+    }
+  }
+
+  return {
+    phase: live.phase,
+    opp_actions: oppActions,
+    rollouts,
   };
 }
 
@@ -1086,6 +1462,11 @@ if (isMain) {
             side: req.side || 'player',
             obsMode: req.obs_mode || 'live',
           });
+          process.stdout.write(JSON.stringify({ok: true, ...res}) + '\n');
+          return;
+        }
+        if (req.cmd === 'simulate_1ply') {
+          const res = simulate1PlyLive(req, defaultCtx);
           process.stdout.write(JSON.stringify({ok: true, ...res}) + '\n');
           return;
         }
