@@ -19,21 +19,45 @@ import sys
 import threading
 import time
 import tkinter as tk
-from typing import Any
+from typing import Any, Callable
 
 RL_DIR = Path(__file__).resolve().parent
 if str(RL_DIR) not in sys.path:
     sys.path.insert(0, str(RL_DIR))
 
+from auto_clicker import (
+    CALIBRATION_STEPS,
+    AutoClickController,
+    AutoClickProfile,
+    DEFAULT_PROFILE_PATH,
+    enable_dpi_awareness,
+    find_seer_window,
+    get_cursor_pos,
+    get_pixel_rgb,
+    send_mouse_click,
+)
 from capture_translator import LiveAdvisorEngine
 
 WINDOW_TITLE = "Seer AI 军师"
 POS_CONFIG_PATH = RL_DIR / ".overlay_pos.json"
 FLAG_LOG_PATH = RL_DIR / "flagged_reviews.jsonl"
 DEFAULT_SAVE_DIR = RL_DIR / "live_battles"
+V4_DIR = RL_DIR / "checkpoints_37p_6v6_v4_h6"
+V4_CHAMPION_CKPT = V4_DIR / "champion_6v6.pt"
+V4_UPD950_CKPT = V4_DIR / "upd0950_6v6.pt"
+V4_LATEST_CKPT = V4_DIR / "latest_6v6.pt"
 V3_CHAMPION_CKPT = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
 LEGACY_LIVE_CKPT = RL_DIR / "checkpoints_30p_6v6_live" / "best_6v6.pt"
-DEFAULT_CKPT = V3_CHAMPION_CKPT if V3_CHAMPION_CKPT.exists() else LEGACY_LIVE_CKPT
+
+
+def _resolve_default_ckpt() -> Path:
+    for cand in (V4_CHAMPION_CKPT, V4_UPD950_CKPT, V4_LATEST_CKPT, V3_CHAMPION_CKPT, LEGACY_LIVE_CKPT):
+        if cand.exists():
+            return cand
+    return V4_UPD950_CKPT
+
+
+DEFAULT_CKPT = _resolve_default_ckpt()
 
 # Win32 constants for topmost non-activating click-through overlay
 GWL_EXSTYLE = -20
@@ -46,39 +70,18 @@ HWND_NOTOPMOST = -2
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
+VK_F6 = 0x75
+VK_F7 = 0x76
+VK_F8 = 0x77
 VK_F9 = 0x78
+VK_F10 = 0x79
+VK_ESCAPE = 0x1B
 
 
 def _find_seer_window_rect() -> tuple[int, int, int, int] | None:
     """Locate a visible Seer game window rect `(left, top, right, bottom)` on Windows."""
-    if os.name != "nt":
-        return None
-    user32 = ctypes.windll.user32
-    found: list[tuple[int, int, int, int]] = []
-
-    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-    def _cb(hwnd: int, _lp: int) -> bool:
-        if not user32.IsWindowVisible(hwnd):
-            return True
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return True
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = buf.value
-        if WINDOW_TITLE in title:
-            return True
-        if ("赛尔号" in title) or (title.strip().lower() in ("seer", "seerlauncher")):
-            rect = wintypes.RECT()
-            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                if rect.right - rect.left >= 400 and rect.bottom - rect.top >= 300:
-                    found.append((rect.left, rect.top, rect.right, rect.bottom))
-                    return False
-        return True
-
-    user32.EnumWindows(EnumWindowsProc(_cb), 0)
-    return found[0] if found else None
+    win = find_seer_window(exclude_title=WINDOW_TITLE)
+    return win.window_rect if win is not None else None
 
 
 class _LiveTcpClient(threading.Thread):
@@ -349,10 +352,332 @@ class LiveBattleRecorder:
         return self._write_atomic()
 
 
+class CalibrationWizard:
+    """Interactive button calibration & auto-click settings popup for Seer Unity client."""
+
+    def __init__(self, parent: tk.Tk, profile: AutoClickProfile, on_saved: Callable[[], None]):
+        self.parent = parent
+        self.profile = profile
+        self.on_saved = on_saved
+        self.step_idx = 0
+        self._closed = False
+        self._key_down: dict[int, bool] = {}
+
+        self.win = tk.Toplevel(parent)
+        self.win.title("自动点击校准与设置 - Seer Unity")
+        self.win.configure(bg="#11161f")
+        self.win.attributes("-topmost", True)
+        self.win.resizable(False, False)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+
+        self._build_ui()
+        self._refresh_step()
+        self._poll()
+
+    def _build_ui(self) -> None:
+        bg = "#11161f"
+        card = "#192230"
+        fg = "#eef3fb"
+        muted = "#94a3b8"
+
+        outer = tk.Frame(self.win, bg=bg, padx=12, pady=10)
+        outer.pack(fill="both", expand=True)
+
+        tk.Label(
+            outer,
+            text="Seer Unity 按钮校准向导（在游戏内悬停目标按钮后按 F7 录入）",
+            bg=bg, fg="#38bdf8", font=("Microsoft YaHei UI", 10, "bold"), anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+
+        # Step selector + current guide card
+        box = tk.Frame(outer, bg=card, padx=10, pady=8)
+        box.pack(fill="x", pady=(0, 8))
+
+        self.step_title_lbl = tk.Label(
+            box, text="", bg=card, fg="#ffffff",
+            font=("Microsoft YaHei UI", 10, "bold"), anchor="w",
+        )
+        self.step_title_lbl.pack(fill="x")
+
+        self.step_hint_lbl = tk.Label(
+            box, text="", bg=card, fg="#fde68a",
+            font=("Microsoft YaHei UI", 9), anchor="w", justify="left", wraplength=440,
+        )
+        self.step_hint_lbl.pack(fill="x", pady=(3, 4))
+
+        self.live_pos_lbl = tk.Label(
+            box, text="光标: 等待检测 Seer.exe 窗口...", bg=card, fg=muted,
+            font=("Consolas", 8), anchor="w",
+        )
+        self.live_pos_lbl.pack(fill="x")
+
+        self.saved_pos_lbl = tk.Label(
+            box, text="已存点位: 无", bg=card, fg="#4ade80",
+            font=("Consolas", 8), anchor="w",
+        )
+        self.saved_pos_lbl.pack(fill="x", pady=(2, 0))
+
+        # Action buttons row
+        btn_row = tk.Frame(outer, bg=bg)
+        btn_row.pack(fill="x", pady=(0, 8))
+        bcfg = dict(relief="flat", bd=0, padx=8, pady=4, font=("Microsoft YaHei UI", 8, "bold"), cursor="hand2")
+        tk.Button(btn_row, text="← 上一项", bg="#334155", fg=fg, command=self._prev_step, **bcfg).pack(side="left", padx=(0, 4))
+        tk.Button(btn_row, text="录入当前光标 [F7]", bg="#2563eb", fg="#ffffff", command=self._capture_current, **bcfg).pack(side="left", padx=(0, 4))
+        tk.Button(btn_row, text="跳过/清除 [F6]", bg="#475569", fg=fg, command=self._skip_current, **bcfg).pack(side="left", padx=(0, 4))
+        tk.Button(btn_row, text="测试点击", bg="#0d9488", fg="#ffffff", command=self._test_current, **bcfg).pack(side="left", padx=(0, 4))
+        tk.Button(btn_row, text="下一项 →", bg="#334155", fg=fg, command=self._next_step, **bcfg).pack(side="right")
+
+        # Point list overview (jump to any step directly)
+        list_frame = tk.Frame(outer, bg=card, padx=6, pady=6)
+        list_frame.pack(fill="x", pady=(0, 8))
+        self.listbox = tk.Listbox(
+            list_frame, height=9, width=62, bg="#0f172a", fg="#e2e8f0",
+            selectbackground="#2563eb", selectforeground="#ffffff",
+            font=("Consolas", 8), relief="flat", bd=0, activestyle="none",
+        )
+        sb = tk.Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)
+        self.listbox.configure(yscrollcommand=sb.set)
+        self.listbox.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.listbox.bind("<<ListboxSelect>>", self._on_list_select)
+
+        # Settings panel (pet panel layout, items +250HP/+20PP, OOV)
+        cfg_box = tk.Frame(outer, bg=card, padx=10, pady=8)
+        cfg_box.pack(fill="x", pady=(0, 8))
+
+        self.pet_mode_var = tk.StringVar(value=str(self.profile.settings.get("pet_panel_mode", "fixed6")))
+        r1 = tk.Frame(cfg_box, bg=card)
+        r1.pack(fill="x", pady=(0, 4))
+        tk.Label(r1, text="换宠栏布局:", bg=card, fg=fg, font=("Microsoft YaHei UI", 8, "bold")).pack(side="left", padx=(0, 6))
+        tk.Radiobutton(
+            r1, text="固定6格 (官方Unity)", variable=self.pet_mode_var, value="fixed6",
+            bg=card, fg="#e2e8f0", selectcolor="#1e293b", activebackground=card, activeforeground="#fff",
+            font=("Microsoft YaHei UI", 8), command=self._save_settings,
+        ).pack(side="left", padx=(0, 8))
+        tk.Radiobutton(
+            r1, text="仅5替补", variable=self.pet_mode_var, value="bench5",
+            bg=card, fg="#e2e8f0", selectcolor="#1e293b", activebackground=card, activeforeground="#fff",
+            font=("Microsoft YaHei UI", 8), command=self._save_settings,
+        ).pack(side="left")
+
+        self.gesture_var = tk.StringVar(value=str(self.profile.settings.get("confirm_gesture", "drag_up")))
+        r1b = tk.Frame(cfg_box, bg=card)
+        r1b.pack(fill="x", pady=(0, 4))
+        tk.Label(r1b, text="切宠/吃药手势:", bg=card, fg=fg, font=("Microsoft YaHei UI", 8, "bold")).pack(side="left", padx=(0, 6))
+        for glabel, gval in (("点一下再上滑 (推荐)", "drag_up"), ("快速双击 (≤0.2s)", "double_click"), ("单击", "click")):
+            tk.Radiobutton(
+                r1b, text=glabel, variable=self.gesture_var, value=gval,
+                bg=card, fg="#e2e8f0", selectcolor="#1e293b", activebackground=card, activeforeground="#fff",
+                font=("Microsoft YaHei UI", 8), command=self._save_settings,
+            ).pack(side="left", padx=(0, 6))
+
+        self.auto_items_var = tk.BooleanVar(value=bool(self.profile.settings.get("auto_use_items", True)))
+        self.pause_oov_var = tk.BooleanVar(value=bool(self.profile.settings.get("pause_on_oov", False)))
+        self.pixel_chk_var = tk.BooleanVar(value=bool(self.profile.settings.get("use_pixel_ready_check", True)))
+
+        r2 = tk.Frame(cfg_box, bg=card)
+        r2.pack(fill="x", pady=(0, 4))
+        for text, var in (
+            ("自动吃校准药剂(+250HP/+20PP)", self.auto_items_var),
+            ("OOV暂停自动", self.pause_oov_var),
+            ("像素就绪检测", self.pixel_chk_var),
+        ):
+            tk.Checkbutton(
+                r2, text=text, variable=var, bg=card, fg="#cbd5e1", selectcolor="#1e293b",
+                activebackground=card, activeforeground="#fff", font=("Microsoft YaHei UI", 8),
+                command=self._save_settings,
+            ).pack(side="left", padx=(0, 8))
+
+        r3 = tk.Frame(cfg_box, bg=card)
+        r3.pack(fill="x")
+        self.item_lock_lbl = tk.Label(r3, text="", bg=card, fg=muted, font=("Microsoft YaHei UI", 8), anchor="w")
+        self.item_lock_lbl.pack(side="left", fill="x", expand=True)
+        tk.Button(
+            r3, text="重置药剂漂移锁", bg="#475569", fg=fg, relief="flat", bd=0, padx=6, pady=2,
+            font=("Microsoft YaHei UI", 8), cursor="hand2", command=self._reset_item_locks,
+        ).pack(side="right")
+
+        # Bottom summary & close
+        foot = tk.Frame(outer, bg=bg)
+        foot.pack(fill="x")
+        self.summary_lbl = tk.Label(foot, text="", bg=bg, fg="#4ade80", font=("Microsoft YaHei UI", 8), anchor="w")
+        self.summary_lbl.pack(side="left", fill="x", expand=True)
+        tk.Button(
+            foot, text="保存并关闭 [Esc]", bg="#16a34a", fg="#ffffff", relief="flat", bd=0,
+            padx=10, pady=4, font=("Microsoft YaHei UI", 8, "bold"), cursor="hand2", command=self.close,
+        ).pack(side="right")
+
+    def _refresh_list(self) -> None:
+        self.listbox.delete(0, tk.END)
+        for i, st in enumerate(CALIBRATION_STEPS):
+            pt = self.profile.get_point(st["key"])
+            mark = "✓" if pt else ("*" if st["required"] else "·")
+            coord = f"({pt['rx']:.3f}, {pt['ry']:.3f})" if pt else "(未录入)"
+            self.listbox.insert(tk.END, f" {mark} {i+1:02d}. {st['label']:<18s} {coord}")
+        self.listbox.selection_clear(0, tk.END)
+        self.listbox.selection_set(self.step_idx)
+        self.listbox.see(self.step_idx)
+
+    def _refresh_step(self) -> None:
+        st = CALIBRATION_STEPS[self.step_idx]
+        req_tag = " [必选]" if st["required"] else " [可选]"
+        self.step_title_lbl.config(text=f"步骤 {self.step_idx + 1}/{len(CALIBRATION_STEPS)}: {st['label']}{req_tag}")
+        self.step_hint_lbl.config(text=st["hint"])
+        pt = self.profile.get_point(st["key"])
+        if pt:
+            rgb_s = f" RGB={pt['rgb']}" if pt.get("rgb") else ""
+            self.saved_pos_lbl.config(text=f"已存点位: rx={pt['rx']:.4f}, ry={pt['ry']:.4f}{rgb_s}", fg="#4ade80")
+        else:
+            self.saved_pos_lbl.config(text="已存点位: 未录入", fg="#94a3b8")
+
+        hp_id = self.profile.settings.get("expected_hp_item_id") or 0
+        pp_id = self.profile.settings.get("expected_pp_item_id") or 0
+        hp_n = self.profile.settings.get("expected_hp_item_name") or (str(hp_id) if hp_id else "未锁定")
+        pp_n = self.profile.settings.get("expected_pp_item_name") or (str(pp_id) if pp_id else "未锁定")
+        self.item_lock_lbl.config(text=f"药剂防漂移锁: 血药={hp_n} | 蓝药={pp_n}")
+        self.summary_lbl.config(text=self.profile.summary_text())
+        self._refresh_list()
+
+    def _on_list_select(self, _event) -> None:
+        sel = self.listbox.curselection()
+        if sel:
+            self.step_idx = int(sel[0])
+            self._refresh_step()
+
+    def _save_settings(self) -> None:
+        self.profile.settings["pet_panel_mode"] = self.pet_mode_var.get()
+        self.profile.settings["confirm_gesture"] = self.gesture_var.get()
+        self.profile.settings["auto_use_items"] = bool(self.auto_items_var.get())
+        self.profile.settings["pause_on_oov"] = bool(self.pause_oov_var.get())
+        self.profile.settings["use_pixel_ready_check"] = bool(self.pixel_chk_var.get())
+        self.profile.save()
+        self.summary_lbl.config(text=self.profile.summary_text())
+        self.on_saved()
+
+    def _reset_item_locks(self) -> None:
+        self.profile.settings["expected_hp_item_id"] = 0
+        self.profile.settings["expected_pp_item_id"] = 0
+        self.profile.settings["expected_hp_item_name"] = ""
+        self.profile.settings["expected_pp_item_name"] = ""
+        self.profile.save()
+        self._refresh_step()
+        self.on_saved()
+
+    def _capture_current(self) -> None:
+        win = find_seer_window(exclude_title=WINDOW_TITLE)
+        if win is None:
+            self.live_pos_lbl.config(text="× 未检测到可见的 Seer.exe 窗口，请先打开游戏窗口!", fg="#f87171")
+            return
+        cx, cy = get_cursor_pos()
+        rx, ry = win.to_relative(cx, cy)
+        if not (0.0 <= rx <= 1.0 and 0.0 <= ry <= 1.0):
+            self.live_pos_lbl.config(
+                text=f"× 光标 ({cx},{cy}) 不在游戏客户区内 (rx={rx:.3f}, ry={ry:.3f})!",
+                fg="#f87171",
+            )
+            return
+        rgb = get_pixel_rgb(cx, cy)
+        st = CALIBRATION_STEPS[self.step_idx]
+        self.profile.set_point(st["key"], rx, ry, rgb=rgb, ref_size=(win.client_width, win.client_height))
+        self.profile.save()
+        self.on_saved()
+        if self.step_idx < len(CALIBRATION_STEPS) - 1:
+            self.step_idx += 1
+        self._refresh_step()
+
+    def _skip_current(self) -> None:
+        st = CALIBRATION_STEPS[self.step_idx]
+        self.profile.remove_point(st["key"])
+        self.profile.save()
+        self.on_saved()
+        if self.step_idx < len(CALIBRATION_STEPS) - 1:
+            self.step_idx += 1
+        self._refresh_step()
+
+    def _test_current(self) -> None:
+        st = CALIBRATION_STEPS[self.step_idx]
+        pt = self.profile.get_point(st["key"])
+        if not pt:
+            self.live_pos_lbl.config(text="× 当前步骤尚未录入坐标", fg="#fbbf24")
+            return
+        win = find_seer_window(exclude_title=WINDOW_TITLE)
+        if win is None:
+            self.live_pos_lbl.config(text="× 未找到 Seer.exe 窗口", fg="#f87171")
+            return
+        sx, sy = win.to_screen(float(pt["rx"]), float(pt["ry"]))
+        key = st["key"]
+        is_slot = key.startswith("pet_slot_") or key in ("item_hp_slot", "item_pp_slot")
+        gesture = str(self.profile.settings.get("confirm_gesture", "drag_up")) if is_slot else "click"
+        drag_px = max(110, int(round(win.client_height * float(self.profile.settings.get("drag_dy_ratio", 0.18)))))
+        ok = send_mouse_click(sx, sy, hwnd=win.hwnd, jitter_px=0, restore_cursor=True, gesture=gesture, drag_dy_px=drag_px)
+        self.live_pos_lbl.config(
+            text=f"{'✓ 已测试(' + gesture + ')' if ok else '× SendInput 失败(检查管理员权限)'} ({sx},{sy})",
+            fg="#4ade80" if ok else "#f87171",
+        )
+
+    def _prev_step(self) -> None:
+        if self.step_idx > 0:
+            self.step_idx -= 1
+            self._refresh_step()
+
+    def _next_step(self) -> None:
+        if self.step_idx < len(CALIBRATION_STEPS) - 1:
+            self.step_idx += 1
+            self._refresh_step()
+
+    def _poll_key_edge(self, vk: int) -> bool:
+        if os.name != "nt":
+            return False
+        down = bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        was = self._key_down.get(vk, False)
+        self._key_down[vk] = down
+        return down and not was
+
+    def _poll(self) -> None:
+        if self._closed:
+            return
+        try:
+            win = find_seer_window(exclude_title=WINDOW_TITLE)
+            if win is not None:
+                cx, cy = get_cursor_pos()
+                rx, ry = win.to_relative(cx, cy)
+                inside = 0.0 <= rx <= 1.0 and 0.0 <= ry <= 1.0
+                rgb = get_pixel_rgb(cx, cy) if inside else None
+                self.live_pos_lbl.config(
+                    text=f"窗口:{win.process_name or win.title} {win.client_width}x{win.client_height} | rx={rx:.3f} ry={ry:.3f} RGB={rgb}",
+                    fg="#38bdf8" if inside else "#94a3b8",
+                )
+            else:
+                self.live_pos_lbl.config(text="未检测到可见的 Seer.exe 窗口", fg="#fbbf24")
+
+            if self._poll_key_edge(VK_F7):
+                self._capture_current()
+            elif self._poll_key_edge(VK_F6):
+                self._skip_current()
+            elif self._poll_key_edge(VK_ESCAPE):
+                self.close()
+                return
+        except Exception:
+            pass
+        if not self._closed:
+            self.win.after(90, self._poll)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.profile.save()
+        self.on_saved()
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
+
+
 class OverlayHUD:
     """Compact non-activating desktop overlay for Seer AI move recommendations."""
 
-    WIDTH = 316
+    WIDTH = 324
 
     def __init__(
         self,
@@ -362,7 +687,9 @@ class OverlayHUD:
         replay_path: str | None = None,
         replay_interval: float = 1.2,
         recorder: LiveBattleRecorder | None = None,
+        profile_path: str | Path = DEFAULT_PROFILE_PATH,
     ):
+        enable_dpi_awareness()
         self.engine = engine
         self.host = host
         self.port = port
@@ -372,6 +699,13 @@ class OverlayHUD:
         self.in_q: queue.Queue = queue.Queue()
         self.tcp_client: _LiveTcpClient | None = None
         self._stop = False
+        self._cal_wizard: CalibrationWizard | None = None
+
+        self.click_profile = AutoClickProfile(profile_path)
+        self.auto_clicker = AutoClickController(
+            self.click_profile,
+            on_status=lambda text, color: self.in_q.put({"_hud_event": "clicker_status", "text": text, "color": color}),
+        )
 
         # UI state
         self.collapsed = False
@@ -379,7 +713,7 @@ class OverlayHUD:
         self.alpha_idx = 0
         self.alphas = (0.90, 0.58)
         self.click_through = False
-        self._f9_was_down = False
+        self._hotkey_down: dict[int, bool] = {}
         self._drag_origin: tuple[int, int] | None = None
         self.current_round = 0
         self.current_battle_id = 0
@@ -476,22 +810,58 @@ class OverlayHUD:
         self.rec_frame.pack(fill="x", pady=(0, 6))
         self.rec_rows: list[tuple[tk.Label, tk.Label, tk.Label]] = []
         for idx in range(4):
-            row = tk.Frame(self.rec_frame, bg=card)
+            row = tk.Frame(self.rec_frame, bg=card, cursor="hand2")
             row.pack(fill="x", pady=1)
             tag = tk.Label(row, text="", width=3, bg="#334155", fg="#e2e8f0",
-                           font=("Microsoft YaHei UI", 8, "bold"))
+                           font=("Microsoft YaHei UI", 8, "bold"), cursor="hand2")
             tag.pack(side="left", padx=(0, 5))
             name_lbl = tk.Label(row, text="-" if idx == 0 else "", bg=card,
                                 fg="#ffffff" if idx == 0 else "#cbd5e1",
                                 font=("Microsoft YaHei UI", 9, "bold" if idx == 0 else "normal"),
-                                anchor="w")
+                                anchor="w", cursor="hand2")
             name_lbl.pack(side="left", fill="x", expand=True)
             prob_lbl = tk.Label(row, text="", bg=card,
                                 fg="#4ade80" if idx == 0 else "#94a3b8",
                                 font=("Consolas", 9, "bold" if idx == 0 else "normal"),
-                                anchor="e")
+                                anchor="e", cursor="hand2")
             prob_lbl.pack(side="right")
+            for w in (row, tag, name_lbl, prob_lbl):
+                w.bind("<Button-1>", lambda _e, i=idx: self._on_click_rec_row(i))
             self.rec_rows.append((tag, name_lbl, prob_lbl))
+
+        # 2.5 Auto-click control bar
+        self.ac_frame = tk.Frame(self.body, bg=card, padx=6, pady=4)
+        self.ac_frame.pack(fill="x", pady=(0, 6))
+        ac_top = tk.Frame(self.ac_frame, bg=card)
+        ac_top.pack(fill="x")
+        self.ac_mode_btn = tk.Button(
+            ac_top, text="模式:手动", bg="#334155", fg="#e2e8f0",
+            relief="flat", bd=0, padx=6, pady=1, cursor="hand2",
+            activebackground="#475569", activeforeground="#ffffff",
+            font=("Microsoft YaHei UI", 8, "bold"), command=self._on_cycle_ac_mode,
+        )
+        self.ac_mode_btn.pack(side="left", padx=(0, 4))
+        self.ac_cal_btn = tk.Button(
+            ac_top, text="校准", bg="#1e3a5f", fg="#93c5fd",
+            relief="flat", bd=0, padx=6, pady=1, cursor="hand2",
+            activebackground="#2563eb", activeforeground="#ffffff",
+            font=("Microsoft YaHei UI", 8), command=self._open_calibration_wizard,
+        )
+        self.ac_cal_btn.pack(side="left", padx=(0, 4))
+        self.ac_step_btn = tk.Button(
+            ac_top, text="点Top1[F10]", bg="#1e293b", fg="#38bdf8",
+            relief="flat", bd=0, padx=5, pady=1, cursor="hand2",
+            activebackground="#334155", activeforeground="#ffffff",
+            font=("Microsoft YaHei UI", 8), command=self._on_step_execute,
+        )
+        self.ac_step_btn.pack(side="right")
+        self.ac_status_lbl = tk.Label(
+            self.ac_frame,
+            text=f"校准: {self.click_profile.summary_text()}",
+            bg=card, fg="#94a3b8", font=("Microsoft YaHei UI", 7),
+            anchor="w", justify="left", wraplength=292,
+        )
+        self.ac_status_lbl.pack(fill="x", pady=(3, 0))
 
         # 3. Intel summary section
         self.intel_frame = tk.Frame(self.body, bg=card, padx=6, pady=5)
@@ -529,7 +899,10 @@ class OverlayHUD:
             self.engine.cfg.get("global_dim", 0),
             self.engine.cfg.get("fighter_dim", 0),
         )
-        return f"{ckpt.stem}({dims[0]}/{dims[1]})"
+        upd = self.engine.meta.get("update")
+        upd_tag = f" u{upd}" if upd is not None and f"{upd}" not in ckpt.stem else ""
+        h_tag = f" H{self.engine.cfg.get('history_len', 0)}" if self.engine.cfg.get("use_history") else ""
+        return f"{ckpt.stem}{upd_tag}({dims[0]}/{dims[1]}{h_tag})"
 
     def _footer_text(self) -> str:
         if self.click_through:
@@ -540,7 +913,7 @@ class OverlayHUD:
                 rec_tag = " | 存盘异常"
             else:
                 rec_tag = f" | 已存{self.recorder.saved_count}场"
-        return f"{self._model_tag()}{rec_tag} | F9穿透"
+        return f"{self._model_tag()}{rec_tag} | F8停 F9穿 F10点"
 
     # ---- Win32 behavior & positioning ------------------------------------
     def _hwnd(self) -> int:
@@ -663,17 +1036,74 @@ class OverlayHUD:
         self.flag_btn.config(text="★已标", fg="#f87171")
         self.root.after(1200, lambda: self.flag_btn.config(text="★标错", fg="#eef3fb"))
 
+    def _refresh_ac_mode_button(self) -> None:
+        m = self.auto_clicker.mode
+        if m == "auto":
+            self.ac_mode_btn.config(text="模式:全自动", bg="#15803d", fg="#ffffff")
+        elif m == "step":
+            self.ac_mode_btn.config(text="模式:单步", bg="#1d4ed8", fg="#ffffff")
+        else:
+            self.ac_mode_btn.config(text="模式:手动", bg="#334155", fg="#e2e8f0")
+
+    def _on_cycle_ac_mode(self) -> None:
+        if self.replay_path:
+            self.ac_status_lbl.config(text="离线回放模式下禁止自动点击", fg="#fbbf24")
+            return
+        self.auto_clicker.cycle_mode()
+        self._refresh_ac_mode_button()
+
+    def _on_step_execute(self) -> None:
+        if self.replay_path:
+            self.ac_status_lbl.config(text="离线回放模式下禁止点击", fg="#fbbf24")
+            return
+        self.auto_clicker.execute_rec_index(0)
+
+    def _on_click_rec_row(self, idx: int) -> None:
+        if self.replay_path:
+            return
+        if self.auto_clicker.mode == "manual":
+            self.ac_status_lbl.config(text="当前为手动模式；切到「单步」或按 F10 执行点击", fg="#fbbf24")
+            return
+        self.auto_clicker.execute_rec_index(idx)
+
+    def _open_calibration_wizard(self) -> None:
+        if self._cal_wizard is not None and not self._cal_wizard._closed:
+            try:
+                self._cal_wizard.win.lift()
+                return
+            except Exception:
+                pass
+        if self.auto_clicker.mode == "auto":
+            self.auto_clicker.set_mode("manual")
+            self._refresh_ac_mode_button()
+        self._cal_wizard = CalibrationWizard(
+            self.root,
+            self.click_profile,
+            on_saved=lambda: self.ac_status_lbl.config(
+                text=f"校准: {self.click_profile.summary_text()}", fg="#4ade80"
+            ),
+        )
+
+    def _poll_key_edge(self, vk: int) -> bool:
+        down = bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        was = self._hotkey_down.get(vk, False)
+        self._hotkey_down[vk] = down
+        return down and not was
+
     def _poll_hotkey(self) -> None:
         if os.name == "nt":
             try:
-                down = bool(ctypes.windll.user32.GetAsyncKeyState(VK_F9) & 0x8000)
-                if down and not self._f9_was_down:
+                if self._poll_key_edge(VK_F8):
+                    self.auto_clicker.emergency_stop()
+                    self._refresh_ac_mode_button()
+                if self._poll_key_edge(VK_F9):
                     self._toggle_click_through()
-                self._f9_was_down = down
+                if self._poll_key_edge(VK_F10) and not self.replay_path:
+                    self.auto_clicker.execute_rec_index(0)
             except Exception:
                 pass
         if not self._stop:
-            self.root.after(120, self._poll_hotkey)
+            self.root.after(100, self._poll_hotkey)
 
     # ---- Snapshot processing & rendering ---------------------------------
     def _run_replay_worker(self) -> None:
@@ -712,6 +1142,11 @@ class OverlayHUD:
                 self.status_lbl.config(text="○ 未连抓包 (重连中...)", fg="#fbbf24")
             elif msg.get("_hud_event") == "replay_start":
                 self.status_lbl.config(text="◆ 离线战报回放模式", fg="#38bdf8")
+            elif msg.get("_hud_event") == "clicker_status":
+                self.ac_status_lbl.config(text=str(msg.get("text") or ""), fg=str(msg.get("color") or "#94a3b8"))
+                self._refresh_ac_mode_button()
+            elif msg.get("type") == "c2s_action_ack":
+                self.auto_clicker.on_c2s_ack(msg)
             elif msg.get("type") == "battle_snapshot" and msg.get("battle"):
                 snapshots.append(msg["battle"])
 
@@ -729,6 +1164,8 @@ class OverlayHUD:
 
         if latest_advice is not None:
             self._render_advice(latest_advice)
+            if not self.replay_path:
+                self.auto_clicker.on_advice(latest_advice)
 
         if not self._stop:
             self.root.after(60, self._poll_queue)
@@ -839,6 +1276,9 @@ class OverlayHUD:
             self.root.mainloop()
         finally:
             self._stop = True
+            self.auto_clicker.close()
+            if self._cal_wizard is not None:
+                self._cal_wizard.close()
             if self.tcp_client is not None:
                 self.tcp_client.stop()
             if self.recorder is not None:
@@ -901,6 +1341,7 @@ def main() -> None:
     p.add_argument("--save-dir", default=str(DEFAULT_SAVE_DIR), help="Directory to persist live battle + AI advice JSONs")
     p.add_argument("--no-save", action="store_true", help="Disable live battle record saving")
     p.add_argument("--save-replay", action="store_true", help="Also save battle record in --replay mode")
+    p.add_argument("--profile", default=str(DEFAULT_PROFILE_PATH), help="Auto-clicker calibration profile JSON")
     p.add_argument("--replay", default="", help="Replay a battle_*.json step-by-step on the HUD")
     p.add_argument("--interval", type=float, default=1.2, help="Seconds per turn in --replay mode")
     p.add_argument("--headless-smoke", default="", help="Verify live engine on a battle JSON without UI")
@@ -943,6 +1384,7 @@ def main() -> None:
         replay_path=args.replay or None,
         replay_interval=args.interval,
         recorder=recorder,
+        profile_path=args.profile,
     )
     hud.run()
 

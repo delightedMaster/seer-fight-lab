@@ -207,14 +207,21 @@ class TranslateTests(unittest.TestCase):
             self.assertEqual((r2_sw["round"], r2_sw["phase"]), (2, "switch"))
             self.assertTrue(all(rec["kind"] == "switch" for rec in r2_sw["recommendations"]))
 
-    def test_v3_champion_default_and_edge_cases(self):
+    def test_default_checkpoint_and_edge_cases(self):
         import math
         import overlay_advisor as oa
 
-        ckpt_path = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
-        if not ckpt_path.exists():
-            self.skipTest("V3 live champion checkpoint not present")
-        self.assertEqual(oa.DEFAULT_CKPT.resolve(), ckpt_path.resolve())
+        v4_cands = [
+            RL_DIR / "checkpoints_37p_6v6_v4_h6" / "champion_6v6.pt",
+            RL_DIR / "checkpoints_37p_6v6_v4_h6" / "upd0950_6v6.pt",
+            RL_DIR / "checkpoints_37p_6v6_v4_h6" / "latest_6v6.pt",
+        ]
+        v3_ckpt = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
+        expected = next((p for p in v4_cands if p.exists()), v3_ckpt)
+        if not expected.exists():
+            self.skipTest("No V4/V3 live checkpoint present")
+        self.assertEqual(oa.DEFAULT_CKPT.resolve(), expected.resolve())
+        expected_dims = (34, 122, 34) if expected.parent.name.endswith("v4_h6") else (34, 112, 34)
 
         battle = _sample_battle()
         mid_base = {k: v for k, v in battle.items() if k != "result"}
@@ -223,7 +230,7 @@ class TranslateTests(unittest.TestCase):
         with LiveAdvisorEngine(oa.DEFAULT_CKPT, side="player", obs_mode="live") as eng:
             self.assertEqual(
                 (eng.cfg["global_dim"], eng.cfg["fighter_dim"], eng.cfg["action_dim"]),
-                (34, 112, 34),
+                expected_dims,
             )
             # Empty-pet early packet guard must not crash
             empty_res = eng.advise_snapshot({
