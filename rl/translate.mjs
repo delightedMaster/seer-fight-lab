@@ -109,23 +109,47 @@ function translateStatusesAndEffects(statusList, signsList, maxHp) {
   return {statuses, effects, traitState};
 }
 
+function validSkills(skills) {
+  if (!Array.isArray(skills)) return [];
+  return skills.filter(sk => sk && Number(sk.id ?? 0) > 0);
+}
+
 function tagMovesWithFifth(skills, monster) {
-  if (!Array.isArray(skills) || skills.length === 0) return [];
+  const clean = validSkills(skills);
+  if (clean.length === 0) return [];
   const fifthSet = monster ? new Set(skillPools(monster).fifth) : new Set();
   const out = [];
   let hasExplicitFifth = false;
-  for (const sk of skills) {
+  for (const sk of clean) {
     const id = Number(sk.id ?? 0);
     if (!id) continue;
     const isFifth = fifthSet.has(id);
     if (isFifth) hasExplicitFifth = true;
-    out.push({id, pp: Number(sk.pp ?? 5), fifth: isFifth});
+    out.push({id, pp: Math.max(0, Number(sk.pp ?? 5)), fifth: isFifth});
   }
   // If monster metadata wasn't matched and there are 5 moves, mark slot 4 as fifth move fallback.
   if (!hasExplicitFifth && out.length === 5) {
     out[4].fifth = true;
   }
   return out;
+}
+
+function syncMovesFromServer(fighter, serverSkills, monsterById, {revealAllMoves = true} = {}) {
+  const clean = validSkills(serverSkills);
+  if (!fighter || !clean.length) return;
+  const mon = monsterById.get(fighter.monsterId) ?? null;
+  if (revealAllMoves) {
+    fighter.moves = tagMovesWithFifth(clean, mon);
+    return;
+  }
+  // Strict FOW: never leak unrevealed enemy moves; only update PP for moves already revealed.
+  if (!fighter.moves?.length) return;
+  const ppById = new Map(clean.map(sk => [Number(sk.id), Math.max(0, Number(sk.pp ?? 0))]));
+  for (const mv of fighter.moves) {
+    if (ppById.has(mv.id)) {
+      mv.pp = ppById.get(mv.id);
+    }
+  }
 }
 
 function makeFighter(pet, suitId, {data, monsterById, revealed = true, forceFullHp = false} = {}) {
@@ -160,7 +184,7 @@ function makeFighter(pet, suitId, {data, monsterById, revealed = true, forceFull
     statuses: [],
     effects: [],
     traitState: {},
-    moves: revealed ? tagMovesWithFifth(pet.skills || [], mon) : [],
+    moves: revealed ? tagMovesWithFifth(validSkills(pet.initial_skills).length ? pet.initial_skills : (pet.skills || []), mon) : [],
     equipment: {suit: suitId ? {id: suitId} : null},
     resistance: revealed ? translateResistance(pet.resistance) : null,
     turnsOnField: 0,
@@ -191,11 +215,15 @@ function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAllMoves =
     fighter.statuses = statuses;
     fighter.effects = effects;
     fighter.traitState = {...fighter.traitState, ...traitState};
+    if (validSkills(snap.skills).length) {
+      syncMovesFromServer(fighter, snap.skills, monsterById, {revealAllMoves});
+    }
   }
   if (petMeta) {
-    const mon = monsterById.get(fighter.monsterId) ?? null;
-    if (revealAllMoves && petMeta.skills?.length) {
-      fighter.moves = tagMovesWithFifth(petMeta.skills, mon);
+    const initSkills = validSkills(petMeta.initial_skills).length ? petMeta.initial_skills : petMeta.skills;
+    if (revealAllMoves && (!fighter.moves || fighter.moves.length === 0) && validSkills(initSkills).length) {
+      const mon = monsterById.get(fighter.monsterId) ?? null;
+      fighter.moves = tagMovesWithFifth(initSkills, mon);
     }
     if (petMeta.resistance?.enabled) {
       fighter.resistance = translateResistance(petMeta.resistance);
@@ -536,6 +564,9 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
         if (switchAct.hp != null) selfTeam[toSlot].hp = Number(switchAct.hp);
         if (switchAct.max_hp) selfTeam[toSlot].maxHp = Number(switchAct.max_hp);
         const rawSelfList = sideIdx === 0 ? pPets : ePets;
+        if (validSkills(switchAct.skills).length) {
+          syncMovesFromServer(selfTeam[toSlot], switchAct.skills, ctx.monsterById, {revealAllMoves: true});
+        }
         applyPetSnapshot(selfTeam[toSlot], null, rawSelfList[toSlot], ctx.monsterById, {revealAllMoves: true});
       }
       state.phase = 'battle';
@@ -581,6 +612,9 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
           if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
           if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
           const rawPetList = sIdx === 0 ? pPets : ePets;
+          if (validSkills(a.skills).length) {
+            syncMovesFromServer(state.teams[sIdx][slot], a.skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          }
           applyPetSnapshot(state.teams[sIdx][slot], null, rawPetList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
           if (sIdx === foeIdx) {
             liveView.revealed[slot] = true;
@@ -779,6 +813,9 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
           if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
           if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
           const rawList = sIdx === 0 ? pPets : ePets;
+          if (validSkills(a.skills).length) {
+            syncMovesFromServer(state.teams[sIdx][slot], a.skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          }
           applyPetSnapshot(state.teams[sIdx][slot], null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
           if (sIdx === foeIdx) {
             liveView.revealed[slot] = true;
@@ -853,6 +890,9 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
         if (sw.hp != null) fSw.hp = Number(sw.hp);
         if (sw.max_hp) fSw.maxHp = Number(sw.max_hp);
         const rawList = sIdx === 0 ? pPets : ePets;
+        if (validSkills(sw.skills).length) {
+          syncMovesFromServer(fSw, sw.skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+        }
         applyPetSnapshot(fSw, null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
         if (sIdx === foeIdx && hasStarted) {
           liveView.revealed[slot] = true;
@@ -883,6 +923,9 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
           state.fighters[sIdx] = state.teams[sIdx][slot];
           const fSw = state.teams[sIdx][slot];
           if (rawList[slot]?.hp != null) fSw.hp = Number(rawList[slot].hp);
+          if (validSkills(rawList[slot]?.skills).length) {
+            syncMovesFromServer(fSw, rawList[slot].skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          }
           applyPetSnapshot(fSw, null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
           if (sIdx === foeIdx && hasStarted) {
             liveView.revealed[slot] = true;
