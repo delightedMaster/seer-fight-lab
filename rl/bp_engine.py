@@ -17,9 +17,10 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -772,6 +773,7 @@ def build_empirical_matchup_matrix(
         return roster, M
 
 
+
 def build_rl_6v6_matchup_matrix(
     checkpoint: str | Path,
     num_games: int = 640,
@@ -851,3 +853,664 @@ def build_rl_6v6_matchup_matrix(
             save_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
         return roster, M
+
+
+# ---------------------------------------------------------------------------
+# Live Peak 6v6 / 3v3 BP Advisor (Hybrid RL 6v6 Matrix + 7-day Ladder Priors)
+# ---------------------------------------------------------------------------
+
+LEAD_REASON_BY_ID: dict[int, str] = {
+    3788: "首发封切",
+    4950: "帝皇之钺",
+    4186: "高盾压场",
+    4766: "血之道挡伤",
+    3311: "万金油",
+    4800: "登场武诛",
+    4126: "极速血契",
+    4971: "登场消强",
+    13311: "穿免起手",
+    4000: "中后盘(3/4号位)",
+    4946: "残局收割",
+}
+
+LIVE_MATRIX_CANDIDATES: tuple[Path, ...] = (
+    Path(__file__).resolve().parent / "checkpoints_37p_6v6_v4_h6" / "matchup_37p_upd950.json",
+    Path(__file__).resolve().parent / "checkpoints_30p_6v6_sports" / "matchup_30p_rl6v6.json",
+    Path(__file__).resolve().parent / "checkpoints" / "matchup_20p_rl6v6.json",
+    DEFAULT_MATRIX_PATH,
+)
+
+
+def resolve_default_matchup_matrix() -> Path | None:
+    for cand in LIVE_MATRIX_CANDIDATES:
+        if cand.exists():
+            return cand
+    return None
+
+
+_SHORT_NAME_ALIASES: dict[str, str] = {
+    "灭战神决·盖亚": "灭战盖亚",
+    "不灭战魂·盖亚": "不灭盖亚",
+    "圣甲·盖亚": "圣甲盖亚",
+    "万霆神律·雷伊": "万霆雷伊",
+    "镇世·乔特鲁德": "镇世乔特",
+    "星辰万象·天启星魂": "天启星魂",
+    "战之狂热·英卡洛斯": "战英卡",
+    "不灭地威·萨瑞卡": "萨瑞卡",
+    "混沌地王莱茵哈特": "混沌地王",
+    "极渊DS-001": "极渊DS",
+    "圣光灵神SP": "圣灵SP",
+    "上古魔尊·库贝萨": "库贝萨",
+    "星光·艾欧丽娅": "艾欧丽娅",
+    "神觉·米斯蒂克": "米斯蒂克",
+    "湮灭之主·咤克斯": "咤克斯",
+    "魂帝·天循道": "天循道",
+    "圣光格劳瑞": "圣格劳瑞",
+}
+
+
+def _short_pet_name(name: str, max_len: int = 6) -> str:
+    if not name:
+        return "?"
+    if name in _SHORT_NAME_ALIASES:
+        return _SHORT_NAME_ALIASES[name]
+    if len(name) <= max_len:
+        return name
+    if "·" in name:
+        head, tail = name.split("·", 1)
+        if len(tail) <= 2 and len(head) >= 2:
+            return (head[:2] + tail)[:max_len]
+        if 3 <= len(tail) <= max_len:
+            return tail
+    return name[:max_len]
+
+
+def _load_meta_by_id(rule_mode: str = "sports") -> dict[int, dict]:
+    """Load 7-day Peak ladder BP stats keyed by monster ID (sports primary, wild fallback)."""
+    order = (WILD_BP_PATH, SPORTS_BP_PATH) if rule_mode == "wild" else (SPORTS_BP_PATH, WILD_BP_PATH)
+    by_id: dict[int, dict] = {}
+    for p in order:
+        if not p.exists():
+            continue
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for m in raw.get("monsters", []):
+            mid = int(m["id"])
+            if mid not in by_id:
+                by_id[mid] = m
+    return by_id
+
+
+def _ordered_with_forced_lead(
+    team: Sequence[int],
+    opp_team: Sequence[int],
+    model: MatchupModel,
+    forced_lead: int | None = None,
+) -> list[int]:
+    """Order team slots (1..K号位), honoring a locked lead and middle-slot specialists (e.g. 薇尔诗)."""
+    team_list = [int(x) for x in team]
+    if forced_lead is None or forced_lead not in team_list:
+        return model.order_team_slots(team_list, opp_team)
+    k = len(team_list)
+    rest = [m for m in team_list if m != forced_lead]
+    if k <= 2:
+        return [forced_lead] + rest
+    mid_special = [m for m in rest if int(model.roster[m]["id"]) in MIDDLE_SLOT_IDS]
+    mid_normal = [m for m in rest if m not in mid_special]
+    if not mid_special:
+        return [forced_lead] + rest
+    n_rest = len(rest)
+    slots: list[int | None] = [None] * n_rest
+    center_full = (k - 1) / 2.0
+    center_order = sorted(range(n_rest), key=lambda pos: (abs((pos + 1) - center_full), pos))
+    for m, pos in zip(mid_special, center_order):
+        slots[pos] = m
+    it_norm = iter(mid_normal)
+    for pos in range(n_rest):
+        if slots[pos] is None:
+            slots[pos] = next(it_norm)
+    return [forced_lead] + [int(x) for x in slots if x is not None]
+
+
+def solve_pick_k(
+    rem_a: Sequence[int],
+    rem_b: Sequence[int],
+    model: MatchupModel,
+    k_a: int = 6,
+    k_b: int = 6,
+    forced_a: Sequence[int] | None = None,
+    nash_iters: int = 120,
+) -> Pick6Result:
+    """Generalized exact simultaneous Pick-K zero-sum solver (supports 6v6, 3v3, and locked starter)."""
+    arr_a = [int(x) for x in rem_a]
+    arr_b = [int(x) for x in rem_b]
+    ka = max(1, min(int(k_a), len(arr_a)))
+    kb = max(1, min(int(k_b), len(arr_b)))
+
+    forced_set = [int(x) for x in (forced_a or ()) if int(x) in arr_a]
+    if forced_set:
+        free_a = [x for x in arr_a if x not in forced_set]
+        need = max(0, ka - len(forced_set))
+        combos_a = [tuple(forced_set) + c for c in itertools.combinations(free_a, need)]
+        teams_a = np.asarray(combos_a, dtype=np.int32)
+    else:
+        teams_a = np.asarray(list(itertools.combinations(arr_a, ka)), dtype=np.int32)
+    teams_b = np.asarray(list(itertools.combinations(arr_b, kb)), dtype=np.int32)
+
+    teams_a = _filter_legal_team_combos(teams_a, model.roster)
+    teams_b = _filter_legal_team_combos(teams_b, model.roster)
+
+    P = model.eval_pick_matrix(teams_a, teams_b)
+    val, mix_a, mix_b = solve_zero_sum_nash(P, iters=nash_iters)
+
+    ev_a = P @ mix_b
+    ev_b = (1.0 - P).T @ mix_a
+
+    order_a = np.argsort(-mix_a - 1e-4 * (1.0 - ev_a))
+    order_b = np.argsort(-mix_b - 1e-4 * (1.0 - ev_b))
+
+    top_a = [(teams_a[i].tolist(), float(mix_a[i]), float(ev_a[i])) for i in order_a[:5]]
+    top_b = [(teams_b[j].tolist(), float(mix_b[j]), float(ev_b[j])) for j in order_b[:5]]
+
+    freq_a = {int(m): 0.0 for m in arr_a}
+    for i, prob in enumerate(mix_a):
+        if prob > 1e-6:
+            for m in teams_a[i]:
+                freq_a[int(m)] += float(prob)
+    freq_b = {int(m): 0.0 for m in arr_b}
+    for j, prob in enumerate(mix_b):
+        if prob > 1e-6:
+            for m in teams_b[j]:
+                freq_b[int(m)] += float(prob)
+
+    forced_lead = forced_set[0] if forced_set else None
+    ordered_a = _ordered_with_forced_lead(top_a[0][0], top_b[0][0], model, forced_lead=forced_lead)
+    ordered_b = model.order_team_slots(top_b[0][0], top_a[0][0])
+
+    return Pick6Result(
+        nash_win_prob=val,
+        top_picks_a=top_a,
+        top_picks_b=top_b,
+        pick_freq_a=freq_a,
+        pick_freq_b=freq_b,
+        best_lead_a=ordered_a[0],
+        best_lead_b=ordered_b[0],
+        ordered_team_a=ordered_a,
+        ordered_team_b=ordered_b,
+    )
+
+
+def _rank_candidate_bans_k(
+    my_bag: Sequence[int],
+    opp_bag: Sequence[int],
+    model: MatchupModel,
+    ban_count: int = 3,
+    top_k: int = 16,
+    threat_bonus: dict[int, float] | None = None,
+) -> list[tuple[int, ...]]:
+    """Select top-K highest-impact Ban-K subsets from opponent's bag."""
+    my_arr = np.asarray(my_bag, dtype=np.int32)
+    opp_arr = np.asarray(opp_bag, dtype=np.int32)
+    k = max(0, min(int(ban_count), max(0, len(opp_arr) - 1)))
+    if k == 0:
+        return [()]
+
+    sub = model.M[np.ix_(opp_arr, my_arr)]  # (len_opp, len_my)
+    mean_threat = sub.mean(axis=1)
+    best_my_answer = (1.0 - sub).max(axis=1)
+    unanswered = 1.0 - best_my_answer
+    bonus = np.array([(threat_bonus or {}).get(int(m), 0.0) for m in opp_arr], dtype=np.float64)
+    mon_threat = 0.50 * mean_threat + 0.35 * unanswered + 0.15 * model.strength[opp_arr] + bonus
+
+    combos = np.asarray(list(itertools.combinations(range(len(opp_arr)), k)), dtype=np.int32)
+    if top_k >= len(combos):
+        return [tuple(opp_arr[c].tolist()) for c in combos]
+    triple_scores = mon_threat[combos].sum(axis=1)
+    top_idx = np.argsort(-triple_scores)[:top_k]
+    return [tuple(opp_arr[combos[i]].tolist()) for i in top_idx]
+
+
+def _top_pick_k_candidates(
+    rem_self: Sequence[int],
+    rem_opp: Sequence[int],
+    model: MatchupModel,
+    pick_count: int,
+    top_k: int,
+) -> np.ndarray:
+    arr = np.asarray(rem_self, dtype=np.int32)
+    k = max(1, min(int(pick_count), len(arr)))
+    all_picks = _filter_legal_team_combos(
+        np.asarray(list(itertools.combinations(arr.tolist(), k)), dtype=np.int32),
+        model.roster,
+    )
+    if top_k >= len(all_picks):
+        return all_picks
+    opp_arr = np.asarray(rem_opp, dtype=np.int32)
+    sub = model.M[np.ix_(arr, opp_arr)]
+    mon_val = 0.65 * sub.mean(axis=1) + 0.35 * sub.max(axis=1)
+    val_by_id = {int(m): float(v) for m, v in zip(arr.tolist(), mon_val.tolist())}
+    pick_scores = np.array([sum(val_by_id[int(m)] for m in row) for row in all_picks], dtype=np.float64)
+    idx = np.argpartition(-pick_scores, top_k)[:top_k]
+    return all_picks[idx]
+
+
+class LiveBPAdvisor:
+    """Real-time Peak 6v6/3v3 Ban/Starter/Lineup advisor for `overlay_advisor.py`.
+
+    Combines the empirical 37-pet RL 6v6 matchup matrix (`matchup_37p_upd950.json`)
+    with 146-pet 7-day Peak ladder BP statistics (`docs/meta-bp-7d.json`) so live
+    bags containing OOV monsters are still evaluated cleanly in <30ms.
+    """
+
+    def __init__(
+        self,
+        matrix_path: str | Path | None = None,
+        rule_mode: str = "sports",
+        prior_blend: float = 0.25,
+    ):
+        self.rule_mode = rule_mode
+        self.prior_blend = float(prior_blend)
+        self.meta_by_id = _load_meta_by_id(rule_mode)
+        resolved = Path(matrix_path) if matrix_path else resolve_default_matchup_matrix()
+        self.matrix_path = resolved
+        self.base_id_to_idx: dict[int, int] = {}
+        self.base_model: MatchupModel | None = None
+        self.base_roster_size: int = 0
+
+        if resolved is not None and resolved.exists():
+            raw = json.loads(resolved.read_text(encoding="utf-8"))
+            mids = [int(x) for x in raw["monster_ids"]]
+            mnames = raw.get("monster_names") or [str(x) for x in mids]
+            base_roster = [
+                {
+                    "id": mid,
+                    "name": nm,
+                    "limit": (self.meta_by_id.get(mid) or {}).get("limit"),
+                }
+                for mid, nm in zip(mids, mnames)
+            ]
+            priors = load_meta_bp_priors(base_roster, rule_mode=rule_mode)
+            self.base_model = MatchupModel(
+                roster=base_roster,
+                matrix=np.asarray(raw["matrix"], dtype=np.float64),
+                bp_priors=priors,
+                prior_blend=self.prior_blend,
+            )
+            self.base_id_to_idx = {mid: i for i, mid in enumerate(mids)}
+            self.base_roster_size = len(mids)
+
+    def _oov_strength_and_bonus(self, pet_id: int) -> tuple[float, float, str]:
+        """Return (strength in [0.36, 0.72], ban_threat_bonus, source_tag) for an OOV monster."""
+        m = self.meta_by_id.get(int(pet_id))
+        if m:
+            wr = float(m.get("winRate", 50.0)) / 100.0
+            picks = int(m.get("picks", 0))
+            bans = int(m.get("bans", 0))
+            ban_share = bans / max(1, picks + bans)
+            lim = m.get("limit")
+            lim_bonus = 0.030 if lim == "限2" else (0.015 if lim == "限3" else 0.0)
+            strength = float(np.clip(0.50 + 0.85 * (wr - 0.50) + 0.08 * (ban_share - 0.25) + lim_bonus, 0.36, 0.72))
+            threat_bonus = float(np.clip(0.06 * max(0.0, ban_share - 0.35) + 0.5 * lim_bonus, 0.0, 0.08))
+            return strength, threat_bonus, "meta7d"
+        return 0.47, 0.0, "unknown"
+
+    def _build_dynamic_model(
+        self,
+        my_pets: list[dict[str, Any]],
+        opp_pets: list[dict[str, Any]],
+    ) -> tuple[MatchupModel, list[int], list[int], dict[int, dict[str, Any]], dict[int, float]]:
+        """Build a live MatchupModel over the exact instances in `my_pets` + `opp_pets`.
+
+        Each bag slot gets its own distinct index so even duplicate species (same pet_id,
+        different catch_time) are tracked accurately by catch_time.
+        """
+        roster: list[dict[str, Any]] = []
+        meta_map: dict[int, dict[str, Any]] = {}
+        strengths: list[float] = []
+        threat_bonus: dict[int, float] = {}
+
+        def add_pet(p: dict[str, Any], side: str) -> int:
+            idx = len(roster)
+            pid = int(p.get("pet_id") or 0)
+            ct = int(p.get("catch_time") or (idx + 1))
+            m_info = self.meta_by_id.get(pid) or {}
+            name = str(p.get("name") or m_info.get("name") or f"#{pid}")
+            base_idx = self.base_id_to_idx.get(pid)
+            if base_idx is not None and self.base_model is not None:
+                st = float(self.base_model.strength[base_idx])
+                src = "rl_matrix"
+                # Subtle extra ban priority for heavily banned ladder monsters (e.g. 限2)
+                picks = int(m_info.get("picks", 0))
+                bans = int(m_info.get("bans", 0))
+                ban_share = bans / max(1, picks + bans)
+                tb = float(np.clip(0.03 * max(0.0, ban_share - 0.50), 0.0, 0.03))
+            else:
+                st, tb, src = self._oov_strength_and_bonus(pid)
+
+            roster.append({
+                "id": pid,
+                "name": name,
+                "limit": m_info.get("limit"),
+                "catch_time": ct,
+                "slot": int(p.get("slot") or (idx + 1)),
+                "bag": str(p.get("bag") or ""),
+                "source": src,
+            })
+            meta_map[idx] = {
+                "idx": idx,
+                "side": side,
+                "pet_id": pid,
+                "catch_time": ct,
+                "name": name,
+                "short": _short_pet_name(name),
+                "slot": int(p.get("slot") or 0),
+                "bag": str(p.get("bag") or ""),
+                "limit": m_info.get("limit"),
+                "source": src,
+                "meta_wr": float(m_info["winRate"]) if "winRate" in m_info else None,
+                "lead_reason": LEAD_REASON_BY_ID.get(pid, ""),
+            }
+            strengths.append(st)
+            if tb > 0:
+                threat_bonus[idx] = tb
+            return idx
+
+        my_indices = [add_pet(p, "self") for p in my_pets]
+        opp_indices = [add_pet(p, "enemy") for p in opp_pets]
+        n = len(roster)
+        M = np.full((n, n), 0.5, dtype=np.float64)
+        for i in range(n):
+            pi = roster[i]["id"]
+            bi = self.base_id_to_idx.get(pi)
+            for j in range(i + 1, n):
+                pj = roster[j]["id"]
+                bj = self.base_id_to_idx.get(pj)
+                if bi is not None and bj is not None and self.base_model is not None:
+                    v = float(self.base_model.M[bi, bj])
+                else:
+                    v = float(np.clip(0.50 + 0.90 * (strengths[i] - strengths[j]), 0.12, 0.88))
+                M[i, j] = v
+                M[j, i] = 1.0 - v
+
+        dyn_model = MatchupModel(roster=roster, matrix=M, bp_priors=None, prior_blend=0.0)
+        return dyn_model, my_indices, opp_indices, meta_map, threat_bonus
+
+    def _pet_entry(self, idx: int, meta_map: dict[int, dict[str, Any]], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        d = dict(meta_map[idx])
+        if extra:
+            d.update(extra)
+        return d
+
+    def advise(self, bp_snap: dict[str, Any]) -> dict[str, Any]:
+        """Compute stage-aware Ban / Starter / Lineup recommendations for a live `bp_snapshot`."""
+        t0 = time.perf_counter()
+        phase = str(bp_snap.get("phase") or "idle")
+        fmt_name = str(bp_snap.get("format_name") or ("3v3" if bp_snap.get("format") == 1 else "6v6"))
+        ban_count = int(bp_snap.get("ban_count") or (2 if fmt_name == "3v3" else 3))
+        pick_count = int(bp_snap.get("pick_count") or (3 if fmt_name == "3v3" else 6))
+
+        my_pets = list(bp_snap.get("my_bag") or [])
+        opp_pets = list(bp_snap.get("opponent_pool") or [])
+        my_bans_ct = [int(x) for x in (bp_snap.get("my_bans") or []) if int(x)]
+        opp_bans_ct = [int(x) for x in (bp_snap.get("opp_bans") or []) if int(x)]
+        my_starter_ct = int(bp_snap.get("my_starter") or 0)
+        my_lineup_ct = [int(x) for x in (bp_snap.get("my_lineup") or []) if int(x)]
+
+        base_out: dict[str, Any] = {
+            "session_id": int(bp_snap.get("session_id") or 0),
+            "phase": phase,
+            "format_name": fmt_name,
+            "ban_count": ban_count,
+            "pick_count": pick_count,
+            "rival_user_id": int(bp_snap.get("rival_user_id") or 0),
+            "ready": False,
+            "nash_win_prob": None,
+            "oov_counts": {"self_meta": 0, "self_unknown": 0, "opp_meta": 0, "opp_unknown": 0},
+            "base_roster_size": self.base_roster_size,
+            "my_bag_count": len(my_pets),
+            "opp_pool_count": len(opp_pets),
+            "recommended_bans": [],
+            "alt_ban_combos": [],
+            "opp_ban_risk": [],
+            "actual_my_bans": [],
+            "actual_opp_bans": [],
+            "recommended_starters": [],
+            "recommended_lineup": [],
+            "recommended_backups": [],
+            "bench_drop": [],
+            "locked_starter": None,
+            "opp_likely_lead": None,
+            "opp_likely_team": [],
+            "opp_pool_summary": [],
+            "positional_tip": "",
+            "elapsed_ms": 0.0,
+        }
+
+        if not opp_pets or not my_pets:
+            base_out["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            return base_out
+
+        dyn_model, my_indices, opp_indices, meta_map, threat_bonus = self._build_dynamic_model(my_pets, opp_pets)
+        my_ct_to_idx = {meta_map[i]["catch_time"]: i for i in my_indices}
+        opp_ct_to_idx = {meta_map[i]["catch_time"]: i for i in opp_indices}
+
+        # OOV accounting for transparent HUD badge
+        base_out["oov_counts"] = {
+            "self_meta": sum(1 for i in my_indices if meta_map[i]["source"] == "meta7d"),
+            "self_unknown": sum(1 for i in my_indices if meta_map[i]["source"] == "unknown"),
+            "opp_meta": sum(1 for i in opp_indices if meta_map[i]["source"] == "meta7d"),
+            "opp_unknown": sum(1 for i in opp_indices if meta_map[i]["source"] == "unknown"),
+        }
+
+        actual_my_bans_idx = [opp_ct_to_idx[ct] for ct in my_bans_ct if ct in opp_ct_to_idx]
+        actual_opp_bans_idx = [my_ct_to_idx[ct] for ct in opp_bans_ct if ct in my_ct_to_idx]
+        base_out["actual_my_bans"] = [self._pet_entry(i, meta_map) for i in actual_my_bans_idx]
+        base_out["actual_opp_bans"] = [self._pet_entry(i, meta_map) for i in actual_opp_bans_idx]
+
+        my_rem = [i for i in my_indices if i not in set(actual_opp_bans_idx)]
+        opp_rem = [i for i in opp_indices if i not in set(actual_my_bans_idx)]
+
+        # Opponent threat ranking (always useful in intel strip)
+        sub_opp = dyn_model.M[np.ix_(opp_indices, my_indices)]
+        opp_threat_scores = (
+            0.50 * sub_opp.mean(axis=1)
+            + 0.35 * (1.0 - (1.0 - sub_opp).max(axis=1))
+            + 0.15 * dyn_model.strength[opp_indices]
+            + np.array([threat_bonus.get(i, 0.0) for i in opp_indices])
+        )
+        banned_opp_set = set(actual_my_bans_idx)
+        base_out["opp_pool_summary"] = [
+            self._pet_entry(
+                idx,
+                meta_map,
+                {"banned": idx in banned_opp_set, "threat": round(float(opp_threat_scores[pos]), 3)},
+            )
+            for pos, idx in enumerate(opp_indices)
+        ]
+
+        # ---- Stage 1: BAN / WAIT_OPP_BAN ----
+        if phase in ("matched", "ban", "wait_opp_ban"):
+            bans_by_a = (
+                [tuple(actual_my_bans_idx)]
+                if (phase == "wait_opp_ban" and len(actual_my_bans_idx) >= ban_count)
+                else _rank_candidate_bans_k(my_rem, opp_indices, dyn_model, ban_count=ban_count, top_k=14, threat_bonus=threat_bonus)
+            )
+            bans_by_b = (
+                [tuple(actual_opp_bans_idx)]
+                if len(actual_opp_bans_idx) >= ban_count
+                else _rank_candidate_bans_k(opp_indices, my_indices, dyn_model, ban_count=ban_count, top_k=14, threat_bonus=threat_bonus)
+            )
+
+            rem_b_list = [[m for m in opp_indices if m not in bset] for bset in bans_by_a]
+            rem_a_list = [[m for m in my_indices if m not in bset] for bset in bans_by_b]
+
+            pick_top_k = 16 if pick_count >= 6 else 12
+            picks_b_tables = [_top_pick_k_candidates(rem, my_indices, dyn_model, pick_count, pick_top_k) for rem in rem_b_list]
+            picks_a_tables = [_top_pick_k_candidates(rem, opp_indices, dyn_model, pick_count, pick_top_k) for rem in rem_a_list]
+
+            Ra, Rb = len(bans_by_a), len(bans_by_b)
+            payoff = np.zeros((Ra, Rb), dtype=np.float64)
+            for i in range(Ra):
+                tb = picks_b_tables[i]
+                for j in range(Rb):
+                    ta = picks_a_tables[j]
+                    P_pick = dyn_model.eval_pick_matrix(ta, tb)
+                    v_pick, _, _ = solve_zero_sum_nash(P_pick, iters=45)
+                    payoff[i, j] = v_pick
+
+            v_bp, mix_a, mix_b = solve_zero_sum_nash(payoff, iters=100)
+            ev_a = payoff @ mix_b
+            ev_b_for_a = mix_a @ payoff
+            order_a = np.argsort(-mix_a - 1e-4 * (1.0 - ev_a))
+            order_b = np.argsort(-mix_b - 1e-4 * ev_b_for_a)
+
+            prio_b = {m: 0.0 for m in opp_indices}
+            for i, prob in enumerate(mix_a):
+                if prob > 1e-6:
+                    for m in bans_by_a[i]:
+                        prio_b[m] += float(prob)
+            risk_a = {m: 0.0 for m in my_indices}
+            for j, prob in enumerate(mix_b):
+                if prob > 1e-6:
+                    for m in bans_by_b[j]:
+                        risk_a[m] += float(prob)
+
+            best_ban_a = bans_by_a[int(order_a[0])]
+            best_ban_b = bans_by_b[int(order_b[0])]
+            base_out["nash_win_prob"] = round(float(v_bp), 4)
+            base_out["recommended_bans"] = [
+                self._pet_entry(m, meta_map, {"ban_prob": round(prio_b.get(m, 0.0), 3)})
+                for m in sorted(best_ban_a, key=lambda x: -prio_b.get(x, 0.0))
+            ]
+            base_out["alt_ban_combos"] = [
+                {
+                    "pets": [self._pet_entry(m, meta_map) for m in bans_by_a[int(idx)]],
+                    "nash_prob": round(float(mix_a[int(idx)]), 3),
+                    "ev_win_prob": round(float(ev_a[int(idx)]), 4),
+                }
+                for idx in order_a[:3]
+            ]
+            base_out["opp_ban_risk"] = [
+                self._pet_entry(m, meta_map, {"risk_prob": round(risk_a.get(m, 0.0), 3)})
+                for m in sorted(best_ban_b, key=lambda x: -risk_a.get(x, 0.0))
+            ]
+
+            # Also preview Pick-6 & Starter under the #1 ban pair
+            rem_a_best = [m for m in my_indices if m not in set(best_ban_b)]
+            rem_b_best = [m for m in opp_indices if m not in set(best_ban_a)]
+            pick_res = solve_pick_k(rem_a_best, rem_b_best, dyn_model, k_a=pick_count, k_b=pick_count, nash_iters=100)
+            self._attach_pick_details(base_out, pick_res, rem_a_best, dyn_model, meta_map, forced_lead=None)
+            base_out["ready"] = True
+
+        # ---- Stage 2: STARTER (both bans settled, choose Lead + plan 6) ----
+        elif phase == "starter":
+            pick_res = solve_pick_k(my_rem, opp_rem, dyn_model, k_a=pick_count, k_b=pick_count, nash_iters=140)
+            base_out["nash_win_prob"] = round(float(pick_res.nash_win_prob), 4)
+            self._attach_pick_details(base_out, pick_res, my_rem, dyn_model, meta_map, forced_lead=None)
+            base_out["ready"] = True
+
+        # ---- Stage 3: LINEUP (user locked starter -> optimize exact 5 backups!) ----
+        elif phase == "lineup":
+            starter_idx = my_ct_to_idx.get(my_starter_ct)
+            forced = [starter_idx] if (starter_idx is not None and starter_idx in my_rem) else None
+            pick_res = solve_pick_k(my_rem, opp_rem, dyn_model, k_a=pick_count, k_b=pick_count, forced_a=forced, nash_iters=140)
+            base_out["nash_win_prob"] = round(float(pick_res.nash_win_prob), 4)
+            if starter_idx is not None:
+                base_out["locked_starter"] = self._pet_entry(starter_idx, meta_map)
+            self._attach_pick_details(base_out, pick_res, my_rem, dyn_model, meta_map, forced_lead=starter_idx)
+            base_out["ready"] = True
+
+        # ---- Stage 4: LOCKED (both starter & backups submitted -> preview enemy team) ----
+        elif phase == "locked":
+            locked_cts = ([my_starter_ct] if my_starter_ct else []) + list(my_lineup_ct)
+            locked_idxs = [my_ct_to_idx[ct] for ct in locked_cts if ct in my_ct_to_idx]
+            if locked_idxs:
+                opp_pick_res = solve_pick_k(locked_idxs, opp_rem, dyn_model, k_a=len(locked_idxs), k_b=pick_count, nash_iters=100)
+                base_out["nash_win_prob"] = round(float(opp_pick_res.nash_win_prob), 4)
+                base_out["locked_starter"] = self._pet_entry(locked_idxs[0], meta_map)
+                base_out["recommended_lineup"] = [
+                    self._pet_entry(m, meta_map, {"lineup_slot": pos + 1})
+                    for pos, m in enumerate(locked_idxs)
+                ]
+                base_out["recommended_backups"] = base_out["recommended_lineup"][1:]
+                base_out["opp_likely_lead"] = self._pet_entry(opp_pick_res.best_lead_b, meta_map)
+                base_out["opp_likely_team"] = [
+                    self._pet_entry(m, meta_map, {"lineup_slot": pos + 1})
+                    for pos, m in enumerate(opp_pick_res.ordered_team_b)
+                ]
+                base_out["ready"] = True
+
+        base_out["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return base_out
+
+    def _attach_pick_details(
+        self,
+        out: dict[str, Any],
+        pick_res: Pick6Result,
+        my_rem: list[int],
+        dyn_model: MatchupModel,
+        meta_map: dict[int, dict[str, Any]],
+        forced_lead: int | None,
+    ) -> None:
+        ordered_a = pick_res.ordered_team_a
+        ordered_b = pick_res.ordered_team_b
+        _, ranked_leads = dyn_model.best_lead(ordered_a, ordered_b)
+
+        starters_out = []
+        for idx, score in ranked_leads[:3]:
+            avg_mu = float(dyn_model.M[idx, ordered_b].mean())
+            worst_mu = float(dyn_model.M[idx, ordered_b].min())
+            starters_out.append(
+                self._pet_entry(
+                    idx,
+                    meta_map,
+                    {
+                        "lead_score": round(float(score), 3),
+                        "avg_matchup": round(avg_mu, 3),
+                        "worst_matchup": round(worst_mu, 3),
+                    },
+                )
+            )
+        out["recommended_starters"] = starters_out
+        out["recommended_lineup"] = [
+            self._pet_entry(
+                m,
+                meta_map,
+                {
+                    "lineup_slot": pos + 1,
+                    "pick_prob": round(float(pick_res.pick_freq_a.get(m, 0.0)), 3),
+                },
+            )
+            for pos, m in enumerate(ordered_a)
+        ]
+        out["recommended_backups"] = out["recommended_lineup"][1:]
+        picked_set = set(ordered_a)
+        out["bench_drop"] = [
+            self._pet_entry(m, meta_map, {"pick_prob": round(float(pick_res.pick_freq_a.get(m, 0.0)), 3)})
+            for m in my_rem
+            if m not in picked_set
+        ]
+        out["opp_likely_lead"] = self._pet_entry(pick_res.best_lead_b, meta_map)
+        out["opp_likely_team"] = [
+            self._pet_entry(
+                m,
+                meta_map,
+                {
+                    "lineup_slot": pos + 1,
+                    "pick_prob": round(float(pick_res.pick_freq_b.get(m, 0.0)), 3),
+                },
+            )
+            for pos, m in enumerate(ordered_b)
+        ]
+
+        # Positional tip (e.g. 薇尔诗 -> 3/4号位)
+        tips = []
+        for pos, m in enumerate(ordered_a):
+            if int(meta_map[m]["pet_id"]) in MIDDLE_SLOT_IDS:
+                tips.append(f"{meta_map[m]['short']}放{pos + 1}号位")
+        if forced_lead is not None and forced_lead != ranked_leads[0][0]:
+            tips.append(f"已按所选首发重算最优后备")
+        out["positional_tip"] = " · ".join(tips)
+

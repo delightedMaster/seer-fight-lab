@@ -532,6 +532,45 @@ class TranslateTests(unittest.TestCase):
             self.assertEqual(live_sw["action_meta"][0]["pp"], 0)
             self.assertEqual(live_sw["obs"]["mask"][6], 1)
 
+    def test_oov_1ply_simulator_rerank(self):
+        import math
+        import overlay_advisor as oa
+
+        ckpt_path = oa.DEFAULT_CKPT
+        if not ckpt_path.exists():
+            self.skipTest("Default checkpoint not present")
+
+        # Put simulator-READY Batch 8 monster #4947 (不灭战魂·盖亚) on enemy side (OOV for 37p upd950!)
+        battle = _sample_battle()
+        battle["result"] = None
+        battle["turns"] = []
+        battle["players"]["enemy"]["pets"][0]["pet_id"] = 4947
+        battle["players"]["enemy"]["pets"][0]["name"] = "不灭战魂·盖亚"
+        battle["players"]["enemy"]["pets"][0]["hp"] = 1053
+        battle["players"]["enemy"]["pets"][0]["max_hp"] = 1053
+        battle["events"] = [
+            {"type": "battle_start"},
+            {"type": "battle_begin", "player_pet": 4903, "enemy_pet": 4947},
+        ]
+        snap = {**battle, "_live": {"trigger": "battle_begin"}}
+
+        with LiveAdvisorEngine(ckpt_path, side="player", obs_mode="live", oov_rerank=True, oov_seeds_per_pair=1) as eng:
+            if 4947 in (eng.meta.get("monster_vocab") or {}) or "4947" in (eng.meta.get("monster_vocab") or {}):
+                self.skipTest("4947 is already in checkpoint vocab")
+            adv = eng.advise_snapshot(snap)
+            self.assertTrue(adv["ui"]["enemy_sim_ready"])
+            self.assertFalse(adv["ui"]["enemy_in_vocab"])
+            rr = adv.get("oov_rerank") or {}
+            self.assertTrue(rr.get("applied"), rr)
+            self.assertGreater(rr.get("num_rollouts", 0), 0)
+            self.assertTrue(math.isfinite(adv["win_prob"]) and 0.0 <= adv["win_prob"] <= 1.0)
+            self.assertGreaterEqual(len(adv["recommendations"]), 1)
+            self.assertIn("sim_q", adv["recommendations"][0])
+
+        with LiveAdvisorEngine(ckpt_path, side="player", obs_mode="live", oov_rerank=False) as eng_off:
+            adv_off = eng_off.advise_snapshot(snap)
+            self.assertFalse((adv_off.get("oov_rerank") or {}).get("applied", False))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

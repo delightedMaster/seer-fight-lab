@@ -335,6 +335,94 @@ class TestPeakBPEngine(unittest.TestCase):
             self.assertEqual(out_l.shape, (2, 13))
             self.assertEqual(out_v.shape, (2,))
 
+    def test_live_bp_advisor_all_phases_and_oov(self) -> None:
+        from bp_engine import LiveBPAdvisor
+
+        advisor = LiveBPAdvisor()
+        self.assertGreaterEqual(advisor.base_roster_size, 20)
+
+        # Realistic 12v12 Peak 6v6 bags including OOV monsters (4661 无为觉者 in meta7d, 999999 unknown)
+        my_ids = [
+            (4797, "极渊DS-001"), (4677, "星辰万象·天启星魂"), (4766, "灭战神决·盖亚"),
+            (4186, "镇世·乔特鲁德"), (4903, "帝录天锋"), (4950, "帝皇之戎"),
+            (3788, "混元天尊"), (3586, "战之狂热·英卡洛斯"), (3637, "不灭地威·萨瑞卡"),
+            (3896, "伽玛星魂"), (4500, "武心婵"), (4000, "薇尔诗"),
+        ]
+        opp_ids = [
+            (3613, "怒涛·沧岚"), (3516, "混沌地王莱茵哈特"), (3636, "芳馨·茉蕊儿"),
+            (3432, "柯尔霍德"), (3524, "乔列尼德"), (4004, "圣光格劳瑞"),
+            (4676, "神觉·米斯蒂克"), (4661, "无为觉者"), (4950, "帝皇之戎"),
+            (4946, "万霆神律·雷伊"), (4947, "不灭战魂·盖亚"), (999999, "神秘未知宠"),
+        ]
+        my_bag = [
+            {"catch_time": 1000 + i, "pet_id": pid, "name": nm, "slot": i + 1, "bag": "battle" if i < 6 else "support"}
+            for i, (pid, nm) in enumerate(my_ids)
+        ]
+        opp_pool = [
+            {"catch_time": 2000 + i, "pet_id": pid, "name": nm, "slot": i + 1, "bag": "battle" if i < 6 else "support"}
+            for i, (pid, nm) in enumerate(opp_ids)
+        ]
+
+        # 1) Ban phase
+        ban_res = advisor.advise({
+            "session_id": 1, "phase": "ban", "format": 2, "format_name": "6v6",
+            "ban_count": 3, "pick_count": 6, "my_bag": my_bag, "opponent_pool": opp_pool,
+        })
+        self.assertTrue(ban_res["ready"])
+        self.assertEqual(len(ban_res["recommended_bans"]), 3)
+        self.assertGreater(ban_res["oov_counts"]["opp_meta"], 0)
+        self.assertGreaterEqual(ban_res["oov_counts"]["opp_unknown"], 1)
+        self.assertTrue(0.0 < ban_res["nash_win_prob"] < 1.0)
+        # Never waste a ban on unknown meme pet #999999 when real threats exist
+        self.assertNotIn(999999, [p["pet_id"] for p in ban_res["recommended_bans"]])
+
+        # 2) Starter phase (both bans settled)
+        my_bans = [p["catch_time"] for p in ban_res["recommended_bans"]]
+        opp_bans = [1001, 1003, 1009]
+        st_res = advisor.advise({
+            "session_id": 1, "phase": "starter", "format": 2, "format_name": "6v6",
+            "ban_count": 3, "pick_count": 6, "my_bag": my_bag, "opponent_pool": opp_pool,
+            "my_bans": my_bans, "opp_bans": opp_bans,
+        })
+        self.assertTrue(st_res["ready"])
+        self.assertGreaterEqual(len(st_res["recommended_starters"]), 3)
+        self.assertEqual(len(st_res["recommended_lineup"]), 6)
+        self.assertEqual(len(st_res["bench_drop"]), 3)
+        self.assertFalse(set(p["catch_time"] for p in st_res["recommended_lineup"]) & set(opp_bans))
+
+        # 3) Lineup phase with user picking a custom starter (e.g. 帝皇之戎 catch_time=1005)
+        ln_res = advisor.advise({
+            "session_id": 1, "phase": "lineup", "format": 2, "format_name": "6v6",
+            "ban_count": 3, "pick_count": 6, "my_bag": my_bag, "opponent_pool": opp_pool,
+            "my_bans": my_bans, "opp_bans": opp_bans, "my_starter": 1005,
+        })
+        self.assertTrue(ln_res["ready"])
+        self.assertEqual(ln_res["locked_starter"]["catch_time"], 1005)
+        self.assertEqual(ln_res["recommended_lineup"][0]["catch_time"], 1005)
+        self.assertEqual(len(ln_res["recommended_backups"]), 5)
+        self.assertEqual(len(ln_res["bench_drop"]), 3)
+        self.assertNotIn(1005, [p["catch_time"] for p in ln_res["recommended_backups"]])
+
+        # 4) Locked phase
+        bk_cts = [p["catch_time"] for p in ln_res["recommended_backups"]]
+        lk_res = advisor.advise({
+            "session_id": 1, "phase": "locked", "format": 2, "format_name": "6v6",
+            "ban_count": 3, "pick_count": 6, "my_bag": my_bag, "opponent_pool": opp_pool,
+            "my_bans": my_bans, "opp_bans": opp_bans, "my_starter": 1005, "my_lineup": bk_cts,
+        })
+        self.assertTrue(lk_res["ready"])
+        self.assertIsNotNone(lk_res["opp_likely_lead"])
+        self.assertEqual(len(lk_res["opp_likely_team"]), 6)
+
+        # 5) 3v3 format works cleanly too (6-pet pool, ban 2, pick 3)
+        res_3v3 = advisor.advise({
+            "session_id": 2, "phase": "ban", "format": 1, "format_name": "3v3",
+            "ban_count": 2, "pick_count": 3, "my_bag": my_bag[:6], "opponent_pool": opp_pool[:6],
+        })
+        self.assertTrue(res_3v3["ready"])
+        self.assertEqual(len(res_3v3["recommended_bans"]), 2)
+        self.assertEqual(len(res_3v3["recommended_lineup"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
