@@ -25,6 +25,7 @@ import {META_BATCH5_SHAPES, buildMetaBatch5} from './meta-batch5.mjs';
 import {META_BATCH6_SHAPES, buildMetaBatch6} from './meta-batch6.mjs';
 import {META_BATCH7A_SHAPES, buildMetaBatch7A} from './meta-batch7a.mjs';
 import {META_BATCH7B_SHAPES, buildMetaBatch7B} from './meta-batch7b.mjs';
+import {META_BATCH8_SHAPES, buildMetaBatch8} from './meta-batch8.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
@@ -67,6 +68,7 @@ export const SHAPES = {
   ...META_BATCH6_SHAPES,
   ...META_BATCH7A_SHAPES,
   ...META_BATCH7B_SHAPES,
+  ...META_BATCH8_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -328,6 +330,7 @@ export function buildConditional(h) {
   for (const [id, def] of Object.entries(buildMetaBatch6(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch7A(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch7B(h))) defs.set(Number(id), def);
+  for (const [id, def] of Object.entries(buildMetaBatch8(h))) defs.set(Number(id), def);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
     defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {

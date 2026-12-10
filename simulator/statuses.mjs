@@ -257,6 +257,9 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     const resPct = effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap);
     if (resPct > 0 && battleRandomOrThrow(random)() * 100 < resPct) {
       log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
+      if (statusResistObserver) {
+        try { statusResistObserver(fighter, resPct); } catch { /* observer must never break a roll */ }
+      }
       return false;
     }
   }
@@ -327,6 +330,9 @@ export function addWeaknessLayer(fighter, log, source, reflected, random, {ignor
     const rng = typeof random === 'function' ? random : Math.random;
     if (resPct > 0 && rng() * 100 < resPct) {
       log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱`);
+      if (statusResistObserver) {
+        try { statusResistObserver(fighter, resPct); } catch { /* observer must never break a roll */ }
+      }
       return false;
     }
   }
@@ -599,6 +605,12 @@ export function tickStatusDurations(fighters, ctx) {
 let statusChanceObserver = null;
 export function setStatusChanceObserver(fn) {
   statusChanceObserver = typeof fn === 'function' ? fn : null;
+}
+
+// Observer for successful status-resistance triggers (不灭战魂·盖亚 2147 场下不武). Set by the engine per step.
+let statusResistObserver = null;
+export function setStatusResistObserver(fn) {
+  statusResistObserver = typeof fn === 'function' ? fn : null;
 }
 
 /** 无极圣武 亮节 (effectDes 301): held by a fighter that passed 砥砺. */

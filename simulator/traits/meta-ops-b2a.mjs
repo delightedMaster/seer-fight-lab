@@ -3,6 +3,7 @@ import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {getWudao, evolveWudao, isXinAlive, isXinDead, getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
+import {resolveGaia4947ShengzhidaoBlock} from './meta-ops-b8.mjs';
 
 export {isBenchProtected};
 
@@ -116,6 +117,7 @@ export function clearWuxinWhiteScaleOnSwitchOut(f, foe, {clearRound, clearShield
  */
 export function resolveGaiaWudaoBlock(target, attacker, amount, {state, crit = false, canReflect = true, log, ctx}) {
   if ((state?.boss ?? 0) !== 0 || !(amount > 0)) return {blocked: false};
+  if (target?.monsterId === 4947) return resolveGaia4947ShengzhidaoBlock(target, attacker, amount, {state, log});
   if (!target?.traits?.length || target.monsterId !== 4766) return {blocked: false};
   const wd = getWudao(target);
   if (!wd) return {blocked: false};

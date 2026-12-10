@@ -373,9 +373,9 @@ export function buildMetaBatch2B(h) {
       const took = takeFoeUp({...c, h});
       if (Object.keys(took).length > 0) {
         const avail = (c.target.moves || []).filter(m => m.pp > 0);
-        const picked = h.pickSome(avail, a[0], c.random);
+        const picked = a[0] >= 5 ? avail : h.pickSome(avail, a[0], c.random);
         clearMoveSlotsPp(c.target, picked, c);
-        c.log(`${c.self.name} 吸取强化成功，令 ${c.target.name} 随机 ${picked.length} 个技能 PP 归零`);
+        c.log(`${c.self.name} 吸取强化成功，令 ${c.target.name} ${a[0] >= 5 ? '所有' : `随机 ${picked.length} 个`}技能 PP 归零`);
       }
     }),
     1314: after((c, a) => {

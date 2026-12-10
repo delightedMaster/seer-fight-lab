@@ -94,6 +94,14 @@ export const MINTMARKS_SPECIAL_ALPHA = {
     source:
       'mintmark.json 41325: 体力90+5, 防御50+2, 特防50+2, 总199（纯三角盾体刻印）',
   },
+  zhanhun_gaia_exc: {
+    id: 'zhanhun_gaia_exc',
+    wikiPageId: 42731,
+    name: '不灭战魂·盖亚专属全能刻印',
+    bonus: { hp: 95, atk: 65, def: 30, spAtk: 0, spDef: 30, spd: 30 },
+    source:
+      'mintmark.json 42731: 攻击65, 防御30, 特防30, 速度30, 体力95, 总250（4947 专属全能刻印）',
+  },
 };
 
 /** Unified mintmark table (original 4 Holy War α + 3 special α mintmarks). */
@@ -328,6 +336,9 @@ export function applyEquipment(stats, equipment) {
 }
 
 export function defaultMintmarkForMonster(monster) {
+  const id = Number(monster?.ID ?? monster?.id ?? 0);
+  if (id === 4661) return 'wuxian_alpha';
+  if (id === 4947) return 'zhanhun_gaia_exc';
   const { atk, spAtk } = offensiveBases(monster);
   return atk >= spAtk ? 'feng_alpha' : 'wu_alpha';
 }
