@@ -33,7 +33,7 @@ class SeerEntityTransformer(nn.Module):
         max_slots: int = 6,
         use_history: bool = True,
         history_len: int = 6,
-        history_dim: int = 18,
+        history_dim: int = 20,
     ):
         super().__init__()
         if dim_feedforward is None:

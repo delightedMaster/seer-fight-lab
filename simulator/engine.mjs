@@ -14,7 +14,7 @@ import {
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
   blindCancelsAttack, shishenCancelsStatusMove,
 } from './statuses.mjs';
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp} from './effects/ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp} from './effects/ops.mjs';
 export {GAME_STAT_NAMES};
 import {EFFECT_ARGS as ARGS, parseEffects} from './effects/validation.mjs';
 import {PARTIAL_ROUND_CLEAR} from './effects/conditional-round-clear.mjs';
@@ -63,6 +63,16 @@ import {
   gaia4947ObserveLowProbResist, gaia4947ObserveLowProbChar, resolveBuwuTurnEnd, clearGaia4947StayState,
   isWuweiSoul, resolveWuweiFifthMove, onWuweiKill,
 } from './traits/meta-ops-b8.mjs';
+import {
+  recordLeftStatusesForSide, tickSuojieEntryImm, suojieCheckIncomingPowerThreshold, suojieOnKoTransfer,
+  applySuojieEntryHandoffs, consumeSuojie2108Buff, sorenClampFoeStages, clearSorenStayState,
+  moruierOnDefeated, applyMoruierEntryBlessing, tickMoruierBlessingTurnEnd,
+} from './traits/meta-ops-b9a.mjs';
+import {
+  zhaoyunHasWushuang, zhaoyunBlocksStatus, zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, zhaoyunTickTurnEnd, zhaoyunOnDefeated,
+  sateOnUseAttack, sateConsumeDustOnHit, sateObserveFoeSkill, sateDamageCapAndHeal, clearSateStayState,
+  xieyanBlocksPink, xieyanOnSelfAttackHit, xieyanBlocksClearOnFoeNoSkill, procXieyanMarksAfterDamage, flushXieyanAnnihilateEnd,
+} from './traits/meta-ops-b9b.mjs';
 import {
   syncWuxingFlags, snapshotWuxingTurns, tickWuxingTurns, applyJinWuxingPpKeep,
   onStatusChanceEmperorArmor, checkOffFieldTargetOnField, onAttackDamageZeroedByDefense,
@@ -359,7 +369,7 @@ function turnInfoFor(state, fighter) {
  * every clearable 回合类 effect bound to it: legacy 'round' and 'turn' kinds, timed or delayed. Count-based effects
  * (次数类: countBased) and trait / soul / equipment effects (origin) are never removed.
  */
-const isClearableRound = e => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin;
+const isClearableRound = (e, force = false) => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin && (force || !e.spec?.ignoreClearFoeRound);
 // Timed grants kept as fighter counters (grantAttackImmune / grantMustCrit with turns). Only skill effects set them.
 const ROUND_COUNTER_FIELDS = ['attackImmuneTurns', 'attackDamageImmuneTurns', 'mustCritTurns'];
 function isActionImmobilized(fighter) {
@@ -389,8 +399,8 @@ function syncShenhunStatusFlags(state) {
 
 export function clearRoundEffects(fighter, {force = false, onClear = null} = {}) {
   if (!force && hasRoundProtect(fighter)) return {cleared: 0, blocked: true, removed: []};
-  const removed = fighter.effects.filter(isClearableRound);
-  fighter.effects = fighter.effects.filter(e => !isClearableRound(e));
+  const removed = fighter.effects.filter(e => isClearableRound(e, force));
+  fighter.effects = fighter.effects.filter(e => !isClearableRound(e, force));
   let counters = 0;
   for (const field of ROUND_COUNTER_FIELDS) {
     if (fighter[field] > 0) { fighter[field] = 0; counters++; }
@@ -398,7 +408,7 @@ export function clearRoundEffects(fighter, {force = false, onClear = null} = {})
   const cleared = removed.length + counters;
   if (cleared > 0) {
     for (const e of removed) {
-      if (e.spec?.op === 'onRoundClearedStatus' && onClear) {
+      if ((e.spec?.op === 'onRoundClearedStatus' || e.spec?.op === 'onRoundClearedDisableFoeAtk') && onClear) {
         onClear(e);
         continue;
       }
@@ -428,6 +438,21 @@ export function tickRoundEffects(fighters, log) {
         const owner = (effect.spec?.actsOn === 'foe' ? fighters.find(f => f !== fighter) : fighter) ?? fighter;
         if (turns <= 0) {
           if (effect.spec?.op === 'moonNight') clearStatus(fighter, 27);
+          // 2067 (净世新生): 3 回合自然结束时恢复全技能 PP 与全部体力（被断回合或下场则不触发）
+          if (effect.spec?.op === 'evade' && (effect.spec.endPp > 0 || effect.spec.endHealFrac > 0) && fighter.hp > 0) {
+            if (effect.spec.endPp > 0) {
+              for (const sl of fighter.moves || []) {
+                const cap = sl.maxPp ?? sl.pp;
+                if (cap > 0) sl.pp = Math.min(cap, sl.pp + effect.spec.endPp);
+              }
+            }
+            if (effect.spec.endHealFrac > 0) {
+              const before = fighter.hp;
+              fighter.hp = Math.min(fighter.maxHp, fighter.hp + Math.floor(fighter.maxHp / effect.spec.endHealFrac));
+              const g = fighter.hp - before;
+              log(`${fighter.name} 复苏倒计时结束，恢复 ${g} 点体力与全部技能 PP`);
+            }
+          }
           log(`${owner.name} 的${turnEffectLabel(effect.id)}结束`);
         } else next.push({...effect, turns});
         continue;
@@ -473,9 +498,25 @@ export function addBarrier(fighter, amount, log) {
 }
 
 export function procBarrierBreakAuras(fighter, foe, log) {
-  if (!fighter?.effects?.length || !foe || foe.hp <= 0) return false;
+  if (!fighter?.effects?.length) return false;
+  let fired = false;
+  // 2122 (琼林落英): 护罩消失时恢复自身全部技能 PP
+  const ppAuras = fighter.effects.filter(e => !e.delay && e.spec?.op === 'barrierBreakPp');
+  if (ppAuras.length && fighter.hp > 0) {
+    fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'barrierBreakPp');
+    for (const fx of ppAuras) {
+      const addPp = fx.spec.pp ?? 5;
+      for (const sl of fighter.moves || []) {
+        const cap = sl.maxPp ?? sl.pp;
+        if (cap > 0) sl.pp = Math.min(cap, sl.pp + addPp);
+      }
+      log?.(`${fighter.name} 的护罩消失，所有技能 PP 恢复 ${addPp} 点`);
+      fired = true;
+    }
+  }
+  if (!foe || foe.hp <= 0) return fired;
   const matching = fighter.effects.filter(e => !e.delay && e.spec?.op === 'onBarrierBreakBlock');
-  if (!matching.length) return false;
+  if (!matching.length) return fired;
   fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'onBarrierBreakBlock');
   for (const fx of matching) {
     foe.effects.push({
@@ -895,6 +936,7 @@ export function forceExpelFoe(state, foeSide, log) {
   const opp = state.fighters[1 - foeSide];
   ensureSideState(state, foeSide).lastOutSlot = cur;
   if (outgoing.monsterId === 4971 && state.sideState?.[foeSide]) delete state.sideState[foeSide].xuntianjiStatusId;
+  recordLeftStatusesForSide(state, foeSide, outgoing);
   onFighterLeaveDuel(state, outgoing, 'expel', log);
   resetFighterOnSwitchOut(outgoing, {
     foe: opp,
@@ -1010,6 +1052,8 @@ function applySideEntryHandoffs(state, side, log) {
     }
   }
   applySpecEntryHandoffs(state, side, () => battleRandom(state), log);
+  applyMoruierEntryBlessing(state, side, log);
+  applySuojieEntryHandoffs(state, side, {state, log, random: () => battleRandom(state)});
   if (foeSs?.foeNextNoEffect > 0) {
     f._nextMoveNoEffect = foeSs.foeNextNoEffect;
     foeSs.foeNextNoEffect = 0;
@@ -1089,6 +1133,11 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
     delete f._tempDragonType;
   }
   clearGaia4947StayState(f);
+  clearSorenStayState(f);
+  clearSateStayState(f);
+  if (switchCtx?.foe?.effects?.length) {
+    switchCtx.foe.effects = switchCtx.foe.effects.filter(e => !e.spec?.boundToCaster);
+  }
   if (f.monsterId === 13311 && f.baseType != null) {
     f.type = f.baseType;
     delete f.baseType;
@@ -1127,8 +1176,10 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
 }
 function finalizeTeamPhase(state, log, checkRoundLimit = false) {
   syncTeamCounts(state);
-  const alive0 = state.teams[0].some(f => f.hp > 0);
-  const alive1 = state.teams[1].some(f => f.hp > 0);
+  const aliveCount0 = state.teams[0].filter(f => f.hp > 0).length;
+  const aliveCount1 = state.teams[1].filter(f => f.hp > 0).length;
+  const alive0 = aliveCount0 > 0;
+  const alive1 = aliveCount1 > 0;
   if (!alive0 && !alive1) {
     state.result = 'draw';
     state.phase = 'battle';
@@ -1142,7 +1193,7 @@ function finalizeTeamPhase(state, log, checkRoundLimit = false) {
     state.phase = 'battle';
     state.pendingSwitch = [false, false];
   } else if (checkRoundLimit && state.round >= (state.maxRounds ?? 50)) {
-    state.result = 'draw';
+    state.result = aliveCount0 > aliveCount1 ? 'A' : (aliveCount1 > aliveCount0 ? 'B' : 'draw');
     state.phase = 'battle';
     state.pendingSwitch = [false, false];
   } else if (state.fighters[0].hp <= 0 || state.fighters[1].hp <= 0) {
@@ -1668,11 +1719,25 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     grantAttackDamageImmune:(f,spec)=>grantAttackDamageImmune(f,spec,log),
     grantMustCrit:(f,spec)=>grantMustCrit(f,spec,log),
     createRound:createRoundEffect,
-    clearRound:f=>clearRoundEffects(f,{onClear:fx=>{
-      if (fx.spec?.op==='onRoundClearedStatus' && fx.spec.statusId && peerOf(f)?.hp>0 && battleRandom(state)*100<(fx.spec.chance??100)) {
-        applyStatus(peerOf(f), fx.spec.statusId, null, log, f, false, ()=>battleRandom(state));
+    clearRound:f=>{
+      if (xieyanBlocksClearOnFoeNoSkill(f, peerOf(f), state, log)) {
+        return {cleared: 0, blocked: true, removed: []};
       }
-    }}),
+      return clearRoundEffects(f,{onClear:fx=>{
+        if (fx.spec?.op==='onRoundClearedStatus' && fx.spec.statusId && peerOf(f)?.hp>0 && battleRandom(state)*100<(fx.spec.chance??100)) {
+          applyStatus(peerOf(f), fx.spec.statusId, null, log, f, false, ()=>battleRandom(state));
+        } else if (fx.spec?.op==='onRoundClearedDisableFoeAtk' && peerOf(f)?.hp>0) {
+          const foeF = peerOf(f);
+          if (!Array.isArray(foeF.effects)) foeF.effects = [];
+          foeF.effects.push({
+            id: fx.id ?? 1786, kind: 'turn', turns: null, hits: fx.spec.hits ?? 1, shield: null, bind: 'target', countBased: true,
+            spec: {op: 'disableHitEffects', attacksOnly: true},
+          });
+          log(`${f.name} 回合类效果被消除，${foeF.name} 下 ${fx.spec.hits ?? 1} 次攻击技能命中效果失效`);
+        }
+      }});
+    },
+    blocksClearStatUp:victim=>xieyanBlocksClearOnFoeNoSkill(victim, peerOf(victim), state, log),
     describeRound:describeRoundEffect,
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
     canStage:(who,delta)=>{
@@ -1714,6 +1779,11 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
           victim.effects.push({id: 2028, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'immuneControl'}});
           return true;
         }
+      }
+      if (vIdx >= 0 && !opts?.activeToxic && (state.sideState?.[vIdx]?.teamImmuneStatusCharges ?? 0) > 0) {
+        state.sideState[vIdx].teamImmuneStatusCharges -= 1;
+        log(`${victim.name} 消耗己方全队异常免疫，免疫了本次异常状态`);
+        return true;
       }
       return traitBlocks(victim, peerOf(victim), state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts);
     },
@@ -1794,6 +1864,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
 
   const selected=resolveSubmittedActions(state,fs,actions,data);
   state.round++; const events=[];const log=silent?noopLog:(text,detail={})=>events.push({round:state.round,text,...detail});
+  // 必须在主动切宠的 runEntry 之前写入本回合选招类型，供圣谕邪魇等在对手切宠登场消强/消回合时即时判定「对手未选择技能」
+  state._roundChoiceKinds = selected.map(act => (act && act.ID != null) ? (Number(act.Category) === 4 ? 'status' : 'attack') : 'none');
+  state._lastMoveSlotBySide = [null, null];
   // Voluntary switch resolves before turnStart so incoming fighter receives onEntry & foe's attack.
   const voluntaryEntered=[];
   for(const s of resolveSwitchOrder(state, actions, options)) {
@@ -1812,6 +1885,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       delete state.sideState[s].xuntianjiStatusId;
     }
     ensureSideState(state, s).lastOutSlot = state.active[s];
+    recordLeftStatusesForSide(state, s, outgoing);
     const xuanwuExpel = hasAliveXuanwuInBag(state);
     onFighterLeaveDuel(state, outgoing, xuanwuExpel ? 'expel' : 'voluntarySwitch', log);
     resetFighterOnSwitchOut(outgoing, {
@@ -1850,6 +1924,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     f.shieldLostThisRound = 0;
     f.barrierLostLastRound = f.barrierLostThisRound ?? 0;
     f.barrierLostThisRound = 0;
+    f._lastRoundAttackDmgDealt = f._thisRoundAttackDmgDealt ?? 0;
+    f._thisRoundAttackDmgDealt = 0;
     f.roundInflictIds = [];
     f.turnsOnField = (f.turnsOnField ?? 0) + 1;
   }
@@ -1891,8 +1967,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (f.hp <= 0) {
         if (koSide >= 0) {
           const killer = fs[1 - koSide];
+          recordLeftStatusesForSide(state, koSide, f);
           procSpecOnFoeKo(state, f, killer, ensureSideState, log);
           onWuweiKill(state, killer, koSide, log);
+          suojieOnKoTransfer(state, killer, f, koSide, log);
+          moruierOnDefeated(state, f, koSide, log);
+          zhaoyunOnDefeated(f, log);
           if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide, koEffectsBlocked: isDuelDefeatActive(killer)}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
         }
         onFighterLeaveDuel(state, f, 'ko', log);
@@ -1982,6 +2062,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
         amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
       }
+      if (!benchBypass && xieyanBlocksPink(f, state, meta.channel)) {
+        log(`${f.name} 形态免疫了本次${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
+        return 0;
+      }
       if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, (who, amt) => applyPinkDamage(who, amt, log), log)) {
         return 0;
       }
@@ -2006,6 +2090,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       log(`${f.name} 处于神灵系，神魂之器免疫了${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
       shenhunApplyRecoil(state, f, amount, damage, log);
       return 0;
+    }
+    if (meta?.channel === 'attribute' && amount > 0 && meta?.source) {
+      const attrEff = state.data && meta.moveType != null ? effectiveness(meta.moveType, f.type, state.data) : 1;
+      amount = sateDamageCapAndHeal(f, meta.source, null, amount, attrEff, {
+        state, data: state.data, ignoreDamageCap: false,
+        healFn: (who, amt) => restoreWithTraits(state, who, amt),
+        log,
+      });
     }
     if(f.traits?.length&&n>0){
       const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
@@ -2194,6 +2286,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   try {
   state.inBattlePhase = true;
   state._roundAtkDmg = 0;
+  state.lastTurnSkillFailed = [false, false];
   for(let turn=0;turn<2;turn++) {
     syncShenhunStatusFlags(state);
     if (turn > 0) flushQiaoPending();
@@ -2252,6 +2345,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       || isWuweiSoul(self, state);
     if (slot.pp <= 0 && !freeNingjie) { log(`${self.name} 的所选技能 PP 已耗尽，无法出招`); continue; }
     self._usedSkillRound = state.round;
+    self._lastUsedMoveId = move.ID;
+    if (state._lastMoveSlotBySide) state._lastMoveSlotBySide[i] = slot;
     const wuweiActive = isWuweiSoul(self, state);
     const ppBefore = slot.pp;
     const wuweiForceExec = wuweiActive && ppBefore === 0;
@@ -2269,6 +2364,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const cost = ppCost(target);
     if (wuweiActive) {
       // 无为觉者 1862：PP 消耗改为行动结束时反转当前 PP 与已损失 PP
+    } else if (zhaoyunHasWushuang(self, state)) {
+      log(`${self.name} 处于「龙胆世无双」，使用技能不消耗 PP`);
     } else if (ppSavedByGem) {
       log(`${self.name} 触发活力维持宝石，本次未消耗 PP`);
     } else if (isCanglanUnshielded(self)) {
@@ -2303,15 +2400,56 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       delete self._nextSkillNegated;
       negated = true;
     }
+    // 3414 索伦森：对手出手前检查能力等级压制（6 节点之一）
+    sorenClampFoeStages(target, self, state, log);
+    // 4354 萨特：对手使用技能时观测类型（同类型立刻获1次免控 / 不同类型战阶末获黯穹之尘）
+    sateObserveFoeSkill(target, self, move, state, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: firstSide === 1 - i}, data));
+    // 4354 萨特：持有黯穹之尘使用攻击技能时恢复全技能 2 点 PP（Miss 亦触发）
+    sateOnUseAttack(self, move, log);
     if (!negated && target.traits?.length) {
       const lock=effectContext(state, log, damage, target, self, {turnIndex:foeTurnIndex, move, side:1-i, movedFirst:firstSide===1-i});
       emit('beforeFoeSkill', lock, target.traits);
       negated=lock.skillNegated===true;
     }
+    // 3414 索伦森登场消强附带：令对手下 1 次属性技能无效（非回合类次数效果）
+    if (!negated && Number(move.Category) === 4) {
+      const sorenBlockFx = (target.effects || []).find(e => !e.delay && e.spec?.op === 'sorenBlockFoeStatus' && (e.hits == null || e.hits > 0));
+      if (sorenBlockFx) {
+        sorenBlockFx.hits -= 1;
+        if (sorenBlockFx.hits <= 0) target.effects = target.effects.filter(e => e !== sorenBlockFx);
+        negated = true;
+        log(`${target.name} 登场魂印封属生效，令 ${self.name} 本次属性技能无效`);
+      }
+    }
     // #34 自身「命中前」节点：「使用技能时」类魂印效果在扣 PP 之后、命中判定之前结算；未命中或被对手魂印无效也触发。
     // 受击方的 beforeFoeSkill 先判定（攻击方机制）。
-    if (self.traits?.length && self.hp > 0)
-      emit('beforeSkill', effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot, ppBefore}), self.traits);
+    let beforeMustHit = false;
+    let beforeIgnoreAtkImm = false;
+    if (self.traits?.length && self.hp > 0) {
+      const beforeCtx = effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot, ppBefore}, data);
+      emit('beforeSkill', beforeCtx, self.traits);
+      if (beforeCtx.mustHit) beforeMustHit = true;
+      if (beforeCtx.ignoreAttackImmune) beforeIgnoreAtkImm = true;
+    }
+    // 4599 索杰德尔魂印命起侧：对手使用威力不高于 40*命起 的攻击技能时减少 1 层命起并令对手睡眠，未触发则可穿盔免疫此次攻击
+    if (!negated && [1, 2].includes(Number(move.Category))) {
+      const sjCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: firstSide === 1 - i}, data);
+      const sjRes = suojieCheckIncomingPowerThreshold(state, target, self, move, sjCtx);
+      if (sjRes.slept) {
+        state.lastTurnSkillFailed[i] = true;
+        log(`${self.name} 因对手魂印陷入睡眠，本次出手被打断`);
+        continue;
+      }
+      if (sjRes.blocked) {
+        const preIgnoresAtk = beforeIgnoreAtkImm || skillEffectIgnoresAttack(effects)
+          || (self.effects || []).some(e => !e.delay && e.spec?.op === 'ignoreAttackImmune' && (e.hits == null || e.hits > 0));
+        if (!preIgnoresAtk) {
+          negated = true;
+        } else {
+          log(`${self.name} 无视了 ${target.name} 魂印的攻击免疫`);
+        }
+      }
+    }
     const bafangActive = hasBafangZhenwudi(self);
     const targetTypeBefore = target.type;
     const targetBaseTypeBefore = target.baseType;
@@ -2349,6 +2487,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         wuweiNegatedRed = true;
         log(`${self.name} 使用 0 PP 技能触发强制执行，无视技能无效`);
       } else {
+        state.lastTurnSkillFailed[i] = true;
         if (Number(move.Category) === 4) self.statusFailedRound = state.round;
         log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
         if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot}));
@@ -2359,16 +2498,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i}));
     if (self.hp<=0 || target.hp<=0) continue;
     if (!bafangActive && !wuweiForceExec && shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) {
+      state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
       if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot}));
       continue;
     }
     if (!bafangActive && !wuweiForceExec && !leiyiAwakenedOverrides(self) && statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) {
+      state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
       if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot}));
       continue;
     }
     if (!bafangActive && !wuweiForceExec && Number(move.Category) === 4 && (self.traitState?.['counter:chiyong']?.n ?? 0) > 0 && target.monsterId !== 4676) {
+      state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
       log(`${self.name} 受蚩庸之锁影响，属性技能无效`);
       if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot}));
@@ -2388,6 +2530,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         forcedCritBy2380 = true;
         log(`${self.name} 触发暴击强命，无视攻击无效并强制执行命中效果`);
       } else {
+        state.lastTurnSkillFailed[i] = true;
         if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:firstSide===i, slot}));
         continue;
       }
@@ -2419,7 +2562,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       mustHitByMove = accuracyCtx.mustHit === true;
       mustMissByMove = accuracyCtx.mustMiss === true;
     }
-    const sure = bafangActive || wuweiForceExec || Boolean(move.MustHit) || mustHitByMove || soulHit.mustHit || sureHitAura(self, move) || leiyiAwakenedOverrides(self);
+    const sure = bafangActive || wuweiForceExec || beforeMustHit || Boolean(move.MustHit) || mustHitByMove || soulHit.mustHit || sureHitAura(self, move) || leiyiAwakenedOverrides(self);
     const auraMiss = foeAuraForcesMiss(target, firstSide, 1 - i);
     const dodged = () => dodgeTotal >= 100 || (dodgeTotal > 0 && battleRandom(state) * 100 < dodgeTotal);
     if ((!bafangActive && !wuweiForceExec && mustMissByMove) || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitNeeded))) {
@@ -2436,6 +2579,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
       if (!rescuedBy2380) {
+        state.lastTurnSkillFailed[i] = true;
         if (Number(move.Category) === 4) self.statusFailedRound = state.round;
         log('未命中');
         // Miss hook (1282 / 2365): runs only when a move with that effect misses.
@@ -2446,8 +2590,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         continue;
       }
     }
-    if (!bafangActive && !wuweiForceExec && blindCancelsAttack(self, move, () => battleRandom(state), log)) continue;
-    const strike=effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, power:move.Power, movedFirst:firstSide===i, slot}, data);
+    if (!bafangActive && !wuweiForceExec && blindCancelsAttack(self, move, () => battleRandom(state), log)) {
+      state.lastTurnSkillFailed[i] = true;
+      continue;
+    }
+    const strike=effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, power:move.Power, movedFirst:firstSide===i, slot, ignoreAttackImmune: beforeIgnoreAtkImm}, data);
+    // 4599 往生虚冥叹 (2108): 下次攻击变威力 +40*命起 且无视对手坚硬特性减伤
+    if ([1, 2].includes(Number(move.Category))) {
+      const sj2108 = consumeSuojie2108Buff(self);
+      if (sj2108 && sj2108.powerAdd > 0) {
+        strike.power += sj2108.powerAdd;
+        strike._ignoreJianying = true;
+      }
+      // 4354 黯穹之尘：命中时消耗并使当回合攻击伤害额外提升 80%（×1.8）
+      if (sateConsumeDustOnHit(self, move, log)) {
+        applyOutgoingAmp(strike, 80, {extra: true});
+      }
+    }
     applySkillHook('power', effects, strike);
     // 变威力（PVE 百科「变威力」；simulation-battle-system 引官方说明 L128）：本技能的命中效果改了威力，
     // 即按当前状态重新结算伤害。变威力不受烧伤等面板威力减半影响，结算靠前的增伤
@@ -2537,6 +2696,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       // 圣光莫妮卡 宁界之律：最优系别计算克制系数（攻方取最高、守方5层取最低，冲突按当前系别）
       factor = applyNingjieOptimalEffectiveness(factor, effectiveMoveType, self, target, i, state, data, strike, strikeEffectiveness);
       if ((state.boss ?? 0) === 0 && traitHasPassive(target, self, state, 'inkalosTypeCapPassive') && factor > 2) factor = 2;
+      strike.factor = factor;
       let same=strike.forceStab ? 1.5 : stabMultiplier(self.type,effectiveMoveType,data);
       if (self.traitState?.['passive:dragonStab']?.a === 1 && effectiveMoveType === 15) same = 1.5;
       // Effect 886 next-attack defense ignore & 1304 timed ignoreDefPct aura
@@ -2705,6 +2865,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         dealt = loseHp(target, piped);
         if (dealt > 0) {
           state._roundAtkDmg = (state._roundAtkDmg ?? 0) + dealt;
+          self._thisRoundAttackDmgDealt = (self._thisRoundAttackDmgDealt ?? 0) + dealt;
         }
         if (shunshaOrigHp > 0 && target.hp <= 0) {
           applyDevilCurseSameHpKill(state, self, target, shunshaOrigHp, log, syncTeamCounts);
@@ -2733,7 +2894,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           const toxHit = toxChance >= 100 ? true : (!meanRoll && toxChance > 0 && battleRandom(state) * 100 < toxChance);
           if (toxHit) {
             log(`${self.name} 触发「${toxCh.name}」特性`);
-            applyStatus(target, toxCh.statusId, null, log, self, false, () => battleRandom(state), {activeToxic: true});
+            if (zhaoyunBlocksStatus(target, state)) {
+              log(`${target.name} 龙胆魂免抵挡了主动毒特性`);
+            } else {
+              applyStatus(target, toxCh.statusId, null, log, self, false, () => battleRandom(state), {activeToxic: true});
+            }
           }
         }
         if (spTreatAsLethal && effectivePipeAmt >= hpBeforeHit && hpBeforeHit > 0) {
@@ -2804,10 +2969,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       instantKill: tgt => executeInstantKill(state, self, tgt, log, {syncTeamCountsFn: syncTeamCounts, noteKoFn: noteKo}),
       _convertedAttackResolved: Boolean(strike._convertedAttackResolved),
     }, data);
-    const hitEffectsDisabledByAura = !wuweiForceExec && (self.effects || []).some(e =>
-      !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'disableHitEffects'
+    // 技能命中时（晚于初伤、早于技效）：4421 赵云吸3/6项能力+3分支状态结算（含属性技能）；4554 圣谕邪魇按形态附加圣诰/邪诲
+    if (self.hp > 0 && target.hp > 0) {
+      zhaoyunOnHitSkill(self, target, state, actx);
+      if (attackResolved && [1, 2].includes(Number(move.Category))) {
+        xieyanOnSelfAttackHit(self, target, state, log);
+      }
+    }
+    const disableHitFx = !wuweiForceExec && (self.effects || []).find(e =>
+      !e.delay && (e.turns == null || e.turns > 0) && (e.hits == null || e.hits > 0) && e.spec?.op === 'disableHitEffects'
       && (!e.spec.attacksOnly || [1, 2].includes(Number(move.Category)))
     );
+    const hitEffectsDisabledByZhaoyun = !wuweiForceExec && [1, 2].includes(Number(move.Category)) && zhaoyunDisableFoeAtkHitEffects(target, state);
+    const hitEffectsDisabledByAura = Boolean(disableHitFx) || hitEffectsDisabledByZhaoyun;
+    if (disableHitFx && disableHitFx.hits != null) {
+      disableHitFx.hits -= 1;
+      if (disableHitFx.hits <= 0) self.effects = self.effects.filter(e => e !== disableHitFx);
+    }
     if (self._nextMoveNoEffect > 0 && !wuweiForceExec) {
       self._nextMoveNoEffect -= 1;
       log(`${self.name} 本次技能附加效果因对手遗产效果失效`);
@@ -2827,6 +3005,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (self.effects?.length) {
       procDealtAuras(self, actx);
       procAfterAttackSpecOps(self, target, actx, attackResolved);
+    }
+    // 4554 圣谕邪魇 圣诰/邪诲全局受击后结算（不限攻击方）：先触发全层效果，再按红伤 > 面板威力掉 1 层
+    if (attackResolved && [1, 2].includes(Number(move.Category)) && target.hp > 0) {
+      procXieyanMarksAfterDamage(self, target, effMove, dealt, actx);
     }
     if(self.hp>0 && self.traits?.length) {
       emit('afterSkill', actx, self.traits);
@@ -3085,7 +3267,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       delete f.traitState['longyan:cureWatch'];
       log(`${f.name} 目标异常状态解除，恢复全部体力（+${g}）`);
     }
+    tickSuojieEntryImm(f);
+    tickMoruierBlessingTurnEnd(f, log);
+    flushXieyanAnnihilateEnd(f, log);
   }
+  zhaoyunTickTurnEnd(state, log);
   // 新版未击败时点（晚于回合结束与扣减点，只要自身存活即结算，不受对手是否阵亡影响）：影翼首回合护罩增伤、天启星魂异常结束转星盘与再星启闭环、乔特鲁德受异常回血、莫妮卡 1909 满血
   for (const f of endOrder) {
     if (f.hp > 0) {

@@ -485,11 +485,14 @@ reg(977, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(1005, {hooks: ['afterAttack'], apply(ctx, args) {
-  const amount = ctx.self.maxHp / args[0];
+  const missing = Math.max(0, ctx.self.maxHp - ctx.self.hp);
+  const amount = Math.floor(ctx.self.maxHp / args[0]);
+  const cap = Math.min(missing, amount);
   const gained = skillHeal(ctx, ctx.self, amount);
   ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
-  const n = applyChanneledDamage(ctx, ctx.target, amount, 'percent');
-  ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（最大体力）`); return n>0 || gained>0;
+  const n = cap > 0 ? applyChanneledDamage(ctx, ctx.target, cap, 'percent') : 0;
+  if (n > 0) ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（吃月亮）`);
+  return n > 0 || gained > 0;
 }});
 
 reg(1145, {hooks: ['afterAttack'], apply(ctx, args) {

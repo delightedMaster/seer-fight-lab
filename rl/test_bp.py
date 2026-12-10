@@ -179,7 +179,7 @@ class TestPeakBPEngine(unittest.TestCase):
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 39)
+        self.assertEqual(len(roster), 45)
         by_id = {int(r["id"]): r for r in roster}
         for mid, expected_lim in [
             (3637, None),
@@ -191,6 +191,12 @@ class TestPeakBPEngine(unittest.TestCase):
             (13311, None),
             (4947, None),
             (4661, "限3"),
+            (4599, None),
+            (3414, None),
+            (3613, None),
+            (4421, None),
+            (4354, "限2"),
+            (4554, "限2"),
         ]:
             self.assertIn(mid, by_id, f"missing {mid} in live READY roster")
             self.assertEqual(by_id[mid]["limit"], expected_lim, f"{mid} limit mismatch")
@@ -267,7 +273,7 @@ class TestPeakBPEngine(unittest.TestCase):
         net = SeerEntityTransformer(
             fighter_dim=122, monster_vocab_size=38, move_vocab_size=190,
             d_model=32, nhead=4, num_layers=2, dim_feedforward=64,
-            use_slot_emb=True, use_history=True, history_len=6, history_dim=18,
+            use_slot_emb=True, use_history=True, history_len=6, history_dim=20,
         )
         net.eval()
         g = torch.zeros(1, 34)
@@ -278,11 +284,11 @@ class TestPeakBPEngine(unittest.TestCase):
         a[:, 7:, 32] = 1.0  # identical switch feature vectors across all 6 slots
         mids = torch.zeros(1, 13, dtype=torch.long)
         mask = torch.ones(1, 13, dtype=torch.bool)
-        hist_empty = torch.zeros(1, 6, 18)
+        hist_empty = torch.zeros(1, 6, 20)
         hids_empty = torch.zeros(1, 6, 4, dtype=torch.long)
-        hist_pad_garbage = torch.randn(1, 6, 18)
+        hist_pad_garbage = torch.randn(1, 6, 20)
         hist_pad_garbage[:, :, 0] = 0.0  # valid=0 -> must be masked identically to zeros
-        hist_active = torch.zeros(1, 6, 18)
+        hist_active = torch.zeros(1, 6, 20)
         hist_active[0, 0, 0] = 1.0
         hist_active[0, 0, 1] = 1.0 / 6.0
         hist_active[0, 0, 2] = 1.0
@@ -324,7 +330,7 @@ class TestPeakBPEngine(unittest.TestCase):
             obs0, _ = env.reset()
             self.assertEqual(obs0.fighters.shape, (2, 12, 122))
             self.assertIsNotNone(obs0.history)
-            self.assertEqual(obs0.history.shape, (2, 6, 18))
+            self.assertEqual(obs0.history.shape, (2, 6, 20))
             self.assertEqual(obs0.history_ids.shape, (2, 6, 4))
             obs0, _, _, _, _, _ = env.step(np.array([0, 0], dtype=np.int64), bot1="greedy")
             self.assertTrue((obs0.history[:, 0, 0] > 0.5).all(), "Turn 1 must populate history slot 0 valid=1")

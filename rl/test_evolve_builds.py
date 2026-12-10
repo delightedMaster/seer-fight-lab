@@ -45,6 +45,11 @@ class TestSpecialBuildsPython(unittest.TestCase):
             "gaia4947_atk_hp": "战魂盖亚固执攻体",
             "gaia4947_atk_spd": "战魂盖亚开朗攻速",
             "wuwei_sum": "无为三无限总和流",
+            "suojie_atk_bulk": "灵巢攻盾体",
+            "soren_atk_hp": "索伦森专属攻体",
+            "moruier_atk_bulk": "草王攻盾三阵",
+            "zhaoyun_atk_hp": "赵云固执爆攻体",
+            "sate_odd_hp": "萨特奇数体攻体",
         }
         for k, v in expected.items():
             self.assertEqual(evolve_builds.ARCH_CN.get(k), v)

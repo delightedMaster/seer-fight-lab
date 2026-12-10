@@ -28,15 +28,34 @@ OVERLAP_6_IDS = {3788, 3673, 3056, 4500, 3550, 4643}
 DEFAULT_MODELS = ["teacher", "rl_260", "heuristic", "peak_script"]
 
 
-def load_compat_model(ckpt_path: Path, env_dims: dict, device: torch.device) -> tuple[SeerEntityTransformer, dict]:
+def load_compat_model(
+    ckpt_path: Path,
+    env_dims: dict,
+    device: torch.device,
+    env_info: dict | None = None,
+) -> tuple[SeerEntityTransformer, dict]:
     src_model, meta = load_checkpoint(ckpt_path, device)
     cfg = dict(src_model.config)
-    if cfg.get("fighter_dim") != env_dims["fighter"] or cfg.get("global_dim") != env_dims["global"] or cfg.get("action_dim") != env_dims["action"]:
+    env_hdim = int(env_dims.get("history", cfg.get("history_dim", 20)))
+    env_m_vocab = int((env_info or {}).get("monster_vocab_size", cfg.get("monster_vocab_size", 64)))
+    env_mv_vocab = int((env_info or {}).get("move_vocab_size", cfg.get("move_vocab_size", 256)))
+    if (
+        cfg.get("fighter_dim") != env_dims["fighter"]
+        or cfg.get("global_dim") != env_dims["global"]
+        or cfg.get("action_dim") != env_dims["action"]
+        or (cfg.get("use_history", False) and cfg.get("history_dim") != env_hdim)
+        or cfg.get("monster_vocab_size") != env_m_vocab
+        or cfg.get("move_vocab_size") != env_mv_vocab
+    ):
         cfg["global_dim"] = env_dims["global"]
         cfg["fighter_dim"] = env_dims["fighter"]
         cfg["action_dim"] = env_dims["action"]
+        if cfg.get("use_history", False):
+            cfg["history_dim"] = env_hdim
+        cfg["monster_vocab_size"] = env_m_vocab
+        cfg["move_vocab_size"] = env_mv_vocab
         compat = SeerEntityTransformer(**cfg).to(device)
-        load_state_dict_compat(compat, src_model.state_dict())
+        load_state_dict_compat(compat, src_model.state_dict(), src_meta=meta, dst_meta=env_info)
         compat.eval()
         return compat, meta
     src_model.eval()
@@ -49,6 +68,7 @@ def make_mirrored_teams(
     rule_mode: str = "sports",
     seed: int = 20261207,
     subset_indices: list[int] | None = None,
+    allowed_indices: list[int] | None = None,
 ) -> tuple[list[list[list[int]]], list[int]]:
     """Generate `num_games` mirrored pairs: game 2k is (T1, T2), game 2k+1 is (T2, T1) with same seed."""
     assert num_games % 2 == 0, "num_games must be even for mirrored pairing"
@@ -60,13 +80,43 @@ def make_mirrored_teams(
             t1 = [int(x) for x in rng.permutation(subset_indices)]
             t2 = [int(x) for x in rng.permutation(subset_indices)]
         else:
-            t1 = _sample_legal_team(rng, roster, 6, rule_mode)
-            t2 = _sample_legal_team(rng, roster, 6, rule_mode)
+            t1 = _sample_legal_team(rng, roster, 6, rule_mode, allowed_indices=allowed_indices)
+            t2 = _sample_legal_team(rng, roster, 6, rule_mode, allowed_indices=allowed_indices)
         s = int(50000 + k * 7)
         teams.append([t1, t2])
         seeds.append(s)
         teams.append([t2, t1])
         seeds.append(s)
+    return teams, seeds
+
+
+def make_sparring_teams(
+    roster: list[dict],
+    num_games: int,
+    core_indices: list[int],
+    sparring_indices: list[int],
+    rule_mode: str = "sports",
+    sparring_max: int = 2,
+    seed: int = 20261209,
+) -> tuple[list[list[list[int]]], list[int]]:
+    """Generate asymmetric Core (Side A) vs Core+Sparring (Side B, 100% injecting 1..K sparring pets) teams."""
+    rng = np.random.default_rng(seed)
+    teams: list[list[list[int]]] = []
+    seeds: list[int] = []
+    for k in range(num_games):
+        t_core = _sample_legal_team(rng, roster, 6, rule_mode, allowed_indices=core_indices)
+        t_spar = _sample_legal_team(
+            rng,
+            roster,
+            6,
+            rule_mode,
+            allowed_indices=core_indices,
+            sparring_indices=sparring_indices,
+            sparring_rate=1.0,
+            sparring_max=sparring_max,
+        )
+        teams.append([t_core, t_spar])
+        seeds.append(int(70000 + k * 7))
     return teams, seeds
 
 
@@ -229,7 +279,10 @@ def main() -> None:
     p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
-    p.add_argument("--games-full", type=int, default=64, help="Even number of mirrored games per pair (30-pet pool)")
+    p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
+    p.add_argument("--sparring-max", type=int, default=2)
+    p.add_argument("--games-full", type=int, default=64, help="Even number of mirrored games per pair (Core pool)")
+    p.add_argument("--games-sparring", type=int, default=0, help="Asymmetric Core-vs-Sparring games per opponent bot")
     p.add_argument("--games-overlap", type=int, default=48, help="Even number of mirrored games per pair (6-pet overlap pool)")
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--envs-per-worker", type=int, default=4)
@@ -249,17 +302,21 @@ def main() -> None:
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
+        pool_mode=args.pool_mode,
+        sparring_rate=0.0,
+        sparring_max=args.sparring_max,
     ) as env:
-        rl_model, meta = load_compat_model(ckpt_path, env.dims, device)
+        rl_model, meta = load_compat_model(ckpt_path, env.dims, device, env_info=env.info)
         nn_models: dict[str, SeerEntityTransformer] = {"rl_260": rl_model}
         models_list = list(DEFAULT_MODELS)
         print(
             f"[bench] Loaded rl_260={ckpt_path} on {device} "
-            f"(update={meta.get('update')}, steps={meta.get('total_steps')}, env_dims={env.dims})",
+            f"(update={meta.get('update')}, steps={meta.get('total_steps')}, "
+            f"pool={args.pool_mode} core={len(env.core_indices)} spar={len(env.sparring_indices)}, env_dims={env.dims})",
             flush=True,
         )
         if args.bc_ckpt and Path(args.bc_ckpt).exists():
-            bc_model, bc_meta = load_compat_model(Path(args.bc_ckpt), env.dims, device)
+            bc_model, bc_meta = load_compat_model(Path(args.bc_ckpt), env.dims, device, env_info=env.info)
             nn_models["bc_6v6"] = bc_model
             models_list = ["teacher", "bc_6v6", "rl_260", "heuristic", "peak_script"]
             print(
@@ -268,11 +325,53 @@ def main() -> None:
                 flush=True,
             )
 
-        teams_full, seeds_full = make_mirrored_teams(env.roster, args.games_full, rule_mode="sports", seed=20261207)
+        core_allowed = env.core_indices if args.pool_mode != "all" else None
+        pool_label = f"{len(env.core_indices)}-Pet Core" if core_allowed is not None else f"{len(env.roster)}-Pet Full"
+        teams_full, seeds_full = make_mirrored_teams(
+            env.roster, args.games_full, rule_mode="sports", seed=20261207, allowed_indices=core_allowed
+        )
         res_full = run_arena(
-            "Arena 1: 30-Pet Sports 6v6 Full Pool", env, teams_full, seeds_full, models_list, nn_models, device
+            f"Arena 1: {pool_label} Sports 6v6 Pool", env, teams_full, seeds_full, models_list, nn_models, device
         )
         arenas = [res_full]
+
+        if args.games_sparring > 0 and len(env.sparring_indices) > 0:
+            teams_sp, seeds_sp = make_sparring_teams(
+                env.roster,
+                args.games_sparring,
+                env.core_indices,
+                env.sparring_indices,
+                rule_mode="sports",
+                sparring_max=args.sparring_max,
+                seed=20261209,
+            )
+            print(
+                f"\n==================== Arena Sparring: {len(env.core_indices)}-Pet Core (Side A) vs "
+                f"{len(env.sparring_indices)}-Pet Sparring-Injected (Side B, {args.games_sparring}g) ====================",
+                flush=True,
+            )
+            sp_results: dict[str, dict[str, dict]] = {}
+            cand_names = [n for n in ["rl_260", "bc_6v6", "teacher"] if n in models_list]
+            opp_bots = ["teacher", "teacher_d1", "heuristic", "peak_script"]
+            for cname in cand_names:
+                sp_results[cname] = {}
+                for obot in opp_bots:
+                    r = play_matchup(env, cname, obot, teams_sp, seeds_sp, nn_models, device)
+                    sp_results[cname][obot] = r
+                    print(
+                        f"  {cname:11s} (Core) vs {obot:11s} (Spar) | score={r['score']*100:5.1f}% "
+                        f"(W{r['wins']:2d} / D{r['draws']:2d} / L{r['losses']:2d}) "
+                        f"| avg_steps={r['avg_steps']:4.1f} | {r['elapsed_s']:5.1f}s",
+                        flush=True,
+                    )
+            arenas.append(
+                {
+                    "label": f"Arena Sparring: {len(env.core_indices)} Core vs {len(env.sparring_indices)} Sparring",
+                    "games_per_pair": len(teams_sp),
+                    "sparring_max": args.sparring_max,
+                    "results": sp_results,
+                }
+            )
 
         if args.games_overlap > 0:
             overlap_idx = [i for i, r in enumerate(env.roster) if int(r["id"]) in OVERLAP_6_IDS]

@@ -189,7 +189,7 @@ def main() -> None:
         dropout=args.dropout,
         use_history=has_hist,
         history_len=int(h_all.shape[1]) if has_hist else int(dims.get("history_len", 6)),
-        history_dim=int(h_all.shape[2]) if has_hist else int(dims.get("history", 18)),
+        history_dim=int(h_all.shape[2]) if has_hist else int(dims.get("history", 20)),
     ).to(device)
 
     if args.init_ckpt and Path(args.init_ckpt).exists():
@@ -200,9 +200,15 @@ def main() -> None:
     n_params = sum(x.numel() for x in model.parameters())
     print(f"[bc] SeerEntityTransformer params: {n_params:,}", flush=True)
 
-    # Keep large arrays in pinned CPU memory if >400k samples, otherwise stage directly on GPU
-    stage_on_gpu = (device.type == "cuda") and (N <= 400_000)
+    # Stage datasets directly on GPU when VRAM >= 10GB and N <= 450k (400k takes ~3.5GB); else stream from CPU
+    gpu_vram_gb = (
+        torch.cuda.get_device_properties(device).total_memory / (1024 ** 3)
+        if device.type == "cuda"
+        else 0.0
+    )
+    stage_on_gpu = (device.type == "cuda") and (N <= 450_000) and (gpu_vram_gb >= 10.0)
     store_dev = device if stage_on_gpu else torch.device("cpu")
+    print(f"[bc] Dataset staging: {store_dev} (N={N:,}, gpu_vram={gpu_vram_gb:.1f}GB)", flush=True)
     t_g = torch.from_numpy(g_all).to(store_dev)
     t_f = torch.from_numpy(f_all).to(store_dev)
     t_fid = torch.from_numpy(fid_all).to(store_dev)
@@ -392,6 +398,9 @@ def main() -> None:
             "update": 0,
             "total_steps": 0,
             "team_size": int(meta["team_size"]),
+            "pool_mode": meta.get("pool_mode", "core_vs_sparring"),
+            "core_ids": meta.get("core_ids"),
+            "sparring_ids": meta.get("sparring_ids"),
             "roster": meta["roster"],
             "monster_vocab": meta["monster_vocab"],
             "move_vocab": meta["move_vocab"],

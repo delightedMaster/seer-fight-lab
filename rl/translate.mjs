@@ -52,15 +52,36 @@ function translateResistance(resObj) {
   if (!resObj || !resObj.enabled) return null;
   const resistAll = Number(resObj.resist_all ?? 0);
   const byStatusId = {};
+  const ctlEntries = [];
   for (const slot of resObj.ctl || []) {
-    if (!slot || !slot.idx) continue;
+    if (!slot || slot.idx == null) continue;
+    // Note: client status idx=0 is 麻痹 (valid control status when resistance is enabled!).
+    const engId = engineStatusFromClient(Number(slot.idx));
+    const pct = Number(slot.pct ?? 0);
+    if (engId != null) {
+      byStatusId[engId] = pct;
+      ctlEntries.push({engId, pct});
+    }
+  }
+  for (const slot of resObj.weak || []) {
+    if (!slot || slot.idx == null || !Number(slot.idx)) continue;
     const engId = engineStatusFromClient(Number(slot.idx));
     if (engId != null) {
       byStatusId[engId] = Number(slot.pct ?? 0);
     }
   }
+  ctlEntries.sort((a, b) => b.pct - a.pct);
+  const pri = ctlEntries[0] ?? null;
+  const sec = ctlEntries.find(e => e.engId !== pri?.engId) ?? null;
   return {
     byStatusId,
+    fixedPct: Number(resObj.regular?.pct ?? 0),
+    percentPct: Number(resObj.percent?.pct ?? 0),
+    critPct: Number(resObj.crit?.pct ?? 0),
+    primary: pri ? pri.engId : null,
+    primaryPct: pri ? pri.pct : 0,
+    secondary: sec ? sec.engId : null,
+    secondaryPct: sec ? sec.pct : 0,
     otherPct: resistAll,
   };
 }
@@ -98,12 +119,14 @@ function translateStatusesAndEffects(statusList, signsList, maxHp) {
     } else if (sid === 120) {
       // 武道
       traitState['wudao:state'] = {path: Math.max(0, Math.min(2, lv)), reversed: false};
-    } else if (sid === 187) {
-      // 永昌玺 / 类似计数
-      traitState['counter:yongchang'] = {k: 'counter', a: 1, n: lv};
+    } else if (sid === 100 || sid === 179) {
+      // 异常免疫 (signIcon_fight 100 / 179)
+      effects.push({id: 48, kind: 'round', turns: rounds > 0 ? rounds : 1, immuneStatus: true});
+      continue;
     }
     if (rounds > 0) {
-      effects.push({id: sid, kind: 'round', turns: rounds});
+      // Keep client sign ID separate from engine SideEffect IDs (avoids collision with e.g. 48/191/821).
+      effects.push({id: null, signId: sid, kind: 'round', turns: rounds});
     }
   }
 
@@ -292,76 +315,105 @@ function inferTakenAction(turnRec, side, team, activeSlot, moveById) {
   return null;
 }
 
-function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx) {
+function applyBenchHpList(team, benchList, liveView, isFoe) {
+  if (!Array.isArray(benchList) || !benchList.length) return;
+  for (const b of benchList) {
+    const ct = Number(b.catch_time ?? b.id ?? 0);
+    const pid = Number(b.pet_id ?? 0);
+    const slot = findPetSlot(team, {catchTime: ct, petId: pid});
+    if (slot < 0) continue;
+    const f = team[slot];
+    const maxHp = Number(b.max_hp ?? 0);
+    const hp = Math.max(0, Number(b.hp ?? f.hp));
+    if (maxHp > 0) {
+      f.maxHp = maxHp;
+      f.hp = Math.min(hp, maxHp);
+    } else if (hp === 0) {
+      f.hp = 0;
+    }
+    if (isFoe && liveView) {
+      if (f.hp <= 0) {
+        liveView.lastSeenHp[slot] = 0;
+      } else if (liveView.revealed[slot]) {
+        liveView.lastSeenHp[slot] = f.hp;
+        liveView.lastSeenMaxHp[slot] = f.maxHp;
+      }
+    }
+  }
+}
+
+function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx, side = 'player') {
   const {moveById} = ctx;
-  const sideMap = {player: 0, enemy: 1};
+  const selfName = side === 'enemy' ? 'enemy' : 'player';
+  const foeName = side === 'enemy' ? 'player' : 'enemy';
+  const selfIdx = side === 'enemy' ? 1 : 0;
+  const foeIdx = 1 - selfIdx;
   const acts = turnRec.actions || [];
   const skillActs = acts.filter(a => a.action_type === 'skill');
   const firstSkill = skillActs[0] || null;
-  const secondSkill = skillActs[1] || null;
 
-  const pSkill = skillActs.find(a => a.side === 'player') || null;
-  const eSkill = skillActs.find(a => a.side === 'enemy') || null;
-  const pItem = acts.find(a => a.side === 'player' && a.action_type === 'item') || null;
-  const eItem = acts.find(a => a.side === 'enemy' && a.action_type === 'item') || null;
-  const pSw = acts.find(a => a.side === 'player' && a.action_type === 'switch') || null;
-  const eSw = acts.find(a => a.side === 'enemy' && a.action_type === 'switch') || null;
+  const mySkill = skillActs.find(a => a.side === selfName) || null;
+  const foeSkill = skillActs.find(a => a.side === foeName) || null;
+  const myItem = acts.find(a => a.side === selfName && a.action_type === 'item') || null;
+  const foeItem = acts.find(a => a.side === foeName && a.action_type === 'item') || null;
+  const mySw = acts.find(a => a.side === selfName && a.action_type === 'switch') || null;
+  const foeSw = acts.find(a => a.side === foeName && a.action_type === 'switch') || null;
 
-  const foeSlotBefore = activeBefore[1];
-  const mySlotBefore = activeBefore[0];
+  const foeSlotBefore = activeBefore[foeIdx];
+  const mySlotBefore = activeBefore[selfIdx];
 
   // Track opponent revealed moves, skill cast counts, & last-seen HP
-  if (pSkill?.skill_id && liveView.selfCastCounts && mySlotBefore < liveView.selfCastCounts.length) {
+  if (mySkill?.skill_id && liveView.selfCastCounts && mySlotBefore < liveView.selfCastCounts.length) {
     liveView.selfCastCounts[mySlotBefore] += 1;
   }
-  if (eSkill?.skill_id) {
+  if (foeSkill?.skill_id) {
     if (liveView.revealedMoves[foeSlotBefore]) {
-      liveView.revealedMoves[foeSlotBefore].add(Number(eSkill.skill_id));
+      liveView.revealedMoves[foeSlotBefore].add(Number(foeSkill.skill_id));
     }
     if (liveView.foeCastCounts && foeSlotBefore < liveView.foeCastCounts.length) {
       liveView.foeCastCounts[foeSlotBefore] += 1;
     }
   }
-  if (eSw) {
-    const newSlot = findPetSlot(teams[1], {
-      catchTime: Number(eSw.to_catch_time ?? 0),
-      petId: Number(eSw.to_pet_id ?? 0),
+  if (foeSw) {
+    const newSlot = findPetSlot(teams[foeIdx], {
+      catchTime: Number(foeSw.to_catch_time ?? 0),
+      petId: Number(foeSw.to_pet_id ?? 0),
     });
     if (newSlot >= 0) {
       liveView.revealed[newSlot] = true;
-      liveView.lastSeenHp[newSlot] = Number(eSw.hp ?? teams[1][newSlot].hp);
-      liveView.lastSeenMaxHp[newSlot] = Number(eSw.max_hp ?? teams[1][newSlot].maxHp);
+      liveView.lastSeenHp[newSlot] = Number(foeSw.hp ?? teams[foeIdx][newSlot].hp);
+      liveView.lastSeenMaxHp[newSlot] = Number(foeSw.max_hp ?? teams[foeIdx][newSlot].maxHp);
     }
   }
 
   // Equal-priority speed relation inference
   let equalPrioRace = 0;
   let selfWentFirst = 0;
-  if (pSkill && eSkill && firstSkill) {
-    selfWentFirst = firstSkill.side === 'player' ? 1 : -1;
-    const mvP = moveById.get(Number(pSkill.skill_id));
-    const mvE = moveById.get(Number(eSkill.skill_id));
-    const prP = pSkill.priority ?? mvP?.Priority ?? 0;
-    const prE = eSkill.priority ?? mvE?.Priority ?? 0;
-    if (prP === prE) {
+  if (mySkill && foeSkill && firstSkill) {
+    selfWentFirst = firstSkill.side === selfName ? 1 : -1;
+    const mvMy = moveById.get(Number(mySkill.skill_id));
+    const mvFoe = moveById.get(Number(foeSkill.skill_id));
+    const prMy = mySkill.priority ?? mvMy?.Priority ?? 0;
+    const prFoe = foeSkill.priority ?? mvFoe?.Priority ?? 0;
+    if (prMy === prFoe) {
       equalPrioRace = 1;
       const key = `${mySlotBefore}:${foeSlotBefore}`;
-      const mySt = teams[0][mySlotBefore]?.stages?.spd ?? 0;
-      const foeSt = teams[1][foeSlotBefore]?.stages?.spd ?? 0;
+      const mySt = teams[selfIdx][mySlotBefore]?.stages?.spd ?? 0;
+      const foeSt = teams[foeIdx][foeSlotBefore]?.stages?.spd ?? 0;
       if (selfWentFirst > 0 && mySt <= foeSt) liveView.speedRel.set(key, 1);
       else if (selfWentFirst < 0 && mySt >= foeSt) liveView.speedRel.set(key, -1);
     }
   } else if (firstSkill) {
-    selfWentFirst = firstSkill.side === 'player' ? 1 : -1;
+    selfWentFirst = firstSkill.side === selfName ? 1 : -1;
   }
 
-  const foeMv = eSkill ? moveById.get(Number(eSkill.skill_id)) : null;
+  const foeMv = foeSkill ? moveById.get(Number(foeSkill.skill_id)) : null;
   const foeCat = foeMv ? Number(foeMv.Category) : 0;
-  const myMaxHp = Math.max(1, teams[0][mySlotBefore]?.maxHp ?? 1);
-  const foeMaxHp = Math.max(1, teams[1][foeSlotBefore]?.maxHp ?? 1);
+  const myMaxHp = Math.max(1, teams[selfIdx][mySlotBefore]?.maxHp ?? 1);
+  const foeMaxHp = Math.max(1, teams[foeIdx][foeSlotBefore]?.maxHp ?? 1);
 
-  const foeDmgRatio = Math.min(2, Number(eSkill?.damage ?? 0) / myMaxHp);
-  const selfDmgRatio = Math.min(2, Number(pSkill?.damage ?? 0) / foeMaxHp);
+  const foeDmgRatio = Math.min(2, Number(foeSkill?.damage ?? 0) / myMaxHp);
+  const selfDmgRatio = Math.min(2, Number(mySkill?.damage ?? 0) / foeMaxHp);
   liveView.lastTurn = {
     hasPrev: 1,
     selfWentFirst,
@@ -369,40 +421,46 @@ function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx) {
     foePhys: foeCat === 1 ? 1 : 0,
     foeSpec: foeCat === 2 ? 1 : 0,
     foeStatus: foeCat === 4 ? 1 : 0,
-    foeSwitchOrItem: (eSw || eItem) ? 1 : 0,
+    foeSwitchOrItem: (foeSw || foeItem) ? 1 : 0,
     foeMovePrio: foeMv ? Number(foeMv.Priority ?? 0) / 5 : 0,
     foeDmgDealtRatio: foeDmgRatio,
     selfDmgDealtRatio: selfDmgRatio,
-    selfSwitched: pSw ? 1 : 0,
-    foeSwitched: eSw ? 1 : 0,
+    selfSwitched: mySw ? 1 : 0,
+    foeSwitched: foeSw ? 1 : 0,
   };
 
+  const isSkillFailedAction = (act) => Boolean(
+    act && (
+      (Array.isArray(act.skill_result) && act.skill_result.includes(1)) ||
+      (Number(act.skill_id ?? 0) > 0 && act.atk_times === 0)
+    )
+  );
   if (!Array.isArray(liveView.history)) liveView.history = [];
   liveView.history.unshift({
     valid: 1,
     mySlot: mySlotBefore,
     foeSlot: foeSlotBefore,
-    myPetId: Number(teams[0][mySlotBefore]?.monsterId ?? 0),
-    foePetId: Number(teams[1][foeSlotBefore]?.monsterId ?? 0),
-    myActKind: pSkill ? 0 : (pSw ? 1 : (pItem ? 2 : 3)),
-    foeActKind: eSkill ? 0 : (eSw ? 1 : (eItem ? 2 : 3)),
-    myMoveId: pSkill?.skill_id ? Number(pSkill.skill_id) : 0,
-    foeMoveId: eSkill?.skill_id ? Number(eSkill.skill_id) : 0,
+    myPetId: Number(teams[selfIdx][mySlotBefore]?.monsterId ?? 0),
+    foePetId: Number(teams[foeIdx][foeSlotBefore]?.monsterId ?? 0),
+    myActKind: mySkill ? 0 : (mySw ? 1 : (myItem ? 2 : 3)),
+    foeActKind: foeSkill ? 0 : (foeSw ? 1 : (foeItem ? 2 : 3)),
+    myMoveId: mySkill?.skill_id ? Number(mySkill.skill_id) : 0,
+    foeMoveId: foeSkill?.skill_id ? Number(foeSkill.skill_id) : 0,
     selfWentFirst,
     equalPrioRace,
     selfDmgRatio,
     foeDmgRatio,
-    selfDied: (teams[0][mySlotBefore]?.hp ?? 1) <= 0 ? 1 : 0,
-    foeDied: (teams[1][foeSlotBefore]?.hp ?? 1) <= 0 ? 1 : 0,
+    selfDied: (teams[selfIdx][mySlotBefore]?.hp ?? 1) <= 0 ? 1 : 0,
+    foeDied: (teams[foeIdx][foeSlotBefore]?.hp ?? 1) <= 0 ? 1 : 0,
+    mySkillFailed: isSkillFailedAction(mySkill) ? 1 : 0,
+    foeSkillFailed: isSkillFailedAction(foeSkill) ? 1 : 0,
   });
   if (liveView.history.length > HISTORY_LEN) {
     liveView.history.length = HISTORY_LEN;
   }
 
-  // Update active slots' last-seen HP/revealed
-  const curEnemySlot = teams[1].findIndex(f => f === teams[1][liveView._activeEnemy ?? foeSlotBefore]);
-  for (let k = 0; k < teams[1].length; k++) {
-    if (teams[1][k].hp <= 0) liveView.lastSeenHp[k] = 0;
+  for (let k = 0; k < teams[foeIdx].length; k++) {
+    if (teams[foeIdx][k].hp <= 0) liveView.lastSeenHp[k] = 0;
   }
 }
 
@@ -660,6 +718,12 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
       const snap = turnRec.state?.[sName] || hpRec;
       const rawPetList = sIdx === 0 ? pPets : ePets;
       applyPetSnapshot(f, snap, rawPetList[curSlot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+      if (snap?.bench_hp) {
+        applyBenchHpList(state.teams[sIdx], snap.bench_hp, liveView, sIdx === foeIdx);
+      } else {
+        const chAct = (turnRec.actions || []).find(a => a.side === sName && Array.isArray(a.changehps) && a.changehps.length);
+        if (chAct) applyBenchHpList(state.teams[sIdx], chAct.changehps, liveView, sIdx === foeIdx);
+      }
       if (f) {
         f.turnsOnField = (f.turnsOnField ?? 0) + 1;
         state.fighters[sIdx] = f;
@@ -671,7 +735,7 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
       }
     }
 
-    updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx);
+    updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx, side);
   }
 
   return {
@@ -692,7 +756,7 @@ function summarizeResistance(res) {
   const all = res.resist_all ?? 0;
   const hurt = `暴${crit}/固${reg}/粉${pct}%` + (all ? ` 全+${all}%` : '');
   const ctl = (res.ctl || [])
-    .filter(c => c && c.idx)
+    .filter(c => c && c.idx != null && (c.name || Number(c.pct ?? 0) > 0))
     .map(c => `${c.name}${c.pct}%`);
   return {enabled: true, hurt, ctl};
 }
@@ -856,6 +920,12 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
       const snap = turnRec.state?.[sName] || hpRec;
       const rawList = sIdx === 0 ? pPets : ePets;
       applyPetSnapshot(f, snap, rawList[curSlot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+      if (snap?.bench_hp) {
+        applyBenchHpList(state.teams[sIdx], snap.bench_hp, liveView, sIdx === foeIdx);
+      } else {
+        const chAct = (turnRec.actions || []).find(a => a.side === sName && Array.isArray(a.changehps) && a.changehps.length);
+        if (chAct) applyBenchHpList(state.teams[sIdx], chAct.changehps, liveView, sIdx === foeIdx);
+      }
       if (f) {
         f.turnsOnField = (f.turnsOnField ?? 0) + 1;
         state.fighters[sIdx] = f;
@@ -866,7 +936,7 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
         }
       }
     }
-    updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx);
+    updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx, side);
   }
 
   // Apply live mid-turn updates (ONLY when trigger is switch/item before next 2505 settles!)
@@ -1193,6 +1263,9 @@ function hydrateSimState(live, ctx, seed) {
       }
       if (lf.resistance) {
         sf.resistance = structuredClone(lf.resistance);
+        if (lf.resistance.critPct != null) {
+          sf.critResist = Number(lf.resistance.critPct);
+        }
       }
     }
   }

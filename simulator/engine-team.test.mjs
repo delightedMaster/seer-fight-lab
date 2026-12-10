@@ -164,3 +164,45 @@ test('KO triggers forced replacement, rebirth prevents switch phase, and last-me
   assert.equal(finalState.result, 'A');
   assert.equal(finalState.phase, 'battle');
 });
+
+test('multi-pet round limit decides winner by surviving pet count and draws only when tied', () => {
+  const makePair = () => createBattle(
+    {
+      seed: 101,
+      mode: 'experimental',
+      maxRounds: 2,
+      teams: [
+        [makeCfg(3524), makeCfg(3432), makeCfg(3673)],
+        [makeCfg(3896), makeCfg(3056), makeCfg(3311)],
+      ],
+    },
+    data,
+  );
+
+  // Case 1: A has more surviving pets (3 vs 2) at round limit -> A wins
+  let sA = makePair();
+  sA.teams[1][2].hp = 0;
+  sA = stepBattle(sA, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  assert.equal(sA.result, null);
+  sA = stepBattle(sA, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  assert.equal(sA.round, 2);
+  assert.equal(sA.result, 'A');
+
+  // Case 2: B has more surviving pets (2 vs 3) at round limit -> B wins
+  let sB = makePair();
+  sB.teams[0][2].hp = 0;
+  sB = stepBattle(sB, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  sB = stepBattle(sB, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  assert.equal(sB.round, 2);
+  assert.equal(sB.result, 'B');
+
+  // Case 3: Equal surviving pets (2 vs 2) even with unequal total HP -> draw
+  let sDraw = makePair();
+  sDraw.teams[0][2].hp = 0;
+  sDraw.teams[1][2].hp = 0;
+  sDraw.teams[0][1].hp = 100;
+  sDraw = stepBattle(sDraw, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  sDraw = stepBattle(sDraw, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  assert.equal(sDraw.round, 2);
+  assert.equal(sDraw.result, 'draw');
+});

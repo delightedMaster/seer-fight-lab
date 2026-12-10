@@ -51,7 +51,7 @@ def load_roster_fast() -> list[dict]:
         "import {loadReadyRoster} from './rl/roster.mjs';"
         "const {roster} = loadReadyRoster();"
         "console.log(JSON.stringify(roster.map((r, idx) => "
-        "({idx, id: r.id, rank: r.rank, name: r.name, limit: r.limit, exclusiveGroup: r.exclusiveGroup ?? null}))));"
+        "({idx, id: r.id, rank: r.rank, name: r.name, limit: r.limit, role: r.role ?? 'core', exclusiveGroup: r.exclusiveGroup ?? null}))));"
     )
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", code],
@@ -224,12 +224,20 @@ def run_optimize_mode(
     checkpoint: str | None,
     workers: int,
     seed: int,
+    bag_pool: str = "core",
 ) -> None:
     rng = np.random.default_rng(seed)
     n = len(roster)
+    if bag_pool == "core":
+        my_allowed = [i for i in range(n) if roster[i].get("role", "core") != "sparring"]
+        if len(my_allowed) < 12:
+            my_allowed = list(range(n))
+    else:
+        my_allowed = list(range(n))
+    my_allowed_set = set(my_allowed)
     meta_weights = np.array([priors[i]["weight"] for i in range(n)], dtype=np.float64)
 
-    # 1) Build realistic meta opponent 12-bag field (weighted by real 7d BP stats)
+    # 1) Build realistic meta opponent 12-bag field (weighted by real 7d BP stats; may include sparring opponents)
     field: list[list[int]] = []
     seen_field: set[tuple[int, ...]] = set()
     # Include the canonical top-12 legal meta bag first!
@@ -251,22 +259,28 @@ def run_optimize_mode(
             seen_field.add(key)
             field.append(b)
 
-    print(f"\n=== 巅峰 6v6（12 进 6 · Ban3 Pick6）12 宠背包推荐（模式: {rule_mode}）===")
-    print(f"可用满配精灵池 ({n} 只) | 竞技环境对手池: {len(field)} 套合法 12 宠背包")
+    spar_cnt = n - len(my_allowed)
+    print(f"\n=== 巅峰 6v6（12 进 6 · Ban3 Pick6）12 宠背包推荐（模式: {rule_mode} | 我方池: {bag_pool}）===")
+    print(f"我方候选池: {len(my_allowed)} 只（排除陪练 {spar_cnt} 只）| 竞技环境对手池: {len(field)} 套合法 12 宠背包")
     if rule_mode == "sports":
-        c2, c3, cu = bag_limit_counts(list(range(n)), roster)
-        print(f"限制池约束: 限2 <= 2, 限3 <= 3（当前池内含 限2={c2} 只, 限3={c3} 只, 无限制={cu} 只）")
+        c2, c3, cu = bag_limit_counts(my_allowed, roster)
+        print(f"限制池约束: 限2 <= 2, 限3 <= 3（我方池内含 限2={c2} 只, 限3={c3} 只, 无限制={cu} 只）")
 
     t0 = time.perf_counter()
-    # 2) Initial candidate pool: canonical meta + strength-weighted + uniform legal 12-bags
+    # 2) Initial candidate pool: canonical core bag + strength-weighted + meta-weighted legal 12-bags
     cand_map: dict[tuple[int, ...], tuple[float, float]] = {}
     strength_w = np.exp((model.strength - model.strength.mean()) * 8.0)
 
-    init_bags = [canon]
+    my_canon: list[int] = []
+    for idx in meta_order:
+        if idx in my_allowed_set and len(my_canon) < 12 and is_legal_bag(my_canon + [idx], roster, rule_mode, expected_size=None):
+            my_canon.append(idx)
+    my_canon.sort()
+    init_bags = [my_canon] if len(my_canon) == 12 else []
     for _ in range(pop_size // 2):
-        init_bags.append(sample_legal_bag(rng, roster, size=12, rule_mode=rule_mode, weights=strength_w))
+        init_bags.append(sample_legal_bag(rng, roster, size=12, rule_mode=rule_mode, weights=strength_w, allowed_indices=my_allowed))
     for _ in range(pop_size - len(init_bags)):
-        init_bags.append(sample_legal_bag(rng, roster, size=12, rule_mode=rule_mode, weights=meta_weights))
+        init_bags.append(sample_legal_bag(rng, roster, size=12, rule_mode=rule_mode, weights=meta_weights, allowed_indices=my_allowed))
 
     for b in init_bags:
         key = tuple(sorted(b))
@@ -282,7 +296,7 @@ def run_optimize_mode(
             best_neighbor = None
             best_score = cur_mean
             cur_set = set(cur)
-            outside = [m for m in range(n) if m not in cur_set]
+            outside = [m for m in my_allowed if m not in cur_set]
             # Evaluate legal 1-swaps (sampled if large)
             swaps = [(out_i, in_m) for out_i in range(12) for in_m in outside]
             rng.shuffle(swaps)
@@ -445,6 +459,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Seer Peak 6v6 (12-Ban-3-Pick-6) Bag Recommender & Live BP Advisor")
     p.add_argument("--mode", choices=["optimize", "bp"], default="optimize")
     p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
+    p.add_argument("--bag-pool", choices=["core", "all"], default="core", help="Candidate pool for our 12-bag in optimize mode (core excludes sparring-only monsters)")
     p.add_argument("--matrix", type=str, default=str(DEFAULT_MATRIX_PATH))
     p.add_argument("--build-matrix", action="store_true", help="Force rebuild NxN empirical simulator matchup matrix")
     p.add_argument("--from-6v6-rl", type=str, default=None, help="Calibrate NxN matchup matrix from a trained 6v6 RL checkpoint")
@@ -506,6 +521,7 @@ def main() -> None:
             checkpoint=args.checkpoint,
             workers=args.workers,
             seed=args.seed,
+            bag_pool=args.bag_pool,
         )
 
 

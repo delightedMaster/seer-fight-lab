@@ -3,7 +3,7 @@
   "capturedAt": "2026-12-07T02:00:00+08:00",
   "seasonTag": "1020261113",
   "samplePlayers": 74205,
-  "policy": "满配优先（竞技模式 BP Top 30 + Batch 7 6只 + 13311 SP + Batch 8 2只 全39只覆盖 + 限制池限2≤2、限3≤3 + 3311/13311互斥）",
+  "policy": "核心主力+陪练对手分层架构（Core 37只核心训练池 + Sparring Batch 8-9 8只陪练池，全45只READY覆盖 + 限制池限2≤2、限3≤3 + 3311/13311互斥）",
   "exclusiveGroups": [
     [3311, 13311]
   ],
@@ -45,7 +45,13 @@
     { "rank": 35, "id": 3741, "name": "上古魔尊·库贝萨",   "limit": "限3", "bp": 18380,  "winRate": 47.91, "soulId": "effectIcon:1016", "isAdv": 0, "tier": "限3",  "batch": 7, "coreMoveIds": [32670, 29246, 22193, 26430, 32673] },
     { "rank": 36, "id": 4971, "name": "黄月英",           "limit": null,  "bp": 31724,  "winRate": 46.82, "soulId": "effectIcon:2172", "isAdv": 0, "tier": "限外", "batch": 7, "coreMoveIds": [38662, 29528, 29529, 38663, 38664] },
     { "rank": 37, "id": 13311,"name": "圣光灵神SP",       "limit": null,  "bp": 30086,  "winRate": 46.23, "soulId": "effectIcon:2162", "isAdv": 0, "tier": "限外", "batch": 5, "exclusiveGroup": "3311", "coreMoveIds": [38624, 29502, 29503, 38625, 38626] },
-    { "rank": 38, "id": 4947, "name": "不灭战魂·盖亚",     "limit": null,  "bp": 0,      "winRate": 50.00, "soulId": "effectIcon:2147", "isAdv": 0, "tier": "限外", "batch": 8, "coreMoveIds": [38539, 29457, 29458, 38540, 38541] },
-    { "rank": 39, "id": 4661, "name": "无为觉者",         "limit": "限3", "bp": 8332,   "winRate": 44.74, "soulId": "effectIcon:1862", "isAdv": 0, "tier": "限3",  "batch": 8, "coreMoveIds": [37458, 28780, 28781, 37459, 37460] }
+    { "rank": 38, "id": 4947, "name": "不灭战魂·盖亚",     "limit": null,  "bp": 0,      "winRate": 50.00, "soulId": "effectIcon:2147", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 8, "coreMoveIds": [38539, 29457, 29458, 38540, 38541] },
+    { "rank": 39, "id": 4661, "name": "无为觉者",         "limit": "限3", "bp": 8332,   "winRate": 44.74, "soulId": "effectIcon:1862", "isAdv": 0, "tier": "限3",  "role": "sparring", "batch": 8, "coreMoveIds": [37458, 28780, 28781, 37459, 37460] },
+    { "rank": 40, "id": 4599, "name": "灵巢之主·索杰德尔", "limit": null,  "bp": 80890,  "winRate": 44.14, "soulId": "effectIcon:1805", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 9, "coreMoveIds": [37083, 28583, 28584, 37087, 37088] },
+    { "rank": 41, "id": 3414, "name": "混沌魔君索伦森",   "limit": null,  "bp": 25842,  "winRate": 44.06, "soulId": "effectIcon:728",  "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 9, "coreMoveIds": [30992, 25604, 25605, 30994, 30995] },
+    { "rank": 42, "id": 3613, "name": "芳馨·茉蕊儿",      "limit": null,  "bp": 34267,  "winRate": 45.65, "soulId": "effectIcon:1825", "isAdv": 1, "tier": "限外", "role": "sparring", "batch": 9, "coreMoveIds": [37193, 28646, 26131, 37194, 37195] },
+    { "rank": 43, "id": 4421, "name": "赤胆游龙·赵云",    "limit": null,  "bp": 12000,  "winRate": 47.00, "soulId": "effectIcon:1638", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 9, "coreMoveIds": [36127, 36130, 28088, 36131, 36132] },
+    { "rank": 44, "id": 4354, "name": "狂沙之主·萨特",    "limit": "限2", "bp": 35000,  "winRate": 51.00, "soulId": "effectIcon:2079", "isAdv": 0, "tier": "限2",  "role": "sparring", "batch": 9, "coreMoveIds": [35788, 27923, 27924, 38118, 38348] },
+    { "rank": 45, "id": 4554, "name": "圣谕邪魇",         "limit": "限2", "bp": 30000,  "winRate": 55.00, "soulId": "effectIcon:1764", "isAdv": 0, "tier": "限2",  "role": "sparring", "batch": 9, "coreMoveIds": [36851, 28441, 28442, 36856, 36857] }
   ]
 }

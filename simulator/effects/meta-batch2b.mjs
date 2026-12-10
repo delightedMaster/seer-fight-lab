@@ -405,7 +405,7 @@ export function buildMetaBatch2B(h) {
       }
     }),
     2067: after((c, a) => {
-      h.grantTurn(c.self, 2067, a[0], {spec: {op: 'evade', chance: a[1], endPp: a[2], endHealFrac: a[3]}});
+      h.grantTurn(c.self, 2067, a[0], {spec: {op: 'evade', dodge: a[1], endPp: a[2], endHealFrac: a[3]}});
       c.log(`${c.self.name} ${a[0]} 回合内 ${a[1]}% 闪避对手攻击`);
     }),
     2102: after((c, a) => {

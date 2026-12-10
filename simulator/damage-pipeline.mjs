@@ -13,6 +13,9 @@ import {resolveGaiaWudaoBlock} from './traits/meta-ops-b2a.mjs';
 import {qionghuaOutgoingMul, qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
 import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
+import {moruierDamageCap, sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
+import {sateDamageCapAndHeal} from './traits/meta-ops-b9b.mjs';
+import {addStage, STAT_KEYS} from './effects/ops.mjs';
 import {
   collectIncomingDefenseSpecs,
   consumeIncomingDefenseCharges,
@@ -250,8 +253,8 @@ export function runAttackDamagePipeline({
   }
   traces.AMP_EXTRA = amount;
 
-  // 4. REDUCE_TRAIT (通用特性·坚硬：独立乘算减伤槽位，早于强袭/精神、减伤区与保底)
-  const hardMul = (strike.traitHardMul ?? 1) * characteristicHardnessMul(target);
+  // 4. REDUCE_TRAIT (通用特性·坚硬：独立乘算减伤槽位，早于强袭/精神、减伤区与保底；灵巢 2108 变威力穿坚硬)
+  const hardMul = (strike.traitHardMul ?? 1) * (strike._ignoreJianying ? 1 : characteristicHardnessMul(target));
   if (hardMul !== 1) amount = Math.max(0, Math.floor(amount * hardMul));
   // 特性·强袭/精神：晚于坚硬，对物攻/特攻（含变威力）独立乘算 +8%
   const offCharMul = characteristicOffenseMul(self, move.Category);
@@ -347,6 +350,19 @@ export function runAttackDamagePipeline({
   }
   const capReflect = applyCapAndReflectSpec(target, amount, {ignoreDamageCap: Boolean(strike.ignoreDamageCap), log});
   amount = capReflect.amount;
+  // 3613 芳馨·茉蕊儿觉醒：选攻锁 1/3 攻击伤害；4354 狂沙之主·萨特进阶：高半血锁 1/2 或 1/4 且限伤时先回 1/2 体力
+  amount = moruierDamageCap(target, amount, {state, isSkillAttackDmg: true, ignoreDamageCap: Boolean(strike.ignoreDamageCap), log});
+  amount = sateDamageCapAndHeal(target, self, move, amount, strike.factor ?? 1, {
+    state,
+    data,
+    ignoreDamageCap: Boolean(strike.ignoreDamageCap),
+    healFn: (who, amt) => {
+      const before = who.hp;
+      who.hp = Math.min(who.maxHp, who.hp + Math.max(0, Math.floor(amt)));
+      return who.hp - before;
+    },
+    log,
+  });
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
   if (strike.ignoreDamageCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
     log(`${self.name} 无视了伤害上限限制`);
@@ -381,6 +397,30 @@ export function runAttackDamagePipeline({
         if (afterSpecBlock !== afterGuard) {
           amount = afterSpecBlock;
           if (amount === 0) blocked = true;
+        }
+      }
+      if (amount > 0) {
+        const sorenRes = sorenBlocksIncomingAttackDmg(target, self, amount, {
+          state, ignoreAttackImmune: Boolean(strike.ignoreAttackImmune), log,
+        });
+        if (sorenRes.blocked) {
+          amount = 0;
+          blocked = true;
+        }
+      }
+      if (amount > 0 && !strike.ignoreAttackImmune) {
+        const fx2006 = (target.effects || []).find(e => !e.delay && e.id === 2006 && e.spec?.op === 'attackImmune' && (e.hits == null || e.hits > 0));
+        if (fx2006) {
+          fx2006.hits -= 1;
+          if (fx2006.hits <= 0) target.effects = target.effects.filter(e => e !== fx2006);
+          amount = 0;
+          blocked = true;
+          log(`${target.name} 吸盔抵挡了 ${self.name} 的攻击`);
+          const upAmt = fx2006.spec.onSuccessFoeAllUp ?? 1;
+          if (upAmt > 0 && self.hp > 0) {
+            for (const k of STAT_KEYS) addStage(self, k, upAmt);
+            log(`${self.name} 全属性 +${upAmt}`);
+          }
         }
       }
       if (amount > 0) {

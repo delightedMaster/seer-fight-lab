@@ -27,7 +27,7 @@ export {HISTORY_LEN};
 export const GLOBAL_DIM = 34;
 export const FIGHTER_DIM = 122;
 export const ACTION_DIM = 34;
-export const HISTORY_DIM = 18;
+export const HISTORY_DIM = 20;
 export const HISTORY_ID_DIM = 4;
 export const MAX_STATUS_ID = 28;
 // Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(16), 焚烬(20)
@@ -155,7 +155,12 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   const st = f.stages;
   for (let i = 0; i < STAT_KEYS.length; i++) vec[p++] = (isSelf || isActive) ? clamp((st?.[STAT_KEYS[i]] ?? 0) / 6, -1, 1) : 0;
 
-  // Guard / Aura / Protection flags (10) + precise remaining turn counters
+  // Guard / Aura / Protection flags (10) + precise remaining turn counters.
+  // In live Fog-of-War mode, server packets (2505/signs) do NOT expose round-based skill auras
+  // (封属 blockStatus on self or foe, 狮盔 blockAttack, 弹控 reflectStatus, 续航, 禁疗, 反伤,
+  // 回合增伤/先制/粉伤, 次免/必暴, etc.) — only abnormal status immunity (id 48/191) is visible!
+  // Masking these in liveMode eliminates train/live feature mismatch and forces the Transformer
+  // to infer them from H=6 turn history, while oracle/teacher paths retain full visibility.
   const fx = (isSelf || isActive) ? (f.effects || []) : [];
   let chargeImm = 0;
   let moonTurns = 0;
@@ -173,7 +178,6 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   let hasTurnFixed = 0;
   let hasTurnStage = 0;
   let clearableCnt = 0;
-  // Precise Buff remaining turns (legally visible on hover/status bar in live Seer!)
   let immStatusTurns = 0;
   let reflectStatusTurns = 0;
   let blockStatusTurns = 0;
@@ -186,13 +190,16 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     const op = e.spec?.op;
     const turnsOk = e.turns == null || e.turns > 0;
     const remT = e.turns == null ? 4 : Math.max(0, e.turns);
+    if (!e.delay && turnsOk) {
+      if (e.id === 48 || e.id === 191 || op === 'immuneStatus' || e.immuneStatus) {
+        if (remT > immStatusTurns) immStatusTurns = remT;
+      }
+    }
+    if (liveMode) continue;
     if (!e.delay) {
       if (op === 'immuneStatusCharges') chargeImm += (e.spec.left ?? 0);
       if (e.turns > 0 && op === 'moonNight' && moonTurns === 0) moonTurns = e.turns;
       if (turnsOk) {
-        if (e.id === 48 || e.id === 191 || op === 'immuneStatus' || e.immuneStatus) {
-          if (remT > immStatusTurns) immStatusTurns = remT;
-        }
         if (e.reflectStatus) {
           hasReflectStatus = 1;
           if (remT > reflectStatusTurns) reflectStatusTurns = remT;
@@ -234,12 +241,12 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     }
   }
 
-  const atkImmRem = (isSelf || isActive)
+  const atkImmRem = (!liveMode && (isSelf || isActive))
     ? Math.max(f.attackImmuneHits ?? 0, f.attackImmuneTurns ?? 0, f.attackDamageImmuneHits ?? 0, f.attackDamageImmuneTurns ?? 0)
     : 0;
-  vec[p++] = (isSelf || isActive) && (f.attackImmuneHits > 0 || f.attackImmuneTurns > 0) ? 1 : 0;
-  vec[p++] = (isSelf || isActive) && (f.attackDamageImmuneHits > 0 || f.attackDamageImmuneTurns > 0) ? 1 : 0;
-  vec[p++] = (isSelf || isActive) && (f.mustCritHits > 0 || f.mustCritTurns > 0) ? 1 : 0;
+  vec[p++] = (!liveMode && (isSelf || isActive) && (f.attackImmuneHits > 0 || f.attackImmuneTurns > 0)) ? 1 : 0;
+  vec[p++] = (!liveMode && (isSelf || isActive) && (f.attackDamageImmuneHits > 0 || f.attackDamageImmuneTurns > 0)) ? 1 : 0;
+  vec[p++] = (!liveMode && (isSelf || isActive) && (f.mustCritHits > 0 || f.mustCritTurns > 0)) ? 1 : 0;
   vec[p++] = has821;
   vec[p++] = (isSelf || isActive) && hasStatusImmunity(f) ? 1 : 0;
   vec[p++] = clamp(chargeImm / 3, 0, 1);
@@ -290,8 +297,8 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     vec[p++] = clamp(pct / 55, 0, 1);
   }
 
-  // Round-class & turn-healing visibility features (10) -> 82
-  if (isActive && activeFoe && activeFoe.effects && activeFoe.effects.length) {
+  // Round-class & turn-healing visibility features (10) -> 82 (oracle-only; masked in live FOW)
+  if (!liveMode && isActive && activeFoe && activeFoe.effects && activeFoe.effects.length) {
     const foeFx = activeFoe.effects;
     for (let i = 0; i < foeFx.length; i++) {
       const e = foeFx[i];
@@ -736,14 +743,14 @@ export function encodeObservationInto(
     else if (regCount < 4) regSlots[regCount++] = m;
   }
 
-  const foeHasEffects = (foe.effects?.length ?? 0) > 0;
+  const foeStatusImm = hasStatusImmunity(foe);
+  const foeHasEffects = isLive ? foeStatusImm : (foe.effects?.length ?? 0) > 0;
   let foeHasPosStage = false;
   if (foe.stages) {
     for (let i = 0; i < STAT_KEYS.length; i++) {
       if (foe.stages[STAT_KEYS[i]] > 0) { foeHasPosStage = true; break; }
     }
   }
-  const foeStatusImm = hasStatusImmunity(foe);
   const selfOverclock = hasOverclock(self);
 
   for (let a = 0; a < numActions; a++) {
@@ -891,6 +898,8 @@ export function encodeObservationInto(
         hOut[hb + 15] = rec.foeDied ? 1 : 0;
         hOut[hb + 16] = K > 1 ? clamp(Number(rec.mySlot ?? 0) / slotDenom, 0, 1) : 0;
         hOut[hb + 17] = K > 1 ? clamp(Number(rec.foeSlot ?? 0) / slotDenom, 0, 1) : 0;
+        hOut[hb + 18] = rec.mySkillFailed ? 1 : 0;
+        hOut[hb + 19] = rec.foeSkillFailed ? 1 : 0;
         hIdOut[hib + 0] = rec.myPetId ? (monsterVocab.get(rec.myPetId) ?? 0) : 0;
         hIdOut[hib + 1] = rec.foePetId ? (monsterVocab.get(rec.foePetId) ?? 0) : 0;
         hIdOut[hib + 2] = rec.myMoveId ? (moveVocab.get(rec.myMoveId) ?? 0) : 0;

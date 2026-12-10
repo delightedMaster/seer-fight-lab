@@ -131,6 +131,13 @@ export const FIXED_CHARACTERISTICS_36P = Object.freeze({
   // Batch 8 (+2 monsters = 39 total)
   4947: 'qiangxi',   // 不灭战魂·盖亚（物攻爆攻强袭）
   4661: 'jianying',  // 无为觉者（水桶六维站场坚硬）
+  // Batch 9 (+6 monsters = 45 total)
+  4599: 'jianying',  // 灵巢之主·索杰德尔（攻盾体坚硬）
+  3414: 'jingshen',  // 混沌魔君索伦森（特攻精神）
+  3613: 'jianying',  // 芳馨·茉蕊儿觉醒（攻盾体坚硬）
+  4421: 'qiangxi',   // 赤胆游龙·赵云（物攻强袭）
+  4354: 'jingshen',  // 狂沙之主·萨特进阶（特攻精神）
+  4554: 'jianying',  // 圣谕邪魇（盾体坚硬）
 });
 
 export function characteristicById(id) {

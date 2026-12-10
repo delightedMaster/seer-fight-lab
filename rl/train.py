@@ -94,40 +94,102 @@ class LeaguePool:
                 self.recent_wrs[r_idx] = 0.7 * self.recent_wrs[r_idx] + 0.3 * score
 
 
-def _sample_legal_team(rng: np.random.Generator, roster: list[dict], team_size: int, rule_mode: str = "sports") -> list[int]:
+def _sample_legal_team(
+    rng: np.random.Generator,
+    roster: list[dict],
+    team_size: int,
+    rule_mode: str = "sports",
+    allowed_indices: list[int] | None = None,
+    sparring_indices: list[int] | None = None,
+    sparring_rate: float = 0.0,
+    sparring_max: int = 2,
+) -> list[int]:
     max_l2 = 2 if rule_mode == "sports" else 99
     max_l3 = 3 if rule_mode == "sports" else 99
-    pool = list(range(len(roster)))
+    base_pool = list(allowed_indices) if allowed_indices else list(range(len(roster)))
+    spar_pool = list(sparring_indices) if sparring_indices else []
     out: list[int] = []
     c2 = c3 = 0
-    for _ in range(team_size):
-        no_conflict = [i for i in pool if not conflicts_with_selected(i, out, roster)]
+
+    def _pick_from(pool_arr: list[int]) -> int | None:
+        nonlocal c2, c3
+        no_conflict = [i for i in pool_arr if not conflicts_with_selected(i, out, roster)]
         elig = [
             i for i in no_conflict
             if not (roster[i].get("limit") == "限2" and c2 >= max_l2)
             and not (roster[i].get("limit") == "限3" and c3 >= max_l3)
         ]
-        src = elig if elig else (no_conflict if no_conflict else pool)
+        src = elig if elig else (no_conflict if no_conflict else pool_arr)
         if not src:
-            pick = int(rng.integers(0, len(roster)))
-        else:
-            pick = int(src[int(rng.integers(0, len(src)))])
-            pool.remove(pick)
+            return None
+        pick = int(src[int(rng.integers(0, len(src)))])
+        pool_arr.remove(pick)
         if roster[pick].get("limit") == "限2":
             c2 += 1
         elif roster[pick].get("limit") == "限3":
             c3 += 1
         out.append(pick)
+        return pick
+
+    rate = max(0.0, min(1.0, float(sparring_rate)))
+    if rate > 0.0 and spar_pool and float(rng.random()) < rate:
+        max_s = max(1, min(int(sparring_max), len(spar_pool), team_size))
+        n_s = int(rng.integers(1, max_s + 1))
+        local_spar = list(spar_pool)
+        for _ in range(n_s):
+            if len(out) >= team_size or not local_spar:
+                break
+            _pick_from(local_spar)
+
+    pool = [i for i in base_pool if i not in set(out)]
+    while len(out) < team_size:
+        picked = _pick_from(pool)
+        if picked is None:
+            pick = int(rng.integers(0, len(roster)))
+            if roster[pick].get("limit") == "限2":
+                c2 += 1
+            elif roster[pick].get("limit") == "限3":
+                c3 += 1
+            out.append(pick)
+    if len(out) > 1 and rate > 0.0 and spar_pool:
+        rng.shuffle(out)
     return out
 
 
-def _make_eval_specs(roster: list[dict], team_size: int, episodes: int, rule_mode: str = "sports", seed: int = 2026) -> tuple[list | None, list | None]:
-    n_roster = len(roster)
+def _make_eval_specs(
+    roster: list[dict],
+    team_size: int,
+    episodes: int,
+    rule_mode: str = "sports",
+    seed: int = 2026,
+    core_indices: list[int] | None = None,
+    sparring_indices: list[int] | None = None,
+    opp_sparring_rate: float = 0.0,
+    sparring_max: int = 2,
+) -> tuple[list | None, list | None]:
+    a_pool = list(core_indices) if core_indices else list(range(len(roster)))
+    s_pool = list(sparring_indices) if sparring_indices else []
     if team_size <= 1:
-        pairs = [[i % n_roster, (i // n_roster) % n_roster] for i in range(episodes)]
+        b_pool = s_pool if (opp_sparring_rate > 0.0 and s_pool) else a_pool
+        pairs = [[a_pool[i % len(a_pool)], b_pool[(i // len(a_pool)) % len(b_pool)]] for i in range(episodes)]
         return pairs, None
     rng = np.random.default_rng(seed)
-    teams = [[_sample_legal_team(rng, roster, team_size, rule_mode), _sample_legal_team(rng, roster, team_size, rule_mode)] for _ in range(episodes)]
+    teams = [
+        [
+            _sample_legal_team(rng, roster, team_size, rule_mode, allowed_indices=a_pool),
+            _sample_legal_team(
+                rng,
+                roster,
+                team_size,
+                rule_mode,
+                allowed_indices=a_pool,
+                sparring_indices=s_pool,
+                sparring_rate=opp_sparring_rate,
+                sparring_max=sparring_max,
+            ),
+        ]
+        for _ in range(episodes)
+    ]
     return None, teams
 
 
@@ -138,9 +200,22 @@ def evaluate_vs_bot(
     device: torch.device,
     bot_name: str,
     episodes: int = 64,
+    core_only: bool | None = None,
+    opp_sparring_rate: float = 0.0,
+    sparring_max: int = 2,
 ) -> dict[str, float]:
     model.eval()
-    pairs, teams = _make_eval_specs(env.roster, env.team_size, episodes, rule_mode=env.rule_mode)
+    use_core = (env.pool_mode != "all") if core_only is None else bool(core_only)
+    pairs, teams = _make_eval_specs(
+        env.roster,
+        env.team_size,
+        episodes,
+        rule_mode=env.rule_mode,
+        core_indices=(env.core_indices if use_core else None),
+        sparring_indices=env.sparring_indices,
+        opp_sparring_rate=opp_sparring_rate,
+        sparring_max=sparring_max,
+    )
     max_steps = 12 if env.team_size <= 1 else env.team_size * 24 + 20
     wins = losses = draws = 0
     idx = 0
@@ -312,12 +387,39 @@ def _format_eval_str(eval_dict: dict[str, dict[str, float]]) -> str:
             f" vsTeach={ev_teach['score']*100:5.1f}% "
             f"(W{ev_teach['win_rate']*100:.0f}/D{ev_teach['draw_rate']*100:.0f}/L{ev_teach['loss_rate']*100:.0f})"
         )
+    sparring_str = ""
+    if "sparring" in eval_dict:
+        ev_sp = eval_dict["sparring"]
+        sparring_str = (
+            f" vsSpar={ev_sp['score']*100:5.1f}% "
+            f"(W{ev_sp['win_rate']*100:.0f}/D{ev_sp['draw_rate']*100:.0f}/L{ev_sp['loss_rate']*100:.0f})"
+        )
     return (
         f"vsRand={ev_rand['score']*100:5.1f}% vsGreedy={ev_greed['score']*100:5.1f}% "
         f"vsHeur={ev_heur['score']*100:5.1f}% "
         f"(W{ev_heur['win_rate']*100:.0f}/D{ev_heur['draw_rate']*100:.0f}/L{ev_heur['loss_rate']*100:.0f})"
-        f"{teacher_str}"
+        f"{teacher_str}{sparring_str}"
     )
+
+
+def _build_env_sparring_rates(
+    mix: dict,
+    pool_mode: str,
+    sparring_rate: float,
+    has_sparring: bool,
+) -> list[float]:
+    """Assign per-env Side-B sparring injection rates.
+
+    Symmetric self-play envs (`sp_indices`) are ALWAYS forced to 0.0 (strict Core vs Core)
+    so PPO never trains on piloting sparring-only monsters; asymmetric envs (teacher/peak_script/
+    PFSP/heuristic where PPO trains on Side A only) inject sparring opponents at `sparring_rate`.
+    """
+    B = int(mix["B"])
+    rate = max(0.0, min(1.0, float(sparring_rate)))
+    if pool_mode != "core_vs_sparring" or rate <= 0.0 or not has_sparring:
+        return [0.0] * B
+    sp_set = set(int(i) for i in mix["sp_indices"])
+    return [0.0 if i in sp_set else rate for i in range(B)]
 
 
 def _build_env_mix(
@@ -427,6 +529,9 @@ def run_eval_only_worker(args: argparse.Namespace) -> None:
         build_mode=args.build_mode,
         build_profile=args.build_profile,
         obs_mode=args.obs_mode,
+        pool_mode=args.pool_mode,
+        sparring_rate=0.0,
+        sparring_max=args.sparring_max,
     ) as eval_env:
         ev_rand = evaluate_vs_bot(model, eval_env, device, "random", episodes=eval_episodes)
         ev_greed = evaluate_vs_bot(model, eval_env, device, "greedy", episodes=eval_episodes)
@@ -438,6 +543,17 @@ def run_eval_only_worker(args: argparse.Namespace) -> None:
         }
         if args.eval_teacher > 0:
             eval_dict["teacher"] = evaluate_vs_bot(model, eval_env, device, "teacher", episodes=args.eval_teacher)
+        if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
+            eval_dict["sparring"] = evaluate_vs_bot(
+                model,
+                eval_env,
+                device,
+                args.eval_sparring_bot,
+                episodes=args.eval_sparring,
+                core_only=True,
+                opp_sparring_rate=1.0,
+                sparring_max=args.sparring_max,
+            )
 
     combo = _compute_eval_combo(eval_dict, include_teacher=(args.eval_teacher > 0))
     payload = {
@@ -507,6 +623,9 @@ def train(args: argparse.Namespace) -> None:
                     build_mode=args.build_mode,
                     build_profile=args.build_profile,
                     obs_mode=args.obs_mode,
+                    pool_mode=args.pool_mode,
+                    sparring_rate=0.0,
+                    sparring_max=args.sparring_max,
                 )
             )
         if not args.async_eval:
@@ -518,11 +637,21 @@ def train(args: argparse.Namespace) -> None:
                 build_mode=args.build_mode,
                 build_profile=args.build_profile,
                 obs_mode=args.obs_mode,
+                pool_mode=args.pool_mode,
+                sparring_rate=0.0,
+                sparring_max=args.sparring_max,
             )
 
         env0 = envs[0]
         total_B = sum(e.num_envs for e in envs)
-        print(f"[seer-rl] mode={team_size}v{team_size} | roster={len(env0.roster)} pets: {[r['name'] for r in env0.roster]}")
+        core_names = [env0.roster[i]["name"] for i in env0.core_indices]
+        spar_names = [env0.roster[i]["name"] for i in env0.sparring_indices]
+        print(
+            f"[seer-rl] mode={team_size}v{team_size} | pool={args.pool_mode} "
+            f"(core={len(core_names)}, sparring={len(spar_names)}{spar_names if spar_names else ''}, "
+            f"sparring_rate={args.sparring_rate:.2f}, sparring_max={args.sparring_max})"
+        )
+        print(f"[seer-rl] roster={len(env0.roster)} pets: {[r['name'] for r in env0.roster]}")
         print(
             f"[seer-rl] total_envs={total_B} ({args.workers} workers x {args.envs_per_worker} envs, "
             f"double_buf={use_double_buffer}, async_eval={args.async_eval}) | "
@@ -561,7 +690,7 @@ def train(args: argparse.Namespace) -> None:
             dim_feedforward=dim_ff,
             use_history=bool(dims.get("history_len", 0) > 0),
             history_len=int(dims.get("history_len", 6)),
-            history_dim=int(dims.get("history", 18)),
+            history_dim=int(dims.get("history", 20)),
         ).to(device)
         n_opp_models = max(1, int(args.league_opps))
         opp_models = [SeerEntityTransformer(**model.config).to(device) for _ in range(n_opp_models)]
@@ -625,6 +754,23 @@ def train(args: argparse.Namespace) -> None:
         n_pk_pw = max(0, min(epw - n_t_pw - n_td1_pw, args.peak_script_per_worker))
 
         mixes = [_build_env_mix(e.num_workers, epw, n_t_pw, n_td1_pw, n_pk_pw) for e in envs]
+        has_sparring = len(env0.sparring_indices) > 0
+        tot_spar_envs = 0
+        for e, m in zip(envs, mixes):
+            rates = _build_env_sparring_rates(m, args.pool_mode, args.sparring_rate, has_sparring)
+            tot_spar_envs += sum(1 for r in rates if r > 0.0)
+            e.set_pool_config(
+                env_sparring_rates=rates,
+                pool_mode=args.pool_mode,
+                sparring_max=args.sparring_max,
+            )
+        if tot_spar_envs > 0:
+            print(
+                f"[seer-rl] Core vs Sparring active: {tot_spar_envs}/{total_B} non-SP envs inject "
+                f"1..{args.sparring_max} sparring pet(s) on Side B at rate={args.sparring_rate:.2f} "
+                f"(SP envs strictly Core vs Core)",
+                flush=True,
+            )
         if (n_t_pw + n_td1_pw + n_pk_pw) > 0:
             tot_sp = sum(len(m["sp_indices"]) for m in mixes)
             tot_pfsp = sum(len(m["pfsp_indices"]) for m in mixes)
@@ -653,6 +799,10 @@ def train(args: argparse.Namespace) -> None:
                 "update": upd,
                 "total_steps": steps,
                 "team_size": team_size,
+                "pool_mode": args.pool_mode,
+                "sparring_rate": float(args.sparring_rate),
+                "core_ids": [int(env0.roster[i]["id"]) for i in env0.core_indices],
+                "sparring_ids": [int(env0.roster[i]["id"]) for i in env0.sparring_indices],
                 "roster": env0.roster,
                 "monster_vocab": env0.info["monster_vocab"],
                 "move_vocab": env0.info["move_vocab"],
@@ -727,8 +877,13 @@ def train(args: argparse.Namespace) -> None:
                 "--rule-mode", str(args.rule_mode),
                 "--build-mode", str(args.build_mode),
                 "--obs-mode", str(args.obs_mode),
+                "--pool-mode", str(args.pool_mode),
+                "--sparring-rate", str(args.sparring_rate),
+                "--sparring-max", str(args.sparring_max),
                 "--eval-episodes", str(eval_episodes),
                 "--eval-teacher", str(args.eval_teacher),
+                "--eval-sparring", str(args.eval_sparring),
+                "--eval-sparring-bot", str(args.eval_sparring_bot),
                 "--eval-workers", str(args.eval_workers),
             ]
             if args.build_profile:
@@ -1051,6 +1206,17 @@ def train(args: argparse.Namespace) -> None:
                         eval_dict["teacher"] = evaluate_vs_bot(
                             model, eval_env, device, "teacher", episodes=args.eval_teacher
                         )
+                    if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
+                        eval_dict["sparring"] = evaluate_vs_bot(
+                            model,
+                            eval_env,
+                            device,
+                            args.eval_sparring_bot,
+                            episodes=args.eval_sparring,
+                            core_only=True,
+                            opp_sparring_rate=1.0,
+                            sparring_max=args.sparring_max,
+                        )
                     combo = _compute_eval_combo(eval_dict, include_teacher=(args.eval_teacher > 0))
                     print(
                         f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) | "
@@ -1098,6 +1264,9 @@ def main() -> None:
     p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"], help="fixed Peak preset or random/co-evolution build sampling")
     p.add_argument("--build-profile", type=str, default=None, help="Optional JSON path with outer co-evolution build weights")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"], help="Observation visibility: live (real PvP Fog-of-War) or full")
+    p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"], help="Roster pool split: core_vs_sparring (Side A core, Side B injects sparring), core (both core), or all")
+    p.add_argument("--sparring-rate", type=float, default=0.0, help="Probability (0..1) of injecting sparring opponents on Side B in non-SP envs (0=pure core)")
+    p.add_argument("--sparring-max", type=int, default=2, help="Max sparring monsters injected per opponent team")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--envs-per-worker", type=int, default=16)
     p.add_argument("--rollout-steps", type=int, default=None, help="Rollout length (default: 64 for team battles, 32 for 1v1)")
@@ -1131,6 +1300,8 @@ def main() -> None:
     p.add_argument("--teacher-d1-per-worker", type=int, default=0, help="Envs per worker vs 1-ply Nash teacher_d1 (striped evenly)")
     p.add_argument("--peak-script-per-worker", type=int, default=0, help="Envs per worker vs 30-pet Peak script bot")
     p.add_argument("--eval-teacher", type=int, default=0, help="Episodes vs full 2-ply teacher at each eval checkpoint")
+    p.add_argument("--eval-sparring", type=int, default=0, help="Dedicated Core-vs-Sparring eval episodes at each eval checkpoint")
+    p.add_argument("--eval-sparring-bot", type=str, default="peak_script", choices=["peak_script", "heuristic", "teacher_d1", "teacher", "greedy"], help="Opponent bot used for --eval-sparring")
     p.add_argument("--kl-coef", type=float, default=0.0, help="KL regularization weight toward anchor policy")
     p.add_argument("--kl-refresh-every", type=int, default=0, help="R-NaD moving KL: refresh anchor policy to current weights every N updates (0=fixed anchor)")
     p.add_argument("--double-buffer", action="store_true", help="Overlap Node CPU stepping and GPU rollout inference via A/B double buffering")

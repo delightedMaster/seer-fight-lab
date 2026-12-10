@@ -93,19 +93,34 @@ def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float
     return out_path.stat().st_size / (1024 * 1024)
 
 
-def _load_compat_student(ckpt_path: Path, env_dims: dict, device: torch.device) -> SeerEntityTransformer:
-    src_model, _ = load_checkpoint(ckpt_path, device)
+def _load_compat_student(
+    ckpt_path: Path,
+    env_dims: dict,
+    device: torch.device,
+    env_info: dict | None = None,
+) -> SeerEntityTransformer:
+    src_model, src_meta = load_checkpoint(ckpt_path, device)
     cfg = dict(src_model.config)
+    env_hdim = int(env_dims.get("history", cfg.get("history_dim", 20)))
+    env_m_vocab = int((env_info or {}).get("monster_vocab_size", cfg.get("monster_vocab_size", 64)))
+    env_mv_vocab = int((env_info or {}).get("move_vocab_size", cfg.get("move_vocab_size", 256)))
     if (
         cfg.get("fighter_dim") != env_dims["fighter"]
         or cfg.get("global_dim") != env_dims["global"]
         or cfg.get("action_dim") != env_dims["action"]
+        or (cfg.get("use_history", False) and cfg.get("history_dim") != env_hdim)
+        or cfg.get("monster_vocab_size") != env_m_vocab
+        or cfg.get("move_vocab_size") != env_mv_vocab
     ):
         cfg["global_dim"] = env_dims["global"]
         cfg["fighter_dim"] = env_dims["fighter"]
         cfg["action_dim"] = env_dims["action"]
+        if cfg.get("use_history", False):
+            cfg["history_dim"] = env_hdim
+        cfg["monster_vocab_size"] = env_m_vocab
+        cfg["move_vocab_size"] = env_mv_vocab
         model = SeerEntityTransformer(**cfg).to(device)
-        load_state_dict_compat(model, src_model.state_dict())
+        load_state_dict_compat(model, src_model.state_dict(), src_meta=src_meta, dst_meta=env_info)
         model.eval()
         return model
     src_model.eval()
@@ -147,6 +162,9 @@ def main() -> None:
     p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
+    p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
+    p.add_argument("--sparring-rate", type=float, default=0.0, help="Side-B sparring injection rate on non-S-vs-S envs (0=pure core)")
+    p.add_argument("--sparring-max", type=int, default=2, help="Max sparring monsters injected per opponent team")
     p.add_argument("--dagger-beta", type=float, default=0.20, help="Prob of teacher action override during rollout")
     p.add_argument("--student-sample-prob", type=float, default=0.20, help="Prob of stochastic student move for exploration")
     p.add_argument("--seed", type=int, default=20261208)
@@ -167,26 +185,49 @@ def main() -> None:
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
+        pool_mode=args.pool_mode,
+        sparring_rate=0.0,
+        sparring_max=args.sparring_max,
         binary=True,
     ) as env:
-        student = _load_compat_student(Path(args.student_ckpt), env.dims, device)
+        student = _load_compat_student(Path(args.student_ckpt), env.dims, device, env_info=env.info)
         B = env.num_envs
-        # Mix: 35% S-vs-S, 30% S-vs-T, 20% S-vs-Heur, 15% S-vs-Peak
+        # Mix: 35% S-vs-S (always pure Core vs Core, 2x), 30% S-vs-T, 20% S-vs-Heur, 15% S-vs-Peak
         n_ss = int(B * 0.35)
         n_st = int(B * 0.65)
         n_sh = int(B * 0.85)
+        use_dual_sparring = (
+            args.pool_mode == "core_vs_sparring"
+            and args.sparring_rate > 0.0
+            and len(env.sparring_indices) > 0
+        )
         label0 = [True] * B
-        label1 = [i < n_st for i in range(B)]
+        if use_dual_sparring:
+            # Never record Side B piloting sparring pets; keep S-vs-S strictly Core vs Core (rate=0.0)
+            label1 = [i < n_ss for i in range(B)]
+            env_rates = [0.0 if i < n_ss else float(args.sparring_rate) for i in range(B)]
+            env.set_pool_config(
+                env_sparring_rates=env_rates,
+                pool_mode=args.pool_mode,
+                sparring_max=args.sparring_max,
+            )
+        else:
+            label1 = [i < n_st for i in range(B)]
+            env_rates = [0.0] * B
         bot1_template = [
             "teacher" if (n_ss <= i < n_st) else ("heuristic" if (n_st <= i < n_sh) else "peak_script")
             for i in range(B)
         ]
 
+        spar_info = (
+            f"pool={args.pool_mode} (core={len(env.core_indices)}, sparring={len(env.sparring_indices)}, "
+            f"rate={args.sparring_rate:.2f}, max={args.sparring_max}, spar_envs={sum(1 for r in env_rates if r > 0)}/{B})"
+        )
         print(
             f"[dagger] PID={os.getpid()} | student={args.student_ckpt} on {device} | "
             f"envs={B} ({args.workers}w x {args.envs_per_worker}e, binary=True) | "
             f"mix: {n_ss} S-vs-S, {n_st - n_ss} S-vs-T, {n_sh - n_st} S-vs-Heur, {B - n_sh} S-vs-Peak | "
-            f"beta={args.dagger_beta} | target={args.target_samples:,} -> {out_path}",
+            f"{spar_info} | beta={args.dagger_beta} | target={args.target_samples:,} -> {out_path}",
             flush=True,
         )
 
@@ -212,6 +253,12 @@ def main() -> None:
                 "rule_mode": args.rule_mode,
                 "build_mode": args.build_mode,
                 "build_profile": profile_arg,
+                "obs_mode": args.obs_mode,
+                "pool_mode": args.pool_mode,
+                "sparring_rate": float(args.sparring_rate),
+                "sparring_max": int(args.sparring_max),
+                "core_ids": [int(env.roster[i]["id"]) for i in env.core_indices],
+                "sparring_ids": [int(env.roster[i]["id"]) for i in env.sparring_indices],
                 "dims": env.dims,
                 "monster_vocab_size": env.monster_vocab_size,
                 "move_vocab_size": env.move_vocab_size,

@@ -173,6 +173,9 @@ class _NodeWorker:
         build_mode: str = "fixed",
         build_profile: str | None = None,
         obs_mode: str = "live",
+        pool_mode: str = "core_vs_sparring",
+        sparring_rate: float = 0.0,
+        sparring_max: int = 2,
         node_bin: str = "node",
         binary: bool = True,
     ):
@@ -180,6 +183,9 @@ class _NodeWorker:
         self.team_size = team_size
         self.rule_mode = rule_mode
         self.obs_mode = obs_mode
+        self.pool_mode = pool_mode
+        self.sparring_rate = float(sparring_rate)
+        self.sparring_max = int(sparring_max)
         self.binary = binary
         cmd = [
             node_bin,
@@ -189,6 +195,9 @@ class _NodeWorker:
             "--rule-mode", str(rule_mode),
             "--build-mode", str(build_mode),
             "--obs-mode", str(obs_mode),
+            "--pool-mode", str(pool_mode),
+            "--sparring-rate", str(float(sparring_rate)),
+            "--sparring-max", str(int(sparring_max)),
         ]
         if binary:
             cmd.append("--binary")
@@ -274,6 +283,9 @@ class SeerVecEnv:
         build_mode: str = "fixed",
         build_profile: str | None = None,
         obs_mode: str = "live",
+        pool_mode: str = "core_vs_sparring",
+        sparring_rate: float = 0.0,
+        sparring_max: int = 2,
         node_bin: str = "node",
         binary: bool = True,
     ):
@@ -283,6 +295,9 @@ class SeerVecEnv:
         self.rule_mode = rule_mode
         self.build_mode = build_mode
         self.obs_mode = obs_mode
+        self.pool_mode = pool_mode
+        self.sparring_rate = float(sparring_rate)
+        self.sparring_max = int(sparring_max)
         self.binary = binary
         self.num_envs = num_workers * envs_per_worker
         self.workers = [
@@ -293,6 +308,9 @@ class SeerVecEnv:
                 build_mode=build_mode,
                 build_profile=build_profile,
                 obs_mode=obs_mode,
+                pool_mode=pool_mode,
+                sparring_rate=sparring_rate,
+                sparring_max=sparring_max,
                 node_bin=node_bin,
                 binary=binary,
             )
@@ -302,8 +320,47 @@ class SeerVecEnv:
         self.info = self.workers[0].call({"cmd": "info"})
         self.dims = self.info["dims"]
         self.roster = self.info["roster"]
+        self.core_indices: list[int] = [int(i) for i in self.info.get("core_indices", range(len(self.roster)))]
+        self.sparring_indices: list[int] = [int(i) for i in self.info.get("sparring_indices", [])]
         self.monster_vocab_size = int(self.info["monster_vocab_size"])
         self.move_vocab_size = int(self.info["move_vocab_size"])
+
+    def set_pool_config(
+        self,
+        *,
+        env_sparring_rates: list[float] | np.ndarray | None = None,
+        pool_mode: str | None = None,
+        sparring_rate: float | None = None,
+        sparring_max: int | None = None,
+    ) -> None:
+        """Update pool sampling config (including per-env sparring rates) across all workers."""
+        rates_list = (
+            [float(x) for x in env_sparring_rates]
+            if env_sparring_rates is not None
+            else None
+        )
+        if pool_mode is not None:
+            self.pool_mode = str(pool_mode)
+        if sparring_rate is not None:
+            self.sparring_rate = float(sparring_rate)
+        if sparring_max is not None:
+            self.sparring_max = int(sparring_max)
+
+        def _cfg(w_idx: int) -> None:
+            payload: dict[str, Any] = {"cmd": "set_pool_config"}
+            if pool_mode is not None:
+                payload["pool_mode"] = pool_mode
+            if sparring_rate is not None:
+                payload["sparring_rate"] = float(sparring_rate)
+            if sparring_max is not None:
+                payload["sparring_max"] = int(sparring_max)
+            if rates_list is not None:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                payload["env_sparring_rates"] = rates_list[s:e]
+            self.workers[w_idx].call(payload)
+
+        list(self.pool.map(_cfg, range(self.num_workers)))
 
     def reset(
         self,

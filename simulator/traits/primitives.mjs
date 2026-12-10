@@ -15,6 +15,8 @@ import {installMetaB5Primitives} from './meta-ops-b5.mjs';
 import {installMetaB7APrimitives} from './meta-ops-b7a.mjs';
 import {installMetaB7BPrimitives} from './meta-ops-b7b.mjs';
 import {installMetaB8Primitives} from './meta-ops-b8.mjs';
+import {installMetaB9APrimitives} from './meta-ops-b9a.mjs';
+import {installMetaB9BPrimitives} from './meta-ops-b9b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -408,6 +410,8 @@ installMetaB5Primitives(PRIMITIVES); // 圣光灵神SP (13311) soul
 installMetaB7APrimitives(PRIMITIVES); // meta batch 7A souls
 installMetaB7BPrimitives(PRIMITIVES); // meta batch 7B souls
 installMetaB8Primitives(PRIMITIVES); // meta batch 8 souls (4947, 4661)
+installMetaB9APrimitives(PRIMITIVES); // meta batch 9A souls (4599, 3414, 3613)
+installMetaB9BPrimitives(PRIMITIVES); // meta batch 9B souls (4421, 4354, 4554)
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

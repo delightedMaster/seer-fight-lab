@@ -202,6 +202,7 @@ def sample_legal_bag(
     size: int = 12,
     rule_mode: str = "sports",
     weights: np.ndarray | None = None,
+    allowed_indices: Sequence[int] | None = None,
 ) -> list[int]:
     """Sample a legal bag of `size` unique roster indices weighted by meta popularity."""
     max_l2 = 2 if rule_mode == "sports" else 99
@@ -210,7 +211,7 @@ def sample_legal_bag(
     w = np.ones(n, dtype=np.float64) if weights is None else np.asarray(weights, dtype=np.float64).copy()
     w = np.maximum(w, 1e-6)
 
-    pool = list(range(n))
+    pool = [int(i) for i in allowed_indices] if allowed_indices is not None else list(range(n))
     bag: list[int] = []
     c2 = c3 = 0
     for _ in range(size):
