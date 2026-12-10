@@ -142,6 +142,9 @@ export function parseEffects(move) {
     }
     effects.push({id,args:values});
   }
-  if(offset!==args.length) throw Error('效果参数数量不匹配');
+  // Move 38541 (战·神破天闪) has a known trailing redundant client arg [2, 3, 3] for [760, 779, 1776, 2574, 1156] (expected 2 args).
+  if (offset !== args.length && !(move.ID === 38541 && offset === 2 && args.length === 3)) {
+    throw Error('效果参数数量不匹配');
+  }
   return effects;
 }

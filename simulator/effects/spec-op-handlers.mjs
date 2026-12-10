@@ -354,6 +354,15 @@ export function procSpecTriggers(holder, ctx, on) {
         ctx.log?.(`${holder.name} 触发防特防反制，对 ${ctx.target.name} 造成 ${dealt} 点百分比伤害`);
       }
     }
+    if (on === 'foeStatus' && effect.spec?.op === 'wuweiFoeStatusCounter') {
+      const frac = Math.max(1, effect.spec.frac ?? 3);
+      const amt = Math.floor((holder.maxHp ?? 0) / frac);
+      if (amt > 0) {
+        const gained = ctx.heal?.(holder, amt) ?? 0;
+        const dealt = applyChanneledDamage(ctx, ctx.target, amt, 'percent');
+        ctx.log?.(`${holder.name} 反制对手属性技能，恢复 ${gained} 点体力并对 ${ctx.target.name} 造成 ${dealt} 点百分比伤害`);
+      }
+    }
   }
 }
 

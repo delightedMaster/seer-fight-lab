@@ -128,6 +128,9 @@ export const FIXED_CHARACTERISTICS_36P = Object.freeze({
   4712: 'jianying',  // 龙琰（全属性直伤，必选坚硬）
   3741: 'jianying',  // 上古魔尊·库贝萨（盾体消耗坚硬）
   4971: 'jianying',  // 黄月英（配合负先制50%减伤选坚硬）
+  // Batch 8 (+2 monsters = 39 total)
+  4947: 'qiangxi',   // 不灭战魂·盖亚（物攻爆攻强袭）
+  4661: 'jianying',  // 无为觉者（水桶六维站场坚硬）
 });
 
 export function characteristicById(id) {

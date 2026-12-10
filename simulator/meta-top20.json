@@ -3,7 +3,7 @@
   "capturedAt": "2026-12-07T02:00:00+08:00",
   "seasonTag": "1020261113",
   "samplePlayers": 74205,
-  "policy": "满配优先（竞技模式 BP Top 30 + Batch 7 6只 + 13311 SP 全37只覆盖 + 限制池限2≤2、限3≤3 + 3311/13311互斥）",
+  "policy": "满配优先（竞技模式 BP Top 30 + Batch 7 6只 + 13311 SP + Batch 8 2只 全39只覆盖 + 限制池限2≤2、限3≤3 + 3311/13311互斥）",
   "exclusiveGroups": [
     [3311, 13311]
   ],
@@ -44,6 +44,8 @@
     { "rank": 34, "id": 4712, "name": "龙琰",             "limit": "限3", "bp": 25607,  "winRate": 50.25, "soulId": "effectIcon:1914", "isAdv": 0, "tier": "限3",  "batch": 7, "coreMoveIds": [28933, 28934, 28935, 37741, 28937] },
     { "rank": 35, "id": 3741, "name": "上古魔尊·库贝萨",   "limit": "限3", "bp": 18380,  "winRate": 47.91, "soulId": "effectIcon:1016", "isAdv": 0, "tier": "限3",  "batch": 7, "coreMoveIds": [32670, 29246, 22193, 26430, 32673] },
     { "rank": 36, "id": 4971, "name": "黄月英",           "limit": null,  "bp": 31724,  "winRate": 46.82, "soulId": "effectIcon:2172", "isAdv": 0, "tier": "限外", "batch": 7, "coreMoveIds": [38662, 29528, 29529, 38663, 38664] },
-    { "rank": 37, "id": 13311,"name": "圣光灵神SP",       "limit": null,  "bp": 30086,  "winRate": 46.23, "soulId": "effectIcon:2162", "isAdv": 0, "tier": "限外", "batch": 5, "exclusiveGroup": "3311", "coreMoveIds": [38624, 29502, 29503, 38625, 38626] }
+    { "rank": 37, "id": 13311,"name": "圣光灵神SP",       "limit": null,  "bp": 30086,  "winRate": 46.23, "soulId": "effectIcon:2162", "isAdv": 0, "tier": "限外", "batch": 5, "exclusiveGroup": "3311", "coreMoveIds": [38624, 29502, 29503, 38625, 38626] },
+    { "rank": 38, "id": 4947, "name": "不灭战魂·盖亚",     "limit": null,  "bp": 0,      "winRate": 50.00, "soulId": "effectIcon:2147", "isAdv": 0, "tier": "限外", "batch": 8, "coreMoveIds": [38539, 29457, 29458, 38540, 38541] },
+    { "rank": 39, "id": 4661, "name": "无为觉者",         "limit": "限3", "bp": 8332,   "winRate": 44.74, "soulId": "effectIcon:1862", "isAdv": 0, "tier": "限3",  "batch": 8, "coreMoveIds": [37458, 28780, 28781, 37459, 37460] }
   ]
 }

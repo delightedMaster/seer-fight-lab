@@ -156,6 +156,39 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  gaia4947_atk_hp: {
+    id: 'gaia4947_atk_hp',
+    name: '战魂专属攻体流',
+    resolve() {
+      return {
+        evs: {atk: 255, hp: 255},
+        natureId: 'adamant',
+        mintmarkIds: ['zhanhun_gaia_exc', 'feng_alpha', 'feng_alpha'],
+      };
+    },
+  },
+  gaia4947_atk_spd: {
+    id: 'gaia4947_atk_spd',
+    name: '战魂专属攻速流',
+    resolve() {
+      return {
+        evs: {atk: 255, spd: 255},
+        natureId: 'jolly',
+        mintmarkIds: ['zhanhun_gaia_exc', 'dian_alpha', 'dian_alpha'],
+      };
+    },
+  },
+  wuwei_sum: {
+    id: 'wuwei_sum',
+    name: '无为总和三无限流',
+    resolve() {
+      return {
+        evs: {atk: 252, hp: 252, def: 4},
+        natureId: 'adamant',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
 };
 
 /** Per-monster archetype whitelist overrides; unlisted monsters use the 4 standard `ARCHETYPE_IDS`. */
@@ -163,6 +196,8 @@ export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   3056: Object.freeze(['press_def']),                                       // 圣甲·盖亚（锁定压防攻体流）
   3637: Object.freeze(['press_def']),                                       // 不灭地威·萨瑞卡（锁定压防攻体流）
   4677: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']), // 星辰万象·天启星魂（专属3流派池）
+  4947: Object.freeze(['gaia4947_atk_hp', 'gaia4947_atk_spd', 'bulk']),     // 不灭战魂·盖亚（专属刻印攻体/攻速/盾体）
+  4661: Object.freeze(['wuwei_sum']),                                       // 无为觉者（最大化六维总和三无限流）
 });
 
 export function allowedArchetypesFor(monsterId) {
@@ -187,6 +222,8 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   4712: 'bulk',           // 龙琰（盾体/慢速盾体）
   3741: 'bulk',           // 上古魔尊·库贝萨（盾体流）
   4971: 'hp_spd',         // 黄月英（体速/盾速流）
+  4947: 'gaia4947_atk_hp',// 不灭战魂·盖亚（固执攻体 + 专属全能刻印）
+  4661: 'wuwei_sum',      // 无为觉者（固执252攻252体4防 + 三无限α卷总和）
 };
 
 export function isPhysicalMonster(monster) {

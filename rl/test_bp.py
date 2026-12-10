@@ -179,7 +179,7 @@ class TestPeakBPEngine(unittest.TestCase):
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 37)
+        self.assertEqual(len(roster), 39)
         by_id = {int(r["id"]): r for r in roster}
         for mid, expected_lim in [
             (3637, None),
@@ -189,6 +189,8 @@ class TestPeakBPEngine(unittest.TestCase):
             (3741, "限3"),
             (4971, None),
             (13311, None),
+            (4947, None),
+            (4661, "限3"),
         ]:
             self.assertIn(mid, by_id, f"missing {mid} in live READY roster")
             self.assertEqual(by_id[mid]["limit"], expected_lim, f"{mid} limit mismatch")

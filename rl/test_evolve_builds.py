@@ -42,6 +42,9 @@ class TestSpecialBuildsPython(unittest.TestCase):
             "star_spec_bulk": "特攻三无限盾体",
             "star_phys_bulk": "物攻三无限盾体",
             "star_pure_bulk": "狂妄纯盾体",
+            "gaia4947_atk_hp": "战魂盖亚固执攻体",
+            "gaia4947_atk_spd": "战魂盖亚开朗攻速",
+            "wuwei_sum": "无为三无限总和流",
         }
         for k, v in expected.items():
             self.assertEqual(evolve_builds.ARCH_CN.get(k), v)
