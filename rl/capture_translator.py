@@ -247,16 +247,19 @@ class LiveAdvisorEngine:
             out["win_prob"] = float(np.clip((val + 1.0) / 2.0, 0.0, 1.0))
 
             labels = t_res["labels"]
+            action_meta = t_res.get("action_meta") or []
             mask = batch.mask[0]
             ranked = [int(a) for a in np.argsort(-probs) if mask[a]]
             recs = []
             for a in ranked[:top_k]:
                 kind = "skill" if a < 5 else ("item" if a in (5, 6) else "switch")
+                meta = action_meta[a] if a < len(action_meta) else {}
                 recs.append({
                     "action": a,
                     "kind": kind,
                     "label": labels[a] if a < len(labels) else f"ACT_{a}",
                     "prob": float(probs[a]),
+                    "meta": meta,
                 })
             out["recommendations"] = recs
         return out
@@ -370,7 +373,10 @@ def evaluate_battle_with_checkpoint(
 def main() -> None:
     p = argparse.ArgumentParser(description="Translate captured battle JSON to RL observations and score actions")
     p.add_argument("--battle", required=True, help="Path to battle_*.json from seer-fight-record")
-    p.add_argument("--ckpt", default=str(REPO_ROOT / "rl" / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"))
+    v4_default = REPO_ROOT / "rl" / "checkpoints_37p_6v6_v4_h6" / "upd0950_6v6.pt"
+    v3_default = REPO_ROOT / "rl" / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
+    default_ckpt = v4_default if v4_default.exists() else v3_default
+    p.add_argument("--ckpt", default=str(default_ckpt))
     p.add_argument("--side", default="player", choices=["player", "enemy"])
     p.add_argument("--obs-mode", default="live", choices=["live", "full"])
     p.add_argument("--out-npz", default="")

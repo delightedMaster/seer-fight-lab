@@ -896,7 +896,10 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
 
   const selfF = state.teams[sideIdx][state.active[sideIdx]];
   const foeF = state.teams[foeIdx][state.active[foeIdx]];
-  if (selfF && selfF.hp <= 0 && !battle.result) {
+  const selfAllDead = state.teams[sideIdx].length > 0 && state.teams[sideIdx].every(m => !m || m.hp <= 0);
+  const foeAllDead = state.teams[foeIdx].length > 0 && state.teams[foeIdx].every(m => !m || m.hp <= 0);
+  const effectivelyOver = Boolean(battle.result) || selfAllDead || foeAllDead;
+  if (selfF && selfF.hp <= 0 && !effectivelyOver) {
     state.phase = 'switch';
     state.pendingSwitch[sideIdx] = true;
   } else {
@@ -922,21 +925,38 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
   const reg = f ? f.moves.filter(m => !m.fifth) : [];
   const fifth = f ? f.moves.find(m => m.fifth) : null;
   const labels = [];
+  const actionMeta = [];
   for (let i = 0; i < 4; i++) {
     const m = reg[i];
     labels.push(m ? `${ctx.moveById.get(m.id)?.Name ?? m.id} (PP:${m.pp})` : '-');
+    actionMeta.push(m ? {kind: 'skill', skill_slot: i, skill_id: m.id, pp: m.pp} : {kind: 'skill', skill_slot: i, skill_id: 0, pp: 0});
   }
   labels.push(fifth ? `第五:${ctx.moveById.get(fifth.id)?.Name ?? fifth.id} (PP:${fifth.pp})` : '-');
-  labels.push('体力药剂', '活力药剂');
+  actionMeta.push(fifth ? {kind: 'skill', skill_slot: 4, fifth: true, skill_id: fifth.id, pp: fifth.pp} : {kind: 'skill', skill_slot: 4, fifth: true, skill_id: 0, pp: 0});
+  labels.push('体力药 (+250HP)', '活力药 (+20PP)');
+  actionMeta.push({kind: 'item', item: 'hp', expected_heal: 250});
+  actionMeta.push({kind: 'item', item: 'pp', expected_pp: 20});
   for (let k = 0; k < K; k++) {
     const tm = state.teams[sideIdx][k];
     labels.push(tm ? `切:${tm.name} (${tm.hp}/${tm.maxHp})` : '-');
+    actionMeta.push(tm ? {kind: 'switch', slot: k, pet_id: tm.monsterId, catch_time: tm.catchTime, name: tm.name} : {kind: 'switch', slot: k, pet_id: 0, catch_time: 0, name: ''});
   }
 
   const canEncode = hasStarted && Boolean(selfF) && Boolean(foeF);
   const obs = canEncode ? encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null) : null;
   const selfRaw = (sideIdx === 0 ? pPets : ePets)[state.active[sideIdx]];
   const foeRaw = (foeIdx === 0 ? pPets : ePets)[state.active[foeIdx]];
+
+  const selfRosterSlots = state.teams[sideIdx].map((sf, idx) => ({
+    slot: idx,
+    active: idx === state.active[sideIdx],
+    alive: sf.hp > 0,
+    pet_id: sf.monsterId,
+    catch_time: sf.catchTime,
+    name: sf.name,
+    hp: sf.hp,
+    max_hp: sf.maxHp,
+  }));
 
   const enemyRosterSlots = state.teams[foeIdx].map((ef, idx) => {
     const rev = Boolean(liveView.revealed[idx]);
@@ -961,12 +981,15 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
     obs_mode: obsMode,
     trigger,
     round: nextRound,
-    phase: battle.result ? 'over' : (!canEncode ? 'ready' : state.phase),
+    phase: effectivelyOver ? 'over' : (!canEncode ? 'ready' : state.phase),
     result: battle.result ?? null,
     obs,
     labels,
+    action_meta: actionMeta,
     ui: {
       self_active: summarizeFighterUi(selfF, selfRaw, selfSnapUi, (sideIdx === 0 ? pInfo : eInfo)?.suit?.name, true),
+      self_active_slot: state.active[sideIdx],
+      self_slots: selfRosterSlots,
       enemy_active: hasStarted ? summarizeFighterUi(foeF, foeRaw, foeSnapUi, (foeIdx === 0 ? pInfo : eInfo)?.suit?.name, true) : null,
       enemy_slots: enemyRosterSlots,
       self_in_vocab: selfF ? ctx.monsterVocab.has(selfF.monsterId) : false,

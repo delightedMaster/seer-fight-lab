@@ -22,6 +22,7 @@ __pycache__/
 /rl/live_battles/
 /rl/flagged_reviews.jsonl
 /rl/.overlay_pos.json
+/rl/.autoclick_profile.json
 /rl/local-captures/
 /docs/mindmaps/
 /.tmp/
