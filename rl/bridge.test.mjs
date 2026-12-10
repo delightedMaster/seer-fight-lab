@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
-import {isLegalSelection, loadReadyRoster} from './roster.mjs';
+import {isLegalSelection, loadReadyRoster, sampleMatchupTeams} from './roster.mjs';
+import {FIXED_RESISTANCE_BY_ID, sampleTeamBuildConfigs} from './builds.mjs';
+import {resolveStatusId} from '../simulator/resistance.mjs';
 
 function startBridge(envs = 16, teamSize = 1, extraArgs = []) {
   const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', String(envs), '--team-size', String(teamSize), ...extraArgs], {
@@ -32,7 +34,7 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.ok(info.roster.length >= 30, `expected >=30 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {
       global: 34, fighter: 122, action: 34, num_fighters: 2, num_actions: 7,
-      history_len: 6, history: 18, history_ids: 4,
+      history_len: 6, history: 20, history_ids: 4,
     });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
@@ -42,7 +44,7 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.equal(reset.obs0[0].fighters.length, 2);
     assert.equal(reset.obs0[0].fighters[0].length, 122);
     assert.equal(reset.obs0[0].history.length, 6);
-    assert.equal(reset.obs0[0].history[0].length, 18);
+    assert.equal(reset.obs0[0].history[0].length, 20);
     assert.equal(reset.obs0[0].actions.length, 7);
     assert.equal(reset.obs0[0].actions[0].length, 34);
     assert.equal(reset.obs0[0].mask.length, 7);
@@ -81,7 +83,7 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(info.team_size, 6);
     assert.deepEqual(info.dims, {
       global: 34, fighter: 122, action: 34, num_fighters: 12, num_actions: 13,
-      history_len: 6, history: 18, history_ids: 4,
+      history_len: 6, history: 20, history_ids: 4,
     });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
@@ -185,7 +187,7 @@ test('rl/bridge.mjs supports bot0 vs bot1 with upgraded teacher and peak_script 
   }
 });
 
-test('rl/encoder.mjs exposes turn-healing, healBlock, blockAttack, outgoingMul, and clearable round counts at indices 72..81', async () => {
+test('rl/encoder.mjs exposes round-class auras in oracle mode and masks server-invisible auras in live FOW mode', async () => {
   const {encodeObservation, FIGHTER_DIM} = await import('./encoder.mjs');
   const {createBattle} = await import('../simulator/engine.mjs');
   const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
@@ -199,7 +201,11 @@ test('rl/encoder.mjs exposes turn-healing, healBlock, blockAttack, outgoingMul, 
     ],
   }, data);
   assert.equal(st.maxRounds, 50, 'team battles default to 50 rounds');
+  st.fighters[0].attackImmuneHits = 1;
+  st.fighters[0].mustCritHits = 1;
   st.fighters[0].effects = [
+    {id: 48, kind: 'turn', turns: 4, immuneStatus: true},
+    {id: 1435, kind: 'turn', turns: 2, spec: {op: 'blockStatus', chance: 100}},
     {id: 57, kind: 'turn', turns: 3, gate: 'skill', spec: {op: 'healFrac', a: 3}},
     {id: 801, kind: 'turn', turns: 2, delay: 1, spec: {op: 'healDealt', pct: 100}},
     {id: 864, kind: 'turn', turns: 2, spec: {op: 'damageReflect', divisor: 2}},
@@ -209,25 +215,44 @@ test('rl/encoder.mjs exposes turn-healing, healBlock, blockAttack, outgoingMul, 
     {id: 433, kind: 'turn', turns: 2, spec: {op: 'stageVec', vec: [1, 0, 0, 0, 0, 0]}},
   ];
   st.fighters[1].effects = [
+    {id: 478, kind: 'turn', turns: 3, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe'}},
     {id: 679, kind: 'turn', turns: 2, bind: 'foe', spec: {op: 'healBlock'}},
     {id: 863, kind: 'turn', turns: 2, spec: {op: 'blockAttack', actsOn: 'foe'}},
   ];
 
-  const obs = encodeObservation(st, 0, {data, monsterVocab, moveVocab, moveById, teamSize: 2});
-  const selfVec = obs.fighters[0];
-  const foeVec = obs.fighters[2];
-  assert.equal(selfVec.length, FIGHTER_DIM);
-  assert.equal(selfVec[72], 0.75, 'turnHealTurns = 3/4');
-  assert.equal(selfVec[73], 1, 'healDealtActive visible even when delay:1 before next turn');
-  assert.equal(selfVec[74], 0, 'self not heal-blocked');
-  assert.equal(selfVec[75], 1, 'foe actsOn:foe blockAttack reflected on self');
-  assert.equal(selfVec[76], 1, 'damageReflect visible');
-  assert.ok(Math.abs(selfVec[77] - 0.5) < 1e-6, 'outgoingMul 2x -> log2(2)/2 = 0.5');
-  assert.ok(Math.abs(selfVec[78] - (1 / 3)) < 1e-6, 'auraPriority +1 -> 1/3');
-  assert.equal(selfVec[79], 1, 'turnFixedDmg visible');
-  assert.equal(selfVec[80], 1, 'turnStageBuff visible');
-  assert.equal(selfVec[81], 1, 'clearableRoundCount clamped to 1 for 7 clearable effects');
-  assert.equal(foeVec[74], 1, 'foe healBlock visible');
+  // 1. Oracle mode keeps full round-class aura visibility
+  const obsOracle = encodeObservation(st, 0, {data, monsterVocab, moveVocab, moveById, teamSize: 2, obsMode: 'oracle'});
+  const selfOracle = obsOracle.fighters[0];
+  const foeOracle = obsOracle.fighters[2];
+  assert.equal(selfOracle.length, FIGHTER_DIM);
+  assert.equal(selfOracle[22], 1, 'oracle: status immunity visible');
+  assert.equal(selfOracle[26], 1, 'oracle: target-bound self blockStatus visible');
+  assert.equal(foeOracle[26], 1, 'oracle: caster-bound foe blockStatus visible');
+  assert.equal(selfOracle[72], 0.75, 'oracle: turnHealTurns = 3/4');
+  assert.equal(selfOracle[73], 1, 'oracle: healDealtActive visible even when delay:1 before next turn');
+  assert.equal(selfOracle[74], 0, 'oracle: self not heal-blocked');
+  assert.equal(selfOracle[75], 1, 'oracle: foe actsOn:foe blockAttack reflected on self');
+  assert.equal(selfOracle[76], 1, 'oracle: damageReflect visible');
+  assert.ok(Math.abs(selfOracle[77] - 0.5) < 1e-6, 'oracle: outgoingMul 2x -> log2(2)/2 = 0.5');
+  assert.ok(Math.abs(selfOracle[78] - (1 / 3)) < 1e-6, 'oracle: auraPriority +1 -> 1/3');
+  assert.equal(selfOracle[79], 1, 'oracle: turnFixedDmg visible');
+  assert.equal(selfOracle[80], 1, 'oracle: turnStageBuff visible');
+  assert.equal(selfOracle[81], 1, 'oracle: clearableRoundCount clamped to 1');
+  assert.equal(selfOracle[85], 0.5, 'oracle: self blockStatusTurns = 2/4');
+  assert.equal(foeOracle[74], 1, 'oracle: foe healBlock visible');
+  assert.equal(foeOracle[85], 0.75, 'oracle: foe blockStatusTurns = 3/4');
+
+  // 2. Live FOW mode masks server-invisible round-class auras on BOTH self and foe,
+  // while keeping server-visible abnormal status immunity (index 22 & 83).
+  const obsLive = encodeObservation(st, 0, {data, monsterVocab, moveVocab, moveById, teamSize: 2, obsMode: 'live'});
+  const selfLive = obsLive.fighters[0];
+  const foeLive = obsLive.fighters[2];
+  assert.equal(selfLive[22], 1, 'live FOW: status immunity remains visible');
+  assert.ok(Math.abs(selfLive[83] - 0.8) < 1e-6, 'live FOW: immStatusTurns (4/5) remains visible');
+  for (const idx of [18, 19, 20, 21, 23, 24, 25, 26, 27, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 84, 85, 86, 87, 88]) {
+    assert.equal(selfLive[idx], 0, `live FOW: self hidden aura idx=${idx} must be masked to 0`);
+    assert.equal(foeLive[idx], 0, `live FOW: foe hidden aura idx=${idx} must be masked to 0`);
+  }
 });
 
 test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 terminal reward on 50-round draw', async () => {
@@ -391,7 +416,7 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121)
   assert.equal(FIGHTER_DIM, 122, 'FIGHTER_DIM expanded to 122 (+9 revealed move tags +1 cast count)');
   assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
-  assert.equal(obsAfterRace.history[0].length, 18, 'HISTORY_DIM = 18');
+  assert.equal(obsAfterRace.history[0].length, 20, 'HISTORY_DIM = 20 (+mySkillFailed, +foeSkillFailed)');
   assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');
   assert.equal(obsAfterRace.history[0][0], 1, 'most recent turn (race) is valid');
   assert.equal(obsAfterRace.history[0][2], 1, 'most recent turn self used skill (kind=0)');
@@ -404,4 +429,106 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   assert.ok(obsAfterRace.fighters[4][121] > 0, 'enemy revealed slot 1 cast count > 0 after using a move');
   assert.equal(obsAfterRace.fighters[5][121], 0, 'unseen enemy bench cast count stays 0');
   assert.deepEqual(obsAfterRace.fighters[5].slice(112, 121), [0, 0, 0, 0, 0, 0, 0, 0, 0], 'unseen enemy move tags hidden');
+
+  // 6. Skill failure feedback (封属 / 狮盔) propagates cleanly into history[0][18..19] even under live FOW
+  const statusMove0 = stAfterRace.fighters[0].moves.find(m => Number(moveById.get(m.id)?.Category) === 4)?.id;
+  const atkMove1 = stAfterRace.fighters[1].moves.find(m => [1, 2].includes(Number(moveById.get(m.id)?.Category)))?.id;
+  if (statusMove0 && atkMove1) {
+    stAfterRace.fighters[0].statuses = [];
+    stAfterRace.fighters[1].statuses = [];
+    stAfterRace.fighters[1].effects.push({id: 478, kind: 'turn', turns: 2, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe'}});
+    stAfterRace.fighters[0].effects.push({id: 863, kind: 'turn', turns: 2, spec: {op: 'blockAttack', actsOn: 'foe'}});
+    const stAfterBlocked = stepBattle(stAfterRace, [statusMove0, atkMove1], data, undefined, {silent: true});
+    updateLiveMemory(memFast, stAfterRace, [statusMove0, atkMove1], stAfterBlocked, data, moveById);
+    assert.deepEqual(stAfterBlocked.lastTurnSkillFailed, [true, true], 'engine records both 封属 and 狮盔 failures');
+    const obsBlocked = encodeObservation(stAfterBlocked, 0, ctx, memFast[0]);
+    assert.equal(obsBlocked.history[0][18], 1, 'mySkillFailed = 1 after 封属 blocked our status move');
+    assert.equal(obsBlocked.history[0][19], 1, 'foeSkillFailed = 1 after 狮盔 blocked foe attack move');
+  }
+});
+
+test('Core vs Sparring pool split, per-env sparring injection, and fixed resistances for 4661/4947', async () => {
+  const {roster, coreIndices, sparringIndices, exclusiveGroups} = loadReadyRoster();
+  assert.equal(coreIndices.length, 37, '37 core monsters');
+  assert.equal(sparringIndices.length, 8, '8 sparring monsters (Batch 8: 4947, 4661 + Batch 9: 4599, 3414, 3613, 4421, 4354, 4554)');
+  const sparIds = sparringIndices.map(i => roster[i].id).sort((a, b) => a - b);
+  assert.deepEqual(sparIds, [3414, 3613, 4354, 4421, 4554, 4599, 4661, 4947]);
+  const sparSet = new Set(sparringIndices);
+
+  // Verify fixed resistances for 4661 (疲惫55/害怕18) and 4947 (害怕55/疲惫18) in BOTH fixed & random modes
+  const idx4661 = roster.findIndex(r => r.id === 4661);
+  const idx4947 = roster.findIndex(r => r.id === 4947);
+  assert.ok(FIXED_RESISTANCE_BY_ID[4661] && FIXED_RESISTANCE_BY_ID[4947]);
+  assert.equal(roster[idx4661].config.resistance.primary, resolveStatusId('疲惫'));
+  assert.equal(roster[idx4661].config.resistance.secondary, resolveStatusId('害怕'));
+  assert.equal(roster[idx4661].config.resistance.critPct, 35);
+  assert.equal(roster[idx4947].config.resistance.primary, resolveStatusId('害怕'));
+  assert.equal(roster[idx4947].config.resistance.secondary, resolveStatusId('疲惫'));
+  assert.equal(roster[idx4947].config.resistance.critPct, 35);
+
+  let rng = 12345;
+  const rand = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296; };
+  for (let trial = 0; trial < 20; trial++) {
+    const cfgs = sampleTeamBuildConfigs(roster, [idx4661, idx4947], rand, null);
+    assert.equal(cfgs[0].resistance.primary, resolveStatusId('疲惫'), 'random mode keeps 4661 primary=疲惫');
+    assert.equal(cfgs[0].resistance.secondary, resolveStatusId('害怕'), 'random mode keeps 4661 secondary=害怕');
+    assert.equal(cfgs[1].resistance.primary, resolveStatusId('害怕'), 'random mode keeps 4947 primary=害怕');
+    assert.equal(cfgs[1].resistance.secondary, resolveStatusId('疲惫'), 'random mode keeps 4947 secondary=疲惫');
+  }
+
+  // Verify sampleMatchupTeams keeps Side A strictly Core while Side B injects sparring at rate=1.0
+  let bSaw4661 = false, bSaw4947 = false;
+  for (let t = 0; t < 120; t++) {
+    const [teamA, teamB] = sampleMatchupTeams(roster, 6, {
+      coreIndices,
+      sparringIndices,
+      poolMode: 'core_vs_sparring',
+      sparringRate: 1.0,
+      sparringMaxPerTeam: 2,
+      ruleMode: 'sports',
+      rand,
+      exclusiveGroups,
+    });
+    assert.equal(teamA.length, 6);
+    assert.equal(teamB.length, 6);
+    assert.ok(teamA.every(i => !sparSet.has(i)), 'Side A must NEVER contain sparring monsters');
+    const sparInB = teamB.filter(i => sparSet.has(i));
+    assert.ok(sparInB.length >= 1 && sparInB.length <= 2, 'Side B must inject 1..2 sparring monsters when rate=1.0');
+    assert.ok(isLegalSelection(teamA.map(i => roster[i]), 'sports', exclusiveGroups));
+    assert.ok(isLegalSelection(teamB.map(i => roster[i]), 'sports', exclusiveGroups));
+    if (teamB.includes(idx4661)) bSaw4661 = true;
+    if (teamB.includes(idx4947)) bSaw4947 = true;
+  }
+  assert.ok(bSaw4661 && bSaw4947, 'Both 4661 and 4947 should appear on Side B');
+
+  // Verify bridge.mjs info + per-env set_pool_config (env 0: rate=0, env 1: rate=1.0)
+  const bridge = startBridge(2, 6, ['--pool-mode', 'core_vs_sparring', '--sparring-rate', '0', '--sparring-max', '2']);
+  try {
+    const info = await bridge.send({cmd: 'info'});
+    assert.equal(info.pool_mode, 'core_vs_sparring');
+    assert.equal(info.core_indices.length, 37);
+    assert.equal(info.sparring_indices.length, 8);
+    const sparVocabSet = new Set(sparringIndices.map(i => info.monster_vocab[String(roster[i].id)]));
+
+    const cfgResp = await bridge.send({cmd: 'set_pool_config', env_sparring_rates: [0.0, 1.0], sparring_max: 2});
+    assert.equal(cfgResp.ok, true);
+    assert.deepEqual(cfgResp.env_sparring_rates, [0, 1]);
+
+    for (let r = 0; r < 6; r++) {
+      const rst = await bridge.send({cmd: 'reset_batch', seeds: [5000 + r, 6000 + r]});
+      assert.equal(rst.ok, true);
+      // Env 0 (rate=0): neither Side A (0..5) nor Side B (6..11) has sparring
+      const e0A = rst.obs0[0].fighter_ids.slice(0, 6);
+      const e0B = rst.obs1[0].fighter_ids.slice(0, 6);
+      assert.ok(e0A.every(v => !sparVocabSet.has(v)), 'env0 Side A strictly core');
+      assert.ok(e0B.every(v => !sparVocabSet.has(v)), 'env0 Side B strictly core when rate=0');
+      // Env 1 (rate=1): Side A strictly core, Side B has >=1 sparring monster
+      const e1A = rst.obs0[1].fighter_ids.slice(0, 6);
+      const e1B = rst.obs1[1].fighter_ids.slice(0, 6);
+      assert.ok(e1A.every(v => !sparVocabSet.has(v)), 'env1 Side A strictly core');
+      assert.ok(e1B.some(v => sparVocabSet.has(v)), 'env1 Side B must contain a sparring monster when rate=1');
+    }
+  } finally {
+    bridge.close();
+  }
 });

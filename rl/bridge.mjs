@@ -5,7 +5,13 @@ import {createBattle, stepBattle, isTeamBattle} from '../simulator/engine.mjs';
 import {isControlled, hasStatusImmunity} from '../simulator/statuses.mjs';
 import {evaluateStateValue} from '../simulator/strategy-search.mjs';
 import {analyzeStrategy} from '../simulator/strategy.mjs';
-import {loadReadyRoster, RULE_MODES, sampleLegalTeamIndices} from './roster.mjs';
+import {
+  loadReadyRoster,
+  RULE_MODES,
+  POOL_MODES,
+  normalizePoolMode,
+  sampleMatchupTeams,
+} from './roster.mjs';
 import {
   SUIT_POOL, TITLE_POOL, ARCHETYPE_IDS, CORE_RESIST_NAMES,
   buildPeakFighterConfig, sampleTeamBuildConfigs,
@@ -34,7 +40,9 @@ import {
 const args = process.argv.slice(2);
 const getArg = (flag, fallback) => {
   const i = args.indexOf(flag);
-  return i >= 0 ? Number(args[i + 1]) || fallback : fallback;
+  if (i < 0 || args[i + 1] == null) return fallback;
+  const v = Number(args[i + 1]);
+  return Number.isFinite(v) ? v : fallback;
 };
 const getStrArg = (flag, fallback) => {
   const i = args.indexOf(flag);
@@ -46,6 +54,9 @@ const BINARY_MODE = args.includes('--binary');
 const CHECK_LIMITATIONS = args.includes('--check-limitations');
 const STRICT_LIMITATIONS = args.includes('--strict-limitations');
 const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--rule-mode', 'sports') : 'sports';
+const POOL_MODE = normalizePoolMode(getStrArg('--pool-mode', POOL_MODES.CORE_VS_SPARRING));
+const SPARRING_RATE = Math.max(0, Math.min(1, getArg('--sparring-rate', 0)));
+const SPARRING_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--sparring-max', 2))));
 const BUILD_MODE = getStrArg('--build-mode', 'fixed'); // 'fixed' or 'random' (co-evolution build sampling)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
@@ -61,7 +72,7 @@ function getPeakScriptCfg() {
 const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
-const {data, roster, monsterVocab, moveVocab, exclusiveGroups} = loadReadyRoster();
+const {data, roster, coreIndices, sparringIndices, monsterVocab, moveVocab, exclusiveGroups} = loadReadyRoster();
 const rosterLimitations = auditRosterMoveLimitations(roster, data);
 if (rosterLimitations.length > 0) {
   const sample = rosterLimitations.slice(0, 5).map(r => `${r.monsterId}/${r.moveId}(${r.moveName ?? 'unknown'}): ${r.warnings.join('; ') || r.supportReason}`).join(' | ');
@@ -97,9 +108,21 @@ const envs = new Array(NUM_ENVS).fill(null);
 const envMeta = new Array(NUM_ENVS).fill(null);
 const liveMemories = new Array(NUM_ENVS).fill(null);
 const peakMemories = Array.from({length: NUM_ENVS}, () => createPeakScriptMemory());
+let activePoolMode = POOL_MODE;
+let activeSparringMax = SPARRING_MAX;
+const envSparringRates = new Float64Array(NUM_ENVS).fill(SPARRING_RATE);
 
-function sampleTeamIndices(k) {
-  return sampleLegalTeamIndices(roster, k, {ruleMode: RULE_MODE, rand: nextRand, exclusiveGroups});
+function samplePairTeamsForEnv(envIdx, k) {
+  return sampleMatchupTeams(roster, k, {
+    coreIndices,
+    sparringIndices,
+    poolMode: activePoolMode,
+    sparringRate: envSparringRates[envIdx] ?? SPARRING_RATE,
+    sparringMaxPerTeam: activeSparringMax,
+    ruleMode: RULE_MODE,
+    rand: nextRand,
+    exclusiveGroups,
+  });
 }
 
 function teamHpSum(state, side) {
@@ -315,8 +338,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
       teamAIdx = spec[0];
       teamBIdx = spec[1];
     } else {
-      teamAIdx = sampleTeamIndices(TEAM_SIZE);
-      teamBIdx = sampleTeamIndices(TEAM_SIZE);
+      [teamAIdx, teamBIdx] = samplePairTeamsForEnv(idx, TEAM_SIZE);
     }
     const state = createBattle({
       seed: s,
@@ -336,8 +358,9 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
   if (Array.isArray(spec) && spec.length === 2 && !Array.isArray(spec[0])) {
     [aIdx, bIdx] = spec;
   } else {
-    aIdx = Math.floor(nextRand() * roster.length);
-    bIdx = Math.floor(nextRand() * roster.length);
+    const [teamA1, teamB1] = samplePairTeamsForEnv(idx, 1);
+    aIdx = teamA1[0];
+    bIdx = teamB1[0];
   }
   const [cfgA] = buildConfigsForIndices([aIdx], buildPair?.[0] ? [buildPair[0]] : null);
   const [cfgB] = buildConfigsForIndices([bIdx], buildPair?.[1] ? [buildPair[1]] : null);
@@ -497,6 +520,11 @@ rl.on('line', async (line) => {
         num_envs: NUM_ENVS,
         team_size: TEAM_SIZE,
         rule_mode: RULE_MODE,
+        pool_mode: activePoolMode,
+        sparring_rate: SPARRING_RATE,
+        sparring_max: activeSparringMax,
+        core_indices: coreIndices,
+        sparring_indices: sparringIndices,
         build_mode: BUILD_MODE,
         obs_mode: OBS_MODE,
         check_limitations: CHECK_LIMITATIONS,
@@ -519,6 +547,7 @@ rl.on('line', async (line) => {
           id: r.id,
           name: r.name,
           limit: r.limit ?? null,
+          role: r.role ?? 'core',
           exclusiveGroup: r.exclusiveGroup ?? null,
           soulId: r.soulId,
           moveIds: r.moveIds,
@@ -527,6 +556,27 @@ rl.on('line', async (line) => {
         exclusive_groups: exclusiveGroups,
         monster_vocab: Object.fromEntries(monsterVocab),
         move_vocab: Object.fromEntries(moveVocab),
+      });
+      return;
+    }
+
+    if (req.cmd === 'set_pool_config') {
+      if (req.pool_mode != null) activePoolMode = normalizePoolMode(req.pool_mode);
+      if (req.sparring_max != null) activeSparringMax = Math.max(1, Math.min(6, Math.floor(Number(req.sparring_max) || 2)));
+      if (req.sparring_rate != null) {
+        const r = Math.max(0, Math.min(1, Number(req.sparring_rate) || 0));
+        envSparringRates.fill(r);
+      }
+      if (Array.isArray(req.env_sparring_rates)) {
+        for (let i = 0; i < Math.min(NUM_ENVS, req.env_sparring_rates.length); i++) {
+          envSparringRates[i] = Math.max(0, Math.min(1, Number(req.env_sparring_rates[i]) || 0));
+        }
+      }
+      sendResponse({
+        ok: true,
+        pool_mode: activePoolMode,
+        sparring_max: activeSparringMax,
+        env_sparring_rates: Array.from(envSparringRates),
       });
       return;
     }
@@ -720,7 +770,7 @@ rl.on('line', async (line) => {
         if (done) {
           if (outcome === 'A') r0 += 1.0;
           else if (outcome === 'B') r0 -= 1.0;
-          // outcome === 'draw' (including 50-round timeout): strictly 0.0 terminal reward
+          // outcome === 'draw' (equal alive count at 50-round timeout or mutual KO): strictly 0.0 terminal reward
         }
         const r1 = -r0;
 

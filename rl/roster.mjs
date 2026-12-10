@@ -33,6 +33,31 @@ export const RULE_MODES = {
   wild: {maxLimit2: 99, maxLimit3: 99},
 };
 
+export const ROSTER_ROLES = Object.freeze({
+  CORE: 'core',
+  SPARRING: 'sparring',
+});
+
+export const POOL_MODES = Object.freeze({
+  CORE: 'core',
+  CORE_VS_SPARRING: 'core_vs_sparring',
+  ALL: 'all',
+});
+
+export function normalizeRosterRole(role) {
+  return String(role || '').toLowerCase() === ROSTER_ROLES.SPARRING
+    ? ROSTER_ROLES.SPARRING
+    : ROSTER_ROLES.CORE;
+}
+
+export function normalizePoolMode(mode) {
+  const m = String(mode || '').toLowerCase();
+  if (m === POOL_MODES.CORE || m === POOL_MODES.ALL || m === POOL_MODES.CORE_VS_SPARRING) {
+    return m;
+  }
+  return POOL_MODES.CORE_VS_SPARRING;
+}
+
 /** Forms sharing a backpack slot that cannot coexist in the same bag or battle team (e.g. 3311 & 13311 SP). */
 export const EXCLUSIVE_GROUPS = Object.freeze([
   Object.freeze([3311, 13311]),
@@ -102,37 +127,131 @@ export function isLegalSelection(entries, ruleMode = 'sports', exclusiveGroups =
 export function sampleLegalTeamIndices(
   roster,
   teamSize,
-  {ruleMode = 'sports', rand = Math.random, exclusiveGroups = EXCLUSIVE_GROUPS} = {},
+  {
+    ruleMode = 'sports',
+    rand = Math.random,
+    exclusiveGroups = EXCLUSIVE_GROUPS,
+    allowedIndices = null,
+    sparringIndices = null,
+    sparringRate = 0,
+    sparringMaxPerTeam = 2,
+  } = {},
 ) {
   const lim = RULE_MODES[ruleMode] ?? RULE_MODES.sports;
-  const pool = Array.from({length: roster.length}, (_, i) => i);
+  const basePool = Array.isArray(allowedIndices) && allowedIndices.length
+    ? allowedIndices.filter(i => i >= 0 && i < roster.length)
+    : Array.from({length: roster.length}, (_, i) => i);
+  const sparPool = Array.isArray(sparringIndices) && sparringIndices.length
+    ? sparringIndices.filter(i => i >= 0 && i < roster.length)
+    : [];
+
   const out = [];
   const selected = [];
   let c2 = 0, c3 = 0;
-  for (let i = 0; i < teamSize; i++) {
-    const noConflictPool = pool.filter(idx => !conflictsWithSelection(roster[idx], selected, exclusiveGroups));
+
+  const pickOneFrom = (poolArr) => {
+    const noConflictPool = poolArr.filter(idx => !conflictsWithSelection(roster[idx], selected, exclusiveGroups));
     const eligible = noConflictPool.filter(idx => {
       const l = roster[idx].limit;
       if (l === '限2' && c2 >= lim.maxLimit2) return false;
       if (l === '限3' && c3 >= lim.maxLimit3) return false;
       return true;
     });
-    const src = eligible.length ? eligible : (noConflictPool.length ? noConflictPool : pool);
-    if (src.length === 0) {
+    const src = eligible.length ? eligible : (noConflictPool.length ? noConflictPool : poolArr);
+    if (!src.length) return null;
+    const pick = src[Math.floor(rand() * src.length)];
+    const pos = poolArr.indexOf(pick);
+    if (pos >= 0) poolArr.splice(pos, 1);
+    if (roster[pick].limit === '限2') c2++;
+    else if (roster[pick].limit === '限3') c3++;
+    out.push(pick);
+    selected.push(roster[pick]);
+    return pick;
+  };
+
+  // Optional opponent-side sparring injection: with probability `sparringRate`, seed 1..K sparring pets first.
+  const rate = Math.max(0, Math.min(1, Number(sparringRate) || 0));
+  if (rate > 0 && sparPool.length > 0 && rand() < rate) {
+    const maxSpar = Math.max(1, Math.min(Number(sparringMaxPerTeam) || 1, sparPool.length, teamSize));
+    const nSpar = 1 + Math.floor(rand() * maxSpar);
+    const localSpar = [...sparPool];
+    for (let s = 0; s < nSpar && out.length < teamSize && localSpar.length > 0; s++) {
+      pickOneFrom(localSpar);
+    }
+  }
+
+  const chosenSet = new Set(out);
+  const pool = basePool.filter(idx => !chosenSet.has(idx));
+  while (out.length < teamSize) {
+    const picked = pickOneFrom(pool);
+    if (picked == null) {
       const fallback = roster.findIndex(r => !conflictsWithSelection(r, selected, exclusiveGroups));
       const pick = fallback >= 0 ? fallback : Math.floor(rand() * roster.length);
-      out.push(pick);
-      selected.push(roster[pick]);
-    } else {
-      const pick = src[Math.floor(rand() * src.length)];
-      pool.splice(pool.indexOf(pick), 1);
       if (roster[pick].limit === '限2') c2++;
       else if (roster[pick].limit === '限3') c3++;
       out.push(pick);
       selected.push(roster[pick]);
     }
   }
+
+  // Shuffle so injected sparring monsters appear equally across lead (slot 0) and bench slots.
+  if (out.length > 1 && rate > 0 && sparPool.length > 0) {
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+  }
   return out;
+}
+
+/**
+ * Sample a (teamA, teamB) matchup respecting the configured Core/Sparring pool split:
+ *   - 'core': both Side A and Side B sample strictly from coreIndices
+ *   - 'core_vs_sparring': Side A strictly coreIndices; Side B injects sparringIndices at `sparringRate`
+ *   - 'all': both sides sample uniformly from the full READY roster
+ */
+export function sampleMatchupTeams(
+  roster,
+  teamSize,
+  {
+    coreIndices = null,
+    sparringIndices = null,
+    poolMode = POOL_MODES.CORE_VS_SPARRING,
+    sparringRate = 0,
+    sparringMaxPerTeam = 2,
+    ruleMode = 'sports',
+    rand = Math.random,
+    exclusiveGroups = EXCLUSIVE_GROUPS,
+  } = {},
+) {
+  const mode = normalizePoolMode(poolMode);
+  const allIdx = Array.from({length: roster.length}, (_, i) => i);
+  const core = Array.isArray(coreIndices) && coreIndices.length ? coreIndices : allIdx;
+  const spar = Array.isArray(sparringIndices) ? sparringIndices : [];
+
+  if (mode === POOL_MODES.ALL) {
+    return [
+      sampleLegalTeamIndices(roster, teamSize, {ruleMode, rand, exclusiveGroups, allowedIndices: allIdx}),
+      sampleLegalTeamIndices(roster, teamSize, {ruleMode, rand, exclusiveGroups, allowedIndices: allIdx}),
+    ];
+  }
+  const teamA = sampleLegalTeamIndices(roster, teamSize, {
+    ruleMode,
+    rand,
+    exclusiveGroups,
+    allowedIndices: core,
+  });
+  const effRate = mode === POOL_MODES.CORE_VS_SPARRING ? Math.max(0, Math.min(1, Number(sparringRate) || 0)) : 0;
+  const teamB = sampleLegalTeamIndices(roster, teamSize, {
+    ruleMode,
+    rand,
+    exclusiveGroups,
+    allowedIndices: core,
+    sparringIndices: spar,
+    sparringRate: effRate,
+    sparringMaxPerTeam,
+  });
+  return [teamA, teamB];
 }
 
 export function loadReadyRoster(data = null) {
@@ -168,6 +287,7 @@ export function loadReadyRoster(data = null) {
       name: mon.DefName,
       limit: entry.limit ?? null,
       tier: entry.tier ?? null,
+      role: normalizeRosterRole(entry.role),
       exclusiveGroup: entry.exclusiveGroup ?? null,
       ...(entry.isAdv != null ? {isAdv: entry.isAdv} : {}),
       soulId: soul.id,
@@ -190,9 +310,18 @@ export function loadReadyRoster(data = null) {
   const monsterVocab = new Map(monsterIdList.map((id, i) => [id, i + 1]));
   const moveVocab = new Map([...moveIdSet].sort((a, b) => a - b).map((id, i) => [id, i + 1]));
 
+  const coreIndices = [];
+  const sparringIndices = [];
+  for (let i = 0; i < roster.length; i++) {
+    if (roster[i].role === ROSTER_ROLES.SPARRING) sparringIndices.push(i);
+    else coreIndices.push(i);
+  }
+
   return {
     data: resolvedData,
     roster,
+    coreIndices,
+    sparringIndices,
     monsterVocab,
     moveVocab,
     exclusiveGroups,

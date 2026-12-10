@@ -13,7 +13,7 @@ RL_DIR = Path(__file__).resolve().parent
 if str(RL_DIR) not in sys.path:
     sys.path.insert(0, str(RL_DIR))
 
-from train import LeaguePool, _build_env_mix  # noqa: E402
+from train import LeaguePool, _build_env_mix, _build_env_sparring_rates  # noqa: E402
 
 
 class TestTrainV4(unittest.TestCase):
@@ -65,6 +65,16 @@ class TestTrainV4(unittest.TestCase):
             64,
         )
 
+        # Core vs Sparring rate assignment: SP envs strictly 0.0, non-SP envs get sparring_rate
+        rates = _build_env_sparring_rates(mix, "core_vs_sparring", 0.35, has_sparring=True)
+        self.assertEqual(len(rates), 64)
+        for idx in mix["sp_indices"]:
+            self.assertEqual(rates[idx], 0.0, "Symmetric SP env must stay pure Core vs Core")
+        for idx in mix["pfsp_indices"] + mix["fast_curr_indices"] + list(node_idx):
+            self.assertAlmostEqual(rates[idx], 0.35)
+        self.assertEqual(_build_env_sparring_rates(mix, "core", 0.35, has_sparring=True), [0.0] * 64)
+        self.assertEqual(_build_env_sparring_rates(mix, "core_vs_sparring", 0.35, has_sparring=False), [0.0] * 64)
+
     def test_train_v4_double_buffer_async_eval_moving_kl_smoke(self) -> None:
         with tempfile.TemporaryDirectory(prefix="seer_v4_smoke_") as tmpdir:
             cmd = [
@@ -100,6 +110,11 @@ class TestTrainV4(unittest.TestCase):
                 "--save-milestone-every", "2",
                 "--eval-episodes", "4",
                 "--eval-teacher", "0",
+                "--pool-mode", "core_vs_sparring",
+                "--sparring-rate", "0.5",
+                "--sparring-max", "2",
+                "--eval-sparring", "4",
+                "--eval-sparring-bot", "heuristic",
                 "--save-dir", tmpdir,
                 "--cpu",
             ]
@@ -117,6 +132,8 @@ class TestTrainV4(unittest.TestCase):
             )
             out = proc.stdout
             self.assertIn("double_buf=True, async_eval=True", out)
+            self.assertIn("Core vs Sparring active:", out)
+            self.assertIn("vsSpar=", out)
             self.assertIn("Refreshed moving KL anchor -> upd 1", out)
             self.assertIn("[async-eval upd", out)
             self.assertIn("Done (6v6)!", out)

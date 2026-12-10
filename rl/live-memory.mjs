@@ -274,6 +274,8 @@ export function commitPostStepMemory(mem, snap, nextState) {
       foeSwitched: foeSwitched ? 1 : 0,
     };
 
+    const failed0 = Boolean(nextState.lastTurnSkillFailed?.[0]);
+    const failed1 = Boolean(nextState.lastTurnSkillFailed?.[1]);
     if (!Array.isArray(view.history)) view.history = [];
     view.history.unshift({
       valid: 1,
@@ -291,6 +293,8 @@ export function commitPostStepMemory(mem, snap, nextState) {
       foeDmgRatio,
       selfDied: myAliveBefore && (myAfter?.hp ?? 0) <= 0 ? 1 : 0,
       foeDied: foeAliveBefore && (foeAfter?.hp ?? 0) <= 0 ? 1 : 0,
+      mySkillFailed: (side === 0 ? failed0 : failed1) ? 1 : 0,
+      foeSkillFailed: (side === 0 ? failed1 : failed0) ? 1 : 0,
     });
     if (view.history.length > HISTORY_LEN) {
       view.history.length = HISTORY_LEN;

@@ -13,6 +13,8 @@ import {metaBatch3BBlocks} from './meta-ops-b3b.mjs';
 import {metaBatch4BBlocks} from './meta-ops-b4b.mjs';
 import {metaBatch5Blocks} from './meta-ops-b5.mjs';
 import {metaBatch7BBlocksStatus} from './meta-ops-b7b.mjs';
+import {suojieBlocksStatus, moruierBlocksStatus, moruierBlocksStatDown} from './meta-ops-b9a.mjs';
+import {zhaoyunBlocksStatus, xieyanBlocksStatus, xieyanBlocksStatDown} from './meta-ops-b9b.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -121,7 +123,7 @@ function hasActiveUnder(fighter, path) {
   if (!state) return false;
   if (state[path]?.a) return true;
   const prefix = `${path}/`;
-  for (const key of Object.keys(state)) if (state[key].a && key.startsWith(prefix)) return true;
+  for (const key of Object.keys(state)) if (state[key]?.a && key.startsWith(prefix)) return true;
   return false;
 }
 
@@ -382,7 +384,9 @@ function spendCharge(fighter, path) {
  * A probabilistic node (chancePercent) is rolled with `random` only when the caller passes it; a deterministic-only
  * caller never draws. A blocking 次数类 window spends one charge. `turn`: {move: the foe's move, movedFirst: holder's order}.
  */
-export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false} = {}) {
+export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false, activeToxic = false} = {}) {
+  // 芳馨之祝（3613 遗愿）：可赋予任意队友（即便无魂印），先于 traits 判空检查
+  if (kind === 'status' && !bossOnly && moruierBlocksStatus(fighter, battle)) return true;
   if (!fighter?.traits?.length) return false;
   if (kind === 'statDown' && !bossOnly && (battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, kind)) return true;
@@ -391,6 +395,16 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, kind, id)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, kind, battle)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && kind === 'status' && metaBatch7BBlocksStatus(fighter, id, battle)) return true;
+  if (!bossOnly && (battle?.boss ?? 0) === 0) {
+    if (kind === 'status') {
+      if (suojieBlocksStatus(fighter, id)) return true;
+      if (zhaoyunBlocksStatus(fighter, battle)) return true;
+      if (xieyanBlocksStatus(fighter, battle, {isActiveToxic: activeToxic})) return true;
+    } else if (kind === 'statDown') {
+      if (moruierBlocksStatDown(fighter, battle)) return true;
+      if (xieyanBlocksStatDown(fighter, battle)) return true;
+    }
+  }
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;

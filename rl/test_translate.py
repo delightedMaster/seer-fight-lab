@@ -571,6 +571,31 @@ class TranslateTests(unittest.TestCase):
             adv_off = eng_off.advise_snapshot(snap)
             self.assertFalse((adv_off.get("oov_rerank") or {}).get("applied", False))
 
+    def test_skill_result_and_miss_propagate_to_history(self):
+        """2505 skill_result=[1] (技能失效) and atk_times=0 (未命中) map to history[0][18..19]."""
+        battle = _sample_battle()
+        # Turn 1: player's move fails via skill_result=[1], enemy's move misses via atk_times=0
+        for act in battle["turns"][0]["actions"]:
+            if act.get("action_type") == "skill" and act.get("side") == "player":
+                act["skill_result"] = [1]
+                act["atk_times"] = 1
+            elif act.get("action_type") == "skill" and act.get("side") == "enemy":
+                act["atk_times"] = 0
+                act["damage"] = 0
+
+        with CaptureTranslator() as tr:
+            res = tr.encode_battle(battle, side="player", obs_mode="live")
+        steps = res["steps"]
+        self.assertGreaterEqual(len(steps), 2)
+        obs_t2 = steps[1]["obs"]
+        self.assertEqual(len(obs_t2["history"][0]), 20)
+        self.assertEqual(obs_t2["history"][0][18], 1, "mySkillFailed must be 1 for skill_result=[1]")
+        self.assertEqual(obs_t2["history"][0][19], 1, "foeSkillFailed must be 1 for atk_times=0")
+
+        # Verify backwards compatibility with legacy 18-dim checkpoints
+        legacy_batch = adapt_obs_batch([obs_t2], global_dim=34, fighter_dim=122, action_dim=34, history_len=6, history_dim=18)
+        self.assertEqual(legacy_batch.history.shape, (1, 6, 18))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

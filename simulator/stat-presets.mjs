@@ -102,6 +102,14 @@ export const MINTMARKS_SPECIAL_ALPHA = {
     source:
       'mintmark.json 42731: 攻击65, 防御30, 特防30, 速度30, 体力95, 总250（4947 专属全能刻印）',
   },
+  soren_exc: {
+    id: 'soren_exc',
+    wikiPageId: 40988,
+    name: '混沌魔君索伦森专属全能刻印',
+    bonus: { hp: 95, atk: 0, def: 32, spAtk: 50, spDef: 32, spd: 32 },
+    source:
+      'mintmark.json 40988: 防御32, 特攻50, 特防32, 速度32, 体力95, 总241（3414 专属全能刻印）',
+  },
 };
 
 /** Unified mintmark table (original 4 Holy War α + 3 special α mintmarks). */
@@ -339,6 +347,7 @@ export function defaultMintmarkForMonster(monster) {
   const id = Number(monster?.ID ?? monster?.id ?? 0);
   if (id === 4661) return 'wuxian_alpha';
   if (id === 4947) return 'zhanhun_gaia_exc';
+  if (id === 3414) return 'soren_exc';
   const { atk, spAtk } = offensiveBases(monster);
   return atk >= spAtk ? 'feng_alpha' : 'wu_alpha';
 }

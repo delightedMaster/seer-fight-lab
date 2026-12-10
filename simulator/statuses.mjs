@@ -126,13 +126,49 @@ export function hasLeijie(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 32);
 }
 
-function consumeStatusImmunityCharge(fighter, log, statusName) {
+function consumeStatusImmunityCharge(fighter, log, statusName, source = null) {
+  // 2059 (净世新生): 免疫下 N 次受到的异常状态，每次免疫成功吸取对手 200 点固定体力
+  const fx2059 = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'immuneStatusDrain' && (e.hits == null || e.hits > 0));
+  if (fx2059) {
+    if (fx2059.hits != null) {
+      fx2059.hits -= 1;
+      if (fx2059.hits <= 0) fighter.effects = fighter.effects.filter((e) => e !== fx2059);
+    }
+    const rawDrain = fx2059.spec.drain ?? 200;
+    let drained = 0;
+    if (source && source !== fighter && source.hp > 0 && rawDrain > 0) {
+      const fixRes = Math.max(0, Math.min(100, source.resistance?.fixedPct ?? 0));
+      let amt = Math.floor((rawDrain * (100 - fixRes)) / 100);
+      if (source.barrier > 0 && amt > 0) {
+        const ab = Math.min(source.barrier, amt);
+        source.barrier -= ab;
+        amt -= ab;
+      }
+      drained = Math.min(source.hp, Math.max(0, Math.floor(amt)));
+      source.hp -= drained;
+    }
+    let gained = 0;
+    if (fighter.hp > 0 && rawDrain > 0) {
+      const before = fighter.hp;
+      fighter.hp = Math.min(fighter.maxHp, fighter.hp + rawDrain);
+      gained = fighter.hp - before;
+    }
+    log?.(`${fighter.name} 免疫了${statusName}并吸取对手 ${drained} 点体力（恢复 ${gained} 点）`);
+    return true;
+  }
   const fx = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0);
-  if (!fx) return consumeBlockStatusHits(fighter, log, statusName);
-  fx.spec.left -= 1;
-  if (fx.spec.left <= 0) fighter.effects = fighter.effects.filter((e) => e !== fx);
-  log?.(`${fighter.name} 免疫了本次异常状态，${statusName}未生效`);
-  return true;
+  if (fx) {
+    fx.spec.left -= 1;
+    if (fx.spec.left <= 0) fighter.effects = fighter.effects.filter((e) => e !== fx);
+    log?.(`${fighter.name} 免疫了本次异常状态，${statusName}未生效`);
+    return true;
+  }
+  if (fighter?.traitState?.['sate:imm1']?.a === 1) {
+    fighter.traitState['sate:imm1'].a = 0;
+    log?.(`${fighter.name} 触发萨特魂印免控，免疫了${statusName}`);
+    return true;
+  }
+  return consumeBlockStatusHits(fighter, log, statusName);
 }
 
 function moonNightBlocks(source, target, statusId) {
@@ -197,7 +233,8 @@ function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0)
   const sPct = res.secondary != null ? (res.secondaryPct ?? 18) : -1;
   const oPct = res.otherPct ?? 0;
   let base = oPct;
-  if (res.primary != null && statusId === res.primary) base = pPct;
+  if (res.byStatusId && res.byStatusId[statusId] != null) base = Number(res.byStatusId[statusId]);
+  else if (res.primary != null && statusId === res.primary) base = pPct;
   else if (res.secondary != null && statusId === res.secondary) base = sPct;
   // 火土之烈岩 (effectDes 553)：己方异常状态抗性的唯一最高项提升至 100%
   if (fighter._huotuActive) {
@@ -250,7 +287,7 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     }
     return false;
   }
-  if (!convert && !bypassImmunity && !activeToxic && consumeStatusImmunityCharge(fighter, log, def.name)) {
+  if (!convert && !bypassImmunity && !activeToxic && consumeStatusImmunityCharge(fighter, log, def.name, source)) {
     return false;
   }
   if (!convert && !bypassImmunity && !activeToxic && fighter.resistance) {

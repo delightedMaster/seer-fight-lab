@@ -15,12 +15,45 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 
 import numpy as np
 
 from env import ObsBatch, SeerVecEnv
+
+
+def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(".tmp.npz")
+    save_kwargs = dict(
+        global_feat=np.stack([x["global_feat"] for x in collected], axis=0),
+        fighters=np.stack([x["fighters"] for x in collected], axis=0),
+        fighter_ids=np.stack([x["fighter_ids"] for x in collected], axis=0),
+        actions=np.stack([x["actions"] for x in collected], axis=0),
+        move_ids=np.stack([x["move_ids"] for x in collected], axis=0),
+        mask=np.stack([x["mask"] for x in collected], axis=0),
+        target_probs=np.stack([x["target_probs"] for x in collected], axis=0),
+        target_action=np.asarray([x["target_action"] for x in collected], dtype=np.int64),
+        teacher_value=np.asarray([x["teacher_value"] for x in collected], dtype=np.float32),
+        outcome_value=np.asarray([x["outcome_value"] for x in collected], dtype=np.float32),
+        episode_id=np.asarray([x["episode_id"] for x in collected], dtype=np.int32),
+        meta_json=np.asarray(json.dumps(meta, ensure_ascii=False)),
+    )
+    if collected and "history" in collected[0]:
+        save_kwargs["history"] = np.stack([x["history"] for x in collected], axis=0)
+        save_kwargs["history_ids"] = np.stack([x["history_ids"] for x in collected], axis=0)
+    np.savez_compressed(tmp_path, **save_kwargs)
+    for attempt in range(8):
+        try:
+            os.replace(tmp_path, out_path)
+            break
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+    return out_path.stat().st_size / (1024 * 1024)
 
 
 def _append_step(
@@ -66,6 +99,10 @@ def main() -> None:
     p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
+    p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
+    p.add_argument("--sparring-rate", type=float, default=0.0, help="Side-B sparring injection rate on asymmetric envs (0=pure core)")
+    p.add_argument("--sparring-max", type=int, default=2, help="Max sparring monsters injected per opponent team")
+    p.add_argument("--save-every", type=int, default=0, help="Periodic atomic checkpoint interval in samples (0=off)")
     p.add_argument("--sample-prob", type=float, default=0.20, help="Prob of sampling from teacher Nash probs during rollout")
     p.add_argument("--out", type=str, default="checkpoints_30p_6v6_sports/teacher_dataset_6v6.npz")
     args = p.parse_args()
@@ -80,22 +117,54 @@ def main() -> None:
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
+        pool_mode=args.pool_mode,
+        sparring_rate=0.0,
+        sparring_max=args.sparring_max,
     ) as env:
         B = env.num_envs
-        # Diverse opponent mix: 50% teacher (both sides recorded), 20% heuristic, 15% peak_script, 15% greedy
-        n_tt = int(B * 0.50)
-        n_heur = int(B * 0.70)
-        n_peak = int(B * 0.85)
+        use_dual_sparring = (
+            args.pool_mode == "core_vs_sparring"
+            and args.sparring_rate > 0.0
+            and len(env.sparring_indices) > 0
+        )
+        if use_dual_sparring:
+            # 30% T-vs-T pure Core (both sides recorded), 25% T-vs-T Core vs Sparring (Side A only),
+            # 20% T-vs-Heur, 15% T-vs-Peak, 10% T-vs-Greedy (all Side A Core vs Sparring-injected Side B).
+            n_tt_core = int(B * 0.30)
+            n_tt = int(B * 0.55)
+            n_heur = int(B * 0.75)
+            n_peak = int(B * 0.90)
+            record_side1 = [i < n_tt_core for i in range(B)]
+            env_rates = [0.0 if i < n_tt_core else float(args.sparring_rate) for i in range(B)]
+            env.set_pool_config(
+                env_sparring_rates=env_rates,
+                pool_mode=args.pool_mode,
+                sparring_max=args.sparring_max,
+            )
+        else:
+            # Original diverse opponent mix: 50% T-vs-T (both sides recorded), 20% Heur, 15% Peak, 15% Greedy
+            n_tt_core = int(B * 0.50)
+            n_tt = n_tt_core
+            n_heur = int(B * 0.70)
+            n_peak = int(B * 0.85)
+            record_side1 = [i < n_tt for i in range(B)]
+            env_rates = [0.0] * B
+
         bot0 = ["teacher"] * B
         bot1 = [
             "teacher" if i < n_tt else ("heuristic" if i < n_heur else ("peak_script" if i < n_peak else "greedy"))
             for i in range(B)
         ]
 
+        spar_info = (
+            f"pool={args.pool_mode} (core={len(env.core_indices)}, sparring={len(env.sparring_indices)}, "
+            f"rate={args.sparring_rate:.2f}, max={args.sparring_max}, spar_envs={sum(1 for r in env_rates if r > 0)}/{B})"
+        )
         print(
             f"[collect] Starting 6v6 teacher data collection: envs={B} ({args.workers}w x {args.envs_per_worker}e) | "
-            f"mix: {n_tt} T-vs-T, {n_heur - n_tt} T-vs-Heur, {n_peak - n_heur} T-vs-Peak, {B - n_peak} T-vs-Greedy | "
-            f"dims={env.dims} | target={args.target_samples:,} samples",
+            f"mix: {n_tt_core} T-vs-T(2xCore), {n_tt - n_tt_core} T-vs-T(1xSpar), "
+            f"{n_heur - n_tt} T-vs-Heur, {n_peak - n_heur} T-vs-Peak, {B - n_peak} T-vs-Greedy | "
+            f"{spar_info} | dims={env.dims} | target={args.target_samples:,} samples",
             flush=True,
         )
 
@@ -106,9 +175,34 @@ def main() -> None:
         collected: list[dict] = []
         finished_games = 0
         wins_a = draws = losses_a = 0
+        next_save_at = int(args.save_every)
+        out_path = Path(args.out)
         t0 = time.perf_counter()
         last_log_t = t0
         step_round = 0
+
+        def build_meta(num_samples: int) -> dict:
+            return {
+                "team_size": args.team_size,
+                "rule_mode": args.rule_mode,
+                "build_mode": args.build_mode,
+                "build_profile": profile_arg,
+                "obs_mode": args.obs_mode,
+                "pool_mode": args.pool_mode,
+                "sparring_rate": float(args.sparring_rate),
+                "sparring_max": int(args.sparring_max),
+                "core_ids": [int(env.roster[i]["id"]) for i in env.core_indices],
+                "sparring_ids": [int(env.roster[i]["id"]) for i in env.sparring_indices],
+                "dims": env.dims,
+                "monster_vocab_size": env.monster_vocab_size,
+                "move_vocab_size": env.move_vocab_size,
+                "roster": env.roster,
+                "monster_vocab": env.info.get("monster_vocab"),
+                "move_vocab": env.info.get("move_vocab"),
+                "num_samples": num_samples,
+                "finished_games": finished_games,
+                "elapsed_s": round(time.perf_counter() - t0, 2),
+            }
 
         while len(collected) < args.target_samples:
             step_round += 1
@@ -127,7 +221,7 @@ def main() -> None:
 
             for k in range(B):
                 _append_step(ep_buf0[k], obs0, k, pol0[k], float(val0[k]))
-                if k < n_tt:
+                if record_side1[k]:
                     _append_step(ep_buf1[k], obs1, k, pol1[k], float(val1[k]))
 
                 if dones[k]:
@@ -149,7 +243,7 @@ def main() -> None:
                         collected.append(item)
                     ep_buf0[k].clear()
 
-                    if k < n_tt:
+                    if record_side1[k]:
                         for item in ep_buf1[k]:
                             item["outcome_value"] = -z0
                             item["episode_id"] = finished_games
@@ -170,47 +264,15 @@ def main() -> None:
                 )
                 last_log_t = now
 
+            if args.save_every > 0 and len(collected) >= next_save_at and len(collected) < args.target_samples:
+                mb = _save_npz_atomic(out_path, collected, build_meta(len(collected)))
+                print(f"[collect] Checkpoint saved: {len(collected):,} samples ({mb:.1f} MB) -> {out_path}", flush=True)
+                next_save_at += args.save_every
+
         # Truncate cleanly to target_samples if slightly over
         collected = collected[: args.target_samples]
         N = len(collected)
-        out_path = Path(args.out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-
-        meta = {
-            "team_size": args.team_size,
-            "rule_mode": args.rule_mode,
-            "build_mode": args.build_mode,
-            "build_profile": profile_arg,
-            "dims": env.dims,
-            "monster_vocab_size": env.monster_vocab_size,
-            "move_vocab_size": env.move_vocab_size,
-            "roster": env.roster,
-            "monster_vocab": env.info.get("monster_vocab"),
-            "move_vocab": env.info.get("move_vocab"),
-            "num_samples": N,
-            "finished_games": finished_games,
-            "elapsed_s": round(time.perf_counter() - t0, 2),
-        }
-
-        save_kwargs = dict(
-            global_feat=np.stack([x["global_feat"] for x in collected], axis=0),
-            fighters=np.stack([x["fighters"] for x in collected], axis=0),
-            fighter_ids=np.stack([x["fighter_ids"] for x in collected], axis=0),
-            actions=np.stack([x["actions"] for x in collected], axis=0),
-            move_ids=np.stack([x["move_ids"] for x in collected], axis=0),
-            mask=np.stack([x["mask"] for x in collected], axis=0),
-            target_probs=np.stack([x["target_probs"] for x in collected], axis=0),
-            target_action=np.asarray([x["target_action"] for x in collected], dtype=np.int64),
-            teacher_value=np.asarray([x["teacher_value"] for x in collected], dtype=np.float32),
-            outcome_value=np.asarray([x["outcome_value"] for x in collected], dtype=np.float32),
-            episode_id=np.asarray([x["episode_id"] for x in collected], dtype=np.int32),
-            meta_json=np.asarray(json.dumps(meta, ensure_ascii=False)),
-        )
-        if collected and "history" in collected[0]:
-            save_kwargs["history"] = np.stack([x["history"] for x in collected], axis=0)
-            save_kwargs["history_ids"] = np.stack([x["history_ids"] for x in collected], axis=0)
-        np.savez_compressed(out_path, **save_kwargs)
-        size_mb = out_path.stat().st_size / (1024 * 1024)
+        size_mb = _save_npz_atomic(out_path, collected, build_meta(N))
         print(
             f"[collect] Done! Saved {N:,} samples ({finished_games} games, {size_mb:.1f} MB) -> {out_path}",
             flush=True,

@@ -109,9 +109,10 @@ test('frequent newly mapped effects heal, drain, and slice args in battle', () =
   const fraction = play({hp: [100, 300], moves: [{ID: 1, SideEffect: [1925], SideEffectArg: [4]}]});
   assert.equal(fraction.fighters[1].hp, 225);
   assert.equal(fraction.fighters[0].hp, 175);
+  // 1005 吃月亮：恢复最大体力 1/2 并造成等量百分比伤害，恢复量与粉伤均封顶为已损失体力（300 - 290 = 10）
   const capped = play({hp: [290, 300], moves: [{ID: 1, SideEffect: [1005], SideEffectArg: [2]}]});
   assert.equal(capped.fighters[0].hp, 300);
-  assert.equal(capped.fighters[1].hp, 150);
+  assert.equal(capped.fighters[1].hp, 290);
 });
 
 test('power and outgoing skill effects read the target status and own stages', () => {

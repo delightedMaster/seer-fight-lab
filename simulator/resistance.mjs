@@ -99,6 +99,14 @@ export function statusResistancePct(fighter, statusId, ignorePct = 0) {
   if (!def || def.tab === 3) return 0;
   const heroPrecept = fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
   let base = heroPrecept ? 0 : (res.otherPct ?? 0);
+  if (res.byStatusId && res.byStatusId[statusId] != null) {
+    base = Number(res.byStatusId[statusId]);
+    if (heroPrecept) {
+      const vals = Object.values(res.byStatusId).map(Number);
+      if (vals.length && base >= Math.max(...vals) && base > 0) base = 100;
+    }
+    return Math.max(0, Math.min(100, base - (ignorePct || 0)));
+  }
   const priPct = res.primary != null ? (res.primaryPct ?? 55) : -1;
   const secPct = res.secondary != null ? (res.secondaryPct ?? 18) : -1;
   if (res.primary != null && statusId === res.primary) {

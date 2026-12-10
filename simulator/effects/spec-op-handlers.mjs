@@ -94,7 +94,9 @@ export function applyPartialIgnoreReduce(preReduce, postReduce, ignoreReducePct)
 // 5. pinkOutgoingAmp (4903 1469 / 3541 2458): 提升自身造成的固伤/百分比伤害
 export function applyPinkOutgoingAmp(source, amount) {
   if (!source || !(amount > 0)) return amount;
-  let totalPct = 0;
+  let totalPct = (source.monsterId === 3613 && source.soul?.id === 'effectIcon:1825' && source.traits?.length > 0)
+    ? Math.max(0, Math.min(3, source.traitState?.['moruier:cores']?.n ?? 0)) * 10
+    : 0;
   for (const e of source.effects || []) {
     if (isActiveEffect(e) && e.spec?.op === 'pinkOutgoingAmp' && (e.spec.pct ?? 0) !== 0) {
       totalPct += e.spec.pct;
@@ -214,6 +216,23 @@ export function applySpecEntryHandoffs(state, side, randomFn, log) {
       log?.(`${f.name} 登场首回合攻击技能无效`);
     }
   }
+  if (ss.pendingEntryPrioPenalty && ss.pendingEntryPrioPenalty.turns > 0) {
+    const pen = ss.pendingEntryPrioPenalty;
+    ss.pendingEntryPrioPenalty = null;
+    if (f.hp > 0) {
+      if (!Array.isArray(f.effects)) f.effects = [];
+      f.effects.push({
+        id: 934,
+        kind: 'turn',
+        turns: pen.turns,
+        hits: null,
+        shield: null,
+        bind: 'self',
+        spec: {op: 'priority', a: pen.delta ?? -2},
+      });
+      log?.(`${f.name} 登场受击杀威慑，${pen.turns} 回合内先制 ${pen.delta ?? -2}`);
+    }
+  }
 }
 
 // 7c. immuneAttackIfAnyStatDown (4930 2316)
@@ -244,9 +263,40 @@ export function procSpecTurnStart(fighter, healFn, state, log) {
 }
 
 export function procAfterAttackSpecOps(self, target, actx, attackResolved) {
-  if (!attackResolved || !self?.effects?.length || self.hp <= 0) return;
+  if (!self?.effects?.length || self.hp <= 0) return;
   for (const fx of [...self.effects]) {
-    if (!isActiveEffect(fx) || fx.spec?.op !== 'outgoingBonusPinkFromHeal') continue;
+    if (!isActiveEffect(fx)) continue;
+    // 2077 (神明送葬): 5 回合内使用技能（含属性技能）吸取对手 280 体力（低半血翻倍），对手掉血 <180 则补 180 真伤+1层同形态标记
+    if (fx.spec?.op === 'xieyan2077Drain') {
+      if (actx?.move?.ID === 28442 && !fx._armed) {
+        fx._armed = true;
+        continue;
+      }
+      fx._armed = true;
+      if (target && target.hp > 0) {
+        const base = fx.spec.amount ?? 280;
+        const halfDenom = fx.spec.halfDenom ?? 2;
+        const thresh = fx.spec.thresh ?? 180;
+        const amt = self.hp * halfDenom < self.maxHp ? base * 2 : base;
+        const hpBefore = target.hp;
+        const removed = applyChanneledDamage(actx, target, amt, 'fixed');
+        const gained = actx.heal ? actx.heal(self, amt) : 0;
+        actx.log?.(`${self.name} 神明送葬光环吸取 ${target.name} ${removed} 点体力（恢复 ${gained} 点）`);
+        const lost = Math.max(0, hpBefore - target.hp);
+        if (lost < thresh && target.hp > 0) {
+          const td = applyChanneledDamage(actx, target, thresh, 'trueDamage');
+          const form = self.traitState?.['xy:form']?.v ?? 'shengyu';
+          const markKind = form === 'shengyu' ? 'shenggao' : 'xiehui';
+          if (!target.traitState) target.traitState = {};
+          const m = target.traitState['xy:marks'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, shenggao: 0, xiehui: 0, pendingDec: 0};
+          m[markKind] = Math.min(3, (m[markKind] ?? 0) + 1);
+          target.traitState['xy:marks'] = m;
+          actx.log?.(`${self.name} 吸取不足 ${thresh} 点，附加 ${td} 点真实伤害并追加 1 层${markKind === 'shenggao' ? '圣诰' : '邪诲'}`);
+        }
+      }
+      continue;
+    }
+    if (!attackResolved || fx.spec?.op !== 'outgoingBonusPinkFromHeal') continue;
     consumeEffectCharge(self, fx);
     const rec = self.traitState?.['armor:lastHeal'];
     const healAmt = rec != null
@@ -463,6 +513,17 @@ export function procSpecTurnEndEffects(fighter, ctx) {
         if (drainedAny) {
           markPpCleared(ctx.target, ctx.state?.round ?? ctx.round);
           ctx.log?.(`${fighter.name} 回合结束扣除 ${ctx.target.name} 全技能 ${foeDrain} 点 PP`);
+        }
+      }
+      continue;
+    }
+
+    if (op === 'turnEndClearFoeRound') {
+      fighter.effects = fighter.effects.filter(e => e !== effect);
+      if (ctx.target?.hp > 0) {
+        const res = ctx.clearRound?.(ctx.target);
+        if ((res?.cleared ?? 0) > 0) {
+          ctx.log?.(`${fighter.name} 回合结束消除了 ${ctx.target.name} 的回合类效果`);
         }
       }
       continue;

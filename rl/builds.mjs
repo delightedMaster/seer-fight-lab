@@ -189,6 +189,61 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  suojie_atk_bulk: {
+    id: 'suojie_atk_bulk',
+    name: '灵巢攻盾体',
+    resolve() {
+      return {
+        evs: {spAtk: 252, hp: 252, def: 4},
+        natureId: 'modest',
+        mintmarkIds: ['zhen_alpha', 'zhen_alpha', 'wu_alpha'],
+      };
+    },
+  },
+  soren_atk_hp: {
+    id: 'soren_atk_hp',
+    name: '索伦森专属攻体',
+    resolve() {
+      return {
+        evs: {spAtk: 254, hp: 252, spd: 4},
+        natureId: 'modest',
+        mintmarkIds: ['soren_exc', 'wu_alpha', 'wu_alpha'],
+      };
+    },
+  },
+  moruier_atk_bulk: {
+    id: 'moruier_atk_bulk',
+    name: '草王攻盾三阵',
+    resolve() {
+      return {
+        evs: {spAtk: 254, hp: 252, spd: 4},
+        natureId: 'modest',
+        mintmarkIds: ['zhen_alpha', 'zhen_alpha', 'zhen_alpha'],
+      };
+    },
+  },
+  zhaoyun_atk_hp: {
+    id: 'zhaoyun_atk_hp',
+    name: '赵云固执爆攻体',
+    resolve() {
+      return {
+        evs: {atk: 252, hp: 252, spd: 4},
+        natureId: 'adamant',
+        mintmarkIds: ['feng_alpha', 'feng_alpha', 'dian_alpha'],
+      };
+    },
+  },
+  sate_odd_hp: {
+    id: 'sate_odd_hp',
+    name: '萨特奇数体攻体',
+    resolve() {
+      return {
+        evs: {spAtk: 252, hp: 248, spd: 10},
+        natureId: 'modest',
+        mintmarkIds: ['wu_alpha', 'wu_alpha', 'jue_alpha'],
+      };
+    },
+  },
 };
 
 /** Per-monster archetype whitelist overrides; unlisted monsters use the 4 standard `ARCHETYPE_IDS`. */
@@ -198,11 +253,37 @@ export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   4677: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']), // 星辰万象·天启星魂（专属3流派池）
   4947: Object.freeze(['gaia4947_atk_hp', 'gaia4947_atk_spd', 'bulk']),     // 不灭战魂·盖亚（专属刻印攻体/攻速/盾体）
   4661: Object.freeze(['wuwei_sum']),                                       // 无为觉者（最大化六维总和三无限流）
+  4599: Object.freeze(['suojie_atk_bulk']),                                 // 灵巢之主·索杰德尔（灵巢攻盾体）
+  3414: Object.freeze(['soren_atk_hp']),                                    // 混沌魔君索伦森（索伦森专属攻体）
+  3613: Object.freeze(['moruier_atk_bulk']),                                // 芳馨·茉蕊儿觉醒（草王攻盾三阵）
+  4421: Object.freeze(['zhaoyun_atk_hp']),                                  // 赤胆游龙·赵云（赵云固执爆攻体）
+  4354: Object.freeze(['sate_odd_hp']),                                     // 狂沙之主·萨特进阶（萨特奇数体攻体）
+  4554: Object.freeze(['bulk']),                                            // 圣谕邪魇（标准盾体流）
 });
 
 export function allowedArchetypesFor(monsterId) {
   const custom = ALLOWED_ARCHETYPES_BY_ID[Number(monsterId)];
   return custom ? [...custom] : [...ARCHETYPE_IDS];
+}
+
+/**
+ * Per-monster fixed Peak resistance overrides (used in both fixed & random build sampling).
+ * Ideal for sparring-pool monsters or specialized builds that should not waste build-search dims.
+ */
+export const FIXED_RESISTANCE_BY_ID = Object.freeze({
+  4661: Object.freeze({primary: '疲惫', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 无为觉者（满35三伤抗 + 主疲惫55%/副害怕18%）
+  4947: Object.freeze({primary: '害怕', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 不灭战魂·盖亚（满35三伤抗 + 主害怕55%/副疲惫18%）
+  4599: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 灵巢之主·索杰德尔（满35三伤抗 + 主睡眠55%/副害怕18%）
+  3414: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 混沌魔君索伦森（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  3613: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 芳馨·茉蕊儿觉醒（满35三伤抗 + 主睡眠55%/副害怕18%）
+  4421: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 赤胆游龙·赵云（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  4354: Object.freeze({primary: '疲惫', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 狂沙之主·萨特进阶（满35三伤抗 + 主疲惫55%/副害怕18%）
+  4554: Object.freeze({primary: '疲惫', secondary: '睡眠', fixedPct: 35, percentPct: 35, critPct: 35}), // 圣谕邪魇（满35三伤抗 + 主疲惫55%/副睡眠18%）
+});
+
+export function fixedResistanceFor(monsterId) {
+  const custom = FIXED_RESISTANCE_BY_ID[Number(monsterId)];
+  return custom ? {...custom} : null;
 }
 
 /** Sensible per-monster default build archetype when buildMode === 'fixed'. */
@@ -224,6 +305,12 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   4971: 'hp_spd',         // 黄月英（体速/盾速流）
   4947: 'gaia4947_atk_hp',// 不灭战魂·盖亚（固执攻体 + 专属全能刻印）
   4661: 'wuwei_sum',      // 无为觉者（固执252攻252体4防 + 三无限α卷总和）
+  4599: 'suojie_atk_bulk',// 灵巢之主·索杰德尔（灵巢攻盾体）
+  3414: 'soren_atk_hp',   // 混沌魔君索伦森（索伦森专属攻体）
+  3613: 'moruier_atk_bulk',// 芳馨·茉蕊儿觉醒（草王攻盾三阵）
+  4421: 'zhaoyun_atk_hp', // 赤胆游龙·赵云（赵云固执爆攻体）
+  4354: 'sate_odd_hp',    // 狂沙之主·萨特进阶（萨特奇数体攻体）
+  4554: 'bulk',           // 圣谕邪魇（淘气盾体 + 三圣战之界α）
 };
 
 export function isPhysicalMonster(monster) {
@@ -276,19 +363,20 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     equipment,
   });
 
-  const primaryRes = spec.primaryRes === undefined ? '睡眠' : spec.primaryRes;
-  const secondaryRes = spec.secondaryRes === undefined ? '疲惫' : spec.secondaryRes;
   const monNumId = Number(baseEntry.id);
+  const fixedRes = FIXED_RESISTANCE_BY_ID[monNumId] ?? null;
+  const primaryRes = spec.primaryRes === undefined ? (fixedRes?.primary ?? '睡眠') : spec.primaryRes;
+  const secondaryRes = spec.secondaryRes === undefined ? (fixedRes?.secondary ?? '疲惫') : spec.secondaryRes;
   const defaultCritPct = (archId === 'press_def' || arch.critPct === 0 || monNumId === 3056 || monNumId === 3637)
     ? 0
-    : 35;
+    : (fixedRes?.critPct ?? 35);
   const resistance = spec.resistance === null
     ? null
     : peakResistance({
         primary: primaryRes,
         secondary: secondaryRes === primaryRes ? null : secondaryRes,
-        fixedPct: spec.fixedPct ?? 35,
-        percentPct: spec.percentPct ?? 35,
+        fixedPct: spec.fixedPct ?? fixedRes?.fixedPct ?? 35,
+        percentPct: spec.percentPct ?? fixedRes?.percentPct ?? 35,
         critPct: spec.critPct ?? defaultCritPct,
       });
 
@@ -357,9 +445,14 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
     const allowed = allowedArchetypesFor(entry.id);
     const archWeights = resolveArchetypeWeights(monProf, allowed);
     const archetype = pickWeighted(allowed, archWeights, rand);
-    const primaryRes = pickWeighted(CORE_RESIST_NAMES, monProf?.primaryResWeights ?? profile?.primaryResWeights, rand);
+    const fixedRes = fixedResistanceFor(entry.id);
+    const primaryRes = fixedRes
+      ? fixedRes.primary
+      : pickWeighted(CORE_RESIST_NAMES, monProf?.primaryResWeights ?? profile?.primaryResWeights, rand);
     const secPool = CORE_RESIST_NAMES.filter(n => n !== primaryRes);
-    const secondaryRes = secPool[Math.floor(rand() * secPool.length)];
+    const secondaryRes = fixedRes
+      ? fixedRes.secondary
+      : secPool[Math.floor(rand() * secPool.length)];
 
     // Optional Skill Stone variant & Gem preset sampling (from evolved build_profile or 1v1 loadout-presets)
     const stoneVariants = monProf?.stoneVariants ?? monPreset?.stoneVariants ?? null;
@@ -381,6 +474,7 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
       archetype,
       primaryRes,
       secondaryRes,
+      ...(fixedRes ? {fixedPct: fixedRes.fixedPct, percentPct: fixedRes.percentPct, critPct: fixedRes.critPct} : {}),
       moveIds,
       gems,
     });
