@@ -432,6 +432,106 @@ class TranslateTests(unittest.TestCase):
             self.assertEqual(rev_r1, 1)
             self.assertGreaterEqual(rev_r5, 3)
 
+    def test_real_pp_sync_drain_refill_switch_and_fow(self):
+        battle = _sample_battle()
+        # Simulate BattleTracker mutating players.player.pets[0].skills in place by end of battle
+        # while preserving initial_skills from 2503.
+        init_p0_skills = [
+            {"id": 34897, "pp": 20},
+            {"id": 27496, "pp": 5},
+            {"id": 27497, "pp": 5},
+            {"id": 34899, "pp": 5},
+            {"id": 37295, "pp": 5},
+        ]
+        drained_p0_skills = [{"id": s["id"], "pp": 0} for s in init_p0_skills]
+        refilled_p0_skills = [
+            {"id": 34897, "pp": 20},
+            {"id": 27496, "pp": 5},
+            {"id": 27497, "pp": 5},
+            {"id": 34899, "pp": 5},
+            {"id": 37295, "pp": 5},
+        ]
+        battle["players"]["player"]["pets"][0]["initial_skills"] = init_p0_skills
+        battle["players"]["player"]["pets"][0]["skills"] = drained_p0_skills
+        battle["result"] = None
+        battle["turns"] = [
+            {
+                "turn": 1,
+                "actions": [
+                    {"action_type": "skill", "side": "enemy", "skill_id": 27496, "damage": 100, "priority": 0},
+                ],
+                "hp": {
+                    "player": {"pet_id": 4903, "hp": 900, "max_hp": 1000},
+                    "enemy": {"pet_id": 3673, "hp": 1080, "max_hp": 1080},
+                },
+                "state": {
+                    "player": {"pet_id": 4903, "hp": 900, "max_hp": 1000, "skills": drained_p0_skills},
+                    "enemy": {
+                        "pet_id": 3673, "hp": 1080, "max_hp": 1080,
+                        "skills": [{"id": 27496, "pp": 9}, {"id": 27497, "pp": 5}],
+                    },
+                },
+            },
+            {
+                "turn": 2,
+                "actions": [
+                    {"action_type": "item", "side": "player", "item_id": 300018, "item_name": "高级活力药剂", "change_hp": 0, "hp": 900, "max_hp": 1000},
+                    {"action_type": "skill", "side": "enemy", "skill_id": 27496, "damage": 100, "priority": 0},
+                ],
+                "hp": {
+                    "player": {"pet_id": 4903, "hp": 800, "max_hp": 1000},
+                    "enemy": {"pet_id": 3673, "hp": 1080, "max_hp": 1080},
+                },
+                "state": {
+                    "player": {"pet_id": 4903, "hp": 800, "max_hp": 1000, "skills": refilled_p0_skills},
+                    "enemy": {"pet_id": 3673, "hp": 1080, "max_hp": 1080, "skills": [{"id": 27496, "pp": 8}, {"id": 27497, "pp": 5}]},
+                },
+            },
+        ]
+
+        with CaptureTranslator() as tr:
+            # 1. Offline replay: Turn 1 starts with initial_skills (all skills legal), Turn 2 sees 0 PP (all skills masked!)
+            rep = tr.encode_battle(battle, side="player", obs_mode="live")
+            self.assertEqual(len(rep["steps"]), 2)
+            s_t1, s_t2 = rep["steps"]
+            self.assertEqual(s_t1["obs"]["mask"][:5], [1, 1, 1, 1, 1])
+            self.assertIn("(PP:20)", s_t1["labels"][0])
+            self.assertEqual(s_t2["obs"]["mask"][:5], [0, 0, 0, 0, 0])
+            self.assertEqual(s_t2["obs"]["mask"][6], 1)  # PP potion legal
+            self.assertTrue(all("(PP:0)" in lb for lb in s_t2["labels"][:5]))
+
+            # 2. Live snapshot after Turn 1 (0 PP drained)
+            live_t1 = tr.encode_live({**battle, "turns": battle["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}}, side="player", obs_mode="live")
+            self.assertEqual(live_t1["obs"]["mask"][:5], [0, 0, 0, 0, 0])
+            self.assertEqual([m["pp"] for m in live_t1["action_meta"][:5]], [0, 0, 0, 0, 0])
+
+            # 3. Live snapshot after Turn 2 (PP potion restored all 5 moves)
+            live_t2 = tr.encode_live({**battle, "turns": battle["turns"][:2], "_live": {"trigger": "turn_end", "turn": 2}}, side="player", obs_mode="live")
+            self.assertEqual(live_t2["obs"]["mask"][:5], [1, 1, 1, 1, 1])
+            self.assertEqual([m["pp"] for m in live_t2["action_meta"][:5]], [20, 5, 5, 5, 5])
+
+            # 4. Live mid-turn switch-in (2407) carrying 0-PP skills immediately masks all skills
+            live_sw = tr.encode_live({
+                **battle,
+                "turns": battle["turns"][:2],
+                "_live": {
+                    "trigger": "switch",
+                    "turn": 2,
+                    "pending_switches": [{
+                        "action_type": "switch",
+                        "side": "player",
+                        "to_pet_id": 3788,
+                        "to_catch_time": 1002,
+                        "hp": 868,
+                        "max_hp": 1100,
+                        "skills": [{"id": 10001, "pp": 0}],
+                    }],
+                },
+            }, side="player", obs_mode="live")
+            self.assertEqual(live_sw["obs"]["mask"][0], 0)
+            self.assertEqual(live_sw["action_meta"][0]["pp"], 0)
+            self.assertEqual(live_sw["obs"]["mask"][6], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
