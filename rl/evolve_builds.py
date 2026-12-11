@@ -2,7 +2,7 @@
 
 Evaluates and evolves:
   - Team-level loadout: Suit (晨曦之星战甲 vs 影翼裁决) x Title (神话 / 星光之旅 / 星光铸就者)
-  - Per-monster build archetype: 攻速流 (atk_spd) / 攻体流 (atk_hp) / 体速流 (hp_spd) / 盾体流 (bulk)
+  - Per-monster build archetype: 攻速三速 (atk_spd) / 攻速三攻 (atk_spd_atk) / 攻体三攻 (atk_hp) / 攻体三体 (atk_hp_hp) / 防体三体 (bulk)
   - Environment-responsive primary (55%) & secondary (18%) resistance from the 6 core controls:
       ['睡眠', '害怕', '疲惫', '麻痹', '冰封', '焚烬']
 
@@ -28,20 +28,24 @@ SUITS = ["chenxi_zhixing", "yingyi_caijue"]
 SUIT_CN = {"chenxi_zhixing": "晨曦之星战甲", "yingyi_caijue": "影翼裁决"}
 TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
 TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
-ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]
+ARCHETYPES = ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"]
 ARCH_CN = {
-    "atk_spd": "攻速流",
-    "atk_hp": "攻体流",
+    "atk_spd": "攻速三速",
+    "atk_spd_atk": "攻速三攻",
+    "atk_hp": "攻体三攻",
+    "atk_hp_hp": "攻体三体",
+    "bulk": "防体三体",
     "hp_spd": "体速流",
-    "bulk": "盾体流",
     "press_def": "压防攻体流",
     "star_spec_bulk": "特攻三无限盾体",
     "star_phys_bulk": "物攻三无限盾体",
     "star_pure_bulk": "狂妄纯盾体",
+    "wuji_twocorner": "无极两角攻体",
+    "xuanwu_def": "玄武纯双防三界",
     "gaia4947_atk_hp": "战魂盖亚固执攻体",
     "gaia4947_atk_spd": "战魂盖亚开朗攻速",
     "wuwei_sum": "无为三无限总和流",
-    "suojie_atk_bulk": "灵巢攻盾体",
+    "suojie_atk_bulk": "灵巢保守三鸿盾体",
     "soren_atk_hp": "索伦森专属攻体",
     "moruier_atk_bulk": "草王攻盾三阵",
     "zhaoyun_atk_hp": "赵云固执爆攻体",
@@ -51,15 +55,22 @@ ARCH_CN = {
     "mixiuli_atk_hp": "米修莉固执攻体",
     "leonida_atk_hp": "古王固执攻体",
     "gelaorui_atk_spd": "雷王开朗攻速",
+    "tiantang_wuxian_hp": "天堂三无限攻体",
+    "xinghuang_shield_bulk": "星皇盾体三界",
+    "gelaonsi_press_hp": "火电压体攻盾",
 }
 CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
 
 
-def _monster_archetypes(roster_entry: dict) -> list[str]:
+def _monster_archetypes(roster_entry: dict, lock_archetypes: bool = False) -> list[str]:
     archs = roster_entry.get("archetypes")
-    if isinstance(archs, list) and len(archs) > 0:
-        return [str(a) for a in archs]
-    return list(ARCHETYPES)
+    valid = [str(a) for a in archs] if (isinstance(archs, list) and len(archs) > 0) else list(ARCHETYPES)
+    if lock_archetypes:
+        default_arch = str(roster_entry.get("defaultArchetype") or "")
+        if default_arch and default_arch in valid:
+            return [default_arch]
+        return [valid[0]]
+    return valid
 
 
 def _monster_is_locked(roster_entry: dict) -> bool:
@@ -111,6 +122,7 @@ def _make_random_team_build(
     roster: list[dict],
     team_indices: list[int],
     presets_by_id: dict[str, dict],
+    lock_archetypes: bool = False,
 ) -> tuple[str, str, list[dict]]:
     suit = SUITS[int(rng.integers(0, len(SUITS)))]
     title = TITLES[int(rng.integers(0, len(TITLES)))]
@@ -118,8 +130,8 @@ def _make_random_team_build(
     for m_idx in team_indices:
         mon_entry = roster[m_idx]
         mon_id = str(mon_entry["id"])
-        mon_archs = _monster_archetypes(mon_entry)
-        arch = mon_archs[int(rng.integers(0, len(mon_archs)))]
+        mon_archs = _monster_archetypes(mon_entry, lock_archetypes=lock_archetypes)
+        arch = mon_archs[0] if len(mon_archs) == 1 else mon_archs[int(rng.integers(0, len(mon_archs)))]
         prim_res, sec_res = _monster_res_choice(rng, mon_entry)
         locked = _monster_is_locked(mon_entry)
         sp = {
@@ -157,6 +169,8 @@ def run_build_coevolution(
     out_path: Path = Path("rl/checkpoints/build_profile.json"),
     seed: int = 20261207,
     pool_mode: str = "core",
+    pool_file: str | None = None,
+    lock_archetypes: bool = False,
 ) -> dict:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     rng = np.random.default_rng(seed)
@@ -164,7 +178,13 @@ def run_build_coevolution(
     if presets_by_id:
         print(f"[evolve-builds] Loaded Skill Stone & Gem presets for {len(presets_by_id)} monsters from {loadout_presets_path}")
 
-    with SeerVecEnv(num_workers=workers, envs_per_worker=envs_per_worker, team_size=6, rule_mode=rule_mode) as env:
+    with SeerVecEnv(
+        num_workers=workers,
+        envs_per_worker=envs_per_worker,
+        team_size=6,
+        rule_mode=rule_mode,
+        pool_file=pool_file,
+    ) as env:
         roster = env.roster
         n = len(roster)
         sample_pool = env.core_indices if (pool_mode == "core" and len(env.core_indices) >= 6) else None
@@ -192,7 +212,7 @@ def run_build_coevolution(
         title_c = np.zeros(len(TITLES))
         res_w = np.zeros(len(CORE_RES))
         res_c = np.zeros(len(CORE_RES))
-        mon_archs_list = [_monster_archetypes(r) for r in roster]
+        mon_archs_list = [_monster_archetypes(r, lock_archetypes=lock_archetypes) for r in roster]
         mon_arch_w = [np.zeros(len(archs)) for archs in mon_archs_list]
         mon_arch_c = [np.zeros(len(archs)) for archs in mon_archs_list]
         mon_res_w = np.zeros((n, len(CORE_RES)))
@@ -214,8 +234,8 @@ def run_build_coevolution(
                 tb = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode, allowed_indices=sample_pool)
                 rng.shuffle(ta)
                 rng.shuffle(tb)
-                sa, tla, ba = _make_random_team_build(rng, roster, ta, presets_by_id)
-                sb, tlb, bb = _make_random_team_build(rng, roster, tb, presets_by_id)
+                sa, tla, ba = _make_random_team_build(rng, roster, ta, presets_by_id, lock_archetypes=lock_archetypes)
+                sb, tlb, bb = _make_random_team_build(rng, roster, tb, presets_by_id, lock_archetypes=lock_archetypes)
                 teams_batch.append([ta, tb])
                 builds_batch.append([ba, bb])
                 meta_batch.append((ta, tb, sa, tla, ba, sb, tlb, bb))
@@ -278,7 +298,8 @@ def run_build_coevolution(
         title_wr = (title_w + 2.0) / (title_c + 4.0)
         res_wr = (res_w + 4.0) / (res_c + 8.0)
 
-        print(f"\n=== 养成要素外层协同进化报告（{games} 局完整 6v6，耗时 {dt:.1f}s）===")
+        mode_tag = "固定主流刷法 · 仅协同抗性/套装/称号" if lock_archetypes else "全要素协同进化"
+        print(f"\n=== 养成要素外层协同进化报告（{mode_tag}，{games} 局完整 6v6，耗时 {dt:.1f}s）===")
         print("【套装胜率】")
         for i, s in enumerate(SUITS):
             print(f"  {SUIT_CN[s]:10s}: {suit_wr[i]*100:5.1f}% (n={int(suit_c[i])})")
@@ -326,6 +347,11 @@ def run_build_coevolution(
                 masked = [0.0 if CORE_RES[i] in forbid_prim else raw_res_w[i] for i in range(len(CORE_RES))]
                 tot = sum(masked) or 1.0
                 raw_res_w = [round(v / tot, 4) for v in masked]
+            arch_weights_out = (
+                [1.0]
+                if (lock_archetypes or len(mon_archs) == 1)
+                else _softmax_weights(awr, temp=0.06, floor=0.12)
+            )
             entry_out = {
                 "name": r["name"],
                 "role": r.get("role", "core"),
@@ -333,7 +359,7 @@ def run_build_coevolution(
                 "archetypes": mon_archs,
                 "bestArchetype": best_arch_name,
                 "bestPrimaryRes": CORE_RES[best_r],
-                "archetypeWeights": _softmax_weights(awr, temp=0.06, floor=0.12),
+                "archetypeWeights": arch_weights_out,
                 "primaryResWeights": raw_res_w,
             }
             extra_txt = ""
@@ -363,6 +389,8 @@ def run_build_coevolution(
 
         profile = {
             "rule_mode": rule_mode,
+            "buildMode": "resist_only" if lock_archetypes else "random",
+            "lockArchetypes": bool(lock_archetypes),
             "games": games,
             "suitWeights": _softmax_weights(suit_wr, temp=0.05, floor=0.15),
             "titleWeights": _softmax_weights(title_wr, temp=0.05, floor=0.15),
@@ -386,7 +414,11 @@ def main() -> None:
     p.add_argument("--out", type=str, default="rl/checkpoints/build_profile.json")
     p.add_argument("--seed", type=int, default=20261207)
     p.add_argument("--pool-mode", choices=["core", "all"], default="core")
+    p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring role split (e.g. simulator/wild-pool.json)")
+    p.add_argument("--build-mode", choices=["random", "resist_only"], default="random", help="random (evolve EV/mintmark + resistance) or resist_only (lock EV/mintmark, evolve resistance/suit/title only)")
+    p.add_argument("--lock-archetypes", action="store_true", help="Alias for --build-mode resist_only: lock curated EV/mintmark archetypes and co-evolve resistance/suit/title only")
     args = p.parse_args()
+    lock_arch = bool(args.lock_archetypes or args.build_mode == "resist_only")
     run_build_coevolution(
         games=args.games,
         workers=args.workers,
@@ -397,6 +429,8 @@ def main() -> None:
         out_path=Path(args.out),
         seed=args.seed,
         pool_mode=args.pool_mode,
+        pool_file=args.pool_file,
+        lock_archetypes=lock_arch,
     )
 
 

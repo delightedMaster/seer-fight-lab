@@ -179,7 +179,7 @@ class TestPeakBPEngine(unittest.TestCase):
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 52)
+        self.assertEqual(len(roster), 67)
         by_id = {int(r["id"]): r for r in roster}
         for mid, expected_lim in [
             (4186, "ban"),
@@ -444,6 +444,32 @@ class TestPeakBPEngine(unittest.TestCase):
         self.assertTrue(res_3v3["ready"])
         self.assertEqual(len(res_3v3["recommended_bans"]), 2)
         self.assertEqual(len(res_3v3["recommended_lineup"]), 3)
+
+        # 6) Silent auto-detection of wild / sports rule_mode from BP snapshots
+        self.assertEqual(advisor.rule_mode, "sports")
+        wild_res = advisor.advise({
+            "session_id": 3, "phase": "ban", "format": 2, "format_name": "6v6",
+            "rule_mode": "wild", "ban_count": 3, "pick_count": 6,
+            "my_bag": my_bag, "opponent_pool": opp_pool,
+        })
+        self.assertEqual(wild_res["rule_mode"], "wild")
+        self.assertEqual(advisor.rule_mode, "wild")
+        self.assertIn("wild", advisor._rule_cache)
+        # Missing/empty rule_mode keeps current active mode without error
+        keep_res = advisor.advise({
+            "session_id": 3, "phase": "ban", "format": 2, "format_name": "6v6",
+            "rule_mode": "", "ban_count": 3, "pick_count": 6,
+            "my_bag": my_bag, "opponent_pool": opp_pool,
+        })
+        self.assertEqual(keep_res["rule_mode"], "wild")
+        # Switching back to sports works cleanly from cache
+        sp_res = advisor.advise({
+            "session_id": 4, "phase": "ban", "format": 2, "format_name": "6v6",
+            "rule_mode": "sports", "ban_count": 3, "pick_count": 6,
+            "my_bag": my_bag, "opponent_pool": opp_pool,
+        })
+        self.assertEqual(sp_res["rule_mode"], "sports")
+        self.assertEqual(advisor.rule_mode, "sports")
 
 
 if __name__ == "__main__":

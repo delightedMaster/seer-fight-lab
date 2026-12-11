@@ -1115,36 +1115,57 @@ class LiveBPAdvisor:
         rule_mode: str = "sports",
         prior_blend: float = 0.25,
     ):
-        self.rule_mode = rule_mode
+        self.rule_mode = "wild" if str(rule_mode).lower() == "wild" else "sports"
         self.prior_blend = float(prior_blend)
-        self.meta_by_id = _load_meta_by_id(rule_mode)
         resolved = Path(matrix_path) if matrix_path else resolve_default_matchup_matrix()
         self.matrix_path = resolved
         self.base_id_to_idx: dict[int, int] = {}
         self.base_model: MatchupModel | None = None
         self.base_roster_size: int = 0
+        self.meta_by_id: dict[int, dict] = {}
+        self._raw_mids: list[int] = []
+        self._raw_mnames: list[str] = []
+        self._raw_matrix: np.ndarray | None = None
+        self._rule_cache: dict[str, tuple[dict[int, dict], MatchupModel | None]] = {}
 
         if resolved is not None and resolved.exists():
             raw = json.loads(resolved.read_text(encoding="utf-8"))
-            mids = [int(x) for x in raw["monster_ids"]]
-            mnames = raw.get("monster_names") or [str(x) for x in mids]
-            base_roster = [
-                {
-                    "id": mid,
-                    "name": nm,
-                    "limit": (self.meta_by_id.get(mid) or {}).get("limit"),
-                }
-                for mid, nm in zip(mids, mnames)
-            ]
-            priors = load_meta_bp_priors(base_roster, rule_mode=rule_mode)
-            self.base_model = MatchupModel(
-                roster=base_roster,
-                matrix=np.asarray(raw["matrix"], dtype=np.float64),
-                bp_priors=priors,
-                prior_blend=self.prior_blend,
-            )
-            self.base_id_to_idx = {mid: i for i, mid in enumerate(mids)}
-            self.base_roster_size = len(mids)
+            self._raw_mids = [int(x) for x in raw["monster_ids"]]
+            self._raw_mnames = raw.get("monster_names") or [str(x) for x in self._raw_mids]
+            self._raw_matrix = np.asarray(raw["matrix"], dtype=np.float64)
+            self.base_id_to_idx = {mid: i for i, mid in enumerate(self._raw_mids)}
+            self.base_roster_size = len(self._raw_mids)
+
+        self.set_rule_mode(self.rule_mode)
+
+    def set_rule_mode(self, rule_mode: str) -> str:
+        """Silently switch active ladder BP priors between `sports` and `wild` (cached)."""
+        norm = "wild" if str(rule_mode).strip().lower() == "wild" else "sports"
+        cached = self._rule_cache.get(norm)
+        if cached is None:
+            meta_by_id = _load_meta_by_id(norm)
+            base_model: MatchupModel | None = None
+            if self._raw_matrix is not None and self._raw_mids:
+                base_roster = [
+                    {
+                        "id": mid,
+                        "name": nm,
+                        "limit": (meta_by_id.get(mid) or {}).get("limit"),
+                    }
+                    for mid, nm in zip(self._raw_mids, self._raw_mnames)
+                ]
+                priors = load_meta_bp_priors(base_roster, rule_mode=norm)
+                base_model = MatchupModel(
+                    roster=base_roster,
+                    matrix=self._raw_matrix,
+                    bp_priors=priors,
+                    prior_blend=self.prior_blend,
+                )
+            cached = (meta_by_id, base_model)
+            self._rule_cache[norm] = cached
+        self.rule_mode = norm
+        self.meta_by_id, self.base_model = cached
+        return norm
 
     def _oov_strength_and_bonus(self, pet_id: int) -> tuple[float, float, str]:
         """Return (strength in [0.36, 0.72], ban_threat_bonus, source_tag) for an OOV monster."""
@@ -1251,6 +1272,9 @@ class LiveBPAdvisor:
     def advise(self, bp_snap: dict[str, Any]) -> dict[str, Any]:
         """Compute stage-aware Ban / Starter / Lineup recommendations for a live `bp_snapshot`."""
         t0 = time.perf_counter()
+        snap_rule = str(bp_snap.get("rule_mode") or "").strip().lower()
+        if snap_rule in ("sports", "wild") and snap_rule != self.rule_mode:
+            self.set_rule_mode(snap_rule)
         phase = str(bp_snap.get("phase") or "idle")
         fmt_name = str(bp_snap.get("format_name") or ("3v3" if bp_snap.get("format") == 1 else "6v6"))
         ban_count = int(bp_snap.get("ban_count") or (2 if fmt_name == "3v3" else 3))
@@ -1267,6 +1291,7 @@ class LiveBPAdvisor:
             "session_id": int(bp_snap.get("session_id") or 0),
             "phase": phase,
             "format_name": fmt_name,
+            "rule_mode": self.rule_mode,
             "ban_count": ban_count,
             "pick_count": pick_count,
             "rival_user_id": int(bp_snap.get("rival_user_id") or 0),

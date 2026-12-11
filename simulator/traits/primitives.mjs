@@ -19,6 +19,10 @@ import {installMetaB9APrimitives} from './meta-ops-b9a.mjs';
 import {installMetaB9BPrimitives} from './meta-ops-b9b.mjs';
 import {installMetaB10APrimitives} from './meta-ops-b10a.mjs';
 import {installMetaB10BPrimitives} from './meta-ops-b10b.mjs';
+import {installMetaB11APrimitives} from './meta-ops-b11a.mjs';
+import {installMetaB11BPrimitives} from './meta-ops-b11b.mjs';
+import {installMetaB12APrimitives} from './meta-ops-b12a.mjs';
+import {installMetaB12BPrimitives} from './meta-ops-b12b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -416,6 +420,10 @@ installMetaB9APrimitives(PRIMITIVES); // meta batch 9A souls (4599, 3414, 3613)
 installMetaB9BPrimitives(PRIMITIVES); // meta batch 9B souls (4421, 4354, 4554)
 installMetaB10APrimitives(PRIMITIVES); // meta batch 10A core souls (5000, 3577, 3986, 3739)
 installMetaB10BPrimitives(PRIMITIVES); // meta batch 10B sparring souls (4808, 4125, 4004)
+installMetaB11APrimitives(PRIMITIVES); // meta batch 11A sparring souls (4444, 4258, 4644, 4921)
+installMetaB11BPrimitives(PRIMITIVES); // meta batch 11B sparring souls (4468, 4717, 4163)
+installMetaB12APrimitives(PRIMITIVES); // meta batch 12A sparring souls (4749, 3291, 4732, 4942)
+installMetaB12BPrimitives(PRIMITIVES); // meta batch 12B sparring souls (4586, 3407, 4622, 4761)
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

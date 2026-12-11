@@ -1,22 +1,17 @@
 /**
- * Open-Source Seer Peak Script Bot (`开源狂野出招——rfioly&Randy`).
+ * Chongju-Calibrated Seer Peak Script Bot (`PeakScript V2`).
  *
- * Parses the plaintext GBK Peak script directory:
- *   - `BP.ini`        : [BP] 禁用 / 首发 / 出战 priority lists
- *   - `切换.ini`       : [死亡切换] 默认 & per-foeId switch-in priority lists
- *   - `精灵出招/*.ini` : [登场] / [击杀] / [循环] per-foeId & default skill sequences
- *
- * Special tokens supported:
- *   - `5`        : Fifth skill (action index 4)
- *   - `切走`     : Voluntary switch out via `切换.ini`
- *   - `1000001`  : HP potion (action index 5, often used as stall/heal in Peak scripts)
- *   - `100070`   : PP potion (action index 6)
- *   - `<moveId>` : Exact move ID match on active fighter, or semantic role match when
- *                  the roster carries an alternate move set.
- *
- * For monsters outside the open-source wild script's 88-pet library, falls back to a
- * zero-lookahead Peak-style generic script cycle (entry buff/immunity -> attack/fifth cycle,
- * switch when badly type-countered), keeping the bot purely script-driven.
+ * Combines:
+ *   1. Open-source Peak script `.ini` rules (`BP.ini`, `切换.ini`, per-foe overrides in `精灵出招/*.ini`)
+ *   2. 67-pet Chongju 80-battle empirical + semantic combo library (`rl/peak-combos-67p.json`)
+ *   3. Zero-lookahead Chongju-style 7-layer condition tree (<0.05ms/step):
+ *        - PP emergency refill (vitality potion when core/fifth moves run dry)
+ *        - Priority kill execute (never wastes a turn healing when priority KO is available)
+ *        - Role-calibrated HP potion healing (`stall_heal` / `standard_heal` / `no_heal` with loop cap)
+ *        - Regular kill execute
+ *        - Low-frequency defensive switching when badly type-countered
+ *        - Opponent stat-boost response (dispel/steal priority move when foe posStages >= +2)
+ *        - Empirical entry opener, optional immunity maintenance, and high-frequency 2~4 move core cycles
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,14 +27,17 @@ import {
 export const DEFAULT_OPEN_SOURCE_PEAK_DIR =
   process.env.SEER_PEAK_SCRIPT_DIR ||
   path.resolve('Seer/seer_cfg/Peak/开源狂野出招');
-export const DEFAULT_COMBO_SUPPLEMENT_PATH =
-  fileURLToPath(new URL('./peak-combos-30p.json', import.meta.url));
+
+const COMBO_67P_PATH = fileURLToPath(new URL('./peak-combos-67p.json', import.meta.url));
+const COMBO_30P_PATH = fileURLToPath(new URL('./peak-combos-30p.json', import.meta.url));
+export const DEFAULT_COMBO_SUPPLEMENT_PATH = fs.existsSync(COMBO_67P_PATH)
+  ? COMBO_67P_PATH
+  : COMBO_30P_PATH;
 
 const gbkDecoder = new TextDecoder('gbk');
 
 function readIniText(filePath) {
   const buf = fs.readFileSync(filePath);
-  // UTF-8 BOM check; otherwise decode GBK (standard for Chinese Peak scripts)
   if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
     return buf.toString('utf8').slice(1);
   }
@@ -67,8 +65,20 @@ function parseIniSections(text) {
   return sections;
 }
 
+function mergeDefaultTokens(existingMap, defaultArr, overrideDefault) {
+  const tokens = Array.isArray(defaultArr) && defaultArr.length ? defaultArr.map(String) : null;
+  if (!tokens) return existingMap ?? null;
+  if (!existingMap) return new Map([['default', tokens]]);
+  if (overrideDefault || !existingMap.has('default')) {
+    const cloned = new Map(existingMap);
+    cloned.set('default', tokens);
+    return cloned;
+  }
+  return existingMap;
+}
+
 /**
- * Load open-source Peak script rules into fast lookup maps keyed by monsterId.
+ * Load open-source Peak `.ini` rules + Chongju-calibrated 67-pet rule library.
  */
 export function loadPeakScriptBot(
   data,
@@ -83,7 +93,7 @@ export function loadPeakScriptBot(
   const bp = {ban: [], lead: [], deploy: []};
   const deathSwitch = new Map(); // foeId (number) or 'default' -> number[]
   const customSwitch = new Map(); // myMonsterId -> Map(foeId|'default' -> number[])
-  const monsterScripts = new Map(); // monsterId -> {entry, kill, cycle, source}
+  const monsterScripts = new Map(); // monsterId -> rule object
   const supplementSwitchRank = new Map(); // monsterId -> priority bonus
 
   const hasOpenSource = Boolean(scriptDir && fs.existsSync(scriptDir));
@@ -141,16 +151,22 @@ export function loadPeakScriptBot(
         monsterScripts.set(monId, {
           name: monName,
           source: 'open_source_ini',
+          healProfile: 'standard_heal',
+          ppPriority: false,
+          maintainImmunity: false,
           entry: parseSection(secs['登场']),
           kill: parseSection(secs['击杀']),
+          onFoeBoost: null,
+          onNoImmunity: null,
           cycle: parseSection(secs['循环']),
         });
       }
     }
   }
 
-  // 4. Supplement with researched 24-pet Peak combo loops for uncovered newer monsters
+  // 4. Merge Chongju-calibrated 67-pet rule library (retains per-foe .ini overrides while upgrading defaults & heal/PP/boost profiles)
   let supplementCount = 0;
+  let chongjuCount = 0;
   if (comboSupplementPath && fs.existsSync(comboSupplementPath)) {
     const sup = JSON.parse(fs.readFileSync(comboSupplementPath, 'utf8'));
     if (Array.isArray(sup.defaultSwitchOrder)) {
@@ -161,14 +177,23 @@ export function loadPeakScriptBot(
     }
     for (const [idStr, rule] of Object.entries(sup.monsters || {})) {
       const monId = Number(idStr);
-      if (!Number.isFinite(monId) || monsterScripts.has(monId)) continue;
-      const toMap = (arr) => (Array.isArray(arr) && arr.length ? new Map([['default', arr.map(String)]]) : null);
+      if (!Number.isFinite(monId)) continue;
+      const existing = monsterScripts.get(monId);
+      const isEmpirical = typeof rule.source === 'string' && rule.source.startsWith('chongju_empirical');
+      if (isEmpirical) chongjuCount++;
+      const overrideDefault = isEmpirical || !existing;
+
       monsterScripts.set(monId, {
-        name: rule.name || String(monId),
-        source: 'combo_supplement',
-        entry: toMap(rule.entry),
-        kill: toMap(rule.kill),
-        cycle: toMap(rule.cycle),
+        name: rule.name || existing?.name || String(monId),
+        source: isEmpirical ? rule.source : (existing ? existing.source : (rule.source || 'combo_supplement')),
+        healProfile: rule.healProfile || existing?.healProfile || 'standard_heal',
+        ppPriority: Boolean(rule.ppPriority ?? existing?.ppPriority ?? false),
+        maintainImmunity: Boolean(rule.maintainImmunity ?? existing?.maintainImmunity ?? false),
+        entry: mergeDefaultTokens(existing?.entry, rule.entry, overrideDefault),
+        kill: mergeDefaultTokens(existing?.kill, rule.kill, overrideDefault),
+        onFoeBoost: Array.isArray(rule.onFoeBoost) && rule.onFoeBoost.length ? rule.onFoeBoost.map(String) : null,
+        onNoImmunity: Array.isArray(rule.onNoImmunity) && rule.onNoImmunity.length ? rule.onNoImmunity.map(String) : null,
+        cycle: mergeDefaultTokens(existing?.cycle, rule.cycle, overrideDefault),
       });
       supplementCount++;
     }
@@ -184,15 +209,33 @@ export function loadPeakScriptBot(
     supplementSwitchRank,
     coveredCount: monsterScripts.size,
     supplementCount,
+    chongjuCount,
   };
 }
 
-/** Per-environment script execution cursor (tracks entry turn & cycle pointer per side). */
+/** Per-environment script execution cursor (tracks entry turn, cycle pointer, switches, and consecutive heals per side). */
 export function createPeakScriptMemory() {
   return [
-    {lastRound: -1, lastMonId: null, lastFoeId: null, entryDone: false, cycleIdx: 0, consecSwitches: 0},
-    {lastRound: -1, lastMonId: null, lastFoeId: null, entryDone: false, cycleIdx: 0, consecSwitches: 0},
+    {lastRound: -1, lastMonId: null, lastFoeId: null, entryDone: false, cycleIdx: 0, consecSwitches: 0, consecHeals: 0, turnsOnField: 0},
+    {lastRound: -1, lastMonId: null, lastFoeId: null, entryDone: false, cycleIdx: 0, consecSwitches: 0, consecHeals: 0, turnsOnField: 0},
   ];
+}
+
+function posStageSum(fighter) {
+  const st = fighter?.stages;
+  if (!st) return 0;
+  let sum = 0;
+  for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd', 'acc']) {
+    const v = Number(st[k] || 0);
+    if (v > 0) sum += v;
+  }
+  return sum;
+}
+
+function getMoveSlot(self, actionIdx) {
+  const regSlots = self.moves.filter(m => !m.fifth);
+  const fifthSlot = self.moves.find(m => m.fifth);
+  return actionIdx < 4 ? regSlots[actionIdx] : (actionIdx === 4 ? fifthSlot : null);
 }
 
 function pickScriptSwitchAction(state, side, legal, scriptCfg, data, moveById) {
@@ -220,7 +263,7 @@ function pickScriptSwitchAction(state, side, legal, scriptCfg, data, moveById) {
     }
   }
 
-  // Fallback for uncovered bench monsters: type-matchup switch + competitive tier tie-break
+  // Fallback / 67-pet switch selector: type-matchup + survival + Wild/Sports tier tie-break
   let bestAct = swLegal[0];
   let bestScore = -Infinity;
   for (const a of swLegal) {
@@ -228,11 +271,11 @@ function pickScriptSwitchAction(state, side, legal, scriptCfg, data, moveById) {
     if (!cand || cand.hp <= 0) continue;
     const mu = previewMatchup(cand, foe, data, moveById);
     const tierBonus = scriptCfg.supplementSwitchRank?.get(cand.monsterId) ?? 0;
-    const score = (mu.bestOffFactor - 0.7 * mu.worstDefFactor)
-      + 0.6 * (cand.hp / Math.max(1, cand.maxHp))
-      + (mu.bestCandDmg >= foe.hp && mu.bestCandDmg > 0 ? 1.4 : 0)
-      - (mu.worstFoeDmg >= cand.hp ? 1.1 : 0)
-      + 0.35 * tierBonus;
+    const score = (mu.bestOffFactor - 0.75 * mu.worstDefFactor)
+      + 0.65 * (cand.hp / Math.max(1, cand.maxHp))
+      + (mu.bestCandDmg >= foe.hp && mu.bestCandDmg > 0 ? 1.5 : 0)
+      - (mu.worstFoeDmg >= cand.hp ? 1.2 : 0)
+      + 0.45 * tierBonus;
     if (score > bestScore) { bestScore = score; bestAct = a; }
   }
   return bestAct;
@@ -281,7 +324,6 @@ function mapMoveTokenToLegalAction(token, self, foe, legal, data, moveById) {
     if (!wantStatus && !isStatus) {
       sc += previewAttackDamage(self, foe, mv, data).dmg * 0.05;
     } else if (wantStatus && isStatus) {
-      // Overlap of SideEffect IDs
       const tSet = new Set(targetMv.SideEffect || []);
       for (const e of mv.SideEffect || []) if (tSet.has(e)) sc += 25;
     }
@@ -290,46 +332,124 @@ function mapMoveTokenToLegalAction(token, self, foe, legal, data, moveById) {
   return bestAct;
 }
 
-/**
- * Pure script-style fallback for monsters not present in the open-source wild script:
- *   - Turn 1 on field: open status/buff/immunity move if healthy and not already immune
- *   - Badly type-countered + healthy bench: voluntary switch
- *   - Otherwise: cycle priority KO / fifth / highest-damage skill (no simulation lookahead)
- */
-function pickGenericScriptFallback(state, side, legal, mem, scriptCfg, data, moveById) {
-  const self = state.fighters[side];
-  const foe = state.fighters[1 - side];
-  const regSlots = self.moves.filter(m => !m.fifth);
-  const fifthSlot = self.moves.find(m => m.fifth);
-
-  // Voluntary switch if badly type-countered
-  if (isTeamBattle(state) && mem.consecSwitches < 1 && legal.some(i => i >= 7) && self.hp > self.maxHp * 0.4) {
-    const mu = previewMatchup(self, foe, data, moveById);
-    if (mu.worstDefFactor >= 2 && mu.bestOffFactor <= 1 && mu.bestCandDmg < foe.hp) {
-      const sw = pickScriptSwitchAction(state, side, legal, scriptCfg, data, moveById);
-      if (sw != null) return {action: sw, switched: true};
+/** Find immediate KO attack actions (split into priority KO vs any KO). */
+function findKillActions(self, foe, legal, data, moveById) {
+  let prioKillAct = null;
+  let prioKillScore = -Infinity;
+  let anyKillAct = null;
+  let anyKillScore = -Infinity;
+  for (const a of legal) {
+    if (a >= 5) continue;
+    const slot = getMoveSlot(self, a);
+    const mv = slot ? (moveById.get(slot.id) ?? getMoveById(null, slot.id)) : null;
+    if (!mv || Number(mv.Category) === 4) continue;
+    const {dmg} = previewAttackDamage(self, foe, mv, data);
+    if (dmg < foe.hp || dmg <= 0) continue;
+    const prio = Number(mv.Priority ?? 0);
+    const sc = prio * 1000 + dmg + (a === 4 ? 50 : 0);
+    if (prio > 0 && sc > prioKillScore) {
+      prioKillScore = sc;
+      prioKillAct = a;
+    }
+    if (sc > anyKillScore) {
+      anyKillScore = sc;
+      anyKillAct = a;
     }
   }
+  return {prioKillAct, anyKillAct};
+}
 
-  // Turn-1 entry utility move (mimics Peak script [登场] opening buff/immunity)
+/** Decide whether to use PP potion (action 6) based on Chongju script PP discipline. */
+function shouldUsePpPotion(self, legal, monRule, moveById) {
+  if (!legal.includes(6)) return false;
+  const moves = self.moves || [];
+  let totalAtkPp = 0;
+  let hasZeroAtk = false;
+  for (const m of moves) {
+    const mv = moveById.get(m.id) ?? getMoveById(null, m.id);
+    if (mv && Number(mv.Category) !== 4) {
+      totalAtkPp += Math.max(0, Number(m.pp || 0));
+      if (Number(m.pp || 0) <= 0) hasZeroAtk = true;
+    }
+  }
+  // All attack moves dry -> mandatory PP refill
+  if (totalAtkPp <= 0) return true;
+  if (!hasZeroAtk) return false;
+
+  // Check if primary scripted cycle moves (top 2 distinct moves) ran dry
+  const seq = monRule?.cycle?.get('default') || [];
+  if (seq.length) {
+    const keyIds = new Set();
+    for (const tok of seq) {
+      if (tok === '5') {
+        const fifth = moves.find(m => m.fifth);
+        if (fifth) keyIds.add(fifth.id);
+      } else if (/^\d+$/.test(tok)) {
+        keyIds.add(Number(tok));
+      }
+      if (keyIds.size >= 2) break;
+    }
+    let dryKeyCount = 0;
+    for (const m of moves) {
+      if (keyIds.has(m.id) && Number(m.pp || 0) <= 0) dryKeyCount++;
+    }
+    if (monRule?.ppPriority && dryKeyCount >= 1) return true;
+    if (dryKeyCount >= Math.min(2, keyIds.size)) return true;
+  }
+  return totalAtkPp <= 1;
+}
+
+/** Decide whether to use HP potion (action 5) using empirical Chongju heal profiles. */
+function shouldUseHpPotion(self, foe, legal, monRule, mem, anyKillAct) {
+  if (!legal.includes(5)) return false;
+  const maxHp = Math.max(1, Number(self.maxHp || 1));
+  const hpRatio = Number(self.hp || 0) / maxHp;
+  if (hpRatio >= 0.85) return false;
+  const profile = monRule?.healProfile || 'standard_heal';
+  const foeHpRatio = Number(foe.hp || 0) / Math.max(1, Number(foe.maxHp || 1));
+
+  if (profile === 'stall_heal') {
+    if (mem.consecHeals >= 3) return false;
+    if (hpRatio < 0.65) return true;
+    if (mem.turnsOnField >= 2 && hpRatio < 0.78 && foeHpRatio > 0.25 && anyKillAct == null) return true;
+    return false;
+  }
+  if (profile === 'no_heal') {
+    if (mem.consecHeals >= 1 || anyKillAct != null) return false;
+    return hpRatio < 0.16 && foeHpRatio > 0.35;
+  }
+  // standard_heal
+  if (mem.consecHeals >= 2 || anyKillAct != null) return false;
+  return hpRatio < 0.42;
+}
+
+/**
+ * Pure script-style fallback for monsters outside the 67-pet library:
+ *   - Turn-1 status/immunity opener if healthy
+ *   - Otherwise highest-damage / fifth attack (with priority KO preference)
+ */
+function pickGenericScriptFallback(state, side, legal, mem, data, moveById) {
+  const self = state.fighters[side];
+  const foe = state.fighters[1 - side];
+
   if (!mem.entryDone && self.hp > self.maxHp * 0.55 && !hasStatusImmunity(self)) {
     for (const a of legal) {
       if (a >= 4) continue;
-      const mv = regSlots[a] ? (moveById.get(regSlots[a].id) ?? getMoveById(null, regSlots[a].id)) : null;
+      const slot = getMoveSlot(self, a);
+      const mv = slot ? (moveById.get(slot.id) ?? getMoveById(null, slot.id)) : null;
       if (mv && Number(mv.Category) === 4) {
         mem.entryDone = true;
-        return {action: a, switched: false};
+        return a;
       }
     }
   }
   mem.entryDone = true;
 
-  // Check if any attack KOs (preferring priority KO)
   let bestAct = legal[0];
   let bestScore = -Infinity;
   for (const a of legal) {
     if (a >= 5) continue;
-    const slot = a < 4 ? regSlots[a] : fifthSlot;
+    const slot = getMoveSlot(self, a);
     const mv = slot ? (moveById.get(slot.id) ?? getMoveById(null, slot.id)) : null;
     if (!mv) continue;
     const {dmg} = previewAttackDamage(self, foe, mv, data);
@@ -337,13 +457,14 @@ function pickGenericScriptFallback(state, side, legal, mem, scriptCfg, data, mov
     let sc = dmg;
     if (dmg >= foe.hp && dmg > 0) sc += 500 + prio * 100;
     else if (a === 4) sc += 40;
+    else if (prio > 0) sc += 15;
     if (sc > bestScore) { bestScore = sc; bestAct = a; }
   }
-  return {action: bestAct, switched: false};
+  return bestAct;
 }
 
 /**
- * Pick an action for `peak_script` bot using parsed open-source Peak rules.
+ * Pick an action for `peak_script` bot using Chongju-calibrated condition rules + Peak script tables.
  */
 export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveById) {
   const K = isTeamBattle(state) ? state.teams[side].length : 1;
@@ -359,6 +480,8 @@ export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveB
     mem.entryDone = false;
     mem.cycleIdx = 0;
     mem.consecSwitches = 0;
+    mem.consecHeals = 0;
+    mem.turnsOnField = 0;
   }
   mem.lastRound = state.round ?? 0;
 
@@ -370,6 +493,8 @@ export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveB
     mem.entryDone = false;
     mem.cycleIdx = 0;
     mem.consecSwitches = 0;
+    mem.consecHeals = 0;
+    mem.turnsOnField = 0;
     return sw ?? legal[0];
   }
 
@@ -380,25 +505,53 @@ export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveB
     mem.lastFoeId = foe.monsterId;
     mem.entryDone = false;
     mem.cycleIdx = 0;
-  } else if (mem.lastFoeId !== foe.monsterId) {
-    mem.lastFoeId = foe.monsterId;
-    mem.cycleIdx = 0;
+    mem.consecHeals = 0;
+    mem.turnsOnField = 1;
+  } else {
+    mem.turnsOnField = (mem.turnsOnField || 0) + 1;
+    if (mem.lastFoeId !== foe.monsterId) {
+      mem.lastFoeId = foe.monsterId;
+      mem.cycleIdx = 0;
+    }
   }
 
-  const monRule = scriptCfg.monsterScripts.get(self.monsterId);
-  if (!monRule) {
-    const res = pickGenericScriptFallback(state, side, legal, mem, scriptCfg, data, moveById);
-    mem.consecSwitches = res.switched ? mem.consecSwitches + 1 : 0;
-    return res.action;
+  const monRule = scriptCfg.monsterScripts.get(self.monsterId) || null;
+  const finish = (action, {switched = false, healed = false} = {}) => {
+    mem.consecSwitches = switched ? mem.consecSwitches + 1 : 0;
+    mem.consecHeals = healed ? mem.consecHeals + 1 : 0;
+    return action;
+  };
+
+  // Layer 1: PP emergency refill (empirical Chongju vitality-potion discipline)
+  if (shouldUsePpPotion(self, legal, monRule, moveById)) {
+    mem.entryDone = true;
+    return finish(6);
   }
 
-  // For supplemented monsters (without explicit per-foe `切走` tables), allow voluntary switch if badly countered
+  // Layer 2: Priority KO execute (always take guaranteed priority KO first)
+  const {prioKillAct, anyKillAct} = findKillActions(self, foe, legal, data, moveById);
+  if (prioKillAct != null) {
+    mem.entryDone = true;
+    return finish(prioKillAct);
+  }
+
+  // Layer 3: Role-calibrated HP potion healing (stall_heal / standard_heal / no_heal)
+  if (shouldUseHpPotion(self, foe, legal, monRule, mem, anyKillAct)) {
+    return finish(5, {healed: true});
+  }
+
+  // Layer 4: Non-priority guaranteed KO
+  if (anyKillAct != null) {
+    mem.entryDone = true;
+    return finish(anyKillAct);
+  }
+
+  // Layer 5: Low-frequency defensive voluntary switch when badly type-countered
   if (
-    monRule.source === 'combo_supplement' &&
     isTeamBattle(state) &&
     mem.consecSwitches < 1 &&
     legal.some(i => i >= 7) &&
-    self.hp > self.maxHp * 0.40
+    self.hp > self.maxHp * 0.42
   ) {
     const mu = previewMatchup(self, foe, data, moveById);
     if (mu.worstDefFactor >= 2 && mu.bestOffFactor <= 1 && mu.bestCandDmg < foe.hp) {
@@ -406,8 +559,7 @@ export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveB
       if (sw != null) {
         const cand = state.teams[side][sw - 7];
         if (cand && previewMatchup(cand, foe, data, moveById).worstDefFactor <= 1) {
-          mem.consecSwitches += 1;
-          return sw;
+          return finish(sw, {switched: true});
         }
       }
     }
@@ -418,43 +570,62 @@ export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveB
       if (tok === '切走') {
         if (isTeamBattle(state) && mem.consecSwitches < 1) {
           const sw = pickScriptSwitchAction(state, side, legal, scriptCfg, data, moveById);
-          if (sw != null) return {action: sw, switched: true};
+          if (sw != null) return {action: sw, switched: true, healed: false};
         }
         continue;
       }
       const act = mapMoveTokenToLegalAction(tok, self, foe, legal, data, moveById);
-      if (act != null) return {action: act, switched: false};
+      if (act != null) return {action: act, switched: false, healed: act === 5};
     }
     return null;
   };
 
-  // 1. [登场] first turn after entering
+  if (!monRule) {
+    return finish(pickGenericScriptFallback(state, side, legal, mem, data, moveById));
+  }
+
+  // Layer 6: Opponent stat-boost response (dispel/steal priority move when foe is boosted >= +2)
+  if (monRule.onFoeBoost && posStageSum(foe) >= 2) {
+    const res = resolveList(monRule.onFoeBoost);
+    if (res) {
+      mem.entryDone = true;
+      return finish(res.action, res);
+    }
+  }
+
+  // Layer 7a: [登场] empirical Turn-1 opener
   if (!mem.entryDone && monRule.entry) {
     mem.entryDone = true;
     const entryTokens = monRule.entry.get(foe.monsterId) || monRule.entry.get('default');
     if (entryTokens) {
       const res = resolveList(entryTokens);
-      if (res) {
-        mem.consecSwitches = res.switched ? mem.consecSwitches + 1 : 0;
-        return res.action;
-      }
+      if (res) return finish(res.action, res);
     }
   }
   mem.entryDone = true;
 
-  // 2. [击杀] execute when foe is in kill range
-  if (monRule.kill && foe.hp <= foe.maxHp * 0.40) {
+  // Layer 7b: Immunity maintenance for monsters that rely on active immunity buffs
+  if (
+    monRule.maintainImmunity &&
+    monRule.onNoImmunity &&
+    !hasStatusImmunity(self) &&
+    self.hp > self.maxHp * 0.55 &&
+    foe.hp > foe.maxHp * 0.35
+  ) {
+    const res = resolveList(monRule.onNoImmunity);
+    if (res) return finish(res.action, res);
+  }
+
+  // Layer 7c: [击杀] execute when foe is low HP
+  if (monRule.kill && foe.hp <= foe.maxHp * 0.38) {
     const killTokens = monRule.kill.get(foe.monsterId) || monRule.kill.get('default');
     if (killTokens) {
       const res = resolveList(killTokens);
-      if (res) {
-        mem.consecSwitches = res.switched ? mem.consecSwitches + 1 : 0;
-        return res.action;
-      }
+      if (res) return finish(res.action, res);
     }
   }
 
-  // 3. [循环] opponent-specific or default skill loop
+  // Layer 7d: [循环] Chongju high-frequency core loop
   if (monRule.cycle) {
     const seq = monRule.cycle.get(foe.monsterId) || monRule.cycle.get('default');
     if (seq && seq.length) {
@@ -463,15 +634,11 @@ export function pickPeakScriptAction(state, side, scriptCfg, memory, data, moveB
         const res = resolveList([tok]);
         if (res) {
           mem.cycleIdx = (mem.cycleIdx + attempt + 1) % seq.length;
-          mem.consecSwitches = res.switched ? mem.consecSwitches + 1 : 0;
-          return res.action;
+          return finish(res.action, res);
         }
       }
     }
   }
 
-  // Final safety fallback if all scripted moves are out of PP
-  const fallback = pickGenericScriptFallback(state, side, legal, mem, scriptCfg, data, moveById);
-  mem.consecSwitches = fallback.switched ? mem.consecSwitches + 1 : 0;
-  return fallback.action;
+  return finish(pickGenericScriptFallback(state, side, legal, mem, data, moveById));
 }

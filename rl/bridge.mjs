@@ -14,6 +14,7 @@ import {
 } from './roster.mjs';
 import {
   SUIT_POOL, TITLE_POOL, ARCHETYPE_IDS, CORE_RESIST_NAMES,
+  BUILD_MODES, normalizeBuildMode,
   buildPeakFighterConfig, sampleTeamBuildConfigs,
 } from './builds.mjs';
 import fs from 'node:fs';
@@ -57,9 +58,10 @@ const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--
 const POOL_MODE = normalizePoolMode(getStrArg('--pool-mode', POOL_MODES.CORE_VS_SPARRING));
 const SPARRING_RATE = Math.max(0, Math.min(1, getArg('--sparring-rate', 0)));
 const SPARRING_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--sparring-max', 2))));
-const BUILD_MODE = getStrArg('--build-mode', 'fixed'); // 'fixed' or 'random' (co-evolution build sampling)
+const BUILD_MODE = normalizeBuildMode(getStrArg('--build-mode', 'fixed')); // 'fixed', 'random', or 'resist_only' (lock EV/mintmark, evolve resistance/suit/title)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
+const POOL_FILE = getStrArg('--pool-file', '');
 const PEAK_SCRIPT_DIR = getStrArg('--peak-script-dir', DEFAULT_OPEN_SOURCE_PEAK_DIR);
 const BUILD_PROFILE = BUILD_PROFILE_PATH && fs.existsSync(BUILD_PROFILE_PATH)
   ? JSON.parse(fs.readFileSync(BUILD_PROFILE_PATH, 'utf8'))
@@ -72,7 +74,10 @@ function getPeakScriptCfg() {
 const NUM_FIGHTERS = numFightersForTeamSize(TEAM_SIZE);
 const NUM_ACTIONS = numActionsForTeamSize(TEAM_SIZE);
 
-const {data, roster, coreIndices, sparringIndices, monsterVocab, moveVocab, exclusiveGroups} = loadReadyRoster();
+const {data, roster, coreIndices, sparringIndices, monsterVocab, moveVocab, exclusiveGroups, poolFile: resolvedPoolFile} = loadReadyRoster(null, {
+  ruleMode: RULE_MODE,
+  poolFile: POOL_FILE || undefined,
+});
 const rosterLimitations = auditRosterMoveLimitations(roster, data);
 if (rosterLimitations.length > 0) {
   const sample = rosterLimitations.slice(0, 5).map(r => `${r.monsterId}/${r.moveId}(${r.moveName ?? 'unknown'}): ${r.warnings.join('; ') || r.supportReason}`).join(' | ');
@@ -321,8 +326,11 @@ function buildConfigsForIndices(indices, buildSpec = null) {
   if (buildSpec && typeof buildSpec === 'object' && !Array.isArray(buildSpec)) {
     return indices.map(i => buildPeakFighterConfig(roster[i], roster[i].monster, buildSpec));
   }
-  if (BUILD_MODE === 'random') {
+  if (BUILD_MODE === BUILD_MODES.RANDOM) {
     return sampleTeamBuildConfigs(roster, indices, nextRand, BUILD_PROFILE);
+  }
+  if (BUILD_MODE === BUILD_MODES.RESIST_ONLY) {
+    return sampleTeamBuildConfigs(roster, indices, nextRand, BUILD_PROFILE, {lockArchetypes: true});
   }
   return indices.map(i => roster[i].config);
 }
@@ -521,6 +529,7 @@ rl.on('line', async (line) => {
         team_size: TEAM_SIZE,
         rule_mode: RULE_MODE,
         pool_mode: activePoolMode,
+        pool_file: resolvedPoolFile,
         sparring_rate: SPARRING_RATE,
         sparring_max: activeSparringMax,
         core_indices: coreIndices,
@@ -552,6 +561,7 @@ rl.on('line', async (line) => {
           exclusiveGroup: r.exclusiveGroup ?? null,
           soulId: r.soulId,
           moveIds: r.moveIds,
+          defaultArchetype: r.defaultArchetype,
           archetypes: r.archetypes,
           fixedResistance: r.fixedResistance ?? null,
           forbiddenPrimaryRes: r.forbiddenPrimaryRes ?? [],

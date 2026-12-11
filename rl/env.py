@@ -174,6 +174,7 @@ class _NodeWorker:
         build_profile: str | None = None,
         obs_mode: str = "live",
         pool_mode: str = "core_vs_sparring",
+        pool_file: str | None = None,
         sparring_rate: float = 0.0,
         sparring_max: int = 2,
         node_bin: str = "node",
@@ -203,6 +204,8 @@ class _NodeWorker:
             cmd.append("--binary")
         if build_profile:
             cmd.extend(["--build-profile", str(build_profile)])
+        if pool_file:
+            cmd.extend(["--pool-file", str(pool_file)])
         if binary:
             self.proc = subprocess.Popen(
                 cmd,
@@ -284,6 +287,7 @@ class SeerVecEnv:
         build_profile: str | None = None,
         obs_mode: str = "live",
         pool_mode: str = "core_vs_sparring",
+        pool_file: str | None = None,
         sparring_rate: float = 0.0,
         sparring_max: int = 2,
         node_bin: str = "node",
@@ -296,6 +300,7 @@ class SeerVecEnv:
         self.build_mode = build_mode
         self.obs_mode = obs_mode
         self.pool_mode = pool_mode
+        self.pool_file = pool_file
         self.sparring_rate = float(sparring_rate)
         self.sparring_max = int(sparring_max)
         self.binary = binary
@@ -309,6 +314,7 @@ class SeerVecEnv:
                 build_profile=build_profile,
                 obs_mode=obs_mode,
                 pool_mode=pool_mode,
+                pool_file=pool_file,
                 sparring_rate=sparring_rate,
                 sparring_max=sparring_max,
                 node_bin=node_bin,

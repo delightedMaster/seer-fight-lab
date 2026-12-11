@@ -212,6 +212,9 @@ class TranslateTests(unittest.TestCase):
         import overlay_advisor as oa
 
         cands = [
+            RL_DIR / "checkpoints_v5_refresh_300upd" / "champion_6v6.pt",
+            RL_DIR / "checkpoints_v5_refresh_300upd" / "best_6v6.pt",
+            RL_DIR / "checkpoints_v5_refresh_300upd" / "latest_6v6.pt",
             RL_DIR / "checkpoints_45p_6v6_v5_dualpool" / "champion_6v6.pt",
             RL_DIR / "checkpoints_45p_6v6_v5_dualpool" / "best_6v6.pt",
             RL_DIR / "checkpoints_45p_6v6_v5_dualpool" / "latest_6v6.pt",
@@ -222,9 +225,9 @@ class TranslateTests(unittest.TestCase):
         v3_ckpt = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
         expected = next((p for p in cands if p.exists()), v3_ckpt)
         if not expected.exists():
-            self.skipTest("No V5/V4/V3 live checkpoint present")
+            self.skipTest("No V5.1/V5/V4/V3 live checkpoint present")
         self.assertEqual(oa.DEFAULT_CKPT.resolve(), expected.resolve())
-        is_modern = expected.parent.name.endswith(("v5_dualpool", "v4_h6"))
+        is_modern = expected.parent.name.endswith(("v5_refresh_300upd", "v5_dualpool", "v4_h6"))
         expected_dims = (34, 122, 34) if is_modern else (34, 112, 34)
 
         battle = _sample_battle()

@@ -86,6 +86,22 @@ export const MINTMARKS_SPECIAL_ALPHA = {
     source:
       'mintmark.json 42317: 体力85+5, 特攻30+2, 防御35+5, 特防35+5, 速度28+0, 总230（圣战特攻盾体刻印）',
   },
+  yuan_alpha: {
+    id: 'yuan_alpha',
+    wikiPageId: 42314,
+    name: '圣战之渊α',
+    bonus: { hp: 113, atk: 41, def: 30, spAtk: 0, spDef: 30, spd: 26 },
+    source:
+      'mintmark.json 42314: 体力110+3, 攻击40+1, 防御28+2, 特防28+2, 速度25+1, 总240（圣战物攻体力刻印）',
+  },
+  hong_alpha: {
+    id: 'hong_alpha',
+    wikiPageId: 42315,
+    name: '圣战之鸿α',
+    bonus: { hp: 113, atk: 0, def: 30, spAtk: 41, spDef: 30, spd: 26 },
+    source:
+      'mintmark.json 42315: 体力110+3, 特攻40+1, 防御28+2, 特防28+2, 速度25+1, 总240（圣战特攻体力刻印）',
+  },
   yanyue_alpha: {
     id: 'yanyue_alpha',
     wikiPageId: 41325,
@@ -94,23 +110,36 @@ export const MINTMARKS_SPECIAL_ALPHA = {
     source:
       'mintmark.json 41325: 体力90+5, 防御50+2, 特防50+2, 总199（纯三角盾体刻印）',
   },
-  zhanhun_gaia_exc: {
-    id: 'zhanhun_gaia_exc',
-    wikiPageId: 42731,
-    name: '不灭战魂·盖亚专属全能刻印',
-    bonus: { hp: 95, atk: 65, def: 30, spAtk: 0, spDef: 30, spd: 30 },
+  yanyue_hua_alpha: {
+    id: 'yanyue_hua_alpha',
+    wikiPageId: 41326,
+    name: '偃月之华α',
+    bonus: { hp: 0, atk: 78, def: 42, spAtk: 0, spDef: 42, spd: 0 },
     source:
-      'mintmark.json 42731: 攻击65, 防御30, 特防30, 速度30, 体力95, 总250（4947 专属全能刻印）',
+      'mintmark.json 41326: 攻击75+3, 防御40+2, 特防40+2, 总162（0体攻盾压体刻印）',
   },
-  soren_exc: {
-    id: 'soren_exc',
-    wikiPageId: 40988,
-    name: '混沌魔君索伦森专属全能刻印',
-    bonus: { hp: 95, atk: 0, def: 32, spAtk: 50, spDef: 32, spd: 32 },
+  long_yinyong: {
+    id: 'long_yinyong',
+    wikiPageId: 42355,
+    name: '瓏·寅勇',
+    bonus: { hp: 110, atk: 95, def: 0, spAtk: 0, spDef: 0, spd: 0 },
     source:
-      'mintmark.json 40988: 防御32, 特攻50, 特防32, 速度32, 体力95, 总241（3414 专属全能刻印）',
+      'mintmark.json 42355: 攻击90+5, 体力100+10, 总205（两角攻体刻印，无极圣武双攻差特化）',
+  },
+  xinghui_xiangban: {
+    id: 'xinghui_xiangban',
+    wikiPageId: 42676,
+    name: '星辉·相伴',
+    bonus: { hp: 110, atk: 95, def: 0, spAtk: 0, spDef: 0, spd: 0 },
+    source:
+      'mintmark.json 42676: 攻击95, 体力110, 总205（两角攻体刻印，无极圣武双攻差特化）',
   },
 };
+
+/** Peak PvP account-level flat bonuses: 5-level clan +30 HP & annual VIP +10 all stats. */
+export const PEAK_CLAN_BONUS = Object.freeze({ hp: 30, atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0 });
+export const PEAK_VIP_BONUS = Object.freeze({ hp: 10, atk: 10, def: 10, spAtk: 10, spDef: 10, spd: 10 });
+export const PEAK_ACCOUNT_BONUS = Object.freeze({ hp: 40, atk: 10, def: 10, spAtk: 10, spDef: 10, spd: 10 });
 
 /** Unified mintmark table (original 4 Holy War α + 3 special α mintmarks). */
 export const MINTMARKS = {
@@ -346,8 +375,6 @@ export function applyEquipment(stats, equipment) {
 export function defaultMintmarkForMonster(monster) {
   const id = Number(monster?.ID ?? monster?.id ?? 0);
   if (id === 4661) return 'wuxian_alpha';
-  if (id === 4947) return 'zhanhun_gaia_exc';
-  if (id === 3414) return 'soren_exc';
   const { atk, spAtk } = offensiveBases(monster);
   return atk >= spAtk ? 'feng_alpha' : 'wu_alpha';
 }
@@ -392,7 +419,15 @@ export function buildPresetStats(monster, options = {}) {
   const mode = options.mode ?? 'pvp';
   const level = options.level ?? 100;
   const iv = options.iv ?? 31;
-  const finish = (stats) => (options.equipment ? applyEquipment(stats, options.equipment) : stats);
+  const finish = (stats) => {
+    let out = options.equipment ? applyEquipment(stats, options.equipment) : { ...stats };
+    if (options.accountBonus) {
+      for (const k of EV_KEYS) {
+        if (options.accountBonus[k]) out[k] = (out[k] ?? 0) + options.accountBonus[k];
+      }
+    }
+    return out;
+  };
   // Catalog rows keep plainStats plus the raw race fields. Prefer the raw record so
   // nature and imprint match the raw path, then apply each modifier once.
   const race = resolveRacialBases(monster);

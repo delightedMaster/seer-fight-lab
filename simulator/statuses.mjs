@@ -238,11 +238,16 @@ function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0)
   if (!res || !def || def.tab === 3) return 0;
   const pPct = res.primary != null ? (res.primaryPct ?? 55) : -1;
   const sPct = res.secondary != null ? (res.secondaryPct ?? 18) : -1;
-  const oPct = res.otherPct ?? 0;
+  const tPct = (res.tertiary != null && res.tertiaryPct != null) ? res.tertiaryPct : -1;
+  const destinyShelter = fighter?.traitState?.['xituo:destinyShelter']?.a === 1 || fighter?.traitState?.xituoDestinyShelter === true;
+  const oPct = destinyShelter ? 0 : (res.otherPct ?? 0);
   let base = oPct;
   if (res.byStatusId && res.byStatusId[statusId] != null) base = Number(res.byStatusId[statusId]);
   else if (res.primary != null && statusId === res.primary) base = pPct;
   else if (res.secondary != null && statusId === res.secondary) base = sPct;
+  else if (res.tertiary != null && statusId === res.tertiary && res.tertiaryPct != null) base = tPct;
+  // 4622 希拓 命运庇护：所有 >0 的异常抗性提升至 100%，失去全免抗性
+  if (destinyShelter && base > 0) base = 100;
   // 火土之烈岩 (effectDes 553)：己方异常状态抗性的唯一最高项提升至 100%
   if (fighter._huotuActive) {
     if (res.primary != null && statusId === res.primary && pPct > sPct && pPct > oPct) base = 100;
@@ -283,6 +288,15 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   }
   if (!convert && !bypassImmunity && def.control && hasControlImmunity(fighter)) {
     log(`${fighter.name} 免控生效，${def.name}未生效`);
+    return false;
+  }
+  if (!convert && !bypassImmunity && !activeToxic && def.control && (fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'immuneReflectControl')) {
+    if (!reflected && source && source !== fighter) {
+      log(`${fighter.name} 免疫并反弹控制类异常${def.name}`);
+      applyStatus(source, statusId, turns, log, fighter, true, random);
+    } else {
+      log(`${fighter.name} 免疫控制类异常，${def.name}未生效`);
+    }
     return false;
   }
   if (!convert && !bypassImmunity && !activeToxic && hasExceptStatusImmunity(fighter, statusId)) {

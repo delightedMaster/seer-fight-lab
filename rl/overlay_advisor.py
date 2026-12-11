@@ -43,6 +43,10 @@ WINDOW_TITLE = "Seer AI 军师"
 POS_CONFIG_PATH = RL_DIR / ".overlay_pos.json"
 FLAG_LOG_PATH = RL_DIR / "flagged_reviews.jsonl"
 DEFAULT_SAVE_DIR = RL_DIR / "live_battles"
+V5_REFRESH_DIR = RL_DIR / "checkpoints_v5_refresh_300upd"
+V5_REFRESH_CHAMPION_CKPT = V5_REFRESH_DIR / "champion_6v6.pt"
+V5_REFRESH_BEST_CKPT = V5_REFRESH_DIR / "best_6v6.pt"
+V5_REFRESH_LATEST_CKPT = V5_REFRESH_DIR / "latest_6v6.pt"
 V5_DIR = RL_DIR / "checkpoints_45p_6v6_v5_dualpool"
 V5_CHAMPION_CKPT = V5_DIR / "champion_6v6.pt"
 V5_BEST_CKPT = V5_DIR / "best_6v6.pt"
@@ -57,6 +61,9 @@ LEGACY_LIVE_CKPT = RL_DIR / "checkpoints_30p_6v6_live" / "best_6v6.pt"
 
 def _resolve_default_ckpt() -> Path:
     for cand in (
+        V5_REFRESH_CHAMPION_CKPT,
+        V5_REFRESH_BEST_CKPT,
+        V5_REFRESH_LATEST_CKPT,
         V5_CHAMPION_CKPT,
         V5_BEST_CKPT,
         V5_LATEST_CKPT,
@@ -68,7 +75,7 @@ def _resolve_default_ckpt() -> Path:
     ):
         if cand.exists():
             return cand
-    return V5_CHAMPION_CKPT
+    return V5_REFRESH_CHAMPION_CKPT
 
 
 DEFAULT_CKPT = _resolve_default_ckpt()

@@ -146,6 +146,15 @@ export const FIXED_CHARACTERISTICS_36P = Object.freeze({
   4808: 'qiangxi',   // 讳迹·米修莉（物攻强袭）
   4125: 'qiangxi',   // 洪荒·列奥尼达进阶（物攻强袭）
   4004: 'jianying',  // 圣光格劳瑞进阶（坚硬）
+  // Batch 12 (+8 monsters)
+  4749: 'qiangxi',   // 对神兵器肯扎特（物攻强袭）
+  3291: 'jianying',  // 瀚宇星皇（盾体坚硬）
+  4732: 'jianying',  // 闪光皮神（站场坚硬）
+  4942: 'jingshen',  // 极度冰凌·阿克希亚（特攻精神）
+  4586: 'jingshen',  // 空元行者（特攻精神）
+  3407: 'jianying',  // 格劳恩斯觉醒（压体攻盾坚硬）
+  4622: 'jianying',  // 希拓（站场叠战意坚硬）
+  4761: 'jianying',  // 琉梦（盾体坚硬）
 });
 
 export function characteristicById(id) {

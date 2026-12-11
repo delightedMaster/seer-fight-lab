@@ -115,8 +115,8 @@ function grantDummyTurnEffect(fighter, turns = 3) {
 // 0. Batch 10 Global Readiness & Build/Resistance/Characteristic Validation
 // ============================================================================
 
-test('Batch 10: 52/52 READY 校验（7 只精灵全部在 meta-top20、魂印 model、核心 5 技全部 support.ok）', () => {
-  assert.equal(roster.length, 52, `expected 52 READY monsters in meta-top20, got ${roster.length}`);
+test('Batch 10: 52+ READY 校验（7 只精灵全部在 meta-top20、魂印 model、核心 5 技全部 support.ok）', () => {
+  assert.ok(roster.length >= 52, `expected >= 52 READY monsters in meta-top20, got ${roster.length}`);
 
   const expected = [
     [5000, 'effectIcon:753',  [31140, 25678, 31141, 25679, 31143], '限2', 'core'],
@@ -167,20 +167,20 @@ test('Batch 10: 刷法/抗性/特性配置校验（3739 面板 HP ≥ 1000 且�
   }
 
   // 2. 3739 玛洛迪斯 default archetype HP >= 1000 so floor(maxHp * 0.21) >= 210
-  assert.deepEqual(ALLOWED_ARCHETYPES_BY_ID[3739], ['maluodisi_tree_bulk', 'maluodisi_tree_atk']);
-  assert.equal(defaultArchetypeFor(3739), 'maluodisi_tree_bulk');
+  assert.deepEqual(ALLOWED_ARCHETYPES_BY_ID[3739], ['bulk', 'atk_hp_hp']);
+  assert.equal(defaultArchetypeFor(3739), 'bulk');
   const e3739 = rosterById.get(3739);
-  const cfg3739Bulk = buildPeakFighterConfig(e3739, e3739.monster, {archetype: 'maluodisi_tree_bulk'});
-  const cfg3739Atk = buildPeakFighterConfig(e3739, e3739.monster, {archetype: 'maluodisi_tree_atk'});
-  assert.ok(cfg3739Bulk.stats.hp >= 1000, `3739 default tree_bulk HP (${cfg3739Bulk.stats.hp}) must be >= 1000`);
+  const cfg3739Bulk = buildPeakFighterConfig(e3739, e3739.monster, {archetype: 'bulk'});
+  const cfg3739Atk = buildPeakFighterConfig(e3739, e3739.monster, {archetype: 'atk_hp_hp'});
+  assert.ok(cfg3739Bulk.stats.hp >= 1000, `3739 default bulk HP (${cfg3739Bulk.stats.hp}) must be >= 1000`);
   assert.ok(Math.floor(cfg3739Bulk.stats.hp * 0.21) >= 210, '3739 21% tempMaxHp must be >= 210');
-  assert.ok(cfg3739Atk.stats.hp >= 1000, `3739 tree_atk HP (${cfg3739Atk.stats.hp}) must be >= 1000`);
+  assert.ok(cfg3739Atk.stats.hp >= 1000, `3739 atk_hp_hp HP (${cfg3739Atk.stats.hp}) must be >= 1000`);
 
   // 3. Three sparring spirits: fixed archetype whitelist, fixed full resistance (35/35/35 + 55/18), 4004 must NOT primary-resist Paralysis (ID 5)
   const sparringSpecs = [
-    {id: 4808, arch: 'mixiuli_atk_hp',  prim: 8, sec: 7, isAdv: 0}, // 睡眠(8) / 害怕(7)
-    {id: 4125, arch: 'leonida_atk_hp',  prim: 8, sec: 6, isAdv: 1}, // 睡眠(8) / 疲惫(6)
-    {id: 4004, arch: 'gelaorui_atk_spd', prim: 8, sec: 7, isAdv: 1}, // 睡眠(8) / 害怕(7) — NOT Paralysis(5)!
+    {id: 4808, arch: 'atk_hp_hp', prim: 8, sec: 7, isAdv: 0}, // 睡眠(8) / 害怕(7)
+    {id: 4125, arch: 'atk_hp_hp', prim: 8, sec: 6, isAdv: 1}, // 睡眠(8) / 疲惫(6)
+    {id: 4004, arch: 'atk_spd',   prim: 8, sec: 7, isAdv: 1}, // 睡眠(8) / 害怕(7) — NOT Paralysis(5)!
   ];
   for (const sp of sparringSpecs) {
     const entry = rosterById.get(sp.id);

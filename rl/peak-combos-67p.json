@@ -1,0 +1,2010 @@
+{
+  "version": "chongju-v2-67p",
+  "description": "Chongju 80-battle empirical + semantic 67-pet Peak script library (replaces legacy 30p blind loops with condition-aware HP/PP item profiles, foe-boost response, and empirical high-frequency cycles).",
+  "defaultSwitchOrder": [
+    5000,
+    3577,
+    4186,
+    3056,
+    3550,
+    3516,
+    4800,
+    4797,
+    4677,
+    3637,
+    4004,
+    4766,
+    4500,
+    3613,
+    4554,
+    4354,
+    3788,
+    3291,
+    4000,
+    4732,
+    3847,
+    4599,
+    4942,
+    4762,
+    3673,
+    4749,
+    4950,
+    4661,
+    4903,
+    4586,
+    4946,
+    3311,
+    3432,
+    4125,
+    4930,
+    3414,
+    3711,
+    4163,
+    4622,
+    3407,
+    4676,
+    3986,
+    4761,
+    3586,
+    4808,
+    4644,
+    4643,
+    3524,
+    4421,
+    4717,
+    4712,
+    4911,
+    3741,
+    13311,
+    3896,
+    4258,
+    4947,
+    3739,
+    3740,
+    4444,
+    3541,
+    4995,
+    4126,
+    4971,
+    3425,
+    4468,
+    4921
+  ],
+  "monsters": {
+    "4186": {
+      "name": "镇世·乔特鲁德",
+      "source": "chongju_empirical(T=98)",
+      "healProfile": "no_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "37295",
+        "29187"
+      ],
+      "kill": [
+        "38148",
+        "38147",
+        "37295"
+      ],
+      "onFoeBoost": [
+        "38148",
+        "38147"
+      ],
+      "onNoImmunity": [
+        "29188"
+      ],
+      "cycle": [
+        "37295",
+        "38147",
+        "37295",
+        "29188",
+        "37295",
+        "29187"
+      ]
+    },
+    "4766": {
+      "name": "灭战神决·盖亚",
+      "source": "chongju_empirical(T=168)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29045",
+        "29046"
+      ],
+      "kill": [
+        "37909",
+        "37911",
+        "37910"
+      ],
+      "onFoeBoost": [
+        "37909",
+        "37911"
+      ],
+      "onNoImmunity": [
+        "29045"
+      ],
+      "cycle": [
+        "29045",
+        "37911",
+        "29045",
+        "37909",
+        "37910"
+      ]
+    },
+    "3311": {
+      "name": "圣光灵神",
+      "source": "chongju_empirical(T=27)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29506",
+        "38634"
+      ],
+      "kill": [
+        "38633",
+        "38634",
+        "38635"
+      ],
+      "onFoeBoost": [
+        "38633"
+      ],
+      "onNoImmunity": [
+        "29506"
+      ],
+      "cycle": [
+        "38634",
+        "38635",
+        "38634",
+        "38633",
+        "29506"
+      ]
+    },
+    "4950": {
+      "name": "帝皇之戎",
+      "source": "chongju_empirical(T=19)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "38566",
+        "38568"
+      ],
+      "kill": [
+        "38566",
+        "38568",
+        "38567"
+      ],
+      "onFoeBoost": [
+        "38566"
+      ],
+      "onNoImmunity": [
+        "29466"
+      ],
+      "cycle": [
+        "38566",
+        "38568",
+        "38566",
+        "29466",
+        "29467"
+      ]
+    },
+    "4000": {
+      "name": "薇尔诗",
+      "source": "chongju_empirical(T=56)",
+      "healProfile": "no_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "38423",
+        "38421"
+      ],
+      "kill": [
+        "38420",
+        "38423",
+        "38422"
+      ],
+      "onFoeBoost": [
+        "38420",
+        "38423"
+      ],
+      "onNoImmunity": [
+        "29371"
+      ],
+      "cycle": [
+        "38423",
+        "38420",
+        "38423",
+        "38421",
+        "38423",
+        "29371"
+      ]
+    },
+    "3432": {
+      "name": "柯尔霍德",
+      "source": "chongju_empirical(T=18)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "38551"
+      ],
+      "kill": [
+        "38551",
+        "38553",
+        "38552"
+      ],
+      "onFoeBoost": [
+        "38551",
+        "38553"
+      ],
+      "onNoImmunity": [
+        "29465"
+      ],
+      "cycle": [
+        "38551",
+        "25652",
+        "38553",
+        "38552"
+      ]
+    },
+    "4946": {
+      "name": "万霆神律·雷伊",
+      "source": "chongju_empirical(T=57)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "38536",
+        "38538"
+      ],
+      "kill": [
+        "38536",
+        "38538",
+        "38537"
+      ],
+      "onFoeBoost": [
+        "38536",
+        "38537"
+      ],
+      "onNoImmunity": [
+        "29455"
+      ],
+      "cycle": [
+        "38538",
+        "38536",
+        "38538",
+        "29456",
+        "38538",
+        "29455"
+      ]
+    },
+    "4800": {
+      "name": "无极圣武",
+      "source": "chongju_empirical(T=119)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29149",
+        "38088"
+      ],
+      "kill": [
+        "38086",
+        "38087",
+        "38088"
+      ],
+      "onFoeBoost": [
+        "38086"
+      ],
+      "onNoImmunity": [
+        "29149"
+      ],
+      "cycle": [
+        "38088",
+        "29149",
+        "38088",
+        "38086",
+        "38088",
+        "29150"
+      ]
+    },
+    "3788": {
+      "name": "混元天尊",
+      "source": "chongju_empirical(T=36)",
+      "healProfile": "stall_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "26542"
+      ],
+      "kill": [
+        "32907",
+        "32912",
+        "32911"
+      ],
+      "onFoeBoost": [
+        "32907"
+      ],
+      "onNoImmunity": [
+        "26542"
+      ],
+      "cycle": [
+        "32907",
+        "26543",
+        "32907",
+        "26542",
+        "32911"
+      ]
+    },
+    "3586": {
+      "name": "战之狂热·英卡洛斯",
+      "source": "chongju_empirical(T=11)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "31897"
+      ],
+      "kill": [
+        "31894",
+        "31897",
+        "38119"
+      ],
+      "onFoeBoost": [
+        "31894",
+        "31897"
+      ],
+      "onNoImmunity": [],
+      "cycle": [
+        "31897",
+        "38119",
+        "31894"
+      ]
+    },
+    "3673": {
+      "name": "艾夏拉",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "26274"
+      ],
+      "kill": [
+        "32340",
+        "32336",
+        "32341"
+      ],
+      "onFoeBoost": [
+        "32340",
+        "32341"
+      ],
+      "onNoImmunity": [
+        "26274"
+      ],
+      "cycle": [
+        "32341",
+        "32340",
+        "26275",
+        "32336",
+        "26274"
+      ]
+    },
+    "3516": {
+      "name": "混沌地王莱茵哈特",
+      "source": "chongju_empirical(T=699)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": false,
+      "entry": [
+        "38010",
+        "38008"
+      ],
+      "kill": [
+        "38008",
+        "38010",
+        "38009"
+      ],
+      "onFoeBoost": [
+        "38008"
+      ],
+      "onNoImmunity": [
+        "29102"
+      ],
+      "cycle": [
+        "38010",
+        "38008",
+        "38010",
+        "25873",
+        "38010",
+        "38009"
+      ]
+    },
+    "3056": {
+      "name": "圣甲·盖亚",
+      "source": "chongju_empirical(T=244)",
+      "healProfile": "stall_heal",
+      "ppPriority": true,
+      "maintainImmunity": false,
+      "entry": [
+        "24779",
+        "19369"
+      ],
+      "kill": [
+        "19366",
+        "19369",
+        "19368"
+      ],
+      "onFoeBoost": [
+        "19369"
+      ],
+      "onNoImmunity": [
+        "24780"
+      ],
+      "cycle": [
+        "19369",
+        "24779",
+        "19369",
+        "19366",
+        "19369"
+      ]
+    },
+    "4903": {
+      "name": "帝录天锋",
+      "source": "chongju_empirical(T=15)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "38392",
+        "38393"
+      ],
+      "kill": [
+        "38391",
+        "38393",
+        "38392"
+      ],
+      "onFoeBoost": [
+        "38391",
+        "38393"
+      ],
+      "onNoImmunity": [
+        "29351"
+      ],
+      "cycle": [
+        "38393",
+        "38392",
+        "38393",
+        "38391"
+      ]
+    },
+    "4930": {
+      "name": "帝皇铠甲",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29419"
+      ],
+      "kill": [
+        "38483",
+        "38485",
+        "38484"
+      ],
+      "onFoeBoost": [
+        "38483",
+        "38484"
+      ],
+      "onNoImmunity": [
+        "29419"
+      ],
+      "cycle": [
+        "38485",
+        "38483",
+        "29420",
+        "38484",
+        "29419"
+      ]
+    },
+    "3847": {
+      "name": "魂帝·天循道",
+      "source": "chongju_empirical(T=329)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "38455",
+        "29011"
+      ],
+      "kill": [
+        "33205",
+        "38455",
+        "33207"
+      ],
+      "onFoeBoost": [
+        "33205",
+        "38455"
+      ],
+      "onNoImmunity": [
+        "29011"
+      ],
+      "cycle": [
+        "38455",
+        "29011",
+        "38455",
+        "33205",
+        "38455"
+      ]
+    },
+    "4500": {
+      "name": "武心婵",
+      "source": "chongju_empirical(T=14)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "36633"
+      ],
+      "kill": [
+        "36633",
+        "36634",
+        "28328"
+      ],
+      "onFoeBoost": [
+        "36633",
+        "36635"
+      ],
+      "onNoImmunity": [
+        "28328"
+      ],
+      "cycle": [
+        "36633",
+        "28327",
+        "36633",
+        "36633"
+      ]
+    },
+    "3425": {
+      "name": "圣灵守护奥斯卡",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "25635"
+      ],
+      "kill": [
+        "38525",
+        "37198",
+        "31056"
+      ],
+      "onFoeBoost": [
+        "38525",
+        "37198"
+      ],
+      "onNoImmunity": [
+        "25635"
+      ],
+      "cycle": [
+        "37198",
+        "38525",
+        "25636",
+        "31056",
+        "25635"
+      ]
+    },
+    "3541": {
+      "name": "魔灵王·斯摩亚蒂",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29016"
+      ],
+      "kill": [
+        "31661",
+        "38372",
+        "31663"
+      ],
+      "onFoeBoost": [
+        "31661",
+        "38372"
+      ],
+      "onNoImmunity": [
+        "29016"
+      ],
+      "cycle": [
+        "38372",
+        "31661",
+        "25940",
+        "31663",
+        "29016"
+      ]
+    },
+    "4797": {
+      "name": "极渊DS-001",
+      "source": "chongju_empirical(T=513)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": false,
+      "entry": [
+        "38019",
+        "38020"
+      ],
+      "kill": [
+        "38018",
+        "38019",
+        "38020"
+      ],
+      "onFoeBoost": [
+        "38018",
+        "38019"
+      ],
+      "onNoImmunity": [
+        "29107"
+      ],
+      "cycle": [
+        "38019",
+        "38020",
+        "38019",
+        "29108",
+        "38018"
+      ]
+    },
+    "4676": {
+      "name": "神觉·米斯蒂克",
+      "source": "chongju_empirical(T=14)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "37510",
+        "37511"
+      ],
+      "kill": [
+        "37509",
+        "37510",
+        "37511"
+      ],
+      "onFoeBoost": [
+        "37509",
+        "37510"
+      ],
+      "onNoImmunity": [
+        "28808"
+      ],
+      "cycle": [
+        "37511",
+        "37510",
+        "37511",
+        "37509",
+        "28809"
+      ]
+    },
+    "3550": {
+      "name": "天启帝君",
+      "source": "chongju_empirical(T=345)",
+      "healProfile": "no_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "25898",
+        "31582"
+      ],
+      "kill": [
+        "31577",
+        "31582",
+        "31581"
+      ],
+      "onFoeBoost": [
+        "31577"
+      ],
+      "onNoImmunity": [
+        "25898"
+      ],
+      "cycle": [
+        "25898",
+        "31582",
+        "25898",
+        "31577",
+        "25899"
+      ]
+    },
+    "3711": {
+      "name": "圣光莫妮卡",
+      "source": "chongju_empirical(T=27)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "38317",
+        "29299"
+      ],
+      "kill": [
+        "38317",
+        "38319",
+        "38318"
+      ],
+      "onFoeBoost": [
+        "38317",
+        "38319"
+      ],
+      "onNoImmunity": [
+        "26358"
+      ],
+      "cycle": [
+        "29299",
+        "38319",
+        "38317",
+        "26358"
+      ]
+    },
+    "4911": {
+      "name": "星光·艾欧丽娅",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29369"
+      ],
+      "kill": [
+        "38417",
+        "38419",
+        "38418"
+      ],
+      "onFoeBoost": [
+        "38417",
+        "38419"
+      ],
+      "onNoImmunity": [
+        "29369"
+      ],
+      "cycle": [
+        "38419",
+        "38417",
+        "29370",
+        "38418",
+        "29369"
+      ]
+    },
+    "4677": {
+      "name": "星辰万象·天启星魂",
+      "source": "chongju_empirical(T=159)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "37512",
+        "28810"
+      ],
+      "kill": [
+        "37512",
+        "37515",
+        "28810"
+      ],
+      "onFoeBoost": [
+        "37512"
+      ],
+      "onNoImmunity": [],
+      "cycle": [
+        "37512",
+        "37513",
+        "37512",
+        "37514",
+        "28810"
+      ]
+    },
+    "3896": {
+      "name": "伽玛星魂",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "26809"
+      ],
+      "kill": [
+        "37872",
+        "33463",
+        "33462"
+      ],
+      "onFoeBoost": [
+        "37872",
+        "33463"
+      ],
+      "onNoImmunity": [
+        "26809"
+      ],
+      "cycle": [
+        "33463",
+        "37872",
+        "26809",
+        "33462"
+      ]
+    },
+    "4995": {
+      "name": "镇世神岳·玄武",
+      "source": "chongju_empirical(T=17)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "38549"
+      ],
+      "kill": [
+        "38548",
+        "38550",
+        "38549"
+      ],
+      "onFoeBoost": [
+        "38548",
+        "38550"
+      ],
+      "onNoImmunity": [
+        "29463"
+      ],
+      "cycle": [
+        "38550",
+        "38549",
+        "38550",
+        "29464"
+      ]
+    },
+    "4643": {
+      "name": "蓓丽安特",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28723"
+      ],
+      "kill": [
+        "37349",
+        "37353",
+        "37352"
+      ],
+      "onFoeBoost": [
+        "37349",
+        "37352"
+      ],
+      "onNoImmunity": [
+        "28723"
+      ],
+      "cycle": [
+        "37353",
+        "37349",
+        "28723",
+        "37352"
+      ]
+    },
+    "4762": {
+      "name": "湮灭之主·咤克斯",
+      "source": "chongju_empirical(T=113)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": false,
+      "entry": [
+        "37912",
+        "37914"
+      ],
+      "kill": [
+        "37912",
+        "37914",
+        "37913"
+      ],
+      "onFoeBoost": [
+        "37912"
+      ],
+      "onNoImmunity": [
+        "29047"
+      ],
+      "cycle": [
+        "37912",
+        "37913",
+        "37912",
+        "29047",
+        "29048"
+      ]
+    },
+    "3524": {
+      "name": "乔列尼德",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29142"
+      ],
+      "kill": [
+        "38074",
+        "38075",
+        "38076"
+      ],
+      "onFoeBoost": [
+        "38074",
+        "38075"
+      ],
+      "onNoImmunity": [
+        "29142"
+      ],
+      "cycle": [
+        "38076",
+        "38074",
+        "38075",
+        "29142"
+      ]
+    },
+    "3637": {
+      "name": "不灭地威·萨瑞卡",
+      "source": "chongju_empirical(T=825)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "32178",
+        "26194"
+      ],
+      "kill": [
+        "32175",
+        "32178",
+        "32177"
+      ],
+      "onFoeBoost": [
+        "32175",
+        "32178"
+      ],
+      "onNoImmunity": [
+        "26194"
+      ],
+      "cycle": [
+        "32178",
+        "32175",
+        "32178",
+        "26194",
+        "26195"
+      ]
+    },
+    "3740": {
+      "name": "怒涛·沧岚",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28972"
+      ],
+      "kill": [
+        "37806",
+        "37808",
+        "37807"
+      ],
+      "onFoeBoost": [
+        "37806",
+        "37808"
+      ],
+      "onNoImmunity": [
+        "28972"
+      ],
+      "cycle": [
+        "37808",
+        "37806",
+        "28972",
+        "37807"
+      ]
+    },
+    "4126": {
+      "name": "乌拉诺斯",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "27347"
+      ],
+      "kill": [
+        "34594",
+        "34599",
+        "34598"
+      ],
+      "onFoeBoost": [
+        "34594",
+        "34599"
+      ],
+      "onNoImmunity": [
+        "27347"
+      ],
+      "cycle": [
+        "34599",
+        "34594",
+        "27347",
+        "34598"
+      ]
+    },
+    "4712": {
+      "name": "龙琰",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28933"
+      ],
+      "kill": [
+        "37741",
+        "28937"
+      ],
+      "onFoeBoost": [
+        "37741"
+      ],
+      "onNoImmunity": [
+        "28933"
+      ],
+      "cycle": [
+        "28937",
+        "37741",
+        "28934",
+        "28933"
+      ]
+    },
+    "3741": {
+      "name": "上古魔尊·库贝萨",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29246"
+      ],
+      "kill": [
+        "32670",
+        "32673"
+      ],
+      "onFoeBoost": [
+        "32670",
+        "32673"
+      ],
+      "onNoImmunity": [
+        "29246"
+      ],
+      "cycle": [
+        "32673",
+        "32670",
+        "29246"
+      ]
+    },
+    "4971": {
+      "name": "黄月英",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29528"
+      ],
+      "kill": [
+        "38662",
+        "38663",
+        "38664"
+      ],
+      "onFoeBoost": [
+        "38662",
+        "38664"
+      ],
+      "onNoImmunity": [
+        "29528"
+      ],
+      "cycle": [
+        "38664",
+        "38662",
+        "29529",
+        "38663",
+        "29528"
+      ]
+    },
+    "13311": {
+      "name": "圣光灵神SP",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29502"
+      ],
+      "kill": [
+        "38624",
+        "38626",
+        "38625"
+      ],
+      "onFoeBoost": [
+        "38624",
+        "38625"
+      ],
+      "onNoImmunity": [
+        "29502"
+      ],
+      "cycle": [
+        "38626",
+        "38624",
+        "29503",
+        "38625",
+        "29502"
+      ]
+    },
+    "4947": {
+      "name": "不灭战魂·盖亚",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29457"
+      ],
+      "kill": [
+        "38539",
+        "38540",
+        "38541"
+      ],
+      "onFoeBoost": [
+        "38539",
+        "38541"
+      ],
+      "onNoImmunity": [
+        "29457"
+      ],
+      "cycle": [
+        "38541",
+        "38539",
+        "29458",
+        "38540",
+        "29457"
+      ]
+    },
+    "4661": {
+      "name": "无为觉者",
+      "source": "chongju_empirical(T=22)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "37458",
+        "37460"
+      ],
+      "kill": [
+        "37458",
+        "37460",
+        "37459"
+      ],
+      "onFoeBoost": [
+        "37458",
+        "37460"
+      ],
+      "onNoImmunity": [
+        "28780"
+      ],
+      "cycle": [
+        "37460",
+        "37458",
+        "37460",
+        "28781",
+        "37460"
+      ]
+    },
+    "4599": {
+      "name": "灵巢之主·索杰德尔",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28583"
+      ],
+      "kill": [
+        "37083",
+        "37088",
+        "37087"
+      ],
+      "onFoeBoost": [
+        "37083",
+        "37088"
+      ],
+      "onNoImmunity": [
+        "28583"
+      ],
+      "cycle": [
+        "37088",
+        "37083",
+        "28584",
+        "37087",
+        "28583"
+      ]
+    },
+    "3414": {
+      "name": "混沌魔君索伦森",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "25604"
+      ],
+      "kill": [
+        "30992",
+        "30995",
+        "30994"
+      ],
+      "onFoeBoost": [
+        "30992",
+        "30995"
+      ],
+      "onNoImmunity": [
+        "25604"
+      ],
+      "cycle": [
+        "30995",
+        "30992",
+        "30994",
+        "25604"
+      ]
+    },
+    "3613": {
+      "name": "芳馨·茉蕊儿",
+      "source": "chongju_empirical(T=66)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "37195"
+      ],
+      "kill": [
+        "37193",
+        "37195",
+        "37194"
+      ],
+      "onFoeBoost": [
+        "37193",
+        "37195"
+      ],
+      "onNoImmunity": [
+        "28646"
+      ],
+      "cycle": [
+        "37195",
+        "26131",
+        "37195",
+        "37193",
+        "37194"
+      ]
+    },
+    "4421": {
+      "name": "赤胆游龙·赵云",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28088"
+      ],
+      "kill": [
+        "36130",
+        "36127",
+        "36132"
+      ],
+      "onFoeBoost": [
+        "36130",
+        "36127"
+      ],
+      "onNoImmunity": [
+        "28088"
+      ],
+      "cycle": [
+        "36132",
+        "36130",
+        "28088",
+        "36131"
+      ]
+    },
+    "4354": {
+      "name": "狂沙之主·萨特",
+      "source": "chongju_empirical(T=78)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "38118",
+        "27923"
+      ],
+      "kill": [
+        "35788",
+        "38118",
+        "38348"
+      ],
+      "onFoeBoost": [
+        "35788",
+        "38348"
+      ],
+      "onNoImmunity": [
+        "27923"
+      ],
+      "cycle": [
+        "38118",
+        "38348",
+        "38118",
+        "27923",
+        "27924"
+      ]
+    },
+    "4554": {
+      "name": "圣谕邪魇",
+      "source": "chongju_empirical(T=106)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "36851",
+        "36856"
+      ],
+      "kill": [
+        "36851",
+        "36857",
+        "36856"
+      ],
+      "onFoeBoost": [
+        "36851",
+        "36856"
+      ],
+      "onNoImmunity": [
+        "28441"
+      ],
+      "cycle": [
+        "36857",
+        "28441",
+        "36857",
+        "36851",
+        "28442"
+      ]
+    },
+    "5000": {
+      "name": "圣灵谱尼",
+      "source": "chongju_empirical(T=183)",
+      "healProfile": "no_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "31140",
+        "25678"
+      ],
+      "kill": [
+        "31140",
+        "31141",
+        "31143"
+      ],
+      "onFoeBoost": [
+        "31140",
+        "31143"
+      ],
+      "onNoImmunity": [],
+      "cycle": [
+        "31140",
+        "25678",
+        "31140",
+        "31143",
+        "25679"
+      ]
+    },
+    "3577": {
+      "name": "光之惩戒·英卡洛斯",
+      "source": "chongju_empirical(T=150)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": false,
+      "entry": [
+        "26032",
+        "31847"
+      ],
+      "kill": [
+        "31844",
+        "31847",
+        "31846"
+      ],
+      "onFoeBoost": [
+        "31844",
+        "31847"
+      ],
+      "onNoImmunity": [
+        "26031"
+      ],
+      "cycle": [
+        "31847",
+        "26032",
+        "31847",
+        "31846",
+        "31847",
+        "26031"
+      ]
+    },
+    "3986": {
+      "name": "启灵元神",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "27020"
+      ],
+      "kill": [
+        "33889",
+        "33894",
+        "33893"
+      ],
+      "onFoeBoost": [
+        "33889"
+      ],
+      "onNoImmunity": [
+        "27020"
+      ],
+      "cycle": [
+        "33894",
+        "33889",
+        "27021",
+        "33893",
+        "27020"
+      ]
+    },
+    "3739": {
+      "name": "玛洛迪斯",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "26425"
+      ],
+      "kill": [
+        "32662",
+        "32665",
+        "32664"
+      ],
+      "onFoeBoost": [
+        "32665"
+      ],
+      "onNoImmunity": [
+        "26425"
+      ],
+      "cycle": [
+        "32665",
+        "32662",
+        "29211",
+        "32664",
+        "26425"
+      ]
+    },
+    "4808": {
+      "name": "讳迹·米修莉",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29127"
+      ],
+      "kill": [
+        "38053",
+        "38055",
+        "38054"
+      ],
+      "onFoeBoost": [
+        "38053",
+        "38055"
+      ],
+      "onNoImmunity": [
+        "29127"
+      ],
+      "cycle": [
+        "38055",
+        "38053",
+        "29128",
+        "38054",
+        "29127"
+      ]
+    },
+    "4125": {
+      "name": "洪荒·列奥尼达",
+      "source": "chongju_empirical(T=53)",
+      "healProfile": "stall_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "38249"
+      ],
+      "kill": [
+        "38247",
+        "38249",
+        "38248"
+      ],
+      "onFoeBoost": [
+        "38247",
+        "38249"
+      ],
+      "onNoImmunity": [
+        "29253"
+      ],
+      "cycle": [
+        "38249",
+        "38247",
+        "38249",
+        "27344",
+        "38249",
+        "38248"
+      ]
+    },
+    "4004": {
+      "name": "圣光格劳瑞",
+      "source": "chongju_empirical(T=1245)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "38471",
+        "38473"
+      ],
+      "kill": [
+        "38471",
+        "38472",
+        "38473"
+      ],
+      "onFoeBoost": [
+        "38471",
+        "38473"
+      ],
+      "onNoImmunity": [
+        "27066"
+      ],
+      "cycle": [
+        "38471",
+        "29412",
+        "38471",
+        "27066",
+        "38471",
+        "38473"
+      ]
+    },
+    "4444": {
+      "name": "百罗鬼帝",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29345"
+      ],
+      "kill": [
+        "38382",
+        "38384",
+        "38383"
+      ],
+      "onFoeBoost": [
+        "38382",
+        "38383"
+      ],
+      "onNoImmunity": [
+        "29345"
+      ],
+      "cycle": [
+        "38384",
+        "38382",
+        "29346",
+        "38383",
+        "29345"
+      ]
+    },
+    "4258": {
+      "name": "环·源",
+      "source": "chongju_empirical(T=12)",
+      "healProfile": "standard_heal",
+      "ppPriority": true,
+      "maintainImmunity": true,
+      "entry": [
+        "38515"
+      ],
+      "kill": [
+        "35189",
+        "38515",
+        "35287"
+      ],
+      "onFoeBoost": [
+        "35189",
+        "38515"
+      ],
+      "onNoImmunity": [
+        "27680"
+      ],
+      "cycle": [
+        "38515",
+        "35287",
+        "35189"
+      ]
+    },
+    "4644": {
+      "name": "克雷弗德",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28725"
+      ],
+      "kill": [
+        "37354",
+        "37358",
+        "37357"
+      ],
+      "onFoeBoost": [
+        "37354",
+        "37358"
+      ],
+      "onNoImmunity": [
+        "28725"
+      ],
+      "cycle": [
+        "37358",
+        "37354",
+        "28726",
+        "37357",
+        "28725"
+      ]
+    },
+    "4921": {
+      "name": "天堂极龙兽",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29390"
+      ],
+      "kill": [
+        "38450",
+        "38452",
+        "38451"
+      ],
+      "onFoeBoost": [
+        "38450",
+        "38452"
+      ],
+      "onNoImmunity": [
+        "29390"
+      ],
+      "cycle": [
+        "38452",
+        "38450",
+        "29391",
+        "38451",
+        "29390"
+      ]
+    },
+    "4468": {
+      "name": "始皇帝·嬴政",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28211"
+      ],
+      "kill": [
+        "36392",
+        "36391",
+        "36386"
+      ],
+      "onFoeBoost": [
+        "36392",
+        "36391"
+      ],
+      "onNoImmunity": [
+        "28211"
+      ],
+      "cycle": [
+        "36392",
+        "28212",
+        "36391",
+        "36386",
+        "28211"
+      ]
+    },
+    "4717": {
+      "name": "原始黑洞·尤纳斯",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "37749"
+      ],
+      "kill": [
+        "37749",
+        "37752",
+        "37751"
+      ],
+      "onFoeBoost": [
+        "37749",
+        "37752"
+      ],
+      "onNoImmunity": [],
+      "cycle": [
+        "37752",
+        "37749",
+        "28942",
+        "37751"
+      ]
+    },
+    "4163": {
+      "name": "逆魂·佩特菲德",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "27438"
+      ],
+      "kill": [
+        "34774",
+        "34779",
+        "34778"
+      ],
+      "onFoeBoost": [
+        "34774",
+        "34779"
+      ],
+      "onNoImmunity": [
+        "27438"
+      ],
+      "cycle": [
+        "34779",
+        "34774",
+        "27437",
+        "34778",
+        "27438"
+      ]
+    },
+    "4749": {
+      "name": "对神兵器肯扎特",
+      "source": "chongju_empirical(T=50)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "37883",
+        "29025"
+      ],
+      "kill": [
+        "37881",
+        "37883",
+        "37882"
+      ],
+      "onFoeBoost": [
+        "37881",
+        "37883"
+      ],
+      "onNoImmunity": [
+        "29025"
+      ],
+      "cycle": [
+        "37883",
+        "29026",
+        "37883",
+        "37881",
+        "37883",
+        "29025"
+      ]
+    },
+    "3291": {
+      "name": "瀚宇星皇",
+      "source": "chongju_empirical(T=41)",
+      "healProfile": "no_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "30376",
+        "30380"
+      ],
+      "kill": [
+        "30376",
+        "30381",
+        "30380"
+      ],
+      "onFoeBoost": [
+        "30376"
+      ],
+      "onNoImmunity": [
+        "25294"
+      ],
+      "cycle": [
+        "30376",
+        "30380",
+        "25295",
+        "25294"
+      ]
+    },
+    "4732": {
+      "name": "闪光皮神",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28976"
+      ],
+      "kill": [
+        "37812",
+        "37815",
+        "37813"
+      ],
+      "onFoeBoost": [
+        "37812",
+        "37815"
+      ],
+      "onNoImmunity": [
+        "28976"
+      ],
+      "cycle": [
+        "37815",
+        "37812",
+        "28977",
+        "37813",
+        "28976"
+      ]
+    },
+    "4942": {
+      "name": "极度冰凌·阿克希亚",
+      "source": "chongju_empirical(T=22)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "29444"
+      ],
+      "kill": [
+        "38522",
+        "38523",
+        "38524"
+      ],
+      "onFoeBoost": [
+        "38522",
+        "38524"
+      ],
+      "onNoImmunity": [
+        "29444"
+      ],
+      "cycle": [
+        "29444",
+        "29445",
+        "29444",
+        "38524",
+        "29444"
+      ]
+    },
+    "4586": {
+      "name": "空元行者",
+      "source": "chongju_empirical(T=27)",
+      "healProfile": "no_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28535",
+        "36998"
+      ],
+      "kill": [
+        "36998",
+        "37005",
+        "37004"
+      ],
+      "onFoeBoost": [
+        "36998"
+      ],
+      "onNoImmunity": [
+        "28534"
+      ],
+      "cycle": [
+        "28535",
+        "36998",
+        "37005",
+        "37004"
+      ]
+    },
+    "3407": {
+      "name": "格劳恩斯",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "25584"
+      ],
+      "kill": [
+        "38407",
+        "38409",
+        "38408"
+      ],
+      "onFoeBoost": [
+        "38407",
+        "38409"
+      ],
+      "onNoImmunity": [
+        "25584"
+      ],
+      "cycle": [
+        "38409",
+        "38407",
+        "29361",
+        "38408",
+        "25584"
+      ]
+    },
+    "4622": {
+      "name": "希拓",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28659"
+      ],
+      "kill": [
+        "37218",
+        "37222",
+        "37221"
+      ],
+      "onFoeBoost": [
+        "37218",
+        "37222"
+      ],
+      "onNoImmunity": [
+        "28659"
+      ],
+      "cycle": [
+        "37222",
+        "37218",
+        "28660",
+        "37221",
+        "28659"
+      ]
+    },
+    "4761": {
+      "name": "琉梦",
+      "source": "chongju_empirical(T=12)",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "37928",
+        "37930"
+      ],
+      "kill": [
+        "37930",
+        "37928",
+        "37929"
+      ],
+      "onFoeBoost": [
+        "37930",
+        "37928"
+      ],
+      "onNoImmunity": [
+        "29055"
+      ],
+      "cycle": [
+        "37929",
+        "29056",
+        "37929",
+        "37928",
+        "37929",
+        "37930"
+      ]
+    }
+  }
+}

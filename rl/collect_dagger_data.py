@@ -159,10 +159,11 @@ def main() -> None:
     p.add_argument("--envs-per-worker", type=int, default=4)
     p.add_argument("--team-size", type=int, default=6)
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
-    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
+    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random", "resist_only"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
+    p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles")
     p.add_argument("--sparring-rate", type=float, default=0.0, help="Side-B sparring injection rate on non-S-vs-S envs (0=pure core)")
     p.add_argument("--sparring-max", type=int, default=2, help="Max sparring monsters injected per opponent team")
     p.add_argument("--dagger-beta", type=float, default=0.20, help="Prob of teacher action override during rollout")
@@ -174,7 +175,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
     rng = np.random.default_rng(args.seed)
-    profile_arg = args.build_profile if (args.build_mode == "random" and Path(args.build_profile).exists()) else None
+    profile_arg = args.build_profile if (args.build_mode in ("random", "resist_only") and args.build_profile and Path(args.build_profile).exists()) else None
     out_path = Path(args.out)
 
     with SeerVecEnv(
@@ -186,6 +187,7 @@ def main() -> None:
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
         pool_mode=args.pool_mode,
+        pool_file=args.pool_file,
         sparring_rate=0.0,
         sparring_max=args.sparring_max,
         binary=True,

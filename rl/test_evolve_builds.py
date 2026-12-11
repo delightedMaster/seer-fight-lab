@@ -29,9 +29,9 @@ def _synthetic_special_roster() -> list[dict]:
             "limit": "限2",
             "archetypes": ["star_spec_bulk", "star_phys_bulk", "star_pure_bulk"],
         },
-        {"idx": 3, "id": 4186, "name": "镇世·乔特鲁德", "limit": "限2", "archetypes": ["atk_spd", "atk_hp", "hp_spd", "bulk"]},
+        {"idx": 3, "id": 4186, "name": "镇世·乔特鲁德", "limit": "限2", "archetypes": ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"]},
         {"idx": 4, "id": 3311, "name": "圣光灵神", "limit": None},  # legacy entry without `archetypes`
-        {"idx": 5, "id": 4950, "name": "帝皇之戎", "limit": "限3", "archetypes": ["atk_spd", "atk_hp", "hp_spd", "bulk"]},
+        {"idx": 5, "id": 4950, "name": "帝皇之戎", "limit": "限3", "archetypes": ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"]},
     ]
 
 
@@ -42,10 +42,12 @@ class TestSpecialBuildsPython(unittest.TestCase):
             "star_spec_bulk": "特攻三无限盾体",
             "star_phys_bulk": "物攻三无限盾体",
             "star_pure_bulk": "狂妄纯盾体",
+            "wuji_twocorner": "无极两角攻体",
+            "xuanwu_def": "玄武纯双防三界",
             "gaia4947_atk_hp": "战魂盖亚固执攻体",
             "gaia4947_atk_spd": "战魂盖亚开朗攻速",
             "wuwei_sum": "无为三无限总和流",
-            "suojie_atk_bulk": "灵巢攻盾体",
+            "suojie_atk_bulk": "灵巢保守三鸿盾体",
             "soren_atk_hp": "索伦森专属攻体",
             "moruier_atk_bulk": "草王攻盾三阵",
             "zhaoyun_atk_hp": "赵云固执爆攻体",
@@ -55,6 +57,9 @@ class TestSpecialBuildsPython(unittest.TestCase):
             "mixiuli_atk_hp": "米修莉固执攻体",
             "leonida_atk_hp": "古王固执攻体",
             "gelaorui_atk_spd": "雷王开朗攻速",
+            "tiantang_wuxian_hp": "天堂三无限攻体",
+            "xinghuang_shield_bulk": "星皇盾体三界",
+            "gelaonsi_press_hp": "火电压体攻盾",
         }
         for k, v in expected.items():
             self.assertEqual(evolve_builds.ARCH_CN.get(k), v)
@@ -118,7 +123,7 @@ class TestSpecialBuildsPython(unittest.TestCase):
         self.assertEqual(len(agg["mon_arch_w"][0]), 1)  # 3056
         self.assertEqual(len(agg["mon_arch_w"][1]), 1)  # 3637
         self.assertEqual(len(agg["mon_arch_w"][2]), 3)  # 4677
-        self.assertEqual(len(agg["mon_arch_w"][3]), 4)  # 4186
+        self.assertEqual(len(agg["mon_arch_w"][3]), 5)  # 4186
         self.assertEqual(int(agg["mon_arch_c"][0][0]), 60)
         self.assertEqual(int(agg["mon_arch_c"][1][0]), 60)
         self.assertEqual(int(agg["mon_arch_c"][2].sum()), 60)
@@ -144,7 +149,10 @@ class TestSpecialBuildsPython(unittest.TestCase):
             self.assertEqual(by_id[3056]["archetypes"], ["press_def"])
             self.assertEqual(by_id[3637]["archetypes"], ["press_def"])
             self.assertEqual(by_id[4677]["archetypes"], ["star_spec_bulk", "star_phys_bulk", "star_pure_bulk"])
-            self.assertEqual(by_id[4186]["archetypes"], ["atk_spd", "atk_hp", "hp_spd", "bulk"])
+            self.assertEqual(by_id[4800]["archetypes"], ["wuji_twocorner", "atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"])
+            self.assertEqual(by_id[4995]["archetypes"], ["xuanwu_def"])
+            self.assertEqual(by_id[3986]["archetypes"], ["bulk", "hp_spd", "atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp"])
+            self.assertEqual(by_id[4186]["archetypes"], ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"])
 
             # Feed real bridge roster directly into _make_random_team_build
             rng = np.random.default_rng(1234)
@@ -160,7 +168,7 @@ class TestSpecialBuildsPython(unittest.TestCase):
             self.assertEqual(by_id[4354]["role"], "core")
             self.assertTrue(by_id[4354]["trainableBuild"])
             self.assertIsNone(by_id[4354]["fixedResistance"])
-            self.assertEqual(by_id[4354]["archetypes"], ["sate_odd_hp", "atk_spd", "hp_spd", "bulk"])
+            self.assertEqual(by_id[4354]["archetypes"], ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"])
             self.assertEqual(by_id[4661]["role"], "sparring")
             self.assertFalse(by_id[4661]["trainableBuild"])
             self.assertEqual(by_id[4661]["fixedResistance"]["primary"], "疲惫")
@@ -181,6 +189,23 @@ class TestSpecialBuildsPython(unittest.TestCase):
                 self.assertNotEqual(specs[2]["secondaryRes"], "麻痹")
             self.assertGreaterEqual(len(seen_4354_arch), 3)
             self.assertGreaterEqual(len(seen_4354_res), 4)
+
+            # Lock-archetypes (resist_only) mode: EV/mintmark locked to defaultArchetype, resistance still varies
+            seen_4354_arch_locked: set[str] = set()
+            seen_4354_res_locked: set[str] = set()
+            seen_4186_arch_locked: set[str] = set()
+            team_lock = [by_id[4354]["idx"], by_id[4186]["idx"], by_id[4677]["idx"]]
+            for _ in range(50):
+                _, _, specs = evolve_builds._make_random_team_build(
+                    rng, info["roster"], team_lock, {}, lock_archetypes=True
+                )
+                seen_4354_arch_locked.add(specs[0]["archetype"])
+                seen_4354_res_locked.add(specs[0]["primaryRes"])
+                seen_4186_arch_locked.add(specs[1]["archetype"])
+                self.assertEqual(specs[2]["archetype"], by_id[4677]["defaultArchetype"])
+            self.assertEqual(seen_4354_arch_locked, {by_id[4354]["defaultArchetype"]})
+            self.assertEqual(seen_4186_arch_locked, {by_id[4186]["defaultArchetype"]})
+            self.assertGreaterEqual(len(seen_4354_res_locked), 4)
         finally:
             if proc.stdin:
                 proc.stdin.close()

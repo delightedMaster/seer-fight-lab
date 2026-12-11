@@ -7,6 +7,7 @@ import {soulOptions} from '../simulator/souls/catalog.mjs';
 import {
   allowedArchetypesFor,
   buildPeakFighterConfig,
+  defaultOrAllowedArchetypeFor,
   fixedResistanceFor,
   forbiddenPrimaryResFor,
   forbiddenSecondaryResFor,
@@ -14,6 +15,7 @@ import {
 } from './builds.mjs';
 
 const META_PATH = fileURLToPath(new URL('../simulator/meta-top20.json', import.meta.url));
+export const DEFAULT_WILD_POOL_PATH = fileURLToPath(new URL('../simulator/wild-pool.json', import.meta.url));
 
 /**
  * Pick 4 regular + 1 fifth move for a READY meta monster.
@@ -55,6 +57,68 @@ export function normalizeRosterRole(role) {
   return String(role || '').toLowerCase() === ROSTER_ROLES.SPARRING
     ? ROSTER_ROLES.SPARRING
     : ROSTER_ROLES.CORE;
+}
+
+/**
+ * Load an optional independent core/sparring role override file (e.g. `simulator/wild-pool.json`).
+ * Supported schemas:
+ *   - `{ "core": [4186, 5000], "sparring": [3407], "defaultRole": "sparring" }`
+ *   - `{ "roles": { "4186": "core", "3407": "sparring" }, "buildLock": { "4186": false } }`
+ */
+export function loadPoolRoleOverrides(poolFile = null, ruleMode = 'sports') {
+  const candidate = poolFile
+    ? String(poolFile)
+    : (ruleMode === 'wild' && fs.existsSync(DEFAULT_WILD_POOL_PATH) ? DEFAULT_WILD_POOL_PATH : null);
+  if (!candidate) return null;
+  if (!fs.existsSync(candidate)) {
+    throw new Error(`poolFile not found: ${candidate}`);
+  }
+  const raw = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+  const roleById = new Map();
+  const buildLockById = new Map();
+  if (Array.isArray(raw?.core)) {
+    for (const id of raw.core) roleById.set(Number(id), ROSTER_ROLES.CORE);
+  }
+  if (Array.isArray(raw?.sparring)) {
+    for (const id of raw.sparring) roleById.set(Number(id), ROSTER_ROLES.SPARRING);
+  }
+  if (raw?.roles && typeof raw.roles === 'object') {
+    for (const [k, v] of Object.entries(raw.roles)) {
+      roleById.set(Number(k), normalizeRosterRole(v));
+    }
+  }
+  if (raw?.buildLock && typeof raw.buildLock === 'object') {
+    for (const [k, v] of Object.entries(raw.buildLock)) {
+      if (v === true || v === false) buildLockById.set(Number(k), v);
+    }
+  }
+  const defaultRole = raw?.defaultRole != null ? normalizeRosterRole(raw.defaultRole) : null;
+  return {path: candidate, roleById, buildLockById, defaultRole};
+}
+
+export function resolveRosterRoleForMode(entry, ruleMode = 'sports', poolOverrides = null) {
+  const id = Number(entry?.id);
+  if (poolOverrides) {
+    if (poolOverrides.roleById.has(id)) return poolOverrides.roleById.get(id);
+    if (poolOverrides.defaultRole != null) return poolOverrides.defaultRole;
+  }
+  if (ruleMode === 'wild' && entry?.wildRole != null && entry.wildRole !== '') {
+    return normalizeRosterRole(entry.wildRole);
+  }
+  return normalizeRosterRole(entry?.role);
+}
+
+export function resolveBuildLockForMode(entry, ruleMode = 'sports', poolOverrides = null) {
+  const id = Number(entry?.id);
+  if (poolOverrides && poolOverrides.buildLockById.has(id)) {
+    return poolOverrides.buildLockById.get(id);
+  }
+  if (ruleMode === 'wild' && (entry?.wildBuildLock === true || entry?.wildBuildLock === false)) {
+    return entry.wildBuildLock;
+  }
+  if (entry?.buildLock === true) return true;
+  if (entry?.buildLock === false) return false;
+  return undefined;
 }
 
 export function normalizePoolMode(mode) {
@@ -265,7 +329,9 @@ export function sampleMatchupTeams(
   return [teamA, teamB];
 }
 
-export function loadReadyRoster(data = null) {
+export function loadReadyRoster(data = null, options = {}) {
+  const ruleMode = RULE_MODES[options?.ruleMode] ? options.ruleMode : 'sports';
+  const poolOverrides = loadPoolRoleOverrides(options?.poolFile ?? null, ruleMode);
   const resolvedData = data ?? loadData({dataRoot: defaultDataRoot()});
   const meta = JSON.parse(fs.readFileSync(META_PATH, 'utf8'));
   const exclusiveGroups = Array.isArray(meta.exclusiveGroups) && meta.exclusiveGroups.length
@@ -292,9 +358,10 @@ export function loadReadyRoster(data = null) {
     });
     if (!allSupported) continue;
 
-    const role = normalizeRosterRole(entry.role);
-    const buildLock = entry.buildLock === true ? true : (entry.buildLock === false ? false : undefined);
+    const role = resolveRosterRoleForMode(entry, ruleMode, poolOverrides);
+    const buildLock = resolveBuildLockForMode(entry, ruleMode, poolOverrides);
     const roleSpec = {role, ...(buildLock !== undefined ? {buildLock} : {})};
+    const defaultArchetype = defaultOrAllowedArchetypeFor(entry.id, roleSpec);
     const baseEntry = {
       rank: entry.rank,
       id: entry.id,
@@ -309,6 +376,7 @@ export function loadReadyRoster(data = null) {
       soulId: soul.id,
       soulMode: soul.support,
       moveIds,
+      defaultArchetype,
       archetypes: allowedArchetypesFor(entry.id, roleSpec),
       fixedResistance: fixedResistanceFor(entry.id, roleSpec),
       forbiddenPrimaryRes: forbiddenPrimaryResFor(entry.id),
@@ -338,6 +406,8 @@ export function loadReadyRoster(data = null) {
 
   return {
     data: resolvedData,
+    ruleMode,
+    poolFile: poolOverrides?.path ?? null,
     roster,
     coreIndices,
     sparringIndices,

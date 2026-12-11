@@ -276,10 +276,12 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--ckpt", type=str, default="checkpoints_30p_6v6_sports/latest_6v6.pt")
     p.add_argument("--bc-ckpt", type=str, default="", help="Optional distilled BC checkpoint to include as bc_6v6")
-    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
+    p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random", "resist_only"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
+    p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles")
     p.add_argument("--sparring-max", type=int, default=2)
     p.add_argument("--games-full", type=int, default=64, help="Even number of mirrored games per pair (Core pool)")
     p.add_argument("--games-sparring", type=int, default=0, help="Asymmetric Core-vs-Sparring games per opponent bot")
@@ -292,17 +294,18 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
     ckpt_path = Path(args.ckpt)
-    profile_arg = args.build_profile if (args.build_mode == "random" and Path(args.build_profile).exists()) else None
+    profile_arg = args.build_profile if (args.build_mode in ("random", "resist_only") and args.build_profile and Path(args.build_profile).exists()) else None
 
     with SeerVecEnv(
         num_workers=args.workers,
         envs_per_worker=args.envs_per_worker,
         team_size=6,
-        rule_mode="sports",
+        rule_mode=args.rule_mode,
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
         pool_mode=args.pool_mode,
+        pool_file=args.pool_file,
         sparring_rate=0.0,
         sparring_max=args.sparring_max,
     ) as env:
@@ -328,10 +331,11 @@ def main() -> None:
         core_allowed = env.core_indices if args.pool_mode != "all" else None
         pool_label = f"{len(env.core_indices)}-Pet Core" if core_allowed is not None else f"{len(env.roster)}-Pet Full"
         teams_full, seeds_full = make_mirrored_teams(
-            env.roster, args.games_full, rule_mode="sports", seed=20261207, allowed_indices=core_allowed
+            env.roster, args.games_full, rule_mode=args.rule_mode, seed=20261207, allowed_indices=core_allowed
         )
+        mode_title = "Wild" if args.rule_mode == "wild" else "Sports"
         res_full = run_arena(
-            f"Arena 1: {pool_label} Sports 6v6 Pool", env, teams_full, seeds_full, models_list, nn_models, device
+            f"Arena 1: {pool_label} {mode_title} 6v6 Pool", env, teams_full, seeds_full, models_list, nn_models, device
         )
         arenas = [res_full]
 
@@ -341,7 +345,7 @@ def main() -> None:
                 args.games_sparring,
                 env.core_indices,
                 env.sparring_indices,
-                rule_mode="sports",
+                rule_mode=args.rule_mode,
                 sparring_max=args.sparring_max,
                 seed=20261209,
             )
@@ -377,7 +381,7 @@ def main() -> None:
             overlap_idx = [i for i, r in enumerate(env.roster) if int(r["id"]) in OVERLAP_6_IDS]
             assert len(overlap_idx) == 6, f"Expected 6 overlap monsters, found {len(overlap_idx)}"
             teams_ov, seeds_ov = make_mirrored_teams(
-                env.roster, args.games_overlap, rule_mode="sports", seed=20261208, subset_indices=overlap_idx
+                env.roster, args.games_overlap, rule_mode=args.rule_mode, seed=20261208, subset_indices=overlap_idx
             )
             res_ov = run_arena(
                 "Arena 2: 6-Pet 100%-Open-Source-Covered 6v6 Pool",
