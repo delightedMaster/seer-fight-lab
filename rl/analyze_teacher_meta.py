@@ -69,6 +69,11 @@ ARCH_CN = {
     "moruier_atk_bulk": "草王攻盾三阵",
     "zhaoyun_atk_hp": "赵云固执爆攻体",
     "sate_odd_hp": "萨特奇数体攻体",
+    "maluodisi_tree_bulk": "树海三无限盾体",
+    "maluodisi_tree_atk": "树海三无限攻体",
+    "mixiuli_atk_hp": "米修莉固执攻体",
+    "leonida_atk_hp": "古王固执攻体",
+    "gelaorui_atk_spd": "雷王开朗攻速",
 }
 CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
 
@@ -225,17 +230,28 @@ def _sample_random_build_for_team(
     title = TITLES[int(rng.integers(0, len(TITLES)))]
     specs: list[dict[str, str]] = []
     for m_idx in team:
+        mon_entry = roster[m_idx] if roster is not None else {}
         if allowed_archs is not None:
             a_pool = allowed_archs[m_idx]
         elif roster is not None:
-            a_pool = _monster_archetypes(roster[m_idx])
+            a_pool = _monster_archetypes(mon_entry)
         else:
             a_pool = ARCHETYPES
-        r_pool = allowed_res[m_idx] if allowed_res else CORE_RES
         arch = a_pool[int(rng.integers(0, len(a_pool)))]
-        prim = r_pool[int(rng.integers(0, len(r_pool)))]
-        sec_pool = [r for r in CORE_RES if r != prim]
-        sec = sec_pool[int(rng.integers(0, len(sec_pool)))]
+        fixed_res = mon_entry.get("fixedResistance") if isinstance(mon_entry, dict) else None
+        if isinstance(fixed_res, dict) and fixed_res.get("primary"):
+            prim = str(fixed_res["primary"])
+            sec = str(fixed_res.get("secondary") or "")
+            if not sec or sec == prim:
+                sec = next((r for r in CORE_RES if r != prim), prim)
+        else:
+            forbid_prim = set(mon_entry.get("forbiddenPrimaryRes") or []) if isinstance(mon_entry, dict) else set()
+            forbid_sec = set(mon_entry.get("forbiddenSecondaryRes") or []) if isinstance(mon_entry, dict) else set()
+            base_r = allowed_res[m_idx] if allowed_res else CORE_RES
+            r_pool = [r for r in base_r if r not in forbid_prim] or list(base_r)
+            prim = r_pool[int(rng.integers(0, len(r_pool)))]
+            sec_pool = [r for r in CORE_RES if r != prim and r not in forbid_sec] or [r for r in CORE_RES if r != prim]
+            sec = sec_pool[int(rng.integers(0, len(sec_pool)))]
         specs.append({
             "suit": suit,
             "title": title,
@@ -631,14 +647,21 @@ def main() -> None:
         top2_archs: dict[int, list[str]] = {}
         top2_res: dict[int, list[str]] = {}
         for m_idx in range(n):
-            mon_archs = _monster_archetypes(roster[m_idx])
+            mon_entry = roster[m_idx]
+            mon_archs = _monster_archetypes(mon_entry)
             awr = (st1["mon_arch_w"][m_idx] + 2.0) / (st1["mon_arch_c"][m_idx] + 4.0)
             rwr = (st1["mon_res_w"][m_idx] + 2.0) / (st1["mon_res_c"][m_idx] + 4.0)
             a_ord = np.argsort(-awr)
             r_ord = np.argsort(-rwr)
             k_top = min(2, len(mon_archs))
             top2_archs[m_idx] = [mon_archs[int(a_ord[j])] for j in range(k_top)]
-            top2_res[m_idx] = [CORE_RES[int(r_ord[0])], CORE_RES[int(r_ord[1])]]
+            fixed_res = mon_entry.get("fixedResistance")
+            if isinstance(fixed_res, dict) and fixed_res.get("primary"):
+                top2_res[m_idx] = [str(fixed_res["primary"])]
+            else:
+                forbid_prim = set(mon_entry.get("forbiddenPrimaryRes") or [])
+                valid_r = [CORE_RES[int(i)] for i in r_ord if CORE_RES[int(i)] not in forbid_prim]
+                top2_res[m_idx] = valid_r[:2] if len(valid_r) >= 2 else (valid_r or [CORE_RES[int(r_ord[0])], CORE_RES[int(r_ord[1])]])
 
         # ==================== STAGE 2A: full teacher FINE RANKING ====================
         print(f"\n=== Stage 2A: 完整 `teacher` (depth-2) 精排（{args.stage2_games} 局完整 6v6，聚焦各精灵 Top-2 刷法/主抗）===", flush=True)

@@ -18,6 +18,8 @@ import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
 import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from './meta-batch3b.mjs';
 import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
+import {runMetaBatch10ASpecOp} from './meta-batch10a.mjs';
+import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -850,6 +852,8 @@ function runSpec(spec, ctx) {
     }
   } else if (EXECUTE_SPEC_OPS.has(spec.op)) {
     runExecuteSpec(CONDITIONAL_HELPERS, spec, ctx);
+  } else if (spec.op === 'haoYuEatMoon') {
+    runMetaBatch10ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
   } else {
     runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
@@ -1823,7 +1827,7 @@ export function procTriggers(holder, ctx, on) {
           let hitCnt = 0;
           for (let k = 0; k < ctx.state.teams[foeSide].length; k++) {
             const m = ctx.state.teams[foeSide][k];
-            if (k !== act && m.hp > 1) {
+            if (k !== act && m.hp > 1 && !qilingIsBenchHpProtected(ctx.state, foeSide, m)) {
               m.hp = Math.max(1, m.hp - 100);
               hitCnt++;
             }

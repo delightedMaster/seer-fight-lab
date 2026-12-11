@@ -104,10 +104,13 @@ def _sample_legal_team(
     sparring_rate: float = 0.0,
     sparring_max: int = 2,
 ) -> list[int]:
-    max_l2 = 2 if rule_mode == "sports" else 99
-    max_l3 = 3 if rule_mode == "sports" else 99
-    base_pool = list(allowed_indices) if allowed_indices else list(range(len(roster)))
-    spar_pool = list(sparring_indices) if sparring_indices else []
+    is_sports = (rule_mode == "sports")
+    max_l2 = 2 if is_sports else 99
+    max_l3 = 3 if is_sports else 99
+    raw_base = list(allowed_indices) if allowed_indices else list(range(len(roster)))
+    raw_spar = list(sparring_indices) if sparring_indices else []
+    base_pool = [i for i in raw_base if not (is_sports and roster[i].get("limit") == "ban")]
+    spar_pool = [i for i in raw_spar if not (is_sports and roster[i].get("limit") == "ban")]
     out: list[int] = []
     c2 = c3 = 0
 

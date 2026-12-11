@@ -141,6 +141,8 @@ def is_legal_bag(
         return False
     if rule_mode != "sports":
         return True
+    if any(roster[i].get("limit") == "ban" for i in indices):
+        return False
     c2 = sum(1 for i in indices if roster[i].get("limit") == "限2")
     c3 = sum(1 for i in indices if roster[i].get("limit") == "限3")
     return c2 <= 2 and c3 <= 3
@@ -212,6 +214,8 @@ def sample_legal_bag(
     w = np.maximum(w, 1e-6)
 
     pool = [int(i) for i in allowed_indices] if allowed_indices is not None else list(range(n))
+    if rule_mode == "sports":
+        pool = [i for i in pool if roster[i].get("limit") != "ban"]
     bag: list[int] = []
     c2 = c3 = 0
     for _ in range(size):

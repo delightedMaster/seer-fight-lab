@@ -78,7 +78,7 @@ export function tickTimedShields(fighters, roundNumber) {
     if (!state) continue;
     for (const key of Object.keys(state)) {
       const record = state[key];
-      if (record.k !== 'tshield') continue;
+      if (!record || typeof record !== 'object' || record.k !== 'tshield') continue;
       if (record.e && record.b === roundNumber) continue;
       record.l -= 1;
       if (record.l > 0) continue;

@@ -588,9 +588,10 @@ def evaluate_battle_with_checkpoint(
 def main() -> None:
     p = argparse.ArgumentParser(description="Translate captured battle JSON to RL observations and score actions")
     p.add_argument("--battle", required=True, help="Path to battle_*.json from seer-fight-record")
+    v5_default = REPO_ROOT / "rl" / "checkpoints_45p_6v6_v5_dualpool" / "champion_6v6.pt"
     v4_default = REPO_ROOT / "rl" / "checkpoints_37p_6v6_v4_h6" / "upd0950_6v6.pt"
     v3_default = REPO_ROOT / "rl" / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
-    default_ckpt = v4_default if v4_default.exists() else v3_default
+    default_ckpt = v5_default if v5_default.exists() else (v4_default if v4_default.exists() else v3_default)
     p.add_argument("--ckpt", default=str(default_ckpt))
     p.add_argument("--side", default="player", choices=["player", "enemy"])
     p.add_argument("--obs-mode", default="live", choices=["live", "full"])

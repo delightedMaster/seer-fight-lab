@@ -244,9 +244,123 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  maluodisi_tree_bulk: {
+    id: 'maluodisi_tree_bulk',
+    name: '树海三无限盾体',
+    resolve() {
+      return {
+        evs: {hp: 255, def: 128, spDef: 127},
+        natureId: 'calm',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
+  maluodisi_tree_atk: {
+    id: 'maluodisi_tree_atk',
+    name: '树海三无限攻体',
+    resolve() {
+      return {
+        evs: {spAtk: 255, hp: 255},
+        natureId: 'modest',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
+  mixiuli_atk_hp: {
+    id: 'mixiuli_atk_hp',
+    name: '米修莉固执攻体',
+    resolve() {
+      return {
+        evs: {atk: 254, hp: 252, spd: 4},
+        natureId: 'adamant',
+        mintmarkIds: ['feng_alpha', 'feng_alpha', 'dian_alpha'],
+      };
+    },
+  },
+  leonida_atk_hp: {
+    id: 'leonida_atk_hp',
+    name: '古王固执攻体',
+    resolve() {
+      return {
+        evs: {atk: 254, hp: 252, spd: 4},
+        natureId: 'adamant',
+        mintmarkIds: ['feng_alpha', 'feng_alpha', 'jie_alpha'],
+      };
+    },
+  },
+  gelaorui_atk_spd: {
+    id: 'gelaorui_atk_spd',
+    name: '雷王开朗攻速',
+    resolve() {
+      return {
+        evs: {atk: 255, spd: 255},
+        natureId: 'jolly',
+        mintmarkIds: ['dian_alpha', 'dian_alpha', 'dian_alpha'],
+      };
+    },
+  },
 };
 
-/** Per-monster archetype whitelist overrides; unlisted monsters use the 4 standard `ARCHETYPE_IDS`. */
+/**
+ * Mechanism-level hard constraints that apply in BOTH `core` and `sparring` pools.
+ * Only put true mechanic/exclusive-mintmark requirements here (NOT sparring locks).
+ */
+export const MECHANIC_CONSTRAINTS_BY_ID = Object.freeze({
+  3056: Object.freeze({
+    archetypes: Object.freeze(['press_def']),
+    critPct: 0,
+  }), // 圣甲·盖亚（压防反伤机制刚需）
+  3637: Object.freeze({
+    archetypes: Object.freeze(['press_def']),
+    critPct: 0,
+  }), // 不灭地威·萨瑞卡（压防机制刚需）
+  4677: Object.freeze({
+    archetypes: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']),
+  }), // 星辰万象·天启星魂（专属三无限/低速机制流派池）
+  3739: Object.freeze({
+    archetypes: Object.freeze(['maluodisi_tree_bulk', 'maluodisi_tree_atk']),
+  }), // 玛洛迪斯（树海三无限确保最大体力 >= 1000）
+  4947: Object.freeze({
+    archetypes: Object.freeze(['gaia4947_atk_hp', 'gaia4947_atk_spd', 'bulk']),
+  }), // 不灭战魂·盖亚（专属全能刻印流派池）
+  4661: Object.freeze({
+    archetypes: Object.freeze(['wuwei_sum', 'atk_hp', 'atk_spd', 'bulk']),
+  }), // 无为觉者（进核心池可训练三无限总和流 + 主流流派）
+  3414: Object.freeze({
+    archetypes: Object.freeze(['soren_atk_hp', 'atk_spd', 'hp_spd', 'bulk']),
+  }), // 混沌魔君索伦森（进核心池可训练专属刻印攻体 + 主流流派）
+  4354: Object.freeze({
+    archetypes: Object.freeze(['sate_odd_hp', 'atk_spd', 'hp_spd', 'bulk']),
+    requireOddHp: true,
+  }), // 狂沙之主·萨特进阶（魂印 1/2 血线机制刚需：全流派自动保持奇数最大体力）
+  4004: Object.freeze({
+    forbiddenPrimaryRes: Object.freeze(['麻痹']),
+    forbiddenSecondaryRes: Object.freeze(['麻痹']),
+  }), // 圣光格劳瑞进阶（切忌抗麻痹）
+});
+
+/**
+ * Sparring-mode single-archetype lock overrides (applied ONLY when `role === 'sparring'` or `buildLock === true`).
+ * Sparring monsters unlisted here automatically lock to `[defaultArchetypeFor(id)]`.
+ */
+export const SPARRING_ARCHETYPE_BY_ID = Object.freeze({
+  4947: 'gaia4947_atk_hp',
+  4661: 'wuwei_sum',
+  4599: 'suojie_atk_bulk',
+  3414: 'soren_atk_hp',
+  3613: 'moruier_atk_bulk',
+  4421: 'zhaoyun_atk_hp',
+  4354: 'sate_odd_hp',
+  4554: 'bulk',
+  4808: 'mixiuli_atk_hp',
+  4125: 'leonida_atk_hp',
+  4004: 'gelaorui_atk_spd',
+});
+
+/**
+ * Legacy/reference per-monster archetype table (kept for backward compatibility with existing tests).
+ * Prefer `allowedArchetypesFor(monsterId, roleOrEntry)` for role-aware resolution.
+ */
 export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   3056: Object.freeze(['press_def']),                                       // 圣甲·盖亚（锁定压防攻体流）
   3637: Object.freeze(['press_def']),                                       // 不灭地威·萨瑞卡（锁定压防攻体流）
@@ -257,18 +371,60 @@ export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   3414: Object.freeze(['soren_atk_hp']),                                    // 混沌魔君索伦森（索伦森专属攻体）
   3613: Object.freeze(['moruier_atk_bulk']),                                // 芳馨·茉蕊儿觉醒（草王攻盾三阵）
   4421: Object.freeze(['zhaoyun_atk_hp']),                                  // 赤胆游龙·赵云（赵云固执爆攻体）
-  4354: Object.freeze(['sate_odd_hp']),                                     // 狂沙之主·萨特进阶（萨特奇数体攻体）
+  4354: Object.freeze(['sate_odd_hp']),                                     // 狂沙之主·萨特进阶（陪练预设：萨特奇数体攻体）
   4554: Object.freeze(['bulk']),                                            // 圣谕邪魇（标准盾体流）
+  3739: Object.freeze(['maluodisi_tree_bulk', 'maluodisi_tree_atk']),       // 玛洛迪斯（树海三无限盾体/攻体）
+  4808: Object.freeze(['mixiuli_atk_hp']),                                  // 讳迹·米修莉（米修莉固执攻体）
+  4125: Object.freeze(['leonida_atk_hp']),                                  // 洪荒·列奥尼达进阶（古王固执攻体）
+  4004: Object.freeze(['gelaorui_atk_spd']),                                // 圣光格劳瑞进阶（雷王开朗攻速）
 });
 
-export function allowedArchetypesFor(monsterId) {
-  const custom = ALLOWED_ARCHETYPES_BY_ID[Number(monsterId)];
-  return custom ? [...custom] : [...ARCHETYPE_IDS];
+/** Whether a roster entry or role has its build locked (sparring defaults to locked, core defaults to trainable). */
+export function isBuildLocked(roleOrEntry = 'core') {
+  if (roleOrEntry && typeof roleOrEntry === 'object') {
+    if (roleOrEntry.buildLock === true) return true;
+    if (roleOrEntry.buildLock === false) return false;
+    return String(roleOrEntry.role || '').toLowerCase() === 'sparring';
+  }
+  return String(roleOrEntry || '').toLowerCase() === 'sparring';
+}
+
+export function mechanicConstraintsFor(monsterId) {
+  return MECHANIC_CONSTRAINTS_BY_ID[Number(monsterId)] ?? null;
+}
+
+export function forbiddenPrimaryResFor(monsterId) {
+  const c = mechanicConstraintsFor(monsterId);
+  return c?.forbiddenPrimaryRes ? [...c.forbiddenPrimaryRes] : [];
+}
+
+export function forbiddenSecondaryResFor(monsterId) {
+  const c = mechanicConstraintsFor(monsterId);
+  return c?.forbiddenSecondaryRes ? [...c.forbiddenSecondaryRes] : [];
 }
 
 /**
- * Per-monster fixed Peak resistance overrides (used in both fixed & random build sampling).
- * Ideal for sparring-pool monsters or specialized builds that should not waste build-search dims.
+ * Role-aware archetype pool:
+ *   - Core (trainable): mechanic archetype pool if defined, else the 4 standard `ARCHETYPE_IDS`.
+ *   - Sparring (locked): single fixed sparring archetype (or `defaultArchetypeFor(id)`).
+ */
+export function allowedArchetypesFor(monsterId, roleOrEntry = 'core') {
+  const id = Number(monsterId);
+  const constraint = MECHANIC_CONSTRAINTS_BY_ID[id];
+  if (isBuildLocked(roleOrEntry)) {
+    const lockedArch = SPARRING_ARCHETYPE_BY_ID[id] ?? defaultArchetypeFor(id);
+    if (constraint?.archetypes && !constraint.archetypes.includes(lockedArch)) {
+      return [constraint.archetypes[0]];
+    }
+    return [lockedArch];
+  }
+  return constraint?.archetypes ? [...constraint.archetypes] : [...ARCHETYPE_IDS];
+}
+
+/**
+ * Per-monster curated Peak resistance presets:
+ *   - When `role === 'sparring'` (locked): strictly enforced in both fixed & random sampling.
+ *   - When `role === 'core'` (trainable): used only as default in `fixed` mode; unlocked for random/co-evolution!
  */
 export const FIXED_RESISTANCE_BY_ID = Object.freeze({
   4661: Object.freeze({primary: '疲惫', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 无为觉者（满35三伤抗 + 主疲惫55%/副害怕18%）
@@ -277,13 +433,42 @@ export const FIXED_RESISTANCE_BY_ID = Object.freeze({
   3414: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 混沌魔君索伦森（满35三伤抗 + 主睡眠55%/副疲惫18%）
   3613: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 芳馨·茉蕊儿觉醒（满35三伤抗 + 主睡眠55%/副害怕18%）
   4421: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 赤胆游龙·赵云（满35三伤抗 + 主睡眠55%/副疲惫18%）
-  4354: Object.freeze({primary: '疲惫', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 狂沙之主·萨特进阶（满35三伤抗 + 主疲惫55%/副害怕18%）
+  4354: Object.freeze({primary: '疲惫', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 狂沙之主·萨特进阶（默认/陪练：满35三伤抗 + 主疲惫55%/副害怕18%）
   4554: Object.freeze({primary: '疲惫', secondary: '睡眠', fixedPct: 35, percentPct: 35, critPct: 35}), // 圣谕邪魇（满35三伤抗 + 主疲惫55%/副睡眠18%）
+  4808: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 讳迹·米修莉（满35三伤抗 + 主睡眠55%/副害怕18%）
+  4125: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 洪荒·列奥尼达进阶（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  4004: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 圣光格劳瑞进阶（满35三伤抗 + 主睡眠55%/副害怕18%，切忌主抗麻痹）
 });
 
-export function fixedResistanceFor(monsterId) {
-  const custom = FIXED_RESISTANCE_BY_ID[Number(monsterId)];
-  return custom ? {...custom} : null;
+/**
+ * Role-aware fixed resistance resolver:
+ *   - Core (trainable): returns `null` so primary/secondary resistances are freely sampled & evolved.
+ *   - Sparring (locked): returns curated preset from `FIXED_RESISTANCE_BY_ID`, or a standard 睡眠/害怕 fallback.
+ */
+export function fixedResistanceFor(monsterId, roleOrEntry = 'sparring') {
+  const id = Number(monsterId);
+  if (!isBuildLocked(roleOrEntry)) return null;
+  const custom = FIXED_RESISTANCE_BY_ID[id];
+  if (custom) return {...custom};
+  const constraint = MECHANIC_CONSTRAINTS_BY_ID[id];
+  const forbidPrim = new Set(constraint?.forbiddenPrimaryRes ?? []);
+  const forbidSec = new Set(constraint?.forbiddenSecondaryRes ?? []);
+  const primary = CORE_RESIST_NAMES.find(n => !forbidPrim.has(n)) ?? '睡眠';
+  const secondary = CORE_RESIST_NAMES.find(n => n !== primary && !forbidSec.has(n)) ?? '疲惫';
+  return {
+    primary,
+    secondary,
+    fixedPct: 35,
+    percentPct: 35,
+    critPct: constraint?.critPct ?? 35,
+  };
+}
+
+export function allowedPrimaryResFor(monsterId, roleOrEntry = 'core') {
+  const lockedRes = fixedResistanceFor(monsterId, roleOrEntry);
+  if (lockedRes) return [lockedRes.primary];
+  const forbid = new Set(forbiddenPrimaryResFor(monsterId));
+  return CORE_RESIST_NAMES.filter(n => !forbid.has(n));
 }
 
 /** Sensible per-monster default build archetype when buildMode === 'fixed'. */
@@ -309,8 +494,15 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   3414: 'soren_atk_hp',   // 混沌魔君索伦森（索伦森专属攻体）
   3613: 'moruier_atk_bulk',// 芳馨·茉蕊儿觉醒（草王攻盾三阵）
   4421: 'zhaoyun_atk_hp', // 赤胆游龙·赵云（赵云固执爆攻体）
-  4354: 'sate_odd_hp',    // 狂沙之主·萨特进阶（萨特奇数体攻体）
-  4554: 'bulk',           // 圣谕邪魇（淘气盾体 + 三圣战之界α）
+  4354: 'sate_odd_hp',         // 狂沙之主·萨特进阶（萨特奇数体攻体）
+  4554: 'bulk',                // 圣谕邪魇（淘气盾体 + 三圣战之界α）
+  5000: 'atk_hp',              // 圣灵谱尼（攻体流）
+  3577: 'atk_spd',             // 光之惩戒·英卡洛斯（攻速流）
+  3986: 'bulk',                // 启灵元神（盾体流）
+  3739: 'maluodisi_tree_bulk', // 玛洛迪斯（树海三无限盾体）
+  4808: 'mixiuli_atk_hp',      // 讳迹·米修莉（米修莉固执攻体）
+  4125: 'leonida_atk_hp',      // 洪荒·列奥尼达进阶（古王固执攻体）
+  4004: 'gelaorui_atk_spd',    // 圣光格劳瑞进阶（雷王开朗攻速）
 };
 
 export function isPhysicalMonster(monster) {
@@ -321,6 +513,49 @@ export function isPhysicalMonster(monster) {
 
 export function defaultArchetypeFor(monsterId) {
   return DEFAULT_ARCHETYPE_BY_ID[Number(monsterId)] ?? 'atk_hp';
+}
+
+/** Adjust HP EVs by +-4 (keeping total EVs <= 510 and minimal/zero stat loss) so Lv.100 max HP is odd. */
+function adjustEvsForOddHp(baseEvs) {
+  const evs = {...baseEvs};
+  const hpEv = Number(evs.hp ?? 0);
+  if (hpEv >= 4) {
+    // Move 4 EVs from HP (-1 maxHP) to spd/def without exceeding 255
+    const nextHp = hpEv >= 252 ? 248 : hpEv - 4;
+    const freed = hpEv - nextHp;
+    evs.hp = nextHp;
+    for (const k of ['spd', 'def', 'spDef', 'spAtk', 'atk']) {
+      if ((evs[k] ?? 0) + freed <= 255) {
+        evs[k] = (evs[k] ?? 0) + freed;
+        break;
+      }
+    }
+    return evs;
+  }
+  // hpEv < 4 (e.g. atk_spd with 255/255): trim 255 -> 252 (0 stat loss at Lv.100!) to free 4 EVs for HP (+1 maxHP)
+  let total = Object.values(evs).reduce((a, b) => a + (Number(b) || 0), 0);
+  const need = Math.max(0, total + 4 - 510);
+  if (need > 0) {
+    let rem = need;
+    for (const k of ['spd', 'atk', 'spAtk', 'def', 'spDef']) {
+      const v = Number(evs[k] ?? 0);
+      if (v > 252 && rem > 0) {
+        const take = Math.min(v - 252, rem);
+        evs[k] = v - take;
+        rem -= take;
+      }
+    }
+    for (const k of ['def', 'spDef', 'spd', 'atk', 'spAtk']) {
+      const v = Number(evs[k] ?? 0);
+      if (v >= 4 && rem > 0) {
+        const take = Math.min(v, rem);
+        evs[k] = v - take;
+        rem -= take;
+      }
+    }
+  }
+  evs.hp = hpEv + 4;
+  return evs;
 }
 
 /**
@@ -334,10 +569,14 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     awakenDetails: spec.awakenDetails,
   });
   const isPhys = isPhysicalMonster(statsMonster);
-  const allowed = allowedArchetypesFor(baseEntry.id);
+  const monNumId = Number(baseEntry.id);
+  const constraint = MECHANIC_CONSTRAINTS_BY_ID[monNumId] ?? null;
+  const allowed = allowedArchetypesFor(monNumId, baseEntry);
+  const defaultArch = defaultArchetypeFor(monNumId);
+  const fallbackArch = allowed.includes(defaultArch) ? defaultArch : allowed[0];
   const archId = (spec.archetype && BUILD_ARCHETYPES[spec.archetype] && allowed.includes(spec.archetype))
     ? spec.archetype
-    : defaultArchetypeFor(baseEntry.id);
+    : fallbackArch;
   const arch = BUILD_ARCHETYPES[archId].resolve(isPhys);
   const moveIds = Array.isArray(spec.moveIds) && [4, 5].includes(spec.moveIds.length)
     ? spec.moveIds.slice()
@@ -355,28 +594,38 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
       }
     : null;
 
-  const stats = buildPresetStats(statsMonster, {
+  let evs = spec.evs ?? arch.evs;
+  let stats = buildPresetStats(statsMonster, {
     mode: 'pvp',
-    evs: spec.evs ?? arch.evs,
+    evs,
     natureId: spec.natureId ?? arch.natureId,
     mintmarkIds: spec.mintmarkIds ?? arch.mintmarkIds,
     equipment,
   });
+  if (!spec.evs && constraint?.requireOddHp && stats.hp % 2 === 0) {
+    evs = adjustEvsForOddHp(evs);
+    stats = buildPresetStats(statsMonster, {
+      mode: 'pvp',
+      evs,
+      natureId: spec.natureId ?? arch.natureId,
+      mintmarkIds: spec.mintmarkIds ?? arch.mintmarkIds,
+      equipment,
+    });
+  }
 
-  const monNumId = Number(baseEntry.id);
-  const fixedRes = FIXED_RESISTANCE_BY_ID[monNumId] ?? null;
-  const primaryRes = spec.primaryRes === undefined ? (fixedRes?.primary ?? '睡眠') : spec.primaryRes;
-  const secondaryRes = spec.secondaryRes === undefined ? (fixedRes?.secondary ?? '疲惫') : spec.secondaryRes;
-  const defaultCritPct = (archId === 'press_def' || arch.critPct === 0 || monNumId === 3056 || monNumId === 3637)
+  const presetRes = FIXED_RESISTANCE_BY_ID[monNumId] ?? null;
+  const primaryRes = spec.primaryRes === undefined ? (presetRes?.primary ?? '睡眠') : spec.primaryRes;
+  const secondaryRes = spec.secondaryRes === undefined ? (presetRes?.secondary ?? '疲惫') : spec.secondaryRes;
+  const defaultCritPct = (archId === 'press_def' || arch.critPct === 0 || constraint?.critPct === 0)
     ? 0
-    : (fixedRes?.critPct ?? 35);
+    : (presetRes?.critPct ?? 35);
   const resistance = spec.resistance === null
     ? null
     : peakResistance({
         primary: primaryRes,
         secondary: secondaryRes === primaryRes ? null : secondaryRes,
-        fixedPct: spec.fixedPct ?? fixedRes?.fixedPct ?? 35,
-        percentPct: spec.percentPct ?? fixedRes?.percentPct ?? 35,
+        fixedPct: spec.fixedPct ?? presetRes?.fixedPct ?? 35,
+        percentPct: spec.percentPct ?? presetRes?.percentPct ?? 35,
         critPct: spec.critPct ?? defaultCritPct,
       });
 
@@ -442,26 +691,35 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
     const key = String(entry.id);
     const monProf = profile?.perMonster?.[key];
     const monPreset = presets?.byId?.[key];
-    const allowed = allowedArchetypesFor(entry.id);
-    const archWeights = resolveArchetypeWeights(monProf, allowed);
+    const allowed = allowedArchetypesFor(entry.id, entry);
+    const locked = isBuildLocked(entry);
+    const archWeights = locked ? null : resolveArchetypeWeights(monProf, allowed);
     const archetype = pickWeighted(allowed, archWeights, rand);
-    const fixedRes = fixedResistanceFor(entry.id);
-    const primaryRes = fixedRes
-      ? fixedRes.primary
-      : pickWeighted(CORE_RESIST_NAMES, monProf?.primaryResWeights ?? profile?.primaryResWeights, rand);
-    const secPool = CORE_RESIST_NAMES.filter(n => n !== primaryRes);
-    const secondaryRes = fixedRes
-      ? fixedRes.secondary
-      : secPool[Math.floor(rand() * secPool.length)];
+    const fixedRes = fixedResistanceFor(entry.id, entry);
+    let primaryRes, secondaryRes;
+    if (fixedRes) {
+      primaryRes = fixedRes.primary;
+      secondaryRes = fixedRes.secondary;
+    } else {
+      const primPool = allowedPrimaryResFor(entry.id, entry);
+      const rawWeights = monProf?.primaryResWeights ?? profile?.primaryResWeights;
+      const primWeights = Array.isArray(rawWeights) && rawWeights.length === CORE_RESIST_NAMES.length
+        ? primPool.map(n => rawWeights[CORE_RESIST_NAMES.indexOf(n)])
+        : null;
+      primaryRes = pickWeighted(primPool, primWeights, rand);
+      const forbidSec = new Set(forbiddenSecondaryResFor(entry.id));
+      const secPool = CORE_RESIST_NAMES.filter(n => n !== primaryRes && !forbidSec.has(n));
+      secondaryRes = secPool[Math.floor(rand() * secPool.length)];
+    }
 
-    // Optional Skill Stone variant & Gem preset sampling (from evolved build_profile or 1v1 loadout-presets)
-    const stoneVariants = monProf?.stoneVariants ?? monPreset?.stoneVariants ?? null;
+    // Optional Skill Stone variant & Gem preset sampling (disabled when build is locked for sparring)
+    const stoneVariants = locked ? null : (monProf?.stoneVariants ?? monPreset?.stoneVariants ?? null);
     const stoneChoice = stoneVariants?.length
       ? pickWeighted(stoneVariants, monProf?.stoneWeights, rand)
       : null;
     const moveIds = stoneChoice?.moveIds ?? entry.moveIds;
 
-    const gemPresets = monProf?.gemPresets ?? monPreset?.gemPresets ?? null;
+    const gemPresets = locked ? null : (monProf?.gemPresets ?? monPreset?.gemPresets ?? null);
     const gemChoice = gemPresets?.length
       ? pickWeighted(gemPresets, monProf?.gemWeights, rand)
       : null;

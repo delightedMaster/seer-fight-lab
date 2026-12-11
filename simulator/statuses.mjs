@@ -40,7 +40,10 @@ export const STATUS_DEFS = {
   34: {id:34, name:'神游', tab:2, control:false},
   35: {id:35, name:'渐冻', tab:2, control:false},
   36: {id:36, name:'狂暴', tab:3, control:false},
+  37: {id:37, name:'星赎', tab:3, control:false},
 };
+
+export const STAR_AFFILIATED_STATUS_IDS = Object.freeze([29, 33, 37]);
 
 const WEAKNESS_TAKEN = {1:1.25, 2:1.5, 3:2, 4:3.5};
 function weaknessTakenMultiplier(turns) {
@@ -116,6 +119,10 @@ export function hasXingci(fighter) {
 
 export function hasXingzhe(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 33);
+}
+
+export function hasXingshu(fighter) {
+  return (fighter.statuses || []).some((s) => s.id === 37);
 }
 
 export function hasDili(fighter) {
@@ -395,6 +402,9 @@ export function applyStatusResult(fighter, id, turns, log, source, random, optio
     log?.(msg);
   };
   const applied=applyStatus(fighter,id,turns,wrappedLog,source,false,random,options);
+  if (statusAttemptObserver) {
+    try { statusAttemptObserver(fighter, id, applied, reflected); } catch { /* observer must never break */ }
+  }
   if (reflected) return {processed:true, succeeded:false, reason:'reflected'};
   // A status that is present after the attempt counts as attached (helper.json 4002/127), refresh included.
   return {processed:true,succeeded:applied,
@@ -516,6 +526,17 @@ export function tickStatusesOnRoundEnd(fighters, {damage, heal, log}) {
         if (g > 0) log(`${fighter.name} 因星哲在回合结束时恢复 ${g} 点体力`);
         continue;
       }
+      if (status.id === 37) {
+        let extended = 0;
+        for (const s of fighter.statuses || []) {
+          if (s.id !== 37 && s.turns != null && !STATUS_DEFS[s.id]?.restricted) {
+            s.turns += 1;
+            extended += 1;
+          }
+        }
+        if (extended > 0) log(`${fighter.name} 因星赎在回合结束时所有非限制类异常状态回合数 +1`);
+        continue;
+      }
       if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
       // 沉默粉（id 25）：对手 0 血时不触发（时点一览 §7.③）
       if (status.id === 25 && fighters.length > 1 && fighters.some(other => other !== fighter && other.hp != null && other.hp <= 0)) continue;
@@ -605,6 +626,7 @@ function resolveStatusEnd(fighter, status, ctx) {
 
 export function reduceStatusTurns(fighter, amount, ctx) {
   if (!fighter.statuses?.length || !(amount > 0)) return false;
+  if ((fighter.traitState?.leoZhoubian ?? 0) > 0) return false;
   const pending = [...fighter.statuses];
   const remain = [];
   const ended = [];
@@ -624,6 +646,7 @@ export function reduceStatusTurns(fighter, amount, ctx) {
 export function tickStatusDurations(fighters, ctx) {
   for (const fighter of fighters) {
     if ((fighter.hp != null && fighter.hp <= 0) || !fighter.statuses?.length) continue;
+    if ((fighter.traitState?.leoZhoubian ?? 0) > 0) continue;
     const pending = [...fighter.statuses];
     const remain = [];
     const ended = [];
@@ -648,6 +671,12 @@ export function setStatusChanceObserver(fn) {
 let statusResistObserver = null;
 export function setStatusResistObserver(fn) {
   statusResistObserver = typeof fn === 'function' ? fn : null;
+}
+
+// Observer for every status-attach attempt (圣光格劳瑞 2121 麻痹免疫/受麻痹判定). Set by the engine per step.
+let statusAttemptObserver = null;
+export function setStatusAttemptObserver(fn) {
+  statusAttemptObserver = typeof fn === 'function' ? fn : null;
 }
 
 /** 无极圣武 亮节 (effectDes 301): held by a fighter that passed 砥砺. */

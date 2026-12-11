@@ -20,7 +20,7 @@ function cfgFromRoster(id, extra = {}) {
 test('Batch 8 (4947 不灭战魂·盖亚 & 4661 无为觉者) souls, 4+1 core moves, hidden fifth tiers & builds are READY', () => {
   for (const [id, soulId, expectedMoves, expectedLimit] of [
     [4947, 'effectIcon:2147', [38539, 29457, 29458, 38540, 38541], null],
-    [4661, 'effectIcon:1862', [37458, 28780, 28781, 37459, 37460], '限3'],
+    [4661, 'effectIcon:1862', [37458, 28780, 28781, 37459, 37460], null],
   ]) {
     const entry = rosterById.get(id);
     assert.ok(entry, `roster missing ${id}`);

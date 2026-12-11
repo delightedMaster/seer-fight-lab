@@ -106,7 +106,7 @@ test('Batch 9: 全部 6 只陪练池精灵魂印、4+1 核心配招、限数与�
     [3414, 'effectIcon:728',  [30992, 25604, 25605, 30994, 30995], null],
     [3613, 'effectIcon:1825', [37193, 28646, 26131, 37194, 37195], null],
     [4421, 'effectIcon:1638', [36127, 36130, 28088, 36131, 36132], null],
-    [4354, 'effectIcon:2079', [35788, 27923, 27924, 38118, 38348], '限2'],
+    [4354, 'effectIcon:2079', [35788, 27923, 27924, 38118, 38348], '限3'],
     [4554, 'effectIcon:1764', [36851, 28441, 28442, 36856, 36857], '限2'],
   ];
 
@@ -145,8 +145,13 @@ test('Batch 9 陪练池固定配置集成验证：流派/特性/抗性/4+1配招
     assert.ok(FIXED_RESISTANCE_BY_ID[sp.id], `${sp.id} fixed resistance entry`);
 
     const cfg = buildPeakFighterConfig(entry, entry.monster);
-    const fallbackCfg = buildPeakFighterConfig(entry, entry.monster, {archetype: 'atk_spd'});
-    assert.deepEqual(fallbackCfg.stats, cfg.stats, `${sp.id} disallowed archetype should fall back to ${sp.arch}`);
+    if (entry.role === 'sparring') {
+      const fallbackCfg = buildPeakFighterConfig(entry, entry.monster, {archetype: 'atk_spd'});
+      assert.deepEqual(fallbackCfg.stats, cfg.stats, `${sp.id} disallowed archetype should fall back to ${sp.arch}`);
+    } else {
+      assert.ok(entry.archetypes.includes(sp.arch), `${sp.id} core archetype pool must include ${sp.arch}`);
+      assert.ok(entry.archetypes.length >= 2, `${sp.id} core entry should be trainable across multiple archetypes`);
+    }
 
     assert.equal(cfg.characteristic, sp.char, `${sp.id} characteristic`);
     assert.deepEqual(cfg.moveIds, sp.moves, `${sp.id} 4+1 moves`);
@@ -185,10 +190,12 @@ test('Batch 9 陪练池固定配置集成验证：流派/特性/抗性/4+1配招
   assert.ok(cfg3613Adv.stats.hp > cfg3613Old.stats.hp, '3613 awakened HP must exceed unawakened HP');
   assert.ok(cfg3613Adv.stats.spAtk > cfg3613Old.stats.spAtk, '3613 awakened SpAtk must exceed unawakened SpAtk');
 
-  // 4354 odd max HP verification
+  // 4354 odd max HP verification across ALL its allowed archetypes
   const e4354 = rosterById.get(4354);
-  const cfg4354 = buildPeakFighterConfig(e4354, e4354.monster);
-  assert.equal(cfg4354.stats.hp % 2, 1, `4354 max HP (${cfg4354.stats.hp}) must be odd`);
+  for (const arch of e4354.archetypes) {
+    const cfg4354 = buildPeakFighterConfig(e4354, e4354.monster, {archetype: arch});
+    assert.equal(cfg4354.stats.hp % 2, 1, `4354 ${arch} max HP (${cfg4354.stats.hp}) must be odd`);
+  }
 });
 
 // ============================================================================

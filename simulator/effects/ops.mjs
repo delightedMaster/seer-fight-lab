@@ -74,6 +74,14 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
   if (effectiveChannel === 'fixed' || effectiveChannel === 'percent') {
     effectiveAmount = applyPinkOutgoingAmp(ctx.self, effectiveAmount);
     pinkAmped = true;
+    // 4125 宙变之殢：每有 1 层，在场前 1 回合造成的非真实伤害减半
+    const zhoubian = ctx.self?.traitState?.leoZhoubian ?? 0;
+    if (zhoubian > 0 && ctx.state) {
+      const entryR = ctx.self.traitState.leoZhoubianEntryRound ?? ctx.state.round ?? 0;
+      if (((ctx.state.round ?? 0) - entryR) < zhoubian) {
+        effectiveAmount = Math.floor(effectiveAmount * 0.5);
+      }
+    }
   }
   const meta = {
     channel: effectiveChannel,

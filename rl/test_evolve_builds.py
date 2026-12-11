@@ -50,6 +50,11 @@ class TestSpecialBuildsPython(unittest.TestCase):
             "moruier_atk_bulk": "草王攻盾三阵",
             "zhaoyun_atk_hp": "赵云固执爆攻体",
             "sate_odd_hp": "萨特奇数体攻体",
+            "maluodisi_tree_bulk": "树海三无限盾体",
+            "maluodisi_tree_atk": "树海三无限攻体",
+            "mixiuli_atk_hp": "米修莉固执攻体",
+            "leonida_atk_hp": "古王固执攻体",
+            "gelaorui_atk_spd": "雷王开朗攻速",
         }
         for k, v in expected.items():
             self.assertEqual(evolve_builds.ARCH_CN.get(k), v)
@@ -150,6 +155,32 @@ class TestSpecialBuildsPython(unittest.TestCase):
                 self.assertEqual(specs[1]["archetype"], "press_def")
                 self.assertIn(specs[2]["archetype"], {"star_spec_bulk", "star_phys_bulk", "star_pure_bulk"})
                 self.assertIn(specs[3]["archetype"], evolve_builds.ARCHETYPES)
+
+            # Role-driven trainability & resistance constraints in bridge info
+            self.assertEqual(by_id[4354]["role"], "core")
+            self.assertTrue(by_id[4354]["trainableBuild"])
+            self.assertIsNone(by_id[4354]["fixedResistance"])
+            self.assertEqual(by_id[4354]["archetypes"], ["sate_odd_hp", "atk_spd", "hp_spd", "bulk"])
+            self.assertEqual(by_id[4661]["role"], "sparring")
+            self.assertFalse(by_id[4661]["trainableBuild"])
+            self.assertEqual(by_id[4661]["fixedResistance"]["primary"], "疲惫")
+
+            team_role = [by_id[4354]["idx"], by_id[4661]["idx"], by_id[4004]["idx"]]
+            seen_4354_arch: set[str] = set()
+            seen_4354_res: set[str] = set()
+            for _ in range(60):
+                _, _, specs = evolve_builds._make_random_team_build(rng, info["roster"], team_role, {})
+                seen_4354_arch.add(specs[0]["archetype"])
+                seen_4354_res.add(specs[0]["primaryRes"])
+                # Sparring 4661 stays locked
+                self.assertEqual(specs[1]["archetype"], "wuwei_sum")
+                self.assertEqual(specs[1]["primaryRes"], "疲惫")
+                self.assertEqual(specs[1]["secondaryRes"], "害怕")
+                # 4004 never picks 麻痹
+                self.assertNotEqual(specs[2]["primaryRes"], "麻痹")
+                self.assertNotEqual(specs[2]["secondaryRes"], "麻痹")
+            self.assertGreaterEqual(len(seen_4354_arch), 3)
+            self.assertGreaterEqual(len(seen_4354_res), 4)
         finally:
             if proc.stdin:
                 proc.stdin.close()

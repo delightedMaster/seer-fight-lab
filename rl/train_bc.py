@@ -28,8 +28,81 @@ import torch.nn.functional as F
 from model import SeerEntityTransformer, load_checkpoint, load_state_dict_compat, save_checkpoint
 
 
-def load_and_merge_datasets(paths: list[str]) -> tuple[dict[str, np.ndarray], dict]:
-    """Load one or more `.npz` datasets and concatenate with globally unique episode IDs."""
+def _parse_data_spec(spec: str) -> tuple[Path, int | None]:
+    """Parse `<path>` or `<path>@<max_samples>` (Windows drive-letter safe)."""
+    if "@" in spec:
+        head, tail = spec.rsplit("@", 1)
+        if tail.isdigit() and int(tail) > 0:
+            return Path(head), int(tail)
+    return Path(spec), None
+
+
+def _build_vocab_lut(src_vocab: dict | None, dst_vocab: dict | None, src_size: int) -> np.ndarray | None:
+    if not src_vocab or not dst_vocab:
+        return None
+    src_norm = {str(k): int(v) for k, v in src_vocab.items()}
+    dst_norm = {str(k): int(v) for k, v in dst_vocab.items()}
+    if src_norm == dst_norm:
+        return None
+    lut_len = max(int(src_size), max(src_norm.values(), default=0) + 1)
+    lut = np.zeros(lut_len, dtype=np.int64)
+    for raw_id, old_idx in src_norm.items():
+        if 0 < old_idx < lut_len:
+            lut[old_idx] = dst_norm.get(raw_id, 0)
+    return lut
+
+
+def _apply_lut(arr: np.ndarray, lut: np.ndarray | None) -> np.ndarray:
+    if lut is None:
+        return arr
+    safe = np.where((arr >= 0) & (arr < len(lut)), arr, 0)
+    return lut[safe]
+
+
+def _select_episode_subset(ep_arr: np.ndarray, max_samples: int, seed: int) -> np.ndarray:
+    """Select up to `max_samples` rows by whole episode_id so train/val split never leaks battles."""
+    n = len(ep_arr)
+    if max_samples <= 0 or max_samples >= n:
+        return np.arange(n, dtype=np.intp)
+    rng = np.random.default_rng(seed)
+    uniq_eps = np.unique(ep_arr)
+    rng.shuffle(uniq_eps)
+    # Build episode -> row indices once in O(N)
+    order = np.argsort(ep_arr, kind="mergesort")
+    sorted_eps = ep_arr[order]
+    boundaries = np.flatnonzero(np.diff(sorted_eps)) + 1
+    starts = np.concatenate(([0], boundaries))
+    ends = np.concatenate((boundaries, [n]))
+    ep_to_slice = {int(sorted_eps[s]): order[s:e] for s, e in zip(starts, ends)}
+    picked: list[np.ndarray] = []
+    total = 0
+    for ep in uniq_eps:
+        rows = ep_to_slice[int(ep)]
+        picked.append(rows)
+        total += len(rows)
+        if total >= max_samples:
+            break
+    sel = np.concatenate(picked, axis=0)
+    if len(sel) > max_samples:
+        sel = sel[:max_samples]
+    return np.sort(sel)
+
+
+def load_and_merge_datasets(paths: list[str], seed: int = 42) -> tuple[dict[str, np.ndarray], dict]:
+    """Load one or more `.npz` datasets (supporting `path@N` subsampling and auto vocab remapping)."""
+    parsed = [_parse_data_spec(s) for s in paths]
+    metas: list[dict] = []
+    for p, _ in parsed:
+        if not p.exists():
+            raise FileNotFoundError(f"Dataset not found: {p}")
+        with np.load(p, allow_pickle=False) as raw:
+            metas.append(json.loads(str(raw["meta_json"])))
+
+    # Use the LAST dataset's roster & vocab as the canonical target (put old datasets first, new datasets last)
+    target_meta = dict(metas[-1])
+    dst_m_vocab = target_meta.get("monster_vocab")
+    dst_mv_vocab = target_meta.get("move_vocab")
+
     arrays: dict[str, list[np.ndarray]] = {
         k: []
         for k in [
@@ -46,55 +119,86 @@ def load_and_merge_datasets(paths: list[str]) -> tuple[dict[str, np.ndarray], di
             "episode_id",
         ]
     }
-    base_meta: dict | None = None
     ep_offset = 0
     per_file_counts: list[dict] = []
     hist_list: list[np.ndarray] = []
     hid_list: list[np.ndarray] = []
     all_have_hist = True
 
-    for p_str in paths:
-        p = Path(p_str)
-        if not p.exists():
-            raise FileNotFoundError(f"Dataset not found: {p}")
-        raw = np.load(p, allow_pickle=False)
-        meta = json.loads(str(raw["meta_json"]))
-        if base_meta is None:
-            base_meta = meta
-        else:
-            if meta["dims"] != base_meta["dims"]:
-                raise ValueError(f"Dimension mismatch in {p}: {meta['dims']} vs {base_meta['dims']}")
+    for idx_f, ((p, max_n), meta) in enumerate(zip(parsed, metas)):
+        if meta["dims"] != target_meta["dims"]:
+            raise ValueError(f"Dimension mismatch in {p}: {meta['dims']} vs {target_meta['dims']}")
 
-        n_cur = int(raw["global_feat"].shape[0])
-        ep_cur = raw["episode_id"].astype(np.int32)
-        ep_shifted = ep_cur + ep_offset
-        ep_offset = int(ep_shifted.max()) + 1 if n_cur > 0 else ep_offset
+        m_lut = _build_vocab_lut(meta.get("monster_vocab"), dst_m_vocab, int(meta.get("monster_vocab_size", 0)))
+        mv_lut = _build_vocab_lut(meta.get("move_vocab"), dst_mv_vocab, int(meta.get("move_vocab_size", 0)))
 
-        arrays["global_feat"].append(raw["global_feat"].astype(np.float32))
-        arrays["fighters"].append(raw["fighters"].astype(np.float32))
-        arrays["fighter_ids"].append(raw["fighter_ids"].astype(np.int64))
-        arrays["actions"].append(raw["actions"].astype(np.float32))
-        arrays["move_ids"].append(raw["move_ids"].astype(np.int64))
-        arrays["mask"].append(raw["mask"].astype(np.bool_))
-        arrays["target_probs"].append(raw["target_probs"].astype(np.float32))
-        arrays["target_action"].append(raw["target_action"].astype(np.int64))
-        arrays["teacher_value"].append(raw["teacher_value"].astype(np.float32))
-        arrays["outcome_value"].append(raw["outcome_value"].astype(np.float32))
-        arrays["episode_id"].append(ep_shifted)
-        if "history" in raw.files and "history_ids" in raw.files:
-            hist_list.append(raw["history"].astype(np.float32))
-            hid_list.append(raw["history_ids"].astype(np.int64))
-        else:
-            all_have_hist = False
-        per_file_counts.append({"path": str(p), "samples": n_cur, "games": meta.get("finished_games")})
+        with np.load(p, allow_pickle=False) as raw:
+            ep_full = raw["episode_id"].astype(np.int32)
+            n_full = int(raw["global_feat"].shape[0])
+            sel = (
+                _select_episode_subset(ep_full, max_n, seed + idx_f * 997)
+                if (max_n is not None and max_n < n_full)
+                else None
+            )
 
-    assert base_meta is not None
+            def _take(key: str, dtype):
+                arr = raw[key]
+                if sel is not None:
+                    arr = arr[sel]
+                return arr.astype(dtype)
+
+            ep_cur = _take("episode_id", np.int32)
+            n_cur = len(ep_cur)
+            ep_shifted = ep_cur + ep_offset
+            ep_offset = int(ep_shifted.max()) + 1 if n_cur > 0 else ep_offset
+
+            fids = _apply_lut(_take("fighter_ids", np.int64), m_lut)
+            mids = _apply_lut(_take("move_ids", np.int64), mv_lut)
+
+            arrays["global_feat"].append(_take("global_feat", np.float32))
+            arrays["fighters"].append(_take("fighters", np.float32))
+            arrays["fighter_ids"].append(fids)
+            arrays["actions"].append(_take("actions", np.float32))
+            arrays["move_ids"].append(mids)
+            arrays["mask"].append(_take("mask", np.bool_))
+            arrays["target_probs"].append(_take("target_probs", np.float32))
+            arrays["target_action"].append(_take("target_action", np.int64))
+            arrays["teacher_value"].append(_take("teacher_value", np.float32))
+            arrays["outcome_value"].append(_take("outcome_value", np.float32))
+            arrays["episode_id"].append(ep_shifted)
+
+            if "history" in raw.files and "history_ids" in raw.files:
+                hist_list.append(_take("history", np.float32))
+                hids = _take("history_ids", np.int64)
+                if m_lut is not None:
+                    hids[..., 0:2] = _apply_lut(hids[..., 0:2], m_lut)
+                if mv_lut is not None:
+                    hids[..., 2:4] = _apply_lut(hids[..., 2:4], mv_lut)
+                hid_list.append(hids)
+            else:
+                all_have_hist = False
+
+        remapped = (m_lut is not None) or (mv_lut is not None)
+        per_file_counts.append({
+            "path": str(p),
+            "samples": n_cur,
+            "orig_samples": n_full,
+            "remapped": remapped,
+            "games": meta.get("finished_games"),
+        })
+        if sel is not None or remapped:
+            print(
+                f"[bc] Source {p.name}: {n_cur:,}/{n_full:,} samples"
+                + (" (vocab remapped to latest roster)" if remapped else ""),
+                flush=True,
+            )
+
     merged = {k: np.concatenate(v, axis=0) for k, v in arrays.items()}
     if all_have_hist and hist_list:
         merged["history"] = np.concatenate(hist_list, axis=0)
         merged["history_ids"] = np.concatenate(hid_list, axis=0)
-    base_meta["merged_sources"] = per_file_counts
-    return merged, base_meta
+    target_meta["merged_sources"] = per_file_counts
+    return merged, target_meta
 
 
 def main() -> None:
@@ -136,7 +240,7 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
 
     t0 = time.perf_counter()
-    data, meta = load_and_merge_datasets(args.data)
+    data, meta = load_and_merge_datasets(args.data, seed=args.seed)
     dims = meta["dims"]
 
     g_all = data["global_feat"]
