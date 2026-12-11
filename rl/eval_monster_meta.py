@@ -45,7 +45,7 @@ def run_selfplay_meta(
     seed: int,
     deterministic: bool = False,
 ) -> dict:
-    teams_all, seeds_all = make_mirrored_teams(env.roster, games, rule_mode="sports", seed=seed)
+    teams_all, seeds_all = make_mirrored_teams(env.roster, games, rule_mode=env.rule_mode, seed=seed)
 
     total_games = len(teams_all)
     n_roster = len(env.roster)
@@ -144,17 +144,20 @@ def main() -> None:
     p.add_argument("--games", type=int, default=1024, help="Self-play games for per-monster stats")
     p.add_argument("--bench-games", type=int, default=64, help="Mirrored games vs teacher/heur/peak")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
-    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
+    p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random", "resist_only"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
+    p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles")
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--envs-per-worker", type=int, default=8)
     p.add_argument("--seed", type=int, default=20261208)
     p.add_argument("--out", type=str, default="")
     args = p.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    profile_arg = args.build_profile if (args.build_mode == "random" and Path(args.build_profile).exists()) else None
-    meta_path = Path(__file__).resolve().parents[1] / "docs" / "meta-bp-7d.json"
+    device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu") if hasattr(args, "cpu") else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    profile_arg = args.build_profile if (args.build_mode in ("random", "resist_only") and args.build_profile and Path(args.build_profile).exists()) else None
+    meta_name = "meta-bp-wild-7d.json" if args.rule_mode == "wild" else "meta-bp-7d.json"
+    meta_path = Path(__file__).resolve().parents[1] / "docs" / meta_name
     real_meta = json.loads(meta_path.read_text(encoding="utf-8"))
     real_by_id = {int(m["id"]): m for m in real_meta["monsters"]}
 
@@ -162,10 +165,11 @@ def main() -> None:
         num_workers=args.workers,
         envs_per_worker=args.envs_per_worker,
         team_size=6,
-        rule_mode="sports",
+        rule_mode=args.rule_mode,
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
+        pool_file=args.pool_file,
     ) as env:
         model, ckpt_meta = load_compat_model(Path(args.ckpt), env.dims, device)
         print(
@@ -246,7 +250,7 @@ def main() -> None:
         # 2. Quick live strength benchmark vs teacher / heuristic / peak_script (+ optional compare_ckpt)
         bench_res = {}
         if args.bench_games > 0:
-            teams_b, seeds_b = make_mirrored_teams(env.roster, args.bench_games, rule_mode="sports", seed=args.seed + 777)
+            teams_b, seeds_b = make_mirrored_teams(env.roster, args.bench_games, rule_mode=args.rule_mode, seed=args.seed + 777)
             nn_models = {"best": model}
             if args.compare_ckpt and Path(args.compare_ckpt).exists():
                 m2, _ = load_compat_model(Path(args.compare_ckpt), env.dims, device)

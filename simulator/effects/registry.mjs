@@ -19,7 +19,12 @@ import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from '
 import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {runMetaBatch10ASpecOp} from './meta-batch10a.mjs';
+import {runMetaBatch11ASpecOp} from './meta-batch11a.mjs';
+import {runMetaBatch11BSpecOp, checkHealBlockPunish} from './meta-batch11b.mjs';
+import {runMetaBatch12ASpecOp} from './meta-batch12a.mjs';
+import {runMetaBatch12BSpecOp, tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
+import {isSishaGuilingActive} from '../traits/meta-ops-b11a.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -29,15 +34,30 @@ function reg(id, def) {
 }
 
 function skillHealBlocked(fighter, ctx = null) {
-  if ((fighter.effects || []).some(effect => effect.spec?.op === 'healBlock' && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
+  if (isSishaGuilingActive(ctx?.state)) return true;
+  if ((fighter.effects || []).some(effect => (effect.spec?.op === 'healBlock' || effect.spec?.op === 'healBlockPunish' || (effect.spec?.op === 'healReduce' && (effect.spec.pct ?? 0) >= 100)) && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
   if ((ctx?.state?.boss ?? 0) === 0 && lianzhuLayers(fighter) > 0 && ctx?.state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) return true;
   return false;
 }
 
 function skillHeal(ctx, fighter, amount) {
-  if (fighter === ctx.self && skillHealBlocked(fighter, ctx)) {
-    ctx.log(`${fighter.name} 无法通过自身技能恢复体力`);
-    return 0;
+  if (fighter === ctx.self) {
+    if (isSishaGuilingActive(ctx?.state)) {
+      ctx.log(`${fighter.name} 处于「四杀鬼囹」，无法恢复体力`);
+      return 0;
+    }
+    const punish = checkHealBlockPunish(fighter, amount, ctx);
+    if (punish.blocked) {
+      ctx.log(`${fighter.name} 无法通过自身技能恢复体力`);
+      return 0;
+    }
+    if (punish.scale != null && punish.scale < 1) {
+      amount = Math.floor(amount * punish.scale);
+    }
+    if (skillHealBlocked(fighter, ctx)) {
+      ctx.log(`${fighter.name} 无法通过自身技能恢复体力`);
+      return 0;
+    }
   }
   return ctx.heal(fighter, amount);
 }
@@ -854,6 +874,14 @@ function runSpec(spec, ctx) {
     runExecuteSpec(CONDITIONAL_HELPERS, spec, ctx);
   } else if (spec.op === 'haoYuEatMoon') {
     runMetaBatch10ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
+  } else if (spec.op === 'endTurnDrainThird') {
+    runMetaBatch11ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
+  } else if (spec.op === 'onHitStatusOrAllUp') {
+    runMetaBatch11BSpecOp(spec, ctx, CONDITIONAL_HELPERS);
+  } else if (spec.op === 'xinghuang1096SkillDrain' || spec.op === 'onUseSkillDrainOrHealBlock') {
+    runMetaBatch12ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
+  } else if (spec.op === 'drainFracBenchHeal') {
+    runMetaBatch12BSpecOp(spec, ctx, CONDITIONAL_HELPERS);
   } else {
     runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
@@ -1853,6 +1881,14 @@ export function procTriggers(holder, ctx, on) {
           if (healCnt > 0) ctx.log(`${holder.name} 轮回之狱触发，为己方 ${healCnt} 只不在场精灵恢复 100 点体力`);
         }
       }
+      continue;
+    }
+    if (on === 'foeAttack' && (effect.spec?.op === 'onFoeAtkRandomStatusOrClear' || effect.spec?.op === 'xinghuang1095FoeAtkPercent')) {
+      runMetaBatch12ASpecOp(effect.spec, ctx, CONDITIONAL_HELPERS);
+      continue;
+    }
+    if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackRandomStatus') {
+      tryHandle1089OnFoeAttack(holder, ctx.target, ctx);
       continue;
     }
     if (effect.spec?.on !== on || !effect.spec?.id) continue;

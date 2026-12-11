@@ -3,6 +3,7 @@
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {applyStatus, applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
 import {starDialTicks, isStarDialReturning, addDevilCurse, devilCurseLayers} from '../effects/meta-batch4b.mjs';
+import {liumengHasHope, liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -273,6 +274,12 @@ export function interceptInstantKill(state, attacker, target, log) {
     return true;
   }
 
+  // 1b. 琉梦 (1972) 团队永久「希望」：己方精灵免疫秒杀
+  if (pvp && tgtSide >= 0 && liumengHasHope(state, tgtSide)) {
+    log?.(`${target.name} 受己方「希望」保护，免疫秒杀！`);
+    return true;
+  }
+
   // 2. 湮灭之主·咤克斯 (1973) 位于出战背包时：对方的秒杀效果改为使自身获得 1 层魔王咒怨
   if (pvp && tgtSide >= 0) {
     const attSide = attacker ? findSide(state, attacker) : 1 - tgtSide;
@@ -315,9 +322,15 @@ export function executeInstantKill(state, attacker, target, log, {syncTeamCounts
 
   // 3. 正式执行秒杀（将目标体力降为 0）
   const origHp = target.hp;
+  const tgtSide = findSide(state, target);
   target.hp = 0;
   log?.(`${target.name} 被秒杀（体力归 0）`);
   noteKoFn?.(target);
+
+  // 3b. 琉梦 (1972) 希望之花被秒杀摧毁：己方存在希望之花时有己方精灵被秒杀击败 -> 摧毁并清对手全技能 PP
+  if ((state?.boss ?? 0) === 0 && tgtSide >= 0) {
+    liumengOnInstantKillDefeat(state, tgtSide, attacker, log);
+  }
 
   // 4. 魔王咒怨 (effectDes 292)：自身触发秒杀时，额外选择对方所有当前体力与原秒杀目标相等的精灵为目标
   applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn);
@@ -353,8 +366,8 @@ export function metaBatch4BBlocks(holder, kind, statusId) {
     if (hasXingci && statusId === 6) return true; // 疲惫
     if (hasXingzhe && statusId === 7) return true; // 害怕
   }
-  if (holder.monsterId === 4762 && kind === 'status' && devilCurseLayers(holder) >= 10 && STATUS_DEFS[statusId]?.control) {
-    return true; // 魔王咒怨 ≥10 层免疫控制类异常
+  if (kind === 'status' && devilCurseLayers(holder) >= 10 && STATUS_DEFS[statusId]?.control) {
+    return true; // 魔王咒怨 ≥10 层免疫控制类异常（咤克斯 / 琉梦 SE 2305 通用）
   }
   return false;
 }

@@ -51,20 +51,24 @@ SUITS = ["chenxi_zhixing", "yingyi_caijue"]
 SUIT_CN = {"chenxi_zhixing": "晨曦之星战甲", "yingyi_caijue": "影翼裁决"}
 TITLES = ["shenhua", "xingguang_zhilv", "xingguang_zhujiuzhe"]
 TITLE_CN = {"shenhua": "神话", "xingguang_zhilv": "星光之旅", "xingguang_zhujiuzhe": "星光铸就者"}
-ARCHETYPES = ["atk_spd", "atk_hp", "hp_spd", "bulk"]
+ARCHETYPES = ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"]
 ARCH_CN = {
-    "atk_spd": "攻速流",
-    "atk_hp": "攻体流",
+    "atk_spd": "攻速三速",
+    "atk_spd_atk": "攻速三攻",
+    "atk_hp": "攻体三攻",
+    "atk_hp_hp": "攻体三体",
+    "bulk": "防体三体",
     "hp_spd": "体速流",
-    "bulk": "盾体流",
     "press_def": "压防攻体流",
     "star_spec_bulk": "特攻三无限盾体",
     "star_phys_bulk": "物攻三无限盾体",
     "star_pure_bulk": "狂妄纯盾体",
+    "wuji_twocorner": "无极两角攻体",
+    "xuanwu_def": "玄武纯双防三界",
     "gaia4947_atk_hp": "战魂盖亚固执攻体",
     "gaia4947_atk_spd": "战魂盖亚开朗攻速",
     "wuwei_sum": "无为三无限总和流",
-    "suojie_atk_bulk": "灵巢攻盾体",
+    "suojie_atk_bulk": "灵巢保守三鸿盾体",
     "soren_atk_hp": "索伦森专属攻体",
     "moruier_atk_bulk": "草王攻盾三阵",
     "zhaoyun_atk_hp": "赵云固执爆攻体",
@@ -74,6 +78,9 @@ ARCH_CN = {
     "mixiuli_atk_hp": "米修莉固执攻体",
     "leonida_atk_hp": "古王固执攻体",
     "gelaorui_atk_spd": "雷王开朗攻速",
+    "tiantang_wuxian_hp": "天堂三无限攻体",
+    "xinghuang_shield_bulk": "星皇盾体三界",
+    "gelaonsi_press_hp": "火电压体攻盾",
 }
 CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
 

@@ -4,7 +4,8 @@
 //   - Outer Co-Evolution optimizes (team_loadout: suit + title) x (per-monster archetype + 55%/18% resistance)
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {buildPresetStats, resolveRacialBases, resolveAwakenedMonster} from '../simulator/stat-presets.mjs';
+import {buildPresetStats, resolveRacialBases, resolveAwakenedMonster, PEAK_ACCOUNT_BONUS} from '../simulator/stat-presets.mjs';
+export {PEAK_ACCOUNT_BONUS};
 import {peakResistance, RESISTANCE_CORE_NAMES} from '../simulator/resistance.mjs';
 import {defaultCharacteristicFor} from '../simulator/equipment/index.mjs';
 
@@ -53,14 +54,28 @@ export function sanitizeGemsForMoveIds(gems, moveIds) {
 export const SUIT_POOL = ['chenxi_zhixing', 'yingyi_caijue'];
 export const TITLE_POOL = ['shenhua', 'xingguang_zhilv', 'xingguang_zhujiuzhe'];
 export const GOGGLES_DEFAULT = 'rover_ah';
-export const ARCHETYPE_IDS = ['atk_spd', 'atk_hp', 'hp_spd', 'bulk'];
+export const ARCHETYPE_IDS = ['atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk'];
 export const CORE_RESIST_NAMES = [...RESISTANCE_CORE_NAMES]; // ['睡眠', '害怕', '疲惫', '麻痹', '冰封', '焚烬']
+export const BUILD_MODES = Object.freeze({
+  FIXED: 'fixed',
+  RANDOM: 'random',
+  RESIST_ONLY: 'resist_only',
+});
 
-/** 4 mainstream Peak EV + Nature + 3x Holy War α mintmark templates. */
+export function normalizeBuildMode(mode) {
+  const m = String(mode || '').trim().toLowerCase();
+  if (m === BUILD_MODES.RANDOM) return BUILD_MODES.RANDOM;
+  if (m === BUILD_MODES.RESIST_ONLY || m === 'resist-only' || m === 'lock_archetypes') {
+    return BUILD_MODES.RESIST_ONLY;
+  }
+  return BUILD_MODES.FIXED;
+}
+
+/** 5 mainstream Peak EV + Nature + 3x Holy War α mintmark templates (2+2+1). */
 export const BUILD_ARCHETYPES = {
   atk_spd: {
     id: 'atk_spd',
-    name: '攻速流',
+    name: '攻速三速',
     resolve(isPhys) {
       return {
         evs: isPhys ? {atk: 255, spd: 255} : {spAtk: 255, spd: 255},
@@ -71,19 +86,59 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  atk_spd_atk: {
+    id: 'atk_spd_atk',
+    name: '攻速三攻',
+    resolve(isPhys) {
+      return {
+        evs: isPhys ? {atk: 255, spd: 255} : {spAtk: 255, spd: 255},
+        natureId: isPhys ? 'adamant' : 'modest',
+        mintmarkIds: isPhys
+          ? ['feng_alpha', 'feng_alpha', 'feng_alpha']
+          : ['wu_alpha', 'wu_alpha', 'wu_alpha'],
+      };
+    },
+  },
   atk_hp: {
     id: 'atk_hp',
-    name: '攻体流',
+    name: '攻体三攻',
     resolve(isPhys) {
       return {
         evs: isPhys ? {atk: 255, hp: 255} : {spAtk: 255, hp: 255},
         natureId: isPhys ? 'adamant' : 'modest',
         mintmarkIds: isPhys
-          ? ['feng_alpha', 'feng_alpha', 'dian_alpha']
-          : ['wu_alpha', 'wu_alpha', 'jue_alpha'],
+          ? ['feng_alpha', 'feng_alpha', 'feng_alpha']
+          : ['wu_alpha', 'wu_alpha', 'wu_alpha'],
       };
     },
   },
+  atk_hp_hp: {
+    id: 'atk_hp_hp',
+    name: '攻体三体',
+    resolve(isPhys) {
+      return {
+        evs: isPhys ? {atk: 255, hp: 255} : {spAtk: 255, hp: 255},
+        natureId: isPhys ? 'adamant' : 'modest',
+        mintmarkIds: isPhys
+          ? ['yuan_alpha', 'yuan_alpha', 'yuan_alpha']
+          : ['hong_alpha', 'hong_alpha', 'hong_alpha'],
+      };
+    },
+  },
+  bulk: {
+    id: 'bulk',
+    name: '防体三体',
+    resolve(isPhys) {
+      return {
+        evs: {hp: 254, def: 128, spDef: 128},
+        natureId: isPhys ? 'impish' : 'calm',
+        mintmarkIds: isPhys
+          ? ['yuan_alpha', 'yuan_alpha', 'yuan_alpha']
+          : ['hong_alpha', 'hong_alpha', 'hong_alpha'],
+      };
+    },
+  },
+  // Legacy compatibility entry (not in ARCHETYPE_IDS standard sampling pool)
   hp_spd: {
     id: 'hp_spd',
     name: '体速流',
@@ -94,19 +149,6 @@ export const BUILD_ARCHETYPES = {
         mintmarkIds: isPhys
           ? ['dian_alpha', 'dian_alpha', 'dian_alpha']
           : ['jue_alpha', 'jue_alpha', 'jue_alpha'],
-      };
-    },
-  },
-  bulk: {
-    id: 'bulk',
-    name: '盾体流',
-    resolve(isPhys) {
-      return {
-        evs: {hp: 255, def: 128, spDef: 127},
-        natureId: isPhys ? 'impish' : 'calm',
-        mintmarkIds: isPhys
-          ? ['jie_alpha', 'jie_alpha', 'jie_alpha']
-          : ['zhen_alpha', 'zhen_alpha', 'zhen_alpha'],
       };
     },
   },
@@ -158,23 +200,23 @@ export const BUILD_ARCHETYPES = {
   },
   gaia4947_atk_hp: {
     id: 'gaia4947_atk_hp',
-    name: '战魂专属攻体流',
+    name: '战魂攻体流(旧)',
     resolve() {
       return {
         evs: {atk: 255, hp: 255},
         natureId: 'adamant',
-        mintmarkIds: ['zhanhun_gaia_exc', 'feng_alpha', 'feng_alpha'],
+        mintmarkIds: ['feng_alpha', 'feng_alpha', 'feng_alpha'],
       };
     },
   },
   gaia4947_atk_spd: {
     id: 'gaia4947_atk_spd',
-    name: '战魂专属攻速流',
+    name: '战魂攻速流(旧)',
     resolve() {
       return {
         evs: {atk: 255, spd: 255},
         natureId: 'jolly',
-        mintmarkIds: ['zhanhun_gaia_exc', 'dian_alpha', 'dian_alpha'],
+        mintmarkIds: ['dian_alpha', 'dian_alpha', 'dian_alpha'],
       };
     },
   },
@@ -191,23 +233,23 @@ export const BUILD_ARCHETYPES = {
   },
   suojie_atk_bulk: {
     id: 'suojie_atk_bulk',
-    name: '灵巢攻盾体',
+    name: '灵巢保守三鸿盾体',
     resolve() {
       return {
-        evs: {spAtk: 252, hp: 252, def: 4},
+        evs: {hp: 254, def: 128, spDef: 128},
         natureId: 'modest',
-        mintmarkIds: ['zhen_alpha', 'zhen_alpha', 'wu_alpha'],
+        mintmarkIds: ['hong_alpha', 'hong_alpha', 'hong_alpha'],
       };
     },
   },
   soren_atk_hp: {
     id: 'soren_atk_hp',
-    name: '索伦森专属攻体',
+    name: '索伦森攻体(旧)',
     resolve() {
       return {
-        evs: {spAtk: 254, hp: 252, spd: 4},
+        evs: {spAtk: 255, hp: 255},
         natureId: 'modest',
-        mintmarkIds: ['soren_exc', 'wu_alpha', 'wu_alpha'],
+        mintmarkIds: ['wu_alpha', 'wu_alpha', 'wu_alpha'],
       };
     },
   },
@@ -299,6 +341,61 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  tiantang_wuxian_hp: {
+    id: 'tiantang_wuxian_hp',
+    name: '天堂三无限攻体',
+    resolve() {
+      return {
+        evs: {atk: 254, hp: 252, spd: 4},
+        natureId: 'adamant',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
+  wuji_twocorner: {
+    id: 'wuji_twocorner',
+    name: '无极两角攻体',
+    resolve() {
+      return {
+        evs: {atk: 254, hp: 252, spd: 4},
+        natureId: 'adamant',
+        mintmarkIds: ['long_yinyong', 'long_yinyong', 'xinghui_xiangban'],
+      };
+    },
+  },
+  xuanwu_def: {
+    id: 'xuanwu_def',
+    name: '玄武纯双防三界',
+    resolve() {
+      return {
+        evs: {def: 254, spDef: 252, hp: 4},
+        natureId: 'impish',
+        mintmarkIds: ['jie_alpha', 'jie_alpha', 'jie_alpha'],
+      };
+    },
+  },
+  xinghuang_shield_bulk: {
+    id: 'xinghuang_shield_bulk',
+    name: '星皇盾体三界',
+    resolve() {
+      return {
+        evs: {hp: 254, def: 128, spDef: 128},
+        natureId: 'impish',
+        mintmarkIds: ['jie_alpha', 'jie_alpha', 'jie_alpha'],
+      };
+    },
+  },
+  gelaonsi_press_hp: {
+    id: 'gelaonsi_press_hp',
+    name: '火电压体攻盾',
+    resolve() {
+      return {
+        evs: {atk: 254, def: 128, spDef: 128},
+        natureId: 'adamant',
+        mintmarkIds: ['yanyue_hua_alpha', 'yanyue_hua_alpha', 'yanyue_hua_alpha'],
+      };
+    },
+  },
 };
 
 /**
@@ -317,26 +414,42 @@ export const MECHANIC_CONSTRAINTS_BY_ID = Object.freeze({
   4677: Object.freeze({
     archetypes: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']),
   }), // 星辰万象·天启星魂（专属三无限/低速机制流派池）
+  4800: Object.freeze({
+    archetypes: Object.freeze(['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']),
+  }), // 无极圣武（破例两角攻体 + 5 大标准流派）
+  4995: Object.freeze({
+    archetypes: Object.freeze(['xuanwu_def', 'bulk']),
+  }), // 镇世神岳·玄武（开局双防转化刚需：纯双防三界α / 防体）
+  3986: Object.freeze({
+    archetypes: Object.freeze(['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']),
+  }), // 启灵元神（标准 5 套 + 体速流分支）
   3739: Object.freeze({
-    archetypes: Object.freeze(['maluodisi_tree_bulk', 'maluodisi_tree_atk']),
-  }), // 玛洛迪斯（树海三无限确保最大体力 >= 1000）
-  4947: Object.freeze({
-    archetypes: Object.freeze(['gaia4947_atk_hp', 'gaia4947_atk_spd', 'bulk']),
-  }), // 不灭战魂·盖亚（专属全能刻印流派池）
+    archetypes: Object.freeze(['bulk', 'atk_hp_hp']),
+  }), // 玛洛迪斯（树海机制刚需高体力 >= 1000：限定防体三体 / 攻体三体两套三鸿α标准流派）
   4661: Object.freeze({
-    archetypes: Object.freeze(['wuwei_sum', 'atk_hp', 'atk_spd', 'bulk']),
-  }), // 无为觉者（进核心池可训练三无限总和流 + 主流流派）
-  3414: Object.freeze({
-    archetypes: Object.freeze(['soren_atk_hp', 'atk_spd', 'hp_spd', 'bulk']),
-  }), // 混沌魔君索伦森（进核心池可训练专属刻印攻体 + 主流流派）
+    archetypes: Object.freeze(['wuwei_sum', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']),
+  }), // 无为觉者（进核心池可训练三无限总和流 + 5 大标准流派）
+  4599: Object.freeze({
+    archetypes: Object.freeze(['suojie_atk_bulk', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']),
+  }), // 灵巢之主·索杰德尔（特殊保守三鸿盾体 + 5 大标准流派）
   4354: Object.freeze({
-    archetypes: Object.freeze(['sate_odd_hp', 'atk_spd', 'hp_spd', 'bulk']),
     requireOddHp: true,
-  }), // 狂沙之主·萨特进阶（魂印 1/2 血线机制刚需：全流派自动保持奇数最大体力）
+  }), // 狂沙之主·萨特进阶（魂印 1/2 血线机制刚需：5 大标准流派均自动微调 EV 保持奇数最大体力）
+  4903: Object.freeze({
+    requireOddHp: true,
+  }), // 帝录天锋（魂印 1/2 血线 + 150 耗半血机制刚需：5 大标准流派均自动微调 EV 保持奇数最大体力）
   4004: Object.freeze({
     forbiddenPrimaryRes: Object.freeze(['麻痹']),
     forbiddenSecondaryRes: Object.freeze(['麻痹']),
   }), // 圣光格劳瑞进阶（切忌抗麻痹）
+  3291: Object.freeze({
+    archetypes: Object.freeze(['xinghuang_shield_bulk', 'bulk']),
+  }), // 瀚宇星皇（盾体三界 / 防体三体）
+  3407: Object.freeze({
+    archetypes: Object.freeze(['gelaonsi_press_hp']),
+    forbiddenPrimaryRes: Object.freeze(['麻痹', '焚烬']),
+    forbiddenSecondaryRes: Object.freeze(['麻痹', '焚烬']),
+  }), // 格劳恩斯觉醒（火电压体攻盾，切忌抗麻痹/焚烬）
 });
 
 /**
@@ -344,17 +457,36 @@ export const MECHANIC_CONSTRAINTS_BY_ID = Object.freeze({
  * Sparring monsters unlisted here automatically lock to `[defaultArchetypeFor(id)]`.
  */
 export const SPARRING_ARCHETYPE_BY_ID = Object.freeze({
-  4947: 'gaia4947_atk_hp',
+  4995: 'xuanwu_def',
+  3541: 'atk_spd',
+  3740: 'atk_hp_hp',
+  13311: 'atk_spd_atk',
+  4947: 'atk_hp',
   4661: 'wuwei_sum',
   4599: 'suojie_atk_bulk',
-  3414: 'soren_atk_hp',
-  3613: 'moruier_atk_bulk',
-  4421: 'zhaoyun_atk_hp',
-  4354: 'sate_odd_hp',
+  3414: 'atk_hp',
+  3613: 'atk_hp_hp',
+  4421: 'atk_hp',
+  4354: 'atk_hp',
   4554: 'bulk',
-  4808: 'mixiuli_atk_hp',
-  4125: 'leonida_atk_hp',
-  4004: 'gelaorui_atk_spd',
+  4808: 'atk_hp_hp',
+  4125: 'atk_hp_hp',
+  4004: 'atk_spd',
+  4444: 'atk_hp_hp',
+  4258: 'atk_spd',
+  4644: 'atk_hp_hp',
+  4921: 'atk_hp_hp',
+  4468: 'atk_spd',
+  4717: 'atk_hp_hp',
+  4163: 'bulk',
+  4749: 'atk_hp',
+  3291: 'xinghuang_shield_bulk',
+  4732: 'atk_hp_hp',
+  4942: 'atk_hp_hp',
+  4586: 'atk_spd',
+  3407: 'gelaonsi_press_hp',
+  4622: 'atk_hp_hp',
+  4761: 'bulk',
 });
 
 /**
@@ -365,18 +497,36 @@ export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   3056: Object.freeze(['press_def']),                                       // 圣甲·盖亚（锁定压防攻体流）
   3637: Object.freeze(['press_def']),                                       // 不灭地威·萨瑞卡（锁定压防攻体流）
   4677: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']), // 星辰万象·天启星魂（专属3流派池）
-  4947: Object.freeze(['gaia4947_atk_hp', 'gaia4947_atk_spd', 'bulk']),     // 不灭战魂·盖亚（专属刻印攻体/攻速/盾体）
+  4800: Object.freeze(['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']), // 无极圣武（两角攻体 + 标准5套）
+  4995: Object.freeze(['xuanwu_def']),                                      // 镇世神岳·玄武（纯双防三界α）
+  3986: Object.freeze(['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']), // 启灵元神（标准5套 + 体速流分支）
+  4947: Object.freeze(['atk_hp']),                                          // 不灭战魂·盖亚（标准攻体三攻：三锋α）
   4661: Object.freeze(['wuwei_sum']),                                       // 无为觉者（最大化六维总和三无限流）
-  4599: Object.freeze(['suojie_atk_bulk']),                                 // 灵巢之主·索杰德尔（灵巢攻盾体）
-  3414: Object.freeze(['soren_atk_hp']),                                    // 混沌魔君索伦森（索伦森专属攻体）
-  3613: Object.freeze(['moruier_atk_bulk']),                                // 芳馨·茉蕊儿觉醒（草王攻盾三阵）
-  4421: Object.freeze(['zhaoyun_atk_hp']),                                  // 赤胆游龙·赵云（赵云固执爆攻体）
-  4354: Object.freeze(['sate_odd_hp']),                                     // 狂沙之主·萨特进阶（陪练预设：萨特奇数体攻体）
-  4554: Object.freeze(['bulk']),                                            // 圣谕邪魇（标准盾体流）
-  3739: Object.freeze(['maluodisi_tree_bulk', 'maluodisi_tree_atk']),       // 玛洛迪斯（树海三无限盾体/攻体）
-  4808: Object.freeze(['mixiuli_atk_hp']),                                  // 讳迹·米修莉（米修莉固执攻体）
-  4125: Object.freeze(['leonida_atk_hp']),                                  // 洪荒·列奥尼达进阶（古王固执攻体）
-  4004: Object.freeze(['gelaorui_atk_spd']),                                // 圣光格劳瑞进阶（雷王开朗攻速）
+  4599: Object.freeze(['suojie_atk_bulk']),                                 // 灵巢之主·索杰德尔（特殊保守三鸿盾体：254体/128双防 + 三鸿α）
+  3414: Object.freeze(['atk_hp']),                                          // 混沌魔君索伦森（标准攻体三攻：三舞α）
+  3613: Object.freeze(['atk_hp_hp']),                                       // 芳馨·茉蕊儿觉醒（标准攻体三体：三鸿α）
+  4421: Object.freeze(['atk_hp']),                                          // 赤胆游龙·赵云（标准攻体三攻：三锋α）
+  4354: Object.freeze(['atk_hp']),                                          // 狂沙之主·萨特进阶（默认/陪练：标准攻体三攻 + 自动奇数最大体力）
+  4554: Object.freeze(['bulk']),                                            // 圣谕邪魇（标准防体三体：三渊α）
+  3739: Object.freeze(['bulk', 'atk_hp_hp']),                               // 玛洛迪斯（树海高体：标准防体三体 / 攻体三体，均三鸿α）
+  4808: Object.freeze(['atk_hp_hp']),                                       // 讳迹·米修莉（标准攻体三体：三渊α）
+  4125: Object.freeze(['atk_hp_hp']),                                       // 洪荒·列奥尼达进阶（标准攻体三体：三渊α）
+  4004: Object.freeze(['atk_spd']),                                         // 圣光格劳瑞进阶（标准攻速三速：三巅α）
+  4444: Object.freeze(['atk_hp_hp']),                                       // 百罗鬼帝（标准攻体三体：三渊α）
+  4258: Object.freeze(['atk_spd']),                                         // 环·源进阶（标准攻速三速：三绝α）
+  4644: Object.freeze(['atk_hp_hp']),                                       // 克雷弗德（标准攻体三体：三渊α）
+  4921: Object.freeze(['atk_hp_hp']),                                       // 天堂极龙兽（标准攻体三体：三渊α）
+  4468: Object.freeze(['atk_spd']),                                         // 始皇帝·嬴政（标准攻速三速：三绝α）
+  4717: Object.freeze(['atk_hp_hp']),                                       // 原始黑洞·尤纳斯（标准攻体三体：三鸿α）
+  4163: Object.freeze(['bulk']),                                            // 逆魂·佩特菲德进阶（标准防体三体：三渊α）
+  4749: Object.freeze(['atk_hp']),                                          // 对神兵器肯扎特（标准攻体三攻：三锋α）
+  3291: Object.freeze(['xinghuang_shield_bulk']),                           // 瀚宇星皇（星皇盾体三界：三界α）
+  4732: Object.freeze(['atk_hp_hp']),                                       // 闪光皮神（标准攻体三体：三渊α）
+  4942: Object.freeze(['atk_hp_hp']),                                       // 极度冰凌·阿克希亚（标准攻体三体：三鸿α）
+  4586: Object.freeze(['atk_spd']),                                         // 空元行者（标准攻速三速：三绝α）
+  3407: Object.freeze(['gelaonsi_press_hp']),                               // 格劳恩斯觉醒（火电压体攻盾：三偃月之华α）
+  4622: Object.freeze(['atk_hp_hp']),                                       // 希拓（标准攻体三体：三渊α）
+  4761: Object.freeze(['bulk']),                                            // 琉梦（标准防体三体：三鸿α）
 });
 
 /** Whether a roster entry or role has its build locked (sparring defaults to locked, core defaults to trainable). */
@@ -405,7 +555,7 @@ export function forbiddenSecondaryResFor(monsterId) {
 
 /**
  * Role-aware archetype pool:
- *   - Core (trainable): mechanic archetype pool if defined, else the 4 standard `ARCHETYPE_IDS`.
+ *   - Core (trainable): mechanic archetype pool if defined, else the 5 standard `ARCHETYPE_IDS`.
  *   - Sparring (locked): single fixed sparring archetype (or `defaultArchetypeFor(id)`).
  */
 export function allowedArchetypesFor(monsterId, roleOrEntry = 'core') {
@@ -438,7 +588,45 @@ export const FIXED_RESISTANCE_BY_ID = Object.freeze({
   4808: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 讳迹·米修莉（满35三伤抗 + 主睡眠55%/副害怕18%）
   4125: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 洪荒·列奥尼达进阶（满35三伤抗 + 主睡眠55%/副疲惫18%）
   4004: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 圣光格劳瑞进阶（满35三伤抗 + 主睡眠55%/副害怕18%，切忌主抗麻痹）
+  4444: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 百罗鬼帝（满35三伤抗 + 主睡眠55%/副害怕18%）
+  4258: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 环·源进阶（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  4644: Object.freeze({primary: '麻痹', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 克雷弗德（满35三伤抗 + 主麻痹55%/副疲惫18%）
+  4921: Object.freeze({primary: '睡眠', secondary: '疲惫', tertiary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 天堂极龙兽（满35三伤抗 + 1号睡眠/2号疲惫/3号害怕）
+  4468: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 始皇帝·嬴政（满35三伤抗 + 主睡眠55%/副害怕18%）
+  4717: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 原始黑洞·尤纳斯（满35三伤抗 + 主睡眠55%/副害怕18%）
+  4163: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 逆魂·佩特菲德进阶（满35三伤抗 + 主睡眠55%/副害怕18%）
+  4749: Object.freeze({primary: '疲惫', secondary: '睡眠', tertiary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 对神兵器肯扎特（满35三伤抗 + 疲惫/睡眠/害怕）
+  3291: Object.freeze({primary: '疲惫', secondary: '麻痹', fixedPct: 35, percentPct: 35, critPct: 35}), // 瀚宇星皇（满35三伤抗 + 主疲惫55%/副麻痹18%）
+  4732: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 闪光皮神（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  4942: Object.freeze({primary: '害怕', secondary: '睡眠', fixedPct: 35, percentPct: 35, critPct: 35}), // 极度冰凌·阿克希亚（满35三伤抗 + 主害怕55%/副睡眠18%）
+  4586: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 空元行者（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  3407: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 格劳恩斯觉醒（满35三伤抗 + 主睡眠55%/副害怕18%，切忌抗麻痹/焚烬）
+  4622: Object.freeze({primary: '睡眠', secondary: '疲惫', tertiary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 希拓（满35三伤抗 + 睡眠/疲惫/害怕）
+  4761: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 琉梦（满35三伤抗 + 主睡眠55%/副疲惫18%）
 });
+
+/**
+ * Per-monster curated fixed gem bindings (regular move slots 0..3, max 3 gems).
+ * Applied automatically in `buildPeakFighterConfig` when `spec.gems === undefined`.
+ */
+export const FIXED_GEMS_BY_ID = Object.freeze({
+  3291: Object.freeze({ 30380: 1800205 }), // 瀚宇星皇：亘古圣辰决绑活力维持宝石Ⅴ（二代最高Ⅴ级）
+  4942: Object.freeze({ 38523: 1800205 }), // 极度冰凌·阿克希亚：极度·冰点绑活力维持宝石Ⅴ（二代最高Ⅴ级）
+  4622: Object.freeze({ 37218: 1800016, 28659: 1800016, 28660: 1800016 }), // 希拓：三技能绑烧伤宝石Lv6
+  4761: Object.freeze({ 37928: 1800106, 29055: 1800106, 29056: 1800106 }), // 琉梦：三技能绑疲惫宝石Lv6
+});
+
+/**
+ * Role-aware fixed gem resolver:
+ *   - Core (trainable): returns `null` so gem presets remain freely sampled/evolved.
+ *   - Sparring (locked): returns curated gem bindings from `FIXED_GEMS_BY_ID`, or `null` if none.
+ */
+export function fixedGemsFor(monsterId, roleOrEntry = 'sparring') {
+  const id = Number(monsterId);
+  if (!isBuildLocked(roleOrEntry)) return null;
+  const custom = FIXED_GEMS_BY_ID[id];
+  return custom ? {...custom} : null;
+}
 
 /**
  * Role-aware fixed resistance resolver:
@@ -473,36 +661,62 @@ export function allowedPrimaryResFor(monsterId, roleOrEntry = 'core') {
 
 /** Sensible per-monster default build archetype when buildMode === 'fixed'. */
 const DEFAULT_ARCHETYPE_BY_ID = {
-  3673: 'hp_spd',         // 艾夏拉
-  3788: 'hp_spd',         // 混元天尊
+  4186: 'atk_hp_hp',      // 镇世·乔特鲁德（攻体三鸿α，冲高体）
+  4000: 'atk_hp_hp',      // 薇尔诗（攻体三鸿α，稳过 520 特攻档）
+  3673: 'atk_hp_hp',      // 艾夏拉（攻体三鸿α，不刷速）
+  3788: 'atk_hp_hp',      // 混元天尊（攻体三渊α，双倍辛血池）
   3056: 'press_def',      // 圣甲·盖亚（压双防攻体）
   3637: 'press_def',      // 不灭地威·萨瑞卡（压双防攻体）
   4677: 'star_spec_bulk', // 星辰万象·天启星魂（特攻三无限盾体；3专属流派均参与random/进化）
-  3516: 'bulk',           // 混沌地王莱茵哈特
+  3516: 'bulk',           // 混沌地王莱茵哈特（标准防体三体）
+  3586: 'bulk',           // 战之狂热·英卡洛斯（标准防体三体）
+  3550: 'bulk',           // 天启帝君（标准防体三体）
+  4762: 'bulk',           // 湮灭之主·咤克斯（高体盾体三鸿α）
   4946: 'atk_spd',        // 万霆神律·雷伊
-  4950: 'atk_spd',        // 帝皇之戎
-  4800: 'atk_spd',        // 无极圣武
-  4500: 'atk_spd',        // 武心婵
+  4950: 'atk_spd_atk',    // 帝皇之戎（固执攻速三锋α）
+  4800: 'wuji_twocorner', // 无极圣武（破例两角攻体：双瓏·寅勇 + 星辉·相伴）
+  4995: 'xuanwu_def',     // 镇世神岳·玄武（纯双防三界α）
+  4500: 'atk_hp_hp',      // 武心婵（攻体三鸿α）
+  3425: 'atk_spd',        // 圣灵守护奥斯卡（开朗攻速双封）
+  3541: 'atk_spd',        // 魔灵王·斯摩亚蒂（胆小攻速爆速）
+  4643: 'atk_hp_hp',      // 蓓丽安特（攻体三鸿α，跨 1059 星执者血线）
   3432: 'atk_spd',        // 柯尔霍德
+  3740: 'atk_hp_hp',      // 怒涛·沧岚（攻体三鸿α）
   4126: 'atk_spd',        // 乌拉诺斯（极速爆攻，神王血契按面板速度70%结算）
-  4712: 'bulk',           // 龙琰（盾体/慢速盾体）
-  3741: 'bulk',           // 上古魔尊·库贝萨（盾体流）
-  4971: 'hp_spd',         // 黄月英（体速/盾速流）
-  4947: 'gaia4947_atk_hp',// 不灭战魂·盖亚（固执攻体 + 专属全能刻印）
+  4712: 'bulk',           // 龙琰（标准防体三体）
+  3741: 'atk_hp_hp',      // 上古魔尊·库贝萨（攻体三渊α，高体荒予）
+  4971: 'atk_hp_hp',      // 黄月英（攻体三鸿α，主力先-1 禁攻速）
+  13311: 'atk_spd_atk',   // 圣光灵神SP（固执攻速三锋α，承影拼速）
+  4947: 'atk_hp',         // 不灭战魂·盖亚（标准攻体三攻：三锋α）
   4661: 'wuwei_sum',      // 无为觉者（固执252攻252体4防 + 三无限α卷总和）
-  4599: 'suojie_atk_bulk',// 灵巢之主·索杰德尔（灵巢攻盾体）
-  3414: 'soren_atk_hp',   // 混沌魔君索伦森（索伦森专属攻体）
-  3613: 'moruier_atk_bulk',// 芳馨·茉蕊儿觉醒（草王攻盾三阵）
-  4421: 'zhaoyun_atk_hp', // 赤胆游龙·赵云（赵云固执爆攻体）
-  4354: 'sate_odd_hp',         // 狂沙之主·萨特进阶（萨特奇数体攻体）
-  4554: 'bulk',                // 圣谕邪魇（淘气盾体 + 三圣战之界α）
-  5000: 'atk_hp',              // 圣灵谱尼（攻体流）
-  3577: 'atk_spd',             // 光之惩戒·英卡洛斯（攻速流）
-  3986: 'bulk',                // 启灵元神（盾体流）
-  3739: 'maluodisi_tree_bulk', // 玛洛迪斯（树海三无限盾体）
-  4808: 'mixiuli_atk_hp',      // 讳迹·米修莉（米修莉固执攻体）
-  4125: 'leonida_atk_hp',      // 洪荒·列奥尼达进阶（古王固执攻体）
-  4004: 'gelaorui_atk_spd',    // 圣光格劳瑞进阶（雷王开朗攻速）
+  4599: 'suojie_atk_bulk',// 灵巢之主·索杰德尔（特殊保守三鸿盾体：254体/128双防 + 三鸿α）
+  3414: 'atk_hp',         // 混沌魔君索伦森（标准攻体三攻：三舞α）
+  3613: 'atk_hp_hp',      // 芳馨·茉蕊儿觉醒（标准攻体三体：三鸿α）
+  4421: 'atk_hp',         // 赤胆游龙·赵云（标准攻体三攻：三锋α）
+  4354: 'atk_hp',         // 狂沙之主·萨特进阶（标准攻体三攻 + 自动奇数最大体力）
+  4554: 'bulk',           // 圣谕邪魇（标准防体三体：三渊α）
+  5000: 'atk_hp_hp',      // 圣灵谱尼（标准攻体三体：三鸿α）
+  3577: 'atk_spd',        // 光之惩戒·英卡洛斯（标准攻速三速）
+  3986: 'bulk',           // 启灵元神（标准防体三体，核心池另带 hp_spd 体速分支）
+  3739: 'bulk',           // 玛洛迪斯（树海高体：标准防体三体三鸿α，默认 maxHP >= 1000）
+  4808: 'atk_hp_hp',      // 讳迹·米修莉（标准攻体三体：三渊α）
+  4125: 'atk_hp_hp',      // 洪荒·列奥尼达进阶（标准攻体三体：三渊α）
+  4004: 'atk_spd',        // 圣光格劳瑞进阶（标准攻速三速：三巅α）
+  4444: 'atk_hp_hp',      // 百罗鬼帝（标准攻体三体：三渊α）
+  4258: 'atk_spd',        // 环·源进阶（标准攻速三速：三绝α）
+  4644: 'atk_hp_hp',      // 克雷弗德（标准攻体三体：三渊α）
+  4921: 'atk_hp_hp',      // 天堂极龙兽（标准攻体三体：三渊α）
+  4468: 'atk_spd',        // 始皇帝·嬴政（标准攻速三速：三绝α）
+  4717: 'atk_hp_hp',      // 原始黑洞·尤纳斯（标准攻体三体：三鸿α）
+  4163: 'bulk',           // 逆魂·佩特菲德进阶（标准防体三体：三渊α）
+  4749: 'atk_hp',         // 对神兵器肯扎特（标准攻体三攻：三锋α）
+  3291: 'xinghuang_shield_bulk', // 瀚宇星皇（星皇盾体三界：三界α）
+  4732: 'atk_hp_hp',      // 闪光皮神（标准攻体三体：三渊α）
+  4942: 'atk_hp_hp',      // 极度冰凌·阿克希亚（标准攻体三体：三鸿α）
+  4586: 'atk_spd',        // 空元行者（标准攻速三速：三绝α）
+  3407: 'gelaonsi_press_hp', // 格劳恩斯觉醒（火电压体攻盾：三偃月之华α）
+  4622: 'atk_hp_hp',      // 希拓（标准攻体三体：三渊α）
+  4761: 'bulk',           // 琉梦（标准防体三体：三鸿α）
 };
 
 export function isPhysicalMonster(monster) {
@@ -513,6 +727,13 @@ export function isPhysicalMonster(monster) {
 
 export function defaultArchetypeFor(monsterId) {
   return DEFAULT_ARCHETYPE_BY_ID[Number(monsterId)] ?? 'atk_hp';
+}
+
+/** Curated default EV/nature/mintmark archetype constrained to the monster's legal archetype pool. */
+export function defaultOrAllowedArchetypeFor(monsterId, roleOrEntry = 'core') {
+  const allowed = allowedArchetypesFor(monsterId, roleOrEntry);
+  const def = defaultArchetypeFor(monsterId);
+  return allowed.includes(def) ? def : allowed[0];
 }
 
 /** Adjust HP EVs by +-4 (keeping total EVs <= 510 and minimal/zero stat loss) so Lv.100 max HP is odd. */
@@ -584,7 +805,8 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
   const suit = spec.suit === undefined ? 'chenxi_zhixing' : spec.suit;
   const title = spec.title === undefined ? 'xingguang_zhilv' : spec.title;
   const goggles = spec.goggles === undefined ? GOGGLES_DEFAULT : spec.goggles;
-  const gems = sanitizeGemsForMoveIds(spec.gems, moveIds);
+  const rawGems = spec.gems === undefined ? (FIXED_GEMS_BY_ID[monNumId] ?? null) : spec.gems;
+  const gems = sanitizeGemsForMoveIds(rawGems, moveIds);
   const equipment = (suit || goggles || title || gems)
     ? {
         suit: suit || null,
@@ -594,6 +816,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
       }
     : null;
 
+  const accountBonus = spec.accountBonus === undefined ? PEAK_ACCOUNT_BONUS : spec.accountBonus;
   let evs = spec.evs ?? arch.evs;
   let stats = buildPresetStats(statsMonster, {
     mode: 'pvp',
@@ -601,6 +824,7 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     natureId: spec.natureId ?? arch.natureId,
     mintmarkIds: spec.mintmarkIds ?? arch.mintmarkIds,
     equipment,
+    accountBonus,
   });
   if (!spec.evs && constraint?.requireOddHp && stats.hp % 2 === 0) {
     evs = adjustEvsForOddHp(evs);
@@ -610,12 +834,17 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
       natureId: spec.natureId ?? arch.natureId,
       mintmarkIds: spec.mintmarkIds ?? arch.mintmarkIds,
       equipment,
+      accountBonus,
     });
   }
 
   const presetRes = FIXED_RESISTANCE_BY_ID[monNumId] ?? null;
   const primaryRes = spec.primaryRes === undefined ? (presetRes?.primary ?? '睡眠') : spec.primaryRes;
   const secondaryRes = spec.secondaryRes === undefined ? (presetRes?.secondary ?? '疲惫') : spec.secondaryRes;
+  const tertiaryRes = spec.tertiaryRes !== undefined
+    ? spec.tertiaryRes
+    : (spec.tertiary !== undefined ? spec.tertiary : (presetRes?.tertiary ?? null));
+  const tertiaryPct = spec.tertiaryPct !== undefined ? spec.tertiaryPct : presetRes?.tertiaryPct;
   const defaultCritPct = (archId === 'press_def' || arch.critPct === 0 || constraint?.critPct === 0)
     ? 0
     : (presetRes?.critPct ?? 35);
@@ -624,6 +853,10 @@ export function buildPeakFighterConfig(baseEntry, monster, spec = {}) {
     : peakResistance({
         primary: primaryRes,
         secondary: secondaryRes === primaryRes ? null : secondaryRes,
+        ...(tertiaryRes != null && tertiaryRes !== primaryRes && tertiaryRes !== secondaryRes
+          ? {tertiary: tertiaryRes}
+          : {}),
+        ...(tertiaryPct != null ? {tertiaryPct} : {}),
         fixedPct: spec.fixedPct ?? presetRes?.fixedPct ?? 35,
         percentPct: spec.percentPct ?? presetRes?.percentPct ?? 35,
         critPct: spec.critPct ?? defaultCritPct,
@@ -681,10 +914,14 @@ function resolveArchetypeWeights(monProf, allowed) {
 /**
  * Sample a team-level loadout (shared suit + title) and per-monster (archetype + 55%/18% resistance).
  * Optional `profile` JSON (from outer co-evolution) biases sampling toward the evolving meta distribution.
+ * When `options.lockArchetypes` (or `profile.lockArchetypes`) is true (`--build-mode resist_only`),
+ * every monster keeps its curated default EV/nature/mintmark archetype while resistance, suit, and title
+ * remain freely sampled & co-evolved.
  */
-export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null) {
+export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null, options = null) {
   const suit = pickWeighted(SUIT_POOL, profile?.suitWeights, rand);
   const title = pickWeighted(TITLE_POOL, profile?.titleWeights, rand);
+  const lockArchetypes = Boolean(options?.lockArchetypes ?? profile?.lockArchetypes);
   const presets = loadLoadoutPresets();
   return teamIndices.map(idx => {
     const entry = roster[idx];
@@ -693,13 +930,21 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
     const monPreset = presets?.byId?.[key];
     const allowed = allowedArchetypesFor(entry.id, entry);
     const locked = isBuildLocked(entry);
-    const archWeights = locked ? null : resolveArchetypeWeights(monProf, allowed);
-    const archetype = pickWeighted(allowed, archWeights, rand);
+    let archetype;
+    if (lockArchetypes) {
+      archetype = entry.defaultArchetype && allowed.includes(entry.defaultArchetype)
+        ? entry.defaultArchetype
+        : defaultOrAllowedArchetypeFor(entry.id, entry);
+    } else {
+      const archWeights = locked ? null : resolveArchetypeWeights(monProf, allowed);
+      archetype = pickWeighted(allowed, archWeights, rand);
+    }
     const fixedRes = fixedResistanceFor(entry.id, entry);
-    let primaryRes, secondaryRes;
+    let primaryRes, secondaryRes, tertiaryRes;
     if (fixedRes) {
       primaryRes = fixedRes.primary;
       secondaryRes = fixedRes.secondary;
+      tertiaryRes = fixedRes.tertiary ?? null;
     } else {
       const primPool = allowedPrimaryResFor(entry.id, entry);
       const rawWeights = monProf?.primaryResWeights ?? profile?.primaryResWeights;
@@ -723,7 +968,7 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
     const gemChoice = gemPresets?.length
       ? pickWeighted(gemPresets, monProf?.gemWeights, rand)
       : null;
-    const gems = gemChoice?.gems ?? null;
+    const gems = gemChoice ? (gemChoice.gems ?? null) : undefined;
 
     return buildPeakFighterConfig(entry, entry.monster, {
       suit,
@@ -732,7 +977,13 @@ export function sampleTeamBuildConfigs(roster, teamIndices, rand, profile = null
       archetype,
       primaryRes,
       secondaryRes,
-      ...(fixedRes ? {fixedPct: fixedRes.fixedPct, percentPct: fixedRes.percentPct, critPct: fixedRes.critPct} : {}),
+      ...(tertiaryRes != null ? {tertiaryRes} : {}),
+      ...(fixedRes ? {
+        fixedPct: fixedRes.fixedPct,
+        percentPct: fixedRes.percentPct,
+        critPct: fixedRes.critPct,
+        ...(fixedRes.tertiaryPct != null ? {tertiaryPct: fixedRes.tertiaryPct} : {}),
+      } : {}),
       moveIds,
       gems,
     });

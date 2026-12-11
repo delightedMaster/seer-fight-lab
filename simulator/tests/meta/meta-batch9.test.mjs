@@ -4,7 +4,7 @@ import {loadData, defaultDataRoot} from '../../data.mjs';
 import {createBattle, stepBattle, support, effectiveness} from '../../engine.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
 import {defaultRegularMoveIds} from '../../default-moves.mjs';
-import {MINTMARKS, AWAKEN_RACES, buildPresetStats, resolveAwakenedMonster} from '../../stat-presets.mjs';
+import {MINTMARKS, AWAKEN_RACES, buildPresetStats, resolveAwakenedMonster, PEAK_ACCOUNT_BONUS} from '../../stat-presets.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 import {
   ALLOWED_ARCHETYPES_BY_ID,
@@ -127,15 +127,15 @@ test('Batch 9: 全部 6 只陪练池精灵魂印、4+1 核心配招、限数与�
   }
 });
 
-test('Batch 9 陪练池固定配置集成验证：流派/特性/抗性/4+1配招、3414专属刻印、3613觉醒种族、4354奇数最大体力', () => {
+test('Batch 9 陪练池固定配置集成验证：流派/特性/抗性/4+1配招、3414标准攻体三舞α、3613觉醒种族、4354奇数最大体力', () => {
   // Engine status IDs: 6=疲惫, 7=害怕, 8=睡眠
   const specs = [
     {id: 4599, arch: 'suojie_atk_bulk', char: 'jianying', prim: 8, sec: 7, moves: [37083, 28583, 28584, 37087, 37088]},
-    {id: 3414, arch: 'soren_atk_hp',    char: 'jingshen', prim: 8, sec: 6, moves: [30992, 25604, 25605, 30994, 30995]},
-    {id: 3613, arch: 'moruier_atk_bulk',char: 'jianying', prim: 8, sec: 7, moves: [37193, 28646, 26131, 37194, 37195]},
-    {id: 4421, arch: 'zhaoyun_atk_hp',  char: 'qiangxi',  prim: 8, sec: 6, moves: [36127, 36130, 28088, 36131, 36132]},
-    {id: 4354, arch: 'sate_odd_hp',     char: 'jingshen', prim: 6, sec: 7, moves: [35788, 27923, 27924, 38118, 38348]},
-    {id: 4554, arch: 'bulk',            char: 'jianying', prim: 6, sec: 8, moves: [36851, 28441, 28442, 36856, 36857]},
+    {id: 3414, arch: 'atk_hp',    char: 'jingshen', prim: 8, sec: 6, moves: [30992, 25604, 25605, 30994, 30995]},
+    {id: 3613, arch: 'atk_hp_hp',    char: 'jianying', prim: 8, sec: 7, moves: [37193, 28646, 26131, 37194, 37195]},
+    {id: 4421, arch: 'atk_hp',       char: 'qiangxi',  prim: 8, sec: 6, moves: [36127, 36130, 28088, 36131, 36132]},
+    {id: 4354, arch: 'atk_hp',       char: 'jingshen', prim: 6, sec: 7, moves: [35788, 27923, 27924, 38118, 38348]},
+    {id: 4554, arch: 'bulk',         char: 'jianying', prim: 6, sec: 8, moves: [36851, 28441, 28442, 36856, 36857]},
   ];
 
   for (const sp of specs) {
@@ -164,19 +164,33 @@ test('Batch 9 陪练池固定配置集成验证：流派/特性/抗性/4+1配招
     assert.equal(cfg.resistance.secondaryPct, 18);
   }
 
-  // 3414 exclusive mintmark `soren_exc` verification
-  assert.ok(MINTMARKS.soren_exc, 'soren_exc mintmark must exist');
-  assert.deepEqual(MINTMARKS.soren_exc.bonus, {hp: 95, atk: 0, def: 32, spAtk: 50, spDef: 32, spd: 32});
+  // 4599 special modest 3x hong_alpha bulk build verification
+  const e4599 = rosterById.get(4599);
+  const cfg4599 = buildPeakFighterConfig(e4599, e4599.monster);
+  const expected4599Stats = buildPresetStats(e4599.monster, {
+    mode: 'pvp',
+    evs: {hp: 254, def: 128, spDef: 128},
+    natureId: 'modest',
+    mintmarkIds: ['hong_alpha', 'hong_alpha', 'hong_alpha'],
+    equipment: cfg4599.equipment,
+    accountBonus: PEAK_ACCOUNT_BONUS,
+  });
+  assert.deepEqual(cfg4599.stats, expected4599Stats, '4599 stats must use modest 254hp/128def/128spDef + 3x hong_alpha + PEAK_ACCOUNT_BONUS');
+
+  // 3414 & 4947 exclusive mintmarks removed; both use standard atk_hp (3x wu_alpha / 3x feng_alpha)
+  assert.equal(MINTMARKS.soren_exc, undefined, 'soren_exc exclusive mintmark should be removed');
+  assert.equal(MINTMARKS.zhanhun_gaia_exc, undefined, 'zhanhun_gaia_exc exclusive mintmark should be removed');
   const e3414 = rosterById.get(3414);
   const cfg3414 = buildPeakFighterConfig(e3414, e3414.monster);
   const expected3414Stats = buildPresetStats(e3414.monster, {
     mode: 'pvp',
-    evs: {spAtk: 254, hp: 252, spd: 4},
+    evs: {spAtk: 255, hp: 255},
     natureId: 'modest',
-    mintmarkIds: ['soren_exc', 'wu_alpha', 'wu_alpha'],
+    mintmarkIds: ['wu_alpha', 'wu_alpha', 'wu_alpha'],
     equipment: cfg3414.equipment,
+    accountBonus: PEAK_ACCOUNT_BONUS,
   });
-  assert.deepEqual(cfg3414.stats, expected3414Stats, '3414 stats must use soren_exc + 2x wu_alpha');
+  assert.deepEqual(cfg3414.stats, expected3414Stats, '3414 stats must use standard atk_hp (3x wu_alpha) + PEAK_ACCOUNT_BONUS');
 
   // 3613 awakened race verification
   assert.deepEqual(AWAKEN_RACES[3613].race, {HP: 185, Atk: 80, Def: 125, SpAtk: 140, SpDef: 125, Spd: 135});

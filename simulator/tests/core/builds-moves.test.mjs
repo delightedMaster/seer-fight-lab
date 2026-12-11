@@ -13,7 +13,7 @@ import {metaBatch4BBlocks} from '../../traits/meta-ops-b4b.mjs';
 import {resolveTianwuCategory} from '../../effects/meta-batch4b.mjs';
 import {defaultCharacteristicFor} from '../../equipment/index.mjs';
 import {FIGHTER_DIM} from '../../../rl/encoder.mjs';
-import {MINTMARKS_HOLY_WAR_ALPHA, MINTMARKS_SPECIAL_ALPHA, MINTMARKS, mintmarkById, buildPresetStats} from '../../stat-presets.mjs';
+import {MINTMARKS_HOLY_WAR_ALPHA, MINTMARKS_SPECIAL_ALPHA, MINTMARKS, mintmarkById, buildPresetStats, PEAK_ACCOUNT_BONUS} from '../../stat-presets.mjs';
 import {ARCHETYPE_IDS, BUILD_ARCHETYPES, ALLOWED_ARCHETYPES_BY_ID, GOGGLES_DEFAULT, SUIT_POOL, TITLE_POOL, allowedArchetypesFor, defaultArchetypeFor, buildPeakFighterConfig, sampleTeamBuildConfigs} from '../../../rl/builds.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 
@@ -422,8 +422,15 @@ test('1. 3 颗新刻印数值精准对齐 mintmark.json 且保持 MINTMARKS_HOLY
   assert.equal(with3Zhen.atk, baseNoMark.atk);
   assert.equal(with3Zhen.spAtk, baseNoMark.spAtk + 32 * 3);
   assert.equal(with3Zhen.spd, baseNoMark.spd + 28 * 3);
-  assert.deepEqual(BUILD_ARCHETYPES.bulk.resolve(true).mintmarkIds, ['jie_alpha', 'jie_alpha', 'jie_alpha']);
-  assert.deepEqual(BUILD_ARCHETYPES.bulk.resolve(false).mintmarkIds, ['zhen_alpha', 'zhen_alpha', 'zhen_alpha']);
+  // Standard bulk uses 3x 圣战体力印 (三渊α / 三鸿α) with 254体/128防/128特防
+  assert.deepEqual(BUILD_ARCHETYPES.bulk.resolve(true).mintmarkIds, ['yuan_alpha', 'yuan_alpha', 'yuan_alpha']);
+  assert.deepEqual(BUILD_ARCHETYPES.bulk.resolve(false).mintmarkIds, ['hong_alpha', 'hong_alpha', 'hong_alpha']);
+  assert.deepEqual(BUILD_ARCHETYPES.atk_spd_atk.resolve(true), {
+    evs: {atk: 255, spd: 255}, natureId: 'adamant', mintmarkIds: ['feng_alpha', 'feng_alpha', 'feng_alpha'],
+  });
+  assert.deepEqual(BUILD_ARCHETYPES.atk_hp_hp.resolve(false), {
+    evs: {spAtk: 255, hp: 255}, natureId: 'modest', mintmarkIds: ['hong_alpha', 'hong_alpha', 'hong_alpha'],
+  });
 });
 
 test('2. 3056 圣甲·盖亚与 3637 不灭地威·萨瑞卡在 fixed/random/非法流派下强制锁定 press_def + critPct=0 + 强袭', () => {
@@ -436,13 +443,14 @@ test('2. 3056 圣甲·盖亚与 3637 不灭地威·萨瑞卡在 fixed/random/非
     const {entry} = rosterById.get(id);
     assert.deepEqual(entry.archetypes, ['press_def']);
 
-    // Fixed mode default config on roster
+    // Fixed mode default config on roster (includes PEAK_ACCOUNT_BONUS: clan +30 HP & VIP +10 all)
     const expectedFixed = buildPresetStats(entry.monster, {
       mode: 'pvp',
       evs: {atk: 255, hp: 255},
       natureId: 'adamant',
       mintmarkIds: ['heng_juren_alpha', 'heng_juren_alpha', 'heng_juren_alpha'],
       equipment: {suit: 'chenxi_zhixing', goggles: GOGGLES_DEFAULT, title: 'xingguang_zhilv'},
+      accountBonus: PEAK_ACCOUNT_BONUS,
     });
     assert.deepEqual(entry.config.stats, expectedFixed, `${id} fixed stats should match 3x 衡·巨刃α + 固执 + 攻体255`);
     assert.equal(entry.config.resistance.critPct, 0, `${id} critPct must be locked to 0`);
@@ -465,6 +473,7 @@ test('2. 3056 圣甲·盖亚与 3637 不灭地威·萨瑞卡在 fixed/random/非
       natureId: 'impish',
       mintmarkIds: ['feng_alpha', 'feng_alpha', 'feng_alpha'],
       equipment: {suit: 'chenxi_zhixing', goggles: GOGGLES_DEFAULT, title: 'xingguang_zhilv'},
+      accountBonus: PEAK_ACCOUNT_BONUS,
     });
     assert.ok(entry.config.stats.def < hypotheticalBulk.def - 100, `${id} press_def must significantly suppress Def`);
     assert.ok(entry.config.stats.spDef < hypotheticalBulk.spDef - 100, `${id} press_def must significantly suppress SpDef`);
@@ -704,16 +713,77 @@ test('5. rl/bridge.mjs info 透传精灵级 archetypes 且保持 FIGHTER_DIM=112
     });
     assert.equal(info.ok, true);
     assert.equal(info.dims.fighter, FIGHTER_DIM);
-    assert.equal(info.build_spaces.archetypes.length, 4);
+    assert.equal(info.build_spaces.archetypes.length, 5);
 
     const byId = new Map(info.roster.map(r => [r.id, r]));
     assert.deepEqual(byId.get(3056).archetypes, ['press_def']);
     assert.deepEqual(byId.get(3637).archetypes, ['press_def']);
     assert.deepEqual(byId.get(4677).archetypes, ['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']);
-    assert.deepEqual(byId.get(4186).archetypes, ['atk_spd', 'atk_hp', 'hp_spd', 'bulk']);
+    assert.deepEqual(byId.get(4800).archetypes, ['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
+    assert.deepEqual(byId.get(4995).archetypes, ['xuanwu_def']);
+    assert.deepEqual(byId.get(3986).archetypes, ['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']);
+    assert.deepEqual(byId.get(4186).archetypes, ['atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
   } finally {
     rl.close();
     proc.kill();
+  }
+});
+
+test('6. Peak 账号加成（战队+30体/年费+10全属性）、4800 两角、4995 纯双防三界、3986 体速分支、4903 奇数体', () => {
+  // PEAK_ACCOUNT_BONUS (+40 hp, +10 other stats) applied by default in buildPeakFighterConfig
+  const e4186 = rosterById.get(4186).entry;
+  const withBonus = buildPeakFighterConfig(e4186, e4186.monster);
+  const noBonus = buildPeakFighterConfig(e4186, e4186.monster, {accountBonus: null});
+  assert.equal(withBonus.stats.hp - noBonus.stats.hp, 40);
+  assert.equal(withBonus.stats.atk - noBonus.stats.atk, 10);
+  assert.equal(withBonus.stats.def - noBonus.stats.def, 10);
+  assert.equal(withBonus.stats.spAtk - noBonus.stats.spAtk, 10);
+  assert.equal(withBonus.stats.spDef - noBonus.stats.spDef, 10);
+  assert.equal(withBonus.stats.spd - noBonus.stats.spd, 10);
+
+  // 4800 无极圣武: two-corner mintmarks (2x long_yinyong + xinghui_xiangban)
+  assert.deepEqual(MINTMARKS.long_yinyong.bonus, {hp: 110, atk: 95, def: 0, spAtk: 0, spDef: 0, spd: 0});
+  assert.deepEqual(MINTMARKS.xinghui_xiangban.bonus, {hp: 110, atk: 95, def: 0, spAtk: 0, spDef: 0, spd: 0});
+  assert.equal(defaultArchetypeFor(4800), 'wuji_twocorner');
+  const e4800 = rosterById.get(4800).entry;
+  assert.deepEqual(e4800.archetypes, ['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
+  const cfg4800Two = buildPeakFighterConfig(e4800, e4800.monster);
+  const cfg4800Std = buildPeakFighterConfig(e4800, e4800.monster, {archetype: 'atk_hp'});
+  assert.ok(cfg4800Two.stats.atk > cfg4800Std.stats.atk + 90, '4800 wuji_twocorner must have >90 higher Atk than atk_hp');
+  assert.ok(cfg4800Two.stats.hp > cfg4800Std.stats.hp + 70, '4800 wuji_twocorner must have >70 higher HP than atk_hp');
+
+  // 4995 镇世神岳·玄武: pure dual-def 3x jie_alpha locked in sparring
+  assert.equal(defaultArchetypeFor(4995), 'xuanwu_def');
+  const e4995 = rosterById.get(4995).entry;
+  assert.deepEqual(e4995.archetypes, ['xuanwu_def']);
+  const expected4995 = buildPresetStats(e4995.monster, {
+    mode: 'pvp',
+    evs: {def: 254, spDef: 252, hp: 4},
+    natureId: 'impish',
+    mintmarkIds: ['jie_alpha', 'jie_alpha', 'jie_alpha'],
+    equipment: {suit: 'chenxi_zhixing', goggles: GOGGLES_DEFAULT, title: 'xingguang_zhilv'},
+    accountBonus: PEAK_ACCOUNT_BONUS,
+  });
+  assert.deepEqual(e4995.config.stats, expected4995);
+
+  // 3986 启灵元神: default bulk + hp_spd branch in core
+  assert.equal(defaultArchetypeFor(3986), 'bulk');
+  const e3986 = rosterById.get(3986).entry;
+  assert.deepEqual(e3986.archetypes, ['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']);
+  const cfg3986Spd = buildPeakFighterConfig(e3986, e3986.monster, {archetype: 'hp_spd'});
+  const cfg3986Bulk = buildPeakFighterConfig(e3986, e3986.monster, {archetype: 'bulk'});
+  assert.ok(cfg3986Spd.stats.spd > cfg3986Bulk.stats.spd + 100, '3986 hp_spd must be >100 faster than bulk');
+
+  // 4903 帝录天锋: requireOddHp across all 5 standard archetypes x 2 suits x 3 titles
+  const e4903 = rosterById.get(4903).entry;
+  assert.deepEqual(e4903.archetypes, ARCHETYPE_IDS);
+  for (const arch of ARCHETYPE_IDS) {
+    for (const suit of SUIT_POOL) {
+      for (const title of TITLE_POOL) {
+        const cfg = buildPeakFighterConfig(e4903, e4903.monster, {archetype: arch, suit, title});
+        assert.equal(cfg.stats.hp % 2, 1, `4903 ${arch}/${suit}/${title} maxHP (${cfg.stats.hp}) must stay odd`);
+      }
+    }
   }
 });
 });

@@ -22,11 +22,20 @@ import {
   qilingBlocksStatus,
   qilingBlocksStatDown,
 } from './meta-ops-b10a.mjs';
+import {isSishaGuilingActive} from './meta-ops-b11a.mjs';
+import {yingzhengBlocksStatus} from './meta-ops-b11b.mjs';
+import {
+  kenzhateBlocksStatus,
+  kenzhateBlocksStatDown,
+  xinghuangBlocksStatus,
+  xinghuangBlocksStatDown,
+} from './meta-ops-b12a.mjs';
+import {kongyuanBlocksStatus, gelaonsiImmuneStatus} from './meta-ops-b12b.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onBattleStart', 'onDeploy', 'onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'onDamaged', 'afterDamage', 'afterFoeAction', 'battlePhaseEnd', 'turnEnd', 'unbeatenEnd', 'onKo', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
+export const HOOKS = ['onBattleStart', 'onDeploy', 'onEntry', 'turnStart', 'priority', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'onDamaged', 'afterDamage', 'afterFoeAction', 'battlePhaseEnd', 'turnEnd', 'unbeatenEnd', 'onKo', 'onDefeated', 'onSwitchOut', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
 
 // nextTurns (batch 29 round 2): the next N full rounds, armed by the trigger. Re-arming while active extends the window.
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nextTurns: 'nexts', nTurns: 'turns', nTimes: 'times'};
@@ -400,6 +409,13 @@ function spendCharge(fighter, path) {
 export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false, activeToxic = false} = {}) {
   // 芳馨之祝（3613 遗愿）：可赋予任意队友（即便无魂印），先于 traits 判空检查
   if (kind === 'status' && !bossOnly && moruierBlocksStatus(fighter, battle)) return true;
+  // 4444 百罗鬼帝 四杀鬼囹：4 回合内双方无法附加异常状态（全局场域，先于 traits 判空检查）
+  if (kind === 'status' && !bossOnly && (battle?.boss ?? 0) === 0 && isSishaGuilingActive(battle)) return true;
+  // 3291 瀚宇星皇 星皇之佑（首发 3 回合免控免弱，可赋予任意队友，boss 有效）
+  if (!bossOnly && kind === 'status' && xinghuangBlocksStatus(fighter, battle)) return true;
+  if (!bossOnly && kind === 'statDown' && xinghuangBlocksStatDown(fighter, battle)) return true;
+  // 3407 格劳恩斯觉醒 九劫之痕/百炼之炎（下场可继承给队友 1 回合，先于 traits 判空检查）
+  if (kind === 'status' && !bossOnly && (battle?.boss ?? 0) === 0 && gelaonsiImmuneStatus(fighter, id, battle)) return true;
   if (!fighter?.traits?.length) return false;
   if (kind === 'statDown' && !bossOnly && (battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, kind)) return true;
@@ -413,10 +429,14 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
       if (suojieBlocksStatus(fighter, id)) return true;
       if (zhaoyunBlocksStatus(fighter, battle)) return true;
       if (xieyanBlocksStatus(fighter, battle, {isActiveToxic: activeToxic})) return true;
+      if (yingzhengBlocksStatus(fighter, id, battle)) return true;
+      if (kenzhateBlocksStatus(fighter, battle)) return true;
+      if (kongyuanBlocksStatus(fighter, id, battle)) return true;
     } else if (kind === 'statDown') {
       if (moruierBlocksStatDown(fighter, battle)) return true;
       if (xieyanBlocksStatDown(fighter, battle)) return true;
       if (guangtangBlocksStatDown(fighter, battle)) return true;
+      if (kenzhateBlocksStatDown(fighter, battle)) return true;
     }
   }
   // 圣灵谱尼（圣洁，boss有效）与启灵元神（神启，boss有效）

@@ -47,11 +47,13 @@ function clampPct(val, fallback) {
 export function peakResistance({
   primary = '睡眠',
   secondary = '疲惫',
+  tertiary = null,
   fixedPct = 35,
   percentPct = 35,
   critPct = 35,
   primaryPct = 55,
   secondaryPct = 18,
+  tertiaryPct = null,
   otherPct = 5,
 } = {}) {
   return normalizeResistance({
@@ -62,6 +64,8 @@ export function peakResistance({
     primaryPct,
     secondary,
     secondaryPct,
+    ...(tertiary != null ? {tertiary} : {}),
+    ...(tertiaryPct != null ? {tertiaryPct} : {}),
     otherPct,
   });
 }
@@ -76,7 +80,10 @@ export function normalizeResistance(raw) {
   const primary = resolveStatusId(raw.primary);
   let secondary = resolveStatusId(raw.secondary);
   if (primary != null && secondary === primary) secondary = null;
-  return {
+  let tertiary = resolveStatusId(raw.tertiary);
+  if (tertiary != null && (tertiary === primary || tertiary === secondary)) tertiary = null;
+  const otherPct = clampPct(raw.otherPct, 5);
+  const out = {
     fixedPct: clampPct(raw.fixedPct, 35),
     percentPct: clampPct(raw.percentPct, 35),
     critPct: clampPct(raw.critPct, 35),
@@ -84,8 +91,13 @@ export function normalizeResistance(raw) {
     primaryPct: clampPct(raw.primaryPct, 55),
     secondary,
     secondaryPct: clampPct(raw.secondaryPct, 18),
-    otherPct: clampPct(raw.otherPct, 5),
+    otherPct,
   };
+  if (raw.tertiary != null || raw.tertiaryPct != null) {
+    out.tertiary = tertiary ?? null;
+    out.tertiaryPct = raw.tertiaryPct != null ? clampPct(raw.tertiaryPct, otherPct) : null;
+  }
+  return out;
 }
 
 /**
@@ -98,10 +110,13 @@ export function statusResistancePct(fighter, statusId, ignorePct = 0) {
   const def = STATUS_DEFS[statusId];
   if (!def || def.tab === 3) return 0;
   const heroPrecept = fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
-  let base = heroPrecept ? 0 : (res.otherPct ?? 0);
+  const destinyShelter = fighter?.traitState?.['xituo:destinyShelter']?.a === 1 || fighter?.traitState?.xituoDestinyShelter === true;
+  let base = (heroPrecept || destinyShelter) ? 0 : (res.otherPct ?? 0);
   if (res.byStatusId && res.byStatusId[statusId] != null) {
     base = Number(res.byStatusId[statusId]);
-    if (heroPrecept) {
+    if (destinyShelter && base > 0) {
+      base = 100;
+    } else if (heroPrecept) {
       const vals = Object.values(res.byStatusId).map(Number);
       if (vals.length && base >= Math.max(...vals) && base > 0) base = 100;
     }
@@ -109,10 +124,13 @@ export function statusResistancePct(fighter, statusId, ignorePct = 0) {
   }
   const priPct = res.primary != null ? (res.primaryPct ?? 55) : -1;
   const secPct = res.secondary != null ? (res.secondaryPct ?? 18) : -1;
+  const terPct = (res.tertiary != null && res.tertiaryPct != null) ? res.tertiaryPct : -1;
   if (res.primary != null && statusId === res.primary) {
-    base = heroPrecept && priPct >= secPct ? 100 : priPct;
+    base = (destinyShelter && priPct > 0) || (heroPrecept && priPct >= secPct && priPct >= terPct) ? 100 : priPct;
   } else if (res.secondary != null && statusId === res.secondary) {
-    base = heroPrecept && secPct > priPct ? 100 : secPct;
+    base = (destinyShelter && secPct > 0) || (heroPrecept && secPct > priPct && secPct >= terPct) ? 100 : secPct;
+  } else if (res.tertiary != null && statusId === res.tertiary && res.tertiaryPct != null) {
+    base = (destinyShelter && terPct > 0) || (heroPrecept && terPct > priPct && terPct > secPct) ? 100 : terPct;
   }
   return Math.max(0, Math.min(100, base - (ignorePct || 0)));
 }

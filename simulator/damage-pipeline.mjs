@@ -18,6 +18,12 @@ import {sateDamageCapAndHeal} from './traits/meta-ops-b9b.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
 import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
 import {mixiuli817IncomingMul, gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
+import {bailuoTryBlockAttackByMei, bailuoIgnoresDamageReduce, bailuoIgnoresDamageCap} from './traits/meta-ops-b11a.mjs';
+import {younasiIsAttackImmune} from './traits/meta-ops-b11b.mjs';
+import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from './effects/meta-batch11a.mjs';
+import {younasi2254OutgoingMul, incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
+import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
+import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
 import {
   collectIncomingDefenseSpecs,
@@ -247,6 +253,9 @@ export function runAttackDamagePipeline({
   // 4808 不语子猫 817：下回合对手受到的攻击红伤翻倍
   const mx817Mul = mixiuli817IncomingMul(target, state);
   if (mx817Mul !== 1) extraMuls.push(mx817Mul);
+  // 4717 宇宙胎动 2254：消耗体力上限换取本场永久攻伤增幅
+  const yn2254Mul = younasi2254OutgoingMul(self);
+  if (yn2254Mul !== 1) extraMuls.push(yn2254Mul);
   amount = computeAmpExtraPhase(amount, {
     ampExtraMuls: extraMuls,
     auraEntries,
@@ -270,7 +279,7 @@ export function runAttackDamagePipeline({
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
   const specs = collectIncomingDefenseSpecs(target, 'attack', move);
   const ignoreReducePct = Math.max(0, Math.min(100, strike.ignoreReduce ?? 0));
-  const bypassReduce = ignoreReducePct >= 100;
+  const bypassReduce = ignoreReducePct >= 100 || bailuoIgnoresDamageReduce(self);
   // 火土之烈岩 (effectDes 553)：己方精灵攻击无视对手伤害减少类效果至 50%
   const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && hasHuotuMark(state, side);
   const preMitigate = amount;
@@ -284,6 +293,9 @@ export function runAttackDamagePipeline({
       amount = applyDefenseFlat(specs, amount, traitFlat + specFlat);
     }
   }
+  // 4258 孤虹流星 1717：对手使用属性技能后下 2 回合造成的攻击伤害减少 300 点
+  const atkFlatRed = consumeFoeAtkFlatReduce(self, log);
+  if (atkFlatRed > 0 && amount > 0) amount = Math.max(0, amount - atkFlatRed);
   traces.REDUCE_FLAT = amount;
 
   // 6. REDUCE_PCT (百分比减伤：加算槽限制 ±100，乘算槽 44/50/41/54/额外减伤魂印/威怯/武诛低半血连乘)
@@ -320,6 +332,15 @@ export function runAttackDamagePipeline({
   // 4004 神驰万钧 2549：先手未触发麻痹，当回合受到的攻击伤害减少 70%
   const gl2549Mul = gelaorui2549IncomingMul(target, state);
   if (gl2549Mul !== 1 && !bypassReduce) foeExtraMul *= gl2549Mul;
+  // 4644 协议II·限 2150/2153（1次受攻伤-50%）与 4717 瞬影绝冥 2034（回合受攻伤减免）
+  if (!bypassReduce) {
+    const halfMul = consumeIncomingHalfHit(target, log);
+    if (halfMul !== 1) foeExtraMul *= halfMul;
+    const b11bInMul = incomingMulFromSpecs(target);
+    if (b11bInMul !== 1) foeExtraMul *= b11bInMul;
+    // 4761 琉梦 团队永久「希望」：受攻击伤害额外减少 25%
+    if (state && liumengHasHope(state, 1 - side)) foeExtraMul *= 0.75;
+  }
   const reducePctSpecs = bypassReduce
     ? specs.filter(e => (e.spec.pct ?? 0) < 0)
     : (huotuPierce50
@@ -351,23 +372,24 @@ export function runAttackDamagePipeline({
   if (floorN > 0 && amount > 0) amount = Math.max(amount, floorN);
   traces.FLOOR = amount;
 
-  // 8. CAP (锁伤 125/766、1834 capAndReflectPink 与魂印 damageCap：697 / 魂印「无视伤害限制」可穿透)
+  // 8. CAP (锁伤 125/766、1834 capAndReflectPink 与魂印 damageCap：697 / 魂印「无视伤害限制」/ 鬼祰·魉可穿透)
+  const effectiveIgnoreCap = Boolean(strike.ignoreDamageCap) || bailuoIgnoresDamageCap(self, state);
   const capSpecsPresent = specs.some(e => e.spec.cap != null) || traitCap != null
     || (target.effects || []).some(e => !e.delay && (e.hits == null || e.hits > 0) && e.spec?.op === 'capAndReflectPink');
   const preCap = amount;
-  amount = applyDefenseCap(specs, amount, Boolean(strike.ignoreDamageCap));
-  if (!strike.ignoreDamageCap && traitCap != null && amount > traitCap) {
+  amount = applyDefenseCap(specs, amount, effectiveIgnoreCap);
+  if (!effectiveIgnoreCap && traitCap != null && amount > traitCap) {
     amount = traitCap;
     log(`${target.name} 的特性将受到的伤害限制为 ${traitCap} 点`);
   }
-  const capReflect = applyCapAndReflectSpec(target, amount, {ignoreDamageCap: Boolean(strike.ignoreDamageCap), log});
+  const capReflect = applyCapAndReflectSpec(target, amount, {ignoreDamageCap: effectiveIgnoreCap, log});
   amount = capReflect.amount;
   // 3613 芳馨·茉蕊儿觉醒：选攻锁 1/3 攻击伤害；4354 狂沙之主·萨特进阶：高半血锁 1/2 或 1/4 且限伤时先回 1/2 体力
-  amount = moruierDamageCap(target, amount, {state, isSkillAttackDmg: true, ignoreDamageCap: Boolean(strike.ignoreDamageCap), log});
+  amount = moruierDamageCap(target, amount, {state, isSkillAttackDmg: true, ignoreDamageCap: effectiveIgnoreCap, log});
   amount = sateDamageCapAndHeal(target, self, move, amount, strike.factor ?? 1, {
     state,
     data,
-    ignoreDamageCap: Boolean(strike.ignoreDamageCap),
+    ignoreDamageCap: effectiveIgnoreCap,
     healFn: (who, amt) => {
       const before = who.hp;
       who.hp = Math.min(who.maxHp, who.hp + Math.max(0, Math.floor(amt)));
@@ -375,8 +397,14 @@ export function runAttackDamagePipeline({
     },
     log,
   });
+  // 4444 冥灾鬼烙 800：对手使用属性技能后下 2 回合造成伤害上限 250
+  const atkCap800 = consumeFoeAtkCap(self, log);
+  if (!effectiveIgnoreCap && atkCap800 != null && amount > atkCap800) {
+    amount = atkCap800;
+    log(`${self.name} 受伤害上限限制，本次伤害不超过 ${atkCap800} 点`);
+  }
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
-  if (strike.ignoreDamageCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
+  if (effectiveIgnoreCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
     log(`${self.name} 无视了伤害上限限制`);
   }
   traces.CAP = amount;
@@ -395,6 +423,10 @@ export function runAttackDamagePipeline({
       amount = 0;
       blocked = true;
       log(`${target.name} 处于「八方真武帝」，免疫了本次攻击伤害`);
+    } else if (strike.critHit && hasCritImmuneReflectDirect(target) && amount > 0) {
+      applyCritImmuneReflectDirect(target, self, amount, state, log);
+      amount = 0;
+      blocked = true;
     } else if (strike.foeCritImmune) {
       amount = 0;
       blocked = true;
@@ -424,6 +456,17 @@ export function runAttackDamagePipeline({
       if (amount > 0 && puniTryConsumeXuwuBlock(target, {...move, ignoreDamageImmunity: Boolean(strike.ignoreAttackImmune)}, state, log)) {
         amount = 0;
         blocked = true;
+      }
+      // 4444 百罗鬼帝 鬼祰·魅：直到下回合结束抵挡对手的攻击
+      if (amount > 0 && !strike.ignoreAttackImmune && bailuoTryBlockAttackByMei(target, state, log)) {
+        amount = 0;
+        blocked = true;
+      }
+      // 4717 原始黑洞·尤纳斯 1919：未破功前常驻免疫对手攻击技能（可被穿盔/无视攻击免疫穿透）
+      if (amount > 0 && !strike.ignoreAttackImmune && younasiIsAttackImmune(target, state)) {
+        amount = 0;
+        blocked = true;
+        log(`${target.name} 魂印生效，免疫了 ${self.name} 的攻击技能`);
       }
       // 4808 步夜之靴 1011：免疫攻击红伤并直接扣除对手等量体力（遇带消回合的攻击技当回合直接失效）
       if (amount > 0 && !strike.ignoreAttackImmune) {

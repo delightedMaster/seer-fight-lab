@@ -23,9 +23,11 @@ def main() -> None:
     p.add_argument("--dir", type=str, required=True, help="Checkpoint directory containing updXXXX_6v6.pt / best_6v6.pt")
     p.add_argument("--bc-ckpt", type=str, default="", help="Optional explicit BC baseline checkpoint to include")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"])
-    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"])
+    p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random", "resist_only"])
     p.add_argument("--build-profile", type=str, default="checkpoints_30p_6v6_sports/build_profile_final.json")
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
+    p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles")
     p.add_argument("--sparring-max", type=int, default=2)
     p.add_argument("--games", type=int, default=64, help="Even number of mirrored 6v6 Core games per opponent")
     p.add_argument("--games-sparring", type=int, default=0, help="Asymmetric Core-vs-Sparring games per checkpoint")
@@ -39,7 +41,7 @@ def main() -> None:
 
     ckpt_dir = Path(args.dir)
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
-    profile_arg = args.build_profile if (args.build_mode == "random" and Path(args.build_profile).exists()) else None
+    profile_arg = args.build_profile if (args.build_mode in ("random", "resist_only") and args.build_profile and Path(args.build_profile).exists()) else None
 
     cands: list[Path] = []
     if args.bc_ckpt and Path(args.bc_ckpt).exists():
@@ -62,17 +64,18 @@ def main() -> None:
         num_workers=args.workers,
         envs_per_worker=args.envs_per_worker,
         team_size=6,
-        rule_mode="sports",
+        rule_mode=args.rule_mode,
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode=args.obs_mode,
         pool_mode=args.pool_mode,
+        pool_file=args.pool_file,
         sparring_rate=0.0,
         sparring_max=args.sparring_max,
     ) as env:
         core_allowed = env.core_indices if args.pool_mode != "all" else None
         teams, seeds = make_mirrored_teams(
-            env.roster, args.games, rule_mode="sports", seed=args.seed, allowed_indices=core_allowed
+            env.roster, args.games, rule_mode=args.rule_mode, seed=args.seed, allowed_indices=core_allowed
         )
         use_spar = args.games_sparring > 0 and len(env.sparring_indices) > 0
         sp_teams, sp_seeds = (
@@ -81,7 +84,7 @@ def main() -> None:
                 args.games_sparring,
                 env.core_indices,
                 env.sparring_indices,
-                rule_mode="sports",
+                rule_mode=args.rule_mode,
                 sparring_max=args.sparring_max,
                 seed=args.seed + 1,
             )

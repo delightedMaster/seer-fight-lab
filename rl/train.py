@@ -533,6 +533,7 @@ def run_eval_only_worker(args: argparse.Namespace) -> None:
         build_profile=args.build_profile,
         obs_mode=args.obs_mode,
         pool_mode=args.pool_mode,
+        pool_file=args.pool_file,
         sparring_rate=0.0,
         sparring_max=args.sparring_max,
     ) as eval_env:
@@ -627,6 +628,7 @@ def train(args: argparse.Namespace) -> None:
                     build_profile=args.build_profile,
                     obs_mode=args.obs_mode,
                     pool_mode=args.pool_mode,
+                    pool_file=args.pool_file,
                     sparring_rate=0.0,
                     sparring_max=args.sparring_max,
                 )
@@ -641,6 +643,7 @@ def train(args: argparse.Namespace) -> None:
                 build_profile=args.build_profile,
                 obs_mode=args.obs_mode,
                 pool_mode=args.pool_mode,
+                pool_file=args.pool_file,
                 sparring_rate=0.0,
                 sparring_max=args.sparring_max,
             )
@@ -891,6 +894,8 @@ def train(args: argparse.Namespace) -> None:
             ]
             if args.build_profile:
                 cmd.extend(["--build-profile", str(args.build_profile)])
+            if args.pool_file:
+                cmd.extend(["--pool-file", str(args.pool_file)])
             eval_proc = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parent))
             eval_pending_info = {
                 "update": upd,
@@ -1264,10 +1269,11 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Train Seer 1v1-6v6 RL Entity Transformer via MaskablePPO + PFSP")
     p.add_argument("--team-size", type=int, default=1, help="Monsters per team (1 for 1v1, 3 for 3v3, 6 for 6v6)")
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"], help="sports (限2<=2, 限3<=3) or wild")
-    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random"], help="fixed Peak preset or random/co-evolution build sampling")
+    p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random", "resist_only"], help="fixed preset, random full build sampling, or resist_only (fixed EV/mintmark + co-evolved resistance/suit/title)")
     p.add_argument("--build-profile", type=str, default=None, help="Optional JSON path with outer co-evolution build weights")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"], help="Observation visibility: live (real PvP Fog-of-War) or full")
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"], help="Roster pool split: core_vs_sparring (Side A core, Side B injects sparring), core (both core), or all")
+    p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles (auto-loads simulator/wild-pool.json in wild mode if present)")
     p.add_argument("--sparring-rate", type=float, default=0.0, help="Probability (0..1) of injecting sparring opponents on Side B in non-SP envs (0=pure core)")
     p.add_argument("--sparring-max", type=int, default=2, help="Max sparring monsters injected per opponent team")
     p.add_argument("--workers", type=int, default=4)

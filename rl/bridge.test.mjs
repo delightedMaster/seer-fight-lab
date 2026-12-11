@@ -146,14 +146,14 @@ test('rl/roster.mjs enforces competitive sports restriction pool (限2<=2, 限3<
   assert.equal(isLegalSelection([...l2.slice(0, 3), ...l3.slice(0, 3)], 'wild'), true, 'wild mode allows >2 限2');
 });
 
-test('rl/bridge.mjs supports --build-mode random (2 suits x 3 titles x 4 archetypes x 6 core resistances)', async () => {
+test('rl/bridge.mjs supports --build-mode random (2 suits x 3 titles x 5 archetypes x 6 core resistances)', async () => {
   const bridge = startBridge(4, 6, ['--build-mode', 'random']);
   try {
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.build_mode, 'random');
     assert.deepEqual(info.build_spaces.suits, ['chenxi_zhixing', 'yingyi_caijue']);
     assert.equal(info.build_spaces.titles.length, 3);
-    assert.equal(info.build_spaces.archetypes.length, 4);
+    assert.equal(info.build_spaces.archetypes.length, 5);
     assert.equal(info.build_spaces.resistances.length, 6);
 
     const reset = await bridge.send({
@@ -491,15 +491,15 @@ test('Core vs Sparring pool split, role-driven build trainability/locking, and p
     assert.equal(cfgs[1].resistance.secondary, resolveStatusId('疲惫'), 'random mode keeps sparring 4947 secondary=疲惫');
   }
 
-  // Role-driven trainability: 4354 (promoted to core) unlocks all 4 odd-HP archetypes + 6 resistances;
-  // when role='sparring', it automatically re-locks to ['sate_odd_hp'] + 疲惫/害怕.
+  // Role-driven trainability: 4354 (promoted to core) unlocks all 5 standard archetypes (with auto odd-HP) + 6 resistances;
+  // when role='sparring', it automatically re-locks to ['atk_hp'] + 疲惫/害怕.
   const idx4354 = roster.findIndex(r => r.id === 4354);
   const e4354 = roster[idx4354];
   assert.equal(e4354.role, 'core');
   assert.equal(e4354.trainableBuild, true);
-  assert.deepEqual(e4354.archetypes, ['sate_odd_hp', 'atk_spd', 'hp_spd', 'bulk']);
+  assert.deepEqual(e4354.archetypes, ['atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
   assert.equal(e4354.fixedResistance, null);
-  assert.deepEqual(allowedArchetypesFor(4354, 'sparring'), ['sate_odd_hp']);
+  assert.deepEqual(allowedArchetypesFor(4354, 'sparring'), ['atk_hp']);
   assert.equal(fixedResistanceFor(4354, 'sparring').primary, '疲惫');
   for (const arch of e4354.archetypes) {
     for (const suit of SUIT_POOL) {
@@ -526,7 +526,7 @@ test('Core vs Sparring pool split, role-driven build trainability/locking, and p
   assert.equal(roster[idx4930].trainableBuild, false);
   assert.equal(roster[idx4930].archetypes.length, 1);
   assert.ok(roster[idx4930].fixedResistance != null);
-  assert.equal(allowedArchetypesFor(4930, 'core').length, 4);
+  assert.equal(allowedArchetypesFor(4930, 'core').length, 5);
   assert.equal(fixedResistanceFor(4930, 'core'), null);
 
   // 4004 mechanic constraint: never samples Paralysis (ID 5) even if promoted to core
@@ -572,7 +572,7 @@ test('Core vs Sparring pool split, role-driven build trainability/locking, and p
     const info4354 = info.roster.find(r => r.id === 4354);
     assert.equal(info4354.trainableBuild, true);
     assert.equal(info4354.fixedResistance, null);
-    assert.deepEqual(info4354.archetypes, ['sate_odd_hp', 'atk_spd', 'hp_spd', 'bulk']);
+    assert.deepEqual(info4354.archetypes, ['atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
     const info4661 = info.roster.find(r => r.id === 4661);
     assert.equal(info4661.trainableBuild, false);
     assert.equal(info4661.fixedResistance.primary, '疲惫');
@@ -598,5 +598,203 @@ test('Core vs Sparring pool split, role-driven build trainability/locking, and p
     }
   } finally {
     bridge.close();
+  }
+});
+
+test('rl/builds.mjs resist_only locks EV/mintmark archetype while sampling resistance, suit, and title', async () => {
+  const {sampleTeamBuildConfigs, buildPeakFighterConfig, defaultOrAllowedArchetypeFor} = await import('./builds.mjs');
+  const {roster} = loadReadyRoster(null, {ruleMode: 'wild'});
+  const idx4186 = roster.findIndex(r => r.id === 4186);
+  const idx4950 = roster.findIndex(r => r.id === 4950);
+  const idx5000 = roster.findIndex(r => r.id === 5000);
+  const idx3577 = roster.findIndex(r => r.id === 3577);
+  const team = [idx4186, idx4950, idx5000, idx3577, 0, 1];
+
+  const suitsSeen = new Set();
+  const titlesSeen = new Set();
+  const res4186Seen = new Set();
+  let state = 13579;
+  const rand = () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  for (let i = 0; i < 40; i++) {
+    const cfgs = sampleTeamBuildConfigs(roster, team, rand, null, {lockArchetypes: true});
+    const suit = cfgs[0].equipment?.suit;
+    const title = cfgs[0].equipment?.title;
+    suitsSeen.add(suit);
+    titlesSeen.add(title);
+    for (let k = 0; k < team.length; k++) {
+      const entry = roster[team[k]];
+      const expected = buildPeakFighterConfig(entry, entry.monster, {
+        suit,
+        title,
+        archetype: defaultOrAllowedArchetypeFor(entry.id, entry),
+      });
+      assert.deepEqual(cfgs[k].stats, expected.stats, `stats of #${entry.id} must match locked default archetype`);
+    }
+    const r4186 = cfgs[0].resistance;
+    if (r4186?.primary != null) res4186Seen.add(r4186.primary);
+  }
+  assert.equal(suitsSeen.size, 2, 'resist_only still samples both suits');
+  assert.equal(titlesSeen.size, 3, 'resist_only still samples all 3 titles');
+  assert.ok(res4186Seen.size >= 4, `resist_only still samples core resistances (saw ${res4186Seen.size})`);
+});
+
+test('rl/roster.mjs and rl/bridge.mjs support independent wild --pool-file and --build-mode resist_only', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'seer-wild-pool-'));
+  const poolPath = path.join(tmpDir, 'wild-pool.json');
+  const wildCoreIds = [4186, 4000, 4800, 5000, 3577, 4444, 4258, 4950];
+  fs.writeFileSync(poolPath, JSON.stringify({
+    defaultRole: 'sparring',
+    core: wildCoreIds,
+  }), 'utf8');
+  try {
+    const sportsLoaded = loadReadyRoster(null, {ruleMode: 'sports'});
+    const wildLoaded = loadReadyRoster(null, {ruleMode: 'wild', poolFile: poolPath});
+    assert.equal(wildLoaded.poolFile, poolPath);
+    assert.deepEqual(
+      wildLoaded.coreIndices.map(i => wildLoaded.roster[i].id).sort((a, b) => a - b),
+      [...wildCoreIds].sort((a, b) => a - b),
+    );
+    // Sports pool stays untouched even when wild pool promotes 4444/4258 to core
+    const sports4444 = sportsLoaded.roster.find(r => r.id === 4444);
+    const wild4444 = wildLoaded.roster.find(r => r.id === 4444);
+    assert.equal(sports4444.role, 'sparring');
+    assert.equal(wild4444.role, 'core');
+    assert.equal(wild4444.trainableBuild, true);
+    assert.equal(wild4444.fixedResistance, null);
+
+    const bridge = startBridge(2, 6, [
+      '--rule-mode', 'wild',
+      '--build-mode', 'resist_only',
+      '--pool-mode', 'core_vs_sparring',
+      '--pool-file', poolPath,
+    ]);
+    try {
+      const info = await bridge.send({cmd: 'info'});
+      assert.equal(info.rule_mode, 'wild');
+      assert.equal(info.build_mode, 'resist_only');
+      assert.equal(info.pool_file, poolPath);
+      assert.equal(info.core_indices.length, wildCoreIds.length);
+      assert.equal(info.sparring_indices.length, info.roster.length - wildCoreIds.length);
+      const b4444 = info.roster.find(r => r.id === 4444);
+      assert.equal(b4444.role, 'core');
+      assert.equal(b4444.defaultArchetype, 'atk_hp_hp');
+      const rst = await bridge.send({cmd: 'reset_batch', seeds: [7001, 7002]});
+      assert.equal(rst.ok, true);
+    } finally {
+      bridge.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, {recursive: true, force: true});
+  }
+});
+
+test('rl/peak-script-bot.mjs V2 covers all 67 READY spirits and enforces Chongju 7-layer condition rules', async () => {
+  const {loadPeakScriptBot, createPeakScriptMemory, pickPeakScriptAction} = await import('./peak-script-bot.mjs');
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {data, roster} = loadReadyRoster(null, {ruleMode: 'wild'});
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const scriptCfg = loadPeakScriptBot(data);
+
+  // 1. Full 67/67 coverage & valid move IDs
+  assert.equal(scriptCfg.loaded, true);
+  assert.ok(roster.length >= 67, `expected >=67 READY monsters, got ${roster.length}`);
+  assert.ok(scriptCfg.chongjuCount >= 35, `expected >=35 chongju_empirical monsters, got ${scriptCfg.chongjuCount}`);
+  const specialTokens = new Set(['5', '切走', '1000001', '100070']);
+  for (const r of roster) {
+    const rule = scriptCfg.monsterScripts.get(r.id);
+    assert.ok(rule, `missing PeakScript V2 rule for READY monster #${r.id} (${r.name})`);
+    assert.ok(['stall_heal', 'standard_heal', 'no_heal'].includes(rule.healProfile), `invalid healProfile on #${r.id}`);
+    const checkTokens = (toks, label) => {
+      if (!toks) return;
+      for (const tok of toks) {
+        if (specialTokens.has(tok)) continue;
+        assert.ok(moveById.has(Number(tok)), `invalid move token ${tok} in #${r.id}.${label}`);
+      }
+    };
+    checkTokens(rule.entry?.get('default'), 'entry');
+    checkTokens(rule.kill?.get('default'), 'kill');
+    checkTokens(rule.onFoeBoost, 'onFoeBoost');
+    checkTokens(rule.onNoImmunity, 'onNoImmunity');
+    checkTokens(rule.cycle?.get('default'), 'cycle');
+  }
+
+  const byId = (id) => roster.find(r => r.id === id);
+  const mkDuel = (id0, id1) => createBattle({
+    seed: 901,
+    mode: 'experimental',
+    teams: [[structuredClone(byId(id0).config)], [structuredClone(byId(id1).config)]],
+  }, data);
+
+  // 2. Layer 1: PP refill triggers when all attack moves (or ppPriority key cycle move) hit 0 PP
+  {
+    const st = mkDuel(4766, 4186);
+    for (const m of st.fighters[0].moves) {
+      const mv = moveById.get(m.id);
+      if (mv && Number(mv.Category) !== 4) m.pp = 0;
+    }
+    const mem = createPeakScriptMemory();
+    const act = pickPeakScriptAction(st, 0, scriptCfg, mem, data, moveById);
+    assert.equal(act, 6, 'Layer 1: all-dry attack PP must trigger vitality potion (action 6)');
+  }
+
+  // 3. Layer 2: Priority KO beats HP potion healing even for stall_heal at low HP
+  {
+    const st = mkDuel(3637, 4186); // 3637 萨瑞卡 (stall_heal)
+    st.fighters[0].hp = Math.floor(st.fighters[0].maxHp * 0.25);
+    st.fighters[1].hp = 1;
+    const mem = createPeakScriptMemory();
+    const act = pickPeakScriptAction(st, 0, scriptCfg, mem, data, moveById);
+    assert.ok(act >= 0 && act <= 4, `Layer 2: priority KO must beat HP healing, got action ${act}`);
+    const reg = st.fighters[0].moves.filter(m => !m.fifth);
+    const fifth = st.fighters[0].moves.find(m => m.fifth);
+    const chosenSlot = act < 4 ? reg[act] : fifth;
+    const chosenMv = moveById.get(chosenSlot.id);
+    assert.ok(Number(chosenMv.Priority ?? 0) > 0, `Layer 2: expected priority move, got ${chosenMv.Name} (prio=${chosenMv.Priority})`);
+  }
+
+  // 4. Layer 3: Heal profiles (stall_heal vs standard_heal vs no_heal) and consecutive heal cap
+  {
+    // stall_heal (#3637): heals at 55% HP up to 3 consecutive times, then stops healing
+    const stStall = mkDuel(3637, 4186);
+    stStall.fighters[0].hp = Math.floor(stStall.fighters[0].maxHp * 0.55);
+    const memStall = createPeakScriptMemory();
+    assert.equal(pickPeakScriptAction(stStall, 0, scriptCfg, memStall, data, moveById), 5, 'stall_heal heals at 55% HP (#1)');
+    assert.equal(pickPeakScriptAction(stStall, 0, scriptCfg, memStall, data, moveById), 5, 'stall_heal heals at 55% HP (#2)');
+    assert.equal(pickPeakScriptAction(stStall, 0, scriptCfg, memStall, data, moveById), 5, 'stall_heal heals at 55% HP (#3)');
+    assert.notEqual(pickPeakScriptAction(stStall, 0, scriptCfg, memStall, data, moveById), 5, 'stall_heal stops after 3 consecutive heals');
+
+    // standard_heal (#4766): does NOT heal at 60% HP, DOES heal at 35% HP
+    const stStd = mkDuel(4766, 4186);
+    stStd.fighters[0].hp = Math.floor(stStd.fighters[0].maxHp * 0.60);
+    assert.notEqual(pickPeakScriptAction(stStd, 0, scriptCfg, createPeakScriptMemory(), data, moveById), 5, 'standard_heal does not heal at 60% HP');
+    stStd.fighters[0].hp = Math.floor(stStd.fighters[0].maxHp * 0.35);
+    assert.equal(pickPeakScriptAction(stStd, 0, scriptCfg, createPeakScriptMemory(), data, moveById), 5, 'standard_heal heals at 35% HP');
+
+    // no_heal (#4186): does NOT heal at 35% HP
+    const stNoHeal = mkDuel(4186, 4766);
+    stNoHeal.fighters[0].hp = Math.floor(stNoHeal.fighters[0].maxHp * 0.35);
+    assert.notEqual(pickPeakScriptAction(stNoHeal, 0, scriptCfg, createPeakScriptMemory(), data, moveById), 5, 'no_heal does not heal at 35% HP');
+  }
+
+  // 5. Layer 6: Opponent stat-boost (>= +2) triggers onFoeBoost dispel/steal move
+  {
+    const stBoost = mkDuel(4186, 4766);
+    stBoost.fighters[1].stages.atk = 2;
+    const act = pickPeakScriptAction(stBoost, 0, scriptCfg, createPeakScriptMemory(), data, moveById);
+    assert.ok(act >= 0 && act <= 4, `Layer 6: expected move action, got ${act}`);
+    const reg = stBoost.fighters[0].moves.filter(m => !m.fifth);
+    const fifth = stBoost.fighters[0].moves.find(m => m.fifth);
+    const chosenId = String((act < 4 ? reg[act] : fifth).id);
+    const expectedBoostSet = new Set(scriptCfg.monsterScripts.get(4186).onFoeBoost);
+    assert.ok(expectedBoostSet.has(chosenId), `Layer 6: expected onFoeBoost move in ${[...expectedBoostSet]}, got ${chosenId}`);
   }
 });

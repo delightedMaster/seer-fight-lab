@@ -7,6 +7,7 @@ import {
 } from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, clearSelfDown} from './conditional-stage.mjs';
+import {peiteOnStatUpClearedOrStolen} from '../traits/meta-ops-b11b.mjs';
 
 export const META_BATCH1_SHAPES = {
   // 圣甲·盖亚 (3056)
@@ -84,6 +85,10 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
     victim.traitState['counter:fengxie'] = fx;
     ctx.addShield?.(victim, 400);
     ctx.log?.(`${victim.name} 能力提升被消除，获得 1 层封邪之嶂（${fx.n}/4）与 400 点护盾`);
+    fired = true;
+  }
+  // 逆魂·佩特菲德进阶 (4163 / 1690): 能力提升被消除或吸取则 100% 石化，未触发则消对手回合 + 1/3 护盾
+  if (peiteOnStatUpClearedOrStolen(victim, attacker, clearedCount, ctx)) {
     fired = true;
   }
   for (const fx of [...(victim.effects || [])]) {

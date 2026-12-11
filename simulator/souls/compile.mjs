@@ -25,6 +25,8 @@ import {compileMetaBatch7Soul} from './grammar-meta-batch7.mjs'; // meta batch 7
 import {compileMetaBatch8Soul} from './grammar-meta-batch8.mjs'; // meta batch 8 souls (4947, 4661)
 import {compileMetaBatch9Soul} from './grammar-meta-batch9.mjs'; // meta batch 9 sparring souls (4599, 3414, 3613, 4421, 4354, 4554)
 import {compileMetaBatch10Soul} from './grammar-meta-batch10.mjs'; // meta batch 10 souls (5000, 3577, 3986, 3739, 4808, 4125, 4004)
+import {compileMetaBatch11Soul} from './grammar-meta-batch11.mjs'; // meta batch 11 sparring souls (4444, 4258, 4644, 4921, 4468, 4717, 4163)
+import {compileMetaBatch12Soul} from './grammar-meta-batch12.mjs'; // meta batch 12 sparring souls (4749, 3291, 4732, 4942, 4586, 3407, 4622, 4761)
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -275,6 +277,16 @@ export function compileSoulText(source) {
   if(meta10){
     try{validateTraits(meta10.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
     return meta10;
+  }
+  const meta11=compileMetaBatch11Soul(text);
+  if(meta11){
+    try{validateTraits(meta11.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
+    return meta11;
+  }
+  const meta12=compileMetaBatch12Soul(text);
+  if(meta12){
+    try{validateTraits(meta12.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
+    return meta12;
   }
   // These markers change scope/activation. Never discard them as formatting. A clause containing one is only
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.
