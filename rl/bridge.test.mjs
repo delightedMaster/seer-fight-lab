@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 import {isLegalSelection, loadReadyRoster, sampleMatchupTeams} from './roster.mjs';
-import {FIXED_RESISTANCE_BY_ID, sampleTeamBuildConfigs} from './builds.mjs';
+import fs from 'node:fs';
+import {
+  FIXED_RESISTANCE_BY_ID,
+  allowedArchetypesFor,
+  fixedResistanceFor,
+  buildPeakFighterConfig,
+  sampleTeamBuildConfigs,
+  SUIT_POOL,
+  TITLE_POOL,
+} from './builds.mjs';
 import {resolveStatusId} from '../simulator/resistance.mjs';
 
 function startBridge(envs = 16, teamSize = 1, extraArgs = []) {
@@ -447,15 +456,21 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   }
 });
 
-test('Core vs Sparring pool split, per-env sparring injection, and fixed resistances for 4661/4947', async () => {
+test('Core vs Sparring pool split, role-driven build trainability/locking, and per-env sparring injection', async () => {
   const {roster, coreIndices, sparringIndices, exclusiveGroups} = loadReadyRoster();
-  assert.equal(coreIndices.length, 37, '37 core monsters');
-  assert.equal(sparringIndices.length, 8, '8 sparring monsters (Batch 8: 4947, 4661 + Batch 9: 4599, 3414, 3613, 4421, 4354, 4554)');
+  const metaJson = JSON.parse(fs.readFileSync(new URL('../simulator/meta-top20.json', import.meta.url), 'utf8'));
+  const expectedCoreIds = metaJson.monsters.filter(m => m.role !== 'sparring').map(m => m.id).sort((a, b) => a - b);
+  const expectedSparIds = metaJson.monsters.filter(m => m.role === 'sparring').map(m => m.id).sort((a, b) => a - b);
+
+  assert.equal(coreIndices.length, expectedCoreIds.length, 'coreIndices count matches meta-top20.json');
+  assert.equal(sparringIndices.length, expectedSparIds.length, 'sparringIndices count matches meta-top20.json');
+  const coreIds = coreIndices.map(i => roster[i].id).sort((a, b) => a - b);
   const sparIds = sparringIndices.map(i => roster[i].id).sort((a, b) => a - b);
-  assert.deepEqual(sparIds, [3414, 3613, 4354, 4421, 4554, 4599, 4661, 4947]);
+  assert.deepEqual(coreIds, expectedCoreIds);
+  assert.deepEqual(sparIds, expectedSparIds);
   const sparSet = new Set(sparringIndices);
 
-  // Verify fixed resistances for 4661 (疲惫55/害怕18) and 4947 (害怕55/疲惫18) in BOTH fixed & random modes
+  // Verify fixed resistances for sparring 4661 (疲惫55/害怕18) and 4947 (害怕55/疲惫18) in BOTH fixed & random modes
   const idx4661 = roster.findIndex(r => r.id === 4661);
   const idx4947 = roster.findIndex(r => r.id === 4947);
   assert.ok(FIXED_RESISTANCE_BY_ID[4661] && FIXED_RESISTANCE_BY_ID[4947]);
@@ -470,15 +485,61 @@ test('Core vs Sparring pool split, per-env sparring injection, and fixed resista
   const rand = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296; };
   for (let trial = 0; trial < 20; trial++) {
     const cfgs = sampleTeamBuildConfigs(roster, [idx4661, idx4947], rand, null);
-    assert.equal(cfgs[0].resistance.primary, resolveStatusId('疲惫'), 'random mode keeps 4661 primary=疲惫');
-    assert.equal(cfgs[0].resistance.secondary, resolveStatusId('害怕'), 'random mode keeps 4661 secondary=害怕');
-    assert.equal(cfgs[1].resistance.primary, resolveStatusId('害怕'), 'random mode keeps 4947 primary=害怕');
-    assert.equal(cfgs[1].resistance.secondary, resolveStatusId('疲惫'), 'random mode keeps 4947 secondary=疲惫');
+    assert.equal(cfgs[0].resistance.primary, resolveStatusId('疲惫'), 'random mode keeps sparring 4661 primary=疲惫');
+    assert.equal(cfgs[0].resistance.secondary, resolveStatusId('害怕'), 'random mode keeps sparring 4661 secondary=害怕');
+    assert.equal(cfgs[1].resistance.primary, resolveStatusId('害怕'), 'random mode keeps sparring 4947 primary=害怕');
+    assert.equal(cfgs[1].resistance.secondary, resolveStatusId('疲惫'), 'random mode keeps sparring 4947 secondary=疲惫');
+  }
+
+  // Role-driven trainability: 4354 (promoted to core) unlocks all 4 odd-HP archetypes + 6 resistances;
+  // when role='sparring', it automatically re-locks to ['sate_odd_hp'] + 疲惫/害怕.
+  const idx4354 = roster.findIndex(r => r.id === 4354);
+  const e4354 = roster[idx4354];
+  assert.equal(e4354.role, 'core');
+  assert.equal(e4354.trainableBuild, true);
+  assert.deepEqual(e4354.archetypes, ['sate_odd_hp', 'atk_spd', 'hp_spd', 'bulk']);
+  assert.equal(e4354.fixedResistance, null);
+  assert.deepEqual(allowedArchetypesFor(4354, 'sparring'), ['sate_odd_hp']);
+  assert.equal(fixedResistanceFor(4354, 'sparring').primary, '疲惫');
+  for (const arch of e4354.archetypes) {
+    for (const suit of SUIT_POOL) {
+      for (const title of TITLE_POOL) {
+        const c = buildPeakFighterConfig(e4354, e4354.monster, {archetype: arch, suit, title});
+        assert.equal(c.stats.hp % 2, 1, `4354 ${arch}/${suit}/${title} maxHP (${c.stats.hp}) must stay odd`);
+      }
+    }
+  }
+  const seen4354Res = new Set();
+  const seen4354Spd = new Set();
+  for (let trial = 0; trial < 60; trial++) {
+    const [cfg] = sampleTeamBuildConfigs(roster, [idx4354], rand, null);
+    assert.equal(cfg.stats.hp % 2, 1, 'sampled 4354 must always have odd maxHP');
+    seen4354Res.add(cfg.resistance.primary);
+    seen4354Spd.add(cfg.stats.spd);
+  }
+  assert.ok(seen4354Res.size >= 4, `core 4354 should sample diverse primary resistances (got ${seen4354Res.size})`);
+  assert.ok(seen4354Spd.size >= 3, `core 4354 should sample diverse archetypes (got ${seen4354Spd.size} distinct speeds)`);
+
+  // Demoted sparring monster without custom entry (e.g. 4930) auto-locks archetype & resistance in sparring, unlocks in core
+  const idx4930 = roster.findIndex(r => r.id === 4930);
+  assert.equal(roster[idx4930].role, 'sparring');
+  assert.equal(roster[idx4930].trainableBuild, false);
+  assert.equal(roster[idx4930].archetypes.length, 1);
+  assert.ok(roster[idx4930].fixedResistance != null);
+  assert.equal(allowedArchetypesFor(4930, 'core').length, 4);
+  assert.equal(fixedResistanceFor(4930, 'core'), null);
+
+  // 4004 mechanic constraint: never samples Paralysis (ID 5) even if promoted to core
+  const e4004Core = {...roster.find(r => r.id === 4004), role: 'core', trainableBuild: true};
+  for (let trial = 0; trial < 40; trial++) {
+    const [cfg] = sampleTeamBuildConfigs([e4004Core], [0], rand, null);
+    assert.notEqual(cfg.resistance.primary, resolveStatusId('麻痹'));
+    assert.notEqual(cfg.resistance.secondary, resolveStatusId('麻痹'));
   }
 
   // Verify sampleMatchupTeams keeps Side A strictly Core while Side B injects sparring at rate=1.0
   let bSaw4661 = false, bSaw4947 = false;
-  for (let t = 0; t < 120; t++) {
+  for (let t = 0; t < 180; t++) {
     const [teamA, teamB] = sampleMatchupTeams(roster, 6, {
       coreIndices,
       sparringIndices,
@@ -506,8 +567,15 @@ test('Core vs Sparring pool split, per-env sparring injection, and fixed resista
   try {
     const info = await bridge.send({cmd: 'info'});
     assert.equal(info.pool_mode, 'core_vs_sparring');
-    assert.equal(info.core_indices.length, 37);
-    assert.equal(info.sparring_indices.length, 8);
+    assert.equal(info.core_indices.length, expectedCoreIds.length);
+    assert.equal(info.sparring_indices.length, expectedSparIds.length);
+    const info4354 = info.roster.find(r => r.id === 4354);
+    assert.equal(info4354.trainableBuild, true);
+    assert.equal(info4354.fixedResistance, null);
+    assert.deepEqual(info4354.archetypes, ['sate_odd_hp', 'atk_spd', 'hp_spd', 'bulk']);
+    const info4661 = info.roster.find(r => r.id === 4661);
+    assert.equal(info4661.trainableBuild, false);
+    assert.equal(info4661.fixedResistance.primary, '疲惫');
     const sparVocabSet = new Set(sparringIndices.map(i => info.monster_vocab[String(roster[i].id)]));
 
     const cfgResp = await bridge.send({cmd: 'set_pool_config', env_sparring_rates: [0.0, 1.0], sparring_max: 2});

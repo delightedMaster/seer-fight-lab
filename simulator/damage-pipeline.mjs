@@ -15,6 +15,9 @@ import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
 import {moruierDamageCap, sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {sateDamageCapAndHeal} from './traits/meta-ops-b9b.mjs';
+import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
+import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
+import {mixiuli817IncomingMul, gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
 import {
   collectIncomingDefenseSpecs,
@@ -241,6 +244,9 @@ export function runAttackDamagePipeline({
   // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，攻击伤害额外提升 8%
   const qhOut = qionghuaOutgoingMul(self);
   if (qhOut !== 1) extraMuls.push(qhOut);
+  // 4808 不语子猫 817：下回合对手受到的攻击红伤翻倍
+  const mx817Mul = mixiuli817IncomingMul(target, state);
+  if (mx817Mul !== 1) extraMuls.push(mx817Mul);
   amount = computeAmpExtraPhase(amount, {
     ampExtraMuls: extraMuls,
     auraEntries,
@@ -293,6 +299,9 @@ export function runAttackDamagePipeline({
   if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') && self.hp * 2 < self.maxHp) {
     selfPenaltyMul *= 0.5;
   }
+  // 4125 宙变之殢：每有 1 层，每次在场前 1 回合造成的非真实伤害减少一半
+  const leoScale = leonidaNonTrueDmgScale(self, state);
+  if (leoScale !== 1) selfPenaltyMul *= leoScale;
   let foeExtraMul = 1;
   // 天启星魂星盘转动当回合/下回合 99% 额外减伤（可被无视减伤 100% 穿透）
   const dialGuard = target.traitState?.['star:dialGuard'];
@@ -308,6 +317,9 @@ export function runAttackDamagePipeline({
   // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，受到的攻击伤害额外减少 4%
   const qhIn = qionghuaIncomingMul(target);
   if (qhIn !== 1 && !bypassReduce) foeExtraMul *= qhIn;
+  // 4004 神驰万钧 2549：先手未触发麻痹，当回合受到的攻击伤害减少 70%
+  const gl2549Mul = gelaorui2549IncomingMul(target, state);
+  if (gl2549Mul !== 1 && !bypassReduce) foeExtraMul *= gl2549Mul;
   const reducePctSpecs = bypassReduce
     ? specs.filter(e => (e.spec.pct ?? 0) < 0)
     : (huotuPierce50
@@ -404,6 +416,25 @@ export function runAttackDamagePipeline({
           state, ignoreAttackImmune: Boolean(strike.ignoreAttackImmune), log,
         });
         if (sorenRes.blocked) {
+          amount = 0;
+          blocked = true;
+        }
+      }
+      // 5000 圣灵谱尼 虚无：受攻伤后抵挡下 1 次技能伤害（仅挡红伤，不挡命中效果）
+      if (amount > 0 && puniTryConsumeXuwuBlock(target, {...move, ignoreDamageImmunity: Boolean(strike.ignoreAttackImmune)}, state, log)) {
+        amount = 0;
+        blocked = true;
+      }
+      // 4808 步夜之靴 1011：免疫攻击红伤并直接扣除对手等量体力（遇带消回合的攻击技当回合直接失效）
+      if (amount > 0 && !strike.ignoreAttackImmune) {
+        const refCtx = effectContext(state, log, damage, target, self, {
+          turnIndex: firstMover === 1 - side ? 0 : 1,
+          move,
+          side: 1 - side,
+          movedFirst: firstMover === 1 - side,
+        });
+        const ref1011 = tryHandle1011ReflectAtkDamage(target, self, move, amount, refCtx);
+        if (ref1011.immune) {
           amount = 0;
           blocked = true;
         }

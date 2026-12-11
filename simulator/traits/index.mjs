@@ -15,6 +15,13 @@ import {metaBatch5Blocks} from './meta-ops-b5.mjs';
 import {metaBatch7BBlocksStatus} from './meta-ops-b7b.mjs';
 import {suojieBlocksStatus, moruierBlocksStatus, moruierBlocksStatDown} from './meta-ops-b9a.mjs';
 import {zhaoyunBlocksStatus, xieyanBlocksStatus, xieyanBlocksStatDown} from './meta-ops-b9b.mjs';
+import {
+  puniBlocksStatus,
+  puniBlocksStatDown,
+  guangtangBlocksStatDown,
+  qilingBlocksStatus,
+  qilingBlocksStatDown,
+} from './meta-ops-b10a.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -251,6 +258,7 @@ export function beginTraitTurn(fighters) {
     const state = fighter.traitState;
     if (!state) continue;
     for (const record of Object.values(state)) {
+      if (!record || typeof record !== 'object') continue;
       if (record.p && (record.k === 'next' || record.k === 'nexts')) {
         record.p = 0;
         record.a = 1;
@@ -264,6 +272,7 @@ export function endTraitTurn(fighters, round) {
     const state = fighter.traitState;
     if (!state) continue;
     for (const record of Object.values(state)) {
+      if (!record || typeof record !== 'object') continue;
       if (!record.a || record.p) continue;
       if (record.e && record.b === round) continue;
       if (record.k === 'this' || record.k === 'turns' || record.k === 'next' || record.k === 'nexts') {
@@ -282,6 +291,10 @@ export function cloneTraitState(state) {
     const record = state[key];
     if (!record || typeof record !== 'object') {
       copy[key] = record;
+      continue;
+    }
+    if (Array.isArray(record) || record.k === undefined) {
+      copy[key] = Object.isFrozen(record) ? record : structuredClone(record);
       continue;
     }
     const cloned = {k: record.k, a: record.a, p: record.p, l: record.l, b: record.b, e: record.e};
@@ -403,7 +416,16 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
     } else if (kind === 'statDown') {
       if (moruierBlocksStatDown(fighter, battle)) return true;
       if (xieyanBlocksStatDown(fighter, battle)) return true;
+      if (guangtangBlocksStatDown(fighter, battle)) return true;
     }
+  }
+  // 圣灵谱尼（圣洁，boss有效）与启灵元神（神启，boss有效）
+  if (kind === 'status') {
+    if (puniBlocksStatus(fighter)) return true;
+    if (qilingBlocksStatus(fighter, battle)) return true;
+  } else if (kind === 'statDown') {
+    if (puniBlocksStatDown(fighter)) return true;
+    if (qilingBlocksStatDown(fighter, battle)) return true;
   }
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {

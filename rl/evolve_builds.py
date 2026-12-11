@@ -46,6 +46,11 @@ ARCH_CN = {
     "moruier_atk_bulk": "草王攻盾三阵",
     "zhaoyun_atk_hp": "赵云固执爆攻体",
     "sate_odd_hp": "萨特奇数体攻体",
+    "maluodisi_tree_bulk": "树海三无限盾体",
+    "maluodisi_tree_atk": "树海三无限攻体",
+    "mixiuli_atk_hp": "米修莉固执攻体",
+    "leonida_atk_hp": "古王固执攻体",
+    "gelaorui_atk_spd": "雷王开朗攻速",
 }
 CORE_RES = ["睡眠", "害怕", "疲惫", "麻痹", "冰封", "焚烬"]
 
@@ -55,6 +60,30 @@ def _monster_archetypes(roster_entry: dict) -> list[str]:
     if isinstance(archs, list) and len(archs) > 0:
         return [str(a) for a in archs]
     return list(ARCHETYPES)
+
+
+def _monster_is_locked(roster_entry: dict) -> bool:
+    if "trainableBuild" in roster_entry:
+        return not bool(roster_entry["trainableBuild"])
+    return str(roster_entry.get("role", "core")).lower() == "sparring"
+
+
+def _monster_res_choice(rng: np.random.Generator, mon_entry: dict) -> tuple[str, str]:
+    fixed = mon_entry.get("fixedResistance")
+    if isinstance(fixed, dict) and fixed.get("primary"):
+        prim = str(fixed["primary"])
+        sec = str(fixed.get("secondary") or "")
+        if not sec or sec == prim:
+            sec_pool = [r for r in CORE_RES if r != prim]
+            sec = sec_pool[0] if sec_pool else prim
+        return prim, sec
+    forbid_prim = set(mon_entry.get("forbiddenPrimaryRes") or [])
+    forbid_sec = set(mon_entry.get("forbiddenSecondaryRes") or [])
+    prim_pool = [r for r in CORE_RES if r not in forbid_prim] or list(CORE_RES)
+    prim = prim_pool[int(rng.integers(0, len(prim_pool)))]
+    sec_pool = [r for r in CORE_RES if r != prim and r not in forbid_sec] or [r for r in CORE_RES if r != prim]
+    sec = sec_pool[int(rng.integers(0, len(sec_pool)))]
+    return prim, sec
 
 
 def _softmax_weights(scores: np.ndarray, temp: float = 0.08, floor: float = 0.05) -> list[float]:
@@ -91,17 +120,16 @@ def _make_random_team_build(
         mon_id = str(mon_entry["id"])
         mon_archs = _monster_archetypes(mon_entry)
         arch = mon_archs[int(rng.integers(0, len(mon_archs)))]
-        p_idx = int(rng.integers(0, len(CORE_RES)))
-        sec_pool = [i for i in range(len(CORE_RES)) if i != p_idx]
-        s_idx = sec_pool[int(rng.integers(0, len(sec_pool)))]
+        prim_res, sec_res = _monster_res_choice(rng, mon_entry)
+        locked = _monster_is_locked(mon_entry)
         sp = {
             "suit": suit,
             "title": title,
             "archetype": arch,
-            "primaryRes": CORE_RES[p_idx],
-            "secondaryRes": CORE_RES[s_idx],
+            "primaryRes": prim_res,
+            "secondaryRes": sec_res,
         }
-        mp = presets_by_id.get(mon_id)
+        mp = None if locked else presets_by_id.get(mon_id)
         if mp:
             sv = mp.get("stoneVariants") or []
             if sv:
@@ -128,6 +156,7 @@ def run_build_coevolution(
     loadout_presets_path: Path | None = Path("rl/loadout-presets-30p.json"),
     out_path: Path = Path("rl/checkpoints/build_profile.json"),
     seed: int = 20261207,
+    pool_mode: str = "core",
 ) -> dict:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     rng = np.random.default_rng(seed)
@@ -138,6 +167,7 @@ def run_build_coevolution(
     with SeerVecEnv(num_workers=workers, envs_per_worker=envs_per_worker, team_size=6, rule_mode=rule_mode) as env:
         roster = env.roster
         n = len(roster)
+        sample_pool = env.core_indices if (pool_mode == "core" and len(env.core_indices) >= 6) else None
 
         rl_model = None
         if checkpoint and Path(checkpoint).exists():
@@ -180,8 +210,8 @@ def run_build_coevolution(
             builds_batch = []
             meta_batch = []
             for k in range(env.num_envs):
-                ta = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode)
-                tb = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode)
+                ta = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode, allowed_indices=sample_pool)
+                tb = sample_legal_bag(rng, roster, size=6, rule_mode=rule_mode, allowed_indices=sample_pool)
                 rng.shuffle(ta)
                 rng.shuffle(tb)
                 sa, tla, ba = _make_random_team_build(rng, roster, ta, presets_by_id)
@@ -263,18 +293,48 @@ def run_build_coevolution(
         print("\n【各精灵最优刷法与主抗推荐】")
         for m_idx, r in enumerate(roster):
             mon_archs = mon_archs_list[m_idx]
+            locked = _monster_is_locked(r)
+            fixed_res = r.get("fixedResistance")
+            if locked and isinstance(fixed_res, dict) and fixed_res.get("primary") in CORE_RES:
+                best_arch_name = mon_archs[0]
+                best_res_name = str(fixed_res["primary"])
+                res_weights = [1.0 if x == best_res_name else 0.0 for x in CORE_RES]
+                entry_out = {
+                    "name": r["name"],
+                    "role": r.get("role", "sparring"),
+                    "locked": True,
+                    "archetypes": mon_archs,
+                    "bestArchetype": best_arch_name,
+                    "bestPrimaryRes": best_res_name,
+                    "archetypeWeights": [1.0] if len(mon_archs) == 1 else [round(1.0 / len(mon_archs), 4)] * len(mon_archs),
+                    "primaryResWeights": res_weights,
+                }
+                per_monster[str(r["id"])] = entry_out
+                continue
+
             awr = (mon_arch_w[m_idx] + 1.5) / (mon_arch_c[m_idx] + 3.0)
             rwr = (mon_res_w[m_idx] + 1.5) / (mon_res_c[m_idx] + 3.0)
+            forbid_prim = set(r.get("forbiddenPrimaryRes") or [])
+            valid_r_idx = [i for i, name in enumerate(CORE_RES) if name not in forbid_prim]
+            if not valid_r_idx:
+                valid_r_idx = list(range(len(CORE_RES)))
             best_a = int(np.argmax(awr))
-            best_r = int(np.argmax(rwr))
+            best_r = max(valid_r_idx, key=lambda i: float(rwr[i]))
             best_arch_name = mon_archs[best_a]
+            raw_res_w = _softmax_weights(rwr, temp=0.06, floor=0.15)
+            if forbid_prim:
+                masked = [0.0 if CORE_RES[i] in forbid_prim else raw_res_w[i] for i in range(len(CORE_RES))]
+                tot = sum(masked) or 1.0
+                raw_res_w = [round(v / tot, 4) for v in masked]
             entry_out = {
                 "name": r["name"],
+                "role": r.get("role", "core"),
+                "locked": False,
                 "archetypes": mon_archs,
                 "bestArchetype": best_arch_name,
                 "bestPrimaryRes": CORE_RES[best_r],
                 "archetypeWeights": _softmax_weights(awr, temp=0.06, floor=0.12),
-                "primaryResWeights": _softmax_weights(rwr, temp=0.06, floor=0.15),
+                "primaryResWeights": raw_res_w,
             }
             extra_txt = ""
             mp = presets_by_id.get(str(r["id"]))
@@ -325,6 +385,7 @@ def main() -> None:
     p.add_argument("--loadout-presets", type=str, default="rl/loadout-presets-30p.json")
     p.add_argument("--out", type=str, default="rl/checkpoints/build_profile.json")
     p.add_argument("--seed", type=int, default=20261207)
+    p.add_argument("--pool-mode", choices=["core", "all"], default="core")
     args = p.parse_args()
     run_build_coevolution(
         games=args.games,
@@ -335,6 +396,7 @@ def main() -> None:
         loadout_presets_path=Path(args.loadout_presets) if args.loadout_presets else None,
         out_path=Path(args.out),
         seed=args.seed,
+        pool_mode=args.pool_mode,
     )
 
 

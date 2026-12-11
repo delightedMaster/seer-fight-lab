@@ -179,36 +179,52 @@ class TestPeakBPEngine(unittest.TestCase):
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 45)
+        self.assertEqual(len(roster), 52)
         by_id = {int(r["id"]): r for r in roster}
         for mid, expected_lim in [
+            (4186, "ban"),
+            (4800, "ban"),
+            (4000, "ban"),
+            (3311, "限2"),
+            (4930, "限2"),
+            (3711, None),
             (3637, None),
             (3740, None),
-            (4126, None),
+            (4126, "限3"),
             (4712, "限3"),
             (3741, "限3"),
             (4971, None),
             (13311, None),
             (4947, None),
-            (4661, "限3"),
+            (4661, None),
             (4599, None),
             (3414, None),
             (3613, None),
             (4421, None),
-            (4354, "限2"),
+            (4354, "限3"),
             (4554, "限2"),
+            (5000, "限2"),
+            (3577, "限3"),
+            (3986, "限3"),
+            (3739, "限3"),
+            (4808, "限3"),
+            (4125, "限3"),
+            (4004, "限2"),
         ]:
             self.assertIn(mid, by_id, f"missing {mid} in live READY roster")
             self.assertEqual(by_id[mid]["limit"], expected_lim, f"{mid} limit mismatch")
 
         idx_3311 = int(by_id[3311]["idx"])
         idx_sp = int(by_id[13311]["idx"])
+        banned_idx = {int(by_id[mid]["idx"]) for mid in (4186, 4800, 4000)}
         rng = np.random.default_rng(77)
         for mode in ("sports", "wild"):
             for _ in range(80):
                 bag = sample_legal_bag(rng, roster, size=12, rule_mode=mode)
                 self.assertTrue(is_legal_bag(bag, roster, mode, expected_size=12))
                 self.assertFalse(idx_3311 in bag and idx_sp in bag)
+                if mode == "sports":
+                    self.assertTrue(banned_idx.isdisjoint(bag), "Sports bag must never include banned pets")
 
         # Older 30p checkpoint safely maps out-of-range fighter_ids (>=31) to row 0 (unknown), not row 30
         old_model = SeerEntityTransformer(monster_vocab_size=31, move_vocab_size=151, d_model=32, nhead=4, num_layers=1, dim_feedforward=64)
@@ -355,7 +371,7 @@ class TestPeakBPEngine(unittest.TestCase):
             (3896, "伽玛星魂"), (4500, "武心婵"), (4000, "薇尔诗"),
         ]
         opp_ids = [
-            (3613, "怒涛·沧岚"), (3516, "混沌地王莱茵哈特"), (3636, "芳馨·茉蕊儿"),
+            (3613, "怒涛·沧岚"), (3516, "混沌地王莱茵哈特"), (4329, "倪克斯"),
             (3432, "柯尔霍德"), (3524, "乔列尼德"), (4004, "圣光格劳瑞"),
             (4676, "神觉·米斯蒂克"), (4661, "无为觉者"), (4950, "帝皇之戎"),
             (4946, "万霆神律·雷伊"), (4947, "不灭战魂·盖亚"), (999999, "神秘未知宠"),

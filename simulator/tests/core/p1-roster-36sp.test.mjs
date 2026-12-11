@@ -48,7 +48,7 @@ const EXPECTED_NEW_7 = [
   {
     id: 4126,
     name: '乌拉诺斯',
-    limit: null,
+    limit: '限3',
     soulId: 'effectIcon:1357',
     isAdv: 0,
     regularIds: [34594, 27347, 27348, 34598],
@@ -107,8 +107,8 @@ const EXPECTED_NEW_7 = [
   },
 ];
 
-test('meta-top20.json covers all 45 monsters (Top 30 + Batch 7 + 13311 SP + Batch 8-9 Sparring) and audit-meta reports 45/45 READY', () => {
-  assert.equal(meta.monsters.length, 45, 'expected 45 entries in simulator/meta-top20.json');
+test('meta-top20.json covers all 52 monsters (Top 30 + Batch 7 + 13311 SP + Batch 8-10) and audit-meta reports 52/52 READY', () => {
+  assert.equal(meta.monsters.length, 52, 'expected 52 entries in simulator/meta-top20.json');
   const byId = new Map(meta.monsters.map(m => [m.id, m]));
   for (const spec of EXPECTED_NEW_7) {
     const entry = byId.get(spec.id);
@@ -131,7 +131,7 @@ test('meta-top20.json covers all 45 monsters (Top 30 + Batch 7 + 13311 SP + Batc
     encoding: 'utf8',
     env: {...process.env, SEER_DATA_DIR: defaultDataRoot()},
   });
-  assert.match(auditOut, /Summary: 45\/45 READY \| Souls: 45\/45 \| Core moves: 45\/45/);
+  assert.match(auditOut, /Summary: 52\/52 READY \| Souls: 52\/52 \| Core moves: 52\/52/);
 });
 
 test('defaultRegularMoveIds selects exact 2026 optimal 4 regular moves for all 7 new monsters (catalog & raw) and eliminates trash moves', () => {
@@ -167,10 +167,10 @@ test('defaultRegularMoveIds selects exact 2026 optimal 4 regular moves for all 7
   }
 });
 
-test('rl/roster.mjs loads all 45 READY monsters, keeps Top-30 vocab indices stable, and enforces 3311/13311 mutual exclusion', () => {
+test('rl/roster.mjs loads all 52 READY monsters, keeps Top-30 vocab indices stable, and enforces 3311/13311 mutual exclusion', () => {
   const {roster, monsterVocab, moveVocab, exclusiveGroups} = loadReadyRoster(data);
-  assert.equal(roster.length, 45, 'expected 45 READY roster monsters');
-  assert.equal(monsterVocab.size, 45);
+  assert.equal(roster.length, 52, 'expected 52 READY roster monsters');
+  assert.equal(monsterVocab.size, 52);
   assert.ok(moveVocab.size >= 170, `expected expanded moveVocab, got ${moveVocab.size}`);
   assert.ok(
     exclusiveGroups.some(g => g.includes(3311) && g.includes(13311)),
@@ -240,7 +240,7 @@ test('rl/roster.mjs loads all 45 READY monsters, keeps Top-30 vocab indices stab
   assert.ok(st.round >= 1 && Number.isFinite(st.fighters[0].hp));
 });
 
-test('rl/bridge.mjs reports 45 READY monsters (monster_vocab_size=46) and runs 6v6 batches cleanly', async () => {
+test('rl/bridge.mjs reports 52 READY monsters (monster_vocab_size=53) and runs 6v6 batches cleanly', async () => {
   const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', '4', '--team-size', '6'], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {...process.env, SEER_DATA_DIR: defaultDataRoot()},
@@ -258,8 +258,8 @@ test('rl/bridge.mjs reports 45 READY monsters (monster_vocab_size=46) and runs 6
   try {
     const info = await send({cmd: 'info'});
     assert.equal(info.ok, true);
-    assert.equal(info.roster.length, 45);
-    assert.equal(info.monster_vocab_size, 46);
+    assert.equal(info.roster.length, 52);
+    assert.equal(info.monster_vocab_size, 53);
     assert.ok(info.exclusive_groups.some(g => g.includes(3311) && g.includes(13311)));
 
     const idxById = new Map(info.roster.map(r => [r.id, r.idx]));

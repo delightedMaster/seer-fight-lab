@@ -142,6 +142,69 @@ class TestTrainV4(unittest.TestCase):
             self.assertTrue((save_p / "upd0002_6v6.pt").exists())
             self.assertTrue((save_p / "best_6v6.pt").exists())
 
+    def test_bc_merge_vocab_remap_and_episode_subsample(self) -> None:
+        import json
+        import numpy as np
+        from train_bc import load_and_merge_datasets
+
+        def _write_fake_npz(path: Path, n: int, m_vocab: dict, mv_vocab: dict, f_val: int, mv_val: int) -> None:
+            dims = {"global": 4, "fighter": 6, "action": 4, "num_fighters": 2, "num_actions": 3, "history_len": 2, "history": 20, "history_ids": 4}
+            meta = {
+                "team_size": 1,
+                "dims": dims,
+                "monster_vocab_size": len(m_vocab) + 1,
+                "move_vocab_size": len(mv_vocab) + 1,
+                "monster_vocab": m_vocab,
+                "move_vocab": mv_vocab,
+                "roster": [],
+                "num_samples": n,
+                "finished_games": n // 4,
+            }
+            ep = np.repeat(np.arange(1, (n // 4) + 1, dtype=np.int32), 4)[:n]
+            hids = np.zeros((n, 2, 4), dtype=np.int16)
+            hids[:, :, 0:2] = f_val
+            hids[:, :, 2:4] = mv_val
+            np.savez_compressed(
+                path,
+                global_feat=np.zeros((n, 4), dtype=np.float16),
+                fighters=np.zeros((n, 2, 6), dtype=np.float16),
+                fighter_ids=np.full((n, 2), f_val, dtype=np.int16),
+                actions=np.zeros((n, 3, 4), dtype=np.float16),
+                move_ids=np.full((n, 3), mv_val, dtype=np.int16),
+                mask=np.ones((n, 3), dtype=np.bool_),
+                target_probs=np.full((n, 3), 1.0 / 3.0, dtype=np.float32),
+                target_action=np.zeros((n,), dtype=np.int64),
+                teacher_value=np.zeros((n,), dtype=np.float32),
+                outcome_value=np.zeros((n,), dtype=np.float32),
+                episode_id=ep,
+                history=np.zeros((n, 2, 20), dtype=np.float16),
+                history_ids=hids,
+                meta_json=np.asarray(json.dumps(meta)),
+            )
+
+        with tempfile.TemporaryDirectory(prefix="seer_bc_remap_") as tmpdir:
+            p_old = Path(tmpdir) / "old.npz"
+            p_new = Path(tmpdir) / "new.npz"
+            # Old vocab: monster 3311->1, move 30000->1
+            _write_fake_npz(p_old, 20, {"3311": 1}, {"30000": 1}, f_val=1, mv_val=1)
+            # New vocab: monster 5000->1, 3311->2; move 20000->1, 30000->2 (shifted!)
+            _write_fake_npz(p_new, 12, {"5000": 1, "3311": 2}, {"20000": 1, "30000": 2}, f_val=1, mv_val=1)
+
+            merged, meta = load_and_merge_datasets([f"{p_old}@8", str(p_new)], seed=7)
+            self.assertEqual(merged["global_feat"].shape[0], 20)
+            self.assertEqual(meta["monster_vocab_size"], 3)
+            self.assertEqual(meta["move_vocab_size"], 3)
+            # First 8 rows came from old.npz (monster 3311 & move 30000) -> MUST remap from 1 to 2!
+            self.assertTrue((merged["fighter_ids"][:8] == 2).all())
+            self.assertTrue((merged["move_ids"][:8] == 2).all())
+            self.assertTrue((merged["history_ids"][:8, :, 0:2] == 2).all())
+            self.assertTrue((merged["history_ids"][:8, :, 2:4] == 2).all())
+            # Last 12 rows came from new.npz (monster 5000 & move 20000) -> stay 1!
+            self.assertTrue((merged["fighter_ids"][8:] == 1).all())
+            self.assertTrue((merged["move_ids"][8:] == 1).all())
+            # Zero episode ID overlap between old and new splits
+            self.assertTrue(set(merged["episode_id"][:8].tolist()).isdisjoint(set(merged["episode_id"][8:].tolist())))
+
 
 if __name__ == "__main__":
     unittest.main()

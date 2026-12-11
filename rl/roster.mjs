@@ -4,7 +4,14 @@ import {fileURLToPath} from 'node:url';
 import {loadData, defaultDataRoot} from '../simulator/data.mjs';
 import {support, skillPools} from '../simulator/engine.mjs';
 import {soulOptions} from '../simulator/souls/catalog.mjs';
-import {allowedArchetypesFor, buildPeakFighterConfig} from './builds.mjs';
+import {
+  allowedArchetypesFor,
+  buildPeakFighterConfig,
+  fixedResistanceFor,
+  forbiddenPrimaryResFor,
+  forbiddenSecondaryResFor,
+  isBuildLocked,
+} from './builds.mjs';
 
 const META_PATH = fileURLToPath(new URL('../simulator/meta-top20.json', import.meta.url));
 
@@ -115,9 +122,11 @@ export function conflictsWithSelection(candidate, selectedEntries, exclusiveGrou
 
 export function isLegalSelection(entries, ruleMode = 'sports', exclusiveGroups = EXCLUSIVE_GROUPS) {
   if (hasExclusiveConflict(entries, exclusiveGroups)) return false;
+  const isSports = ruleMode === 'sports';
   const lim = RULE_MODES[ruleMode] ?? RULE_MODES.sports;
   let c2 = 0, c3 = 0;
   for (const e of entries) {
+    if (isSports && e?.limit === 'ban') return false;
     if (e?.limit === '限2') c2++;
     else if (e?.limit === '限3') c3++;
   }
@@ -137,12 +146,14 @@ export function sampleLegalTeamIndices(
     sparringMaxPerTeam = 2,
   } = {},
 ) {
+  const isSports = ruleMode === 'sports';
   const lim = RULE_MODES[ruleMode] ?? RULE_MODES.sports;
+  const isAllowedInMode = (i) => i >= 0 && i < roster.length && (!isSports || roster[i]?.limit !== 'ban');
   const basePool = Array.isArray(allowedIndices) && allowedIndices.length
-    ? allowedIndices.filter(i => i >= 0 && i < roster.length)
-    : Array.from({length: roster.length}, (_, i) => i);
+    ? allowedIndices.filter(isAllowedInMode)
+    : Array.from({length: roster.length}, (_, i) => i).filter(isAllowedInMode);
   const sparPool = Array.isArray(sparringIndices) && sparringIndices.length
-    ? sparringIndices.filter(i => i >= 0 && i < roster.length)
+    ? sparringIndices.filter(isAllowedInMode)
     : [];
 
   const out = [];
@@ -185,7 +196,7 @@ export function sampleLegalTeamIndices(
   while (out.length < teamSize) {
     const picked = pickOneFrom(pool);
     if (picked == null) {
-      const fallback = roster.findIndex(r => !conflictsWithSelection(r, selected, exclusiveGroups));
+      const fallback = roster.findIndex((r, idx) => isAllowedInMode(idx) && !conflictsWithSelection(r, selected, exclusiveGroups));
       const pick = fallback >= 0 ? fallback : Math.floor(rand() * roster.length);
       if (roster[pick].limit === '限2') c2++;
       else if (roster[pick].limit === '限3') c3++;
@@ -281,19 +292,27 @@ export function loadReadyRoster(data = null) {
     });
     if (!allSupported) continue;
 
+    const role = normalizeRosterRole(entry.role);
+    const buildLock = entry.buildLock === true ? true : (entry.buildLock === false ? false : undefined);
+    const roleSpec = {role, ...(buildLock !== undefined ? {buildLock} : {})};
     const baseEntry = {
       rank: entry.rank,
       id: entry.id,
       name: mon.DefName,
       limit: entry.limit ?? null,
       tier: entry.tier ?? null,
-      role: normalizeRosterRole(entry.role),
+      role,
+      ...(buildLock !== undefined ? {buildLock} : {}),
+      trainableBuild: !isBuildLocked(roleSpec),
       exclusiveGroup: entry.exclusiveGroup ?? null,
       ...(entry.isAdv != null ? {isAdv: entry.isAdv} : {}),
       soulId: soul.id,
       soulMode: soul.support,
       moveIds,
-      archetypes: allowedArchetypesFor(entry.id),
+      archetypes: allowedArchetypesFor(entry.id, roleSpec),
+      fixedResistance: fixedResistanceFor(entry.id, roleSpec),
+      forbiddenPrimaryRes: forbiddenPrimaryResFor(entry.id),
+      forbiddenSecondaryRes: forbiddenSecondaryResFor(entry.id),
       monster: mon,
     };
     const fighterConfig = buildPeakFighterConfig(baseEntry, mon);
