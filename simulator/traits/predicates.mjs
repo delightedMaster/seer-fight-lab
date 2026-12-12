@@ -73,6 +73,9 @@ export const PREDICATES = {
   movedFirst(node, ctx) {
     return ctx.movedFirst === node.value;
   },
+  hasFirstPriority(node, ctx) {
+    return Boolean(ctx.hasFirstPriority) === node.value;
+  },
   // Batch 29 step 2: this strike was a critical hit (afterAttack / afterAttackDamage contexts carry crit).
   crit(node, ctx) {
     return Boolean(ctx.crit) === node.value;
@@ -85,7 +88,9 @@ export const PREDICATES = {
   },
   turnsOnFieldIs(node, ctx) {
     const tof = ctx.self?.turnsOnField ?? (ctx.state?.round ?? ctx.round ?? 0);
-    return tof === node.n;
+    if (tof !== node.n) return false;
+    if (node.firstEntry && (ctx.self?.entryCount ?? 1) !== 1) return false;
+    return true;
   },
   strikeDamage(node, ctx) {
     return compare(relation(node), ctx.strikeDamage ?? 0, node.value);
@@ -135,12 +140,14 @@ export function validatePredicate(node) {
   if(node.op==='isAdv'&&![0,1].includes(node.value))throw Error('魂印进阶条件无效');
   if(node.op==='affectedBoss'&&![0,1,2].includes(node.value))throw Error('魂印 BOSS 条件无效');
   if(node.op==='movedFirst'&&typeof node.value!=='boolean')throw Error('魂印先手条件无效');
+  if(node.op==='hasFirstPriority'&&typeof node.value!=='boolean')throw Error('魂印先手权条件无效');
   if(node.op==='crit'&&typeof node.value!=='boolean')throw Error('魂印暴击条件无效');
   if(node.op==='hasStatus') {
     if(node.stat!=null&&!STAT_KEYS.includes(node.stat))throw Error('魂印能力条件无效');
     if(node.present!=null&&typeof node.present!=='boolean')throw Error('魂印状态条件无效');
   }
   if((node.op==='roundIs'||node.op==='turnsOnFieldIs')&&(!Number.isInteger(node.n)||node.n<0))throw Error('回合条件无效');
+  if(node.op==='turnsOnFieldIs'&&node.firstEntry!=null&&typeof node.firstEntry!=='boolean')throw Error('首登条件无效');
   if(node.op==='strikeDamage') {
     if(!['lt','gt','eq','lte','gte'].includes(relation(node)))throw Error('伤害比较符无效');
     if(!Number.isFinite(node.value))throw Error('伤害阈值无效');

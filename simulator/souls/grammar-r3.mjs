@@ -227,7 +227,7 @@ export function r3Atom(text, hook) {
       assumptions: [SKILL_DISABLE_ASSUMPTION, FIRST_ROUND_DISABLE_ASSUMPTION, REVERSE_UP_ASSUMPTION],
       engine: true,
       rules: [
-        {hook: 'beforeFoeSkill', if: [{op: 'roundIs', n: 1}], then: [{op: 'negateFoeSkill', scope: 'all'}]},
+        {hook: 'beforeFoeSkill', if: [{op: 'turnsOnFieldIs', n: 1, firstEntry: true}], then: [{op: 'negateFoeSkill', scope: 'all'}]},
         {hook: 'onEntry', op: 'reverseFoeStatUp'},
       ],
     };

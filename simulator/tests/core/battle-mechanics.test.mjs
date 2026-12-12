@@ -7,6 +7,7 @@ import {FIRST_TIER} from '../../effects/conditional-crit-priority.mjs';
 import {describeMoveEffects} from '../../effects/validation.mjs';
 import {expectedDamage} from '../../strategy.mjs';
 import {FIRE_TYPE_ID, isFireTypeId, applyStatus, addWeaknessLayer, isControlled, hasStatusImmunity, hasPriorityBlock, blocksFifthSkill, tickStatusesOnOpponentActionStart, tickStatusesOnRoundEnd, tickStatusDurations, maybeWakeFromSleep, maybeConvertFlammable, modifyAccuracyForStatus, modifyOutgoingPowerForStatus, modifyIncomingAttackForStatus, blindCancelsAttack, shishenCancelsStatusMove, tryInflictFromEffect} from '../../statuses.mjs';
+import {compileSoulText} from '../../souls/compile.mjs';
 
 describe('battle-order', () => {
 // Challenger identity and same-node order (#34, #35). Synthetic data; no seer-data-lab checkout needed.
@@ -1439,5 +1440,97 @@ test('时点一览 §5.1/§9 (#6): 死亡结算统一延后至死亡检查点（
   assert.equal(sEndMutual.fighters[0].hp, 1, '回合末双方同归，先手方保留 1 点体力存活');
   assert.equal(sEndMutual.fighters[1].hp, 0);
   assert.ok(sEndMutual.fighters[0].statuses.some(x => x.id === 1), '回合末死亡时点仅对真正阵亡方结算遗言（中毒）');
+});
+
+test('Issue #39 实机与《时点一览》终审对齐：#95 先手权、#370/#392 命中前分流、首次上场当回合窗口、0 血普通回血禁止复活', () => {
+  const data = mockData();
+  data.moves.push(
+    {ID: 140, Name: 'MissAtk', Category: 1, Type: 1, Power: 100, MaxPP: 10, Accuracy: 0, MustHit: 0, Priority: 0, CritRate: 0, SideEffect: [], SideEffectArg: []},
+    {ID: 141, Name: 'DrainAtk', Category: 1, Type: 1, Power: 150, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [1, 11], SideEffectArg: [100]},
+    {ID: 240, Name: 'Reflect21', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [21], SideEffectArg: [2, 2, 1]},
+    {ID: 241, Name: 'Idle241', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+  );
+  data.monsters[0].regularMoveIds = [140, 141, 101, 102];
+  data.monsters[1].regularMoveIds = [240, 241, 201, 202];
+
+  // 1) #3 (#95): 「先手时」走先手权 (turnOrder + hasFirstPriority)，即使先手方被控无法出招仍触发
+  const soul95 = compileSoulText('先手时100%概率使对手烧伤');
+  assert.equal(soul95.rules[0].hook, 'turnOrder');
+  let s95 = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [140, 141, 101, 102], traits: soul95.rules},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [240, 241, 201, 202]},
+    ],
+  }, data);
+  s95.fighters[0].statuses.push({id: 7, turns: 2}); // 害怕无法出手，但选择技能仍获先手权
+  s95 = stepBattle(s95, [101, 241], data, undefined, {meanRoll: true});
+  assert.ok(s95.fighters[1].statuses.some(x => x.id === 3), '获先手权但被控跳过出手时，先手权类魂印(#95)仍应触发烧伤');
+
+  // 2) #4 (#370): 先出手固伤留在 afterSkill（miss 不触发），后出手回血在 beforeSkill（miss 也触发）
+  const soul370 = compileSoulText('先出手时附加200点固定伤害;后出手恢复200HP体力');
+  assert.equal(soul370.rules[0].hook, 'afterSkill');
+  assert.equal(soul370.rules[1].hook, 'beforeSkill');
+  let s370MissFirst = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [140, 141, 101, 102], traits: soul370.rules},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [240, 241, 201, 202]},
+    ],
+  }, data);
+  s370MissFirst = stepBattle(s370MissFirst, [140, 241], data, undefined, {meanRoll: true});
+  assert.equal(s370MissFirst.fighters[1].hp, 1000, '370 先出手固伤在命中后，未命中不触发');
+
+  let s370MissSecond = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [140, 141, 101, 102], traits: soul370.rules},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [240, 241, 201, 202]},
+    ],
+  }, data);
+  s370MissSecond.fighters[0].hp = 500;
+  s370MissSecond = stepBattle(s370MissSecond, [140, 241], data, undefined, {meanRoll: true});
+  assert.equal(s370MissSecond.fighters[0].hp, 700, '370 后出手回血在命中前（beforeSkill），未命中也触发回血');
+
+  // 3) #5 (首次上场当回合窗口): 2v2 中途第 2 回合首次切上场触发封对手技能，第 3 回合不触发；切下再切上（第 2 次登场）不再触发
+  const soulFirstEntry = compileSoulText('首次上场,对手当回合技能失效');
+  let sTeam = createBattle({
+    seed: 1, mode: 'experimental',
+    teams: [
+      [
+        {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [101, 102, 140, 141]},
+        {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [101, 102, 140, 141], traits: soulFirstEntry.rules},
+      ],
+      [
+        {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 200}, moveIds: [201, 202, 240, 241]},
+        {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 200}, moveIds: [201, 202, 240, 241]},
+      ],
+    ],
+  }, data);
+  sTeam = stepBattle(sTeam, [101, 241], data, undefined, {meanRoll: true}); // R1: slot 0 在场
+  sTeam = stepBattle(sTeam, [{type: 'switch', slot: 1}, 201], data, undefined, {meanRoll: true}); // R2: slot 1 首次登场，应封对手 201
+  assert.equal(sTeam.fighters[0].hp, 1000, '中途首次登场当回合（turnsOnField=1, entryCount=1）应令对手技能失效');
+  assert.ok(sTeam.events.some(e => e.round === 2 && e.text.includes('因对手魂印失效')));
+  sTeam = stepBattle(sTeam, [101, 201], data, undefined, {meanRoll: true}); // R3: turnsOnField=2，不再失效
+  assert.ok(sTeam.fighters[0].hp < 1000, '首次登场次回合不再失效');
+  sTeam = stepBattle(sTeam, [{type: 'switch', slot: 0}, 241], data, undefined, {meanRoll: true}); // R4: 切回 slot 0
+  const hpBeforeReentry = sTeam.teams[0][1].hp;
+  sTeam = stepBattle(sTeam, [{type: 'switch', slot: 1}, 201], data, undefined, {meanRoll: true}); // R5: slot 1 第二次登场（entryCount=2），不再触发首登失效
+  assert.ok(sTeam.fighters[0].hp < hpBeforeReentry, '第二次登场（entryCount=2）不应再触发「首次上场」失效');
+
+  // 4) #6 (反弹压至 0 血后普通回血/吸血不复活；非回血技效在死亡节点前正常结算)
+  let sRefl = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 400, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [140, 141, 101, 102]},
+      {monsterId: 2, stats: {hp: 2000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [240, 241, 201, 202]},
+    ],
+  }, data);
+  sRefl = stepBattle(sRefl, [101, 240], data, undefined, {meanRoll: true}); // 对手开 21 全额反弹
+  sRefl.fighters[0].hp = 50; // 攻击方残血，打 141（吸血 1 + 100% 中毒 11）会被反伤压至 0 血
+  sRefl = stepBattle(sRefl, [141, 241], data, undefined, {meanRoll: true});
+  assert.equal(sRefl.fighters[0].hp, 0, '被反弹压至 0 血后，普通技能吸血不得把 0 血精灵吸活');
+  assert.equal(sRefl.result, 'B', '攻击方在死亡结算节点①阵亡');
+  assert.ok(sRefl.fighters[1].statuses.some(x => x.id === 1), '到达死亡节点①前，本招非回血附加效果（中毒）照常结算');
 });
 });

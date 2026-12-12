@@ -79,10 +79,10 @@ test('each timed family gets at least one parse test; first-move, hit and damage
   assert.deepEqual(rulesOf('所有攻击技能造成的伤害的30%恢复自身体力').families, ['attack-damage-heal']);
 
   const first = rulesOf('先手时20%概率使对手烧伤');
-  assert.equal(first.rules[0].hook, 'afterSkill');
-  assert.deepEqual(first.rules[0].if, [{op: 'movedFirst', value: true}]);
+  assert.equal(first.rules[0].hook, 'turnOrder');
+  assert.deepEqual(first.rules[0].if, [{op: 'hasFirstPriority', value: true}]);
   assert.equal(first.assumptions.length, 1);
-  assert.equal(rulesOf('后出手恢复200HP体力').rules[0].hook, 'afterSkill');
+  assert.equal(rulesOf('后出手恢复200HP体力').rules[0].hook, 'beforeSkill');
 
   const hit = rulesOf('受到攻击将消除对手能力提升状态');
   assert.equal(hit.rules[0].hook, 'afterHit');
@@ -528,11 +528,11 @@ test('group B immunity wording parses to the intended rules and families', () =>
   assert.deepEqual(r.rules, [{hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [
     {if: [{op: 'movePriorityAbove', n: 0}], then: [{op: 'mulIncoming', pct: -60}]}]}]);
 
-  // Timed windows that start on the first mover (先出手时) and the second-mover heal.
+  // Timed windows that start on the first mover (先出手时) and the second-mover heal run at beforeSkill (命中前).
   r = rulesOf('先出手时2回合内免疫异常状态；后出手时立即恢复1/3体力');
-  assert.deepEqual(r.rules[0], {hook: 'afterSkill', if: [{op: 'movedFirst', value: true}], then: [
-    {if: [{op: 'turnAtLeast', n: 0}], then: [{hook: 'afterSkill', duration: 'nTurns', n: 2, actions: [{op: 'immuneStatus'}]}]}]});
-  assert.deepEqual(r.rules[1], {hook: 'afterSkill', if: [{op: 'movedFirst', value: false}], then: [{op: 'heal', fraction: 3}]});
+  assert.deepEqual(r.rules[0], {hook: 'beforeSkill', if: [{op: 'movedFirst', value: true}], then: [
+    {if: [{op: 'turnAtLeast', n: 0}], then: [{hook: 'beforeSkill', duration: 'nTurns', n: 2, actions: [{op: 'immuneStatus'}]}]}]});
+  assert.deepEqual(r.rules[1], {hook: 'beforeSkill', if: [{op: 'movedFirst', value: false}], then: [{op: 'heal', fraction: 3}]});
   assert.deepEqual(r.families.sort(), ['timed-heal', 'timed-status-immunity']);
   assert.ok(r.assumptions.includes(TIMED_FIRST_ASSUMPTION));
   assert.ok(rulesOf('伙伴效果 :先出手时2回合内免疫异常状态；后出手时立即恢复1/2体力').rules.length === 2);
@@ -1110,10 +1110,10 @@ test('new stateful wording parses to the intended hook, predicates and body', ()
     actions: [{hook: 'modifyOutgoing', op: 'mulOutgoing', pct: 100}]}]);
   assert.ok(two.assumptions.includes(NEXT_TWO_ASSUMPTION));
 
-  // 先出手时 wraps the whole clause with a movedFirst condition and the order assumption.
+  // 先出手时 wraps the whole clause with a movedFirst condition and routes non-damage to beforeSkill.
   const speed = compileSoulText('先出手时下回合自身速度+1');
   assert.equal(speed.supported, true);
-  assert.equal(speed.rules[0].hook, 'afterSkill');
+  assert.equal(speed.rules[0].hook, 'beforeSkill');
   assert.deepEqual(speed.rules[0].if, [{op: 'movedFirst', value: true}]);
   assert.deepEqual(speed.rules[0].then[0].actions, [{hook: 'speed', op: 'speedStage', delta: 1}]);
   assert.ok(speed.assumptions.includes(FIRST_MOVE_ASSUMPTION));

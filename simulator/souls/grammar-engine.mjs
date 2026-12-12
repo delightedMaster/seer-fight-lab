@@ -17,7 +17,7 @@ export const HEAL_BLOCK_ASSUMPTION = '禁疗约定：对手本回合内通过自
 export const TIMED_SHIELD_ASSUMPTION = '限时护盾约定：点数并入通用护盾池，登场时获得则第 1 回合起算，持续 N 回合，到期时清除池中至多该次授予点数；被击破或被消除的部分不补回。“首次出场”在单挑中等同于登场。';
 export const CRIT_CHAIN_ASSUMPTION = '必定致命一击链约定：登场时武装，直到下一次攻击技能结算后消耗；若该次攻击未致命或未造成伤害则再次武装，下一次攻击必定致命（可连续）；未命中不消耗也不武装。';
 export const STAT_UP_COUNT_ASSUMPTION = '按能力提升种类计数约定：每有一项能力等级大于 0 的属性（含命中）附加一份固定伤害（粉伤管线，攻击技能结算后）；“未触发”按每回合结束时自身没有任何能力提升判断；“每回合”按回合结束时点。';
-export const SKILL_DISABLE_ASSUMPTION = '技能失效约定：对手使用技能时判断（已扣 PP，先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按本回合排定先后。';
+export const SKILL_DISABLE_ASSUMPTION = '技能失效约定：对手使用技能时判断（先于该技能的任何效果）；失效则整个技能无效果；概率在每次匹配范围的对手出招时掷一次；“属性技能”指技能类别 4；“对手先出手”按《时点一览》§4 指对手本回合实际先于本方出招（movedFirst）。';
 export const SPIRIT_ASSUMPTION = '攻击与特攻均取两者面板较高值，能力等级仍分别按物攻、特攻计算；复制对手攻击力的效果优先。';
 export const IGNORE_UP_ASSUMPTION = '“登场N回合内”：登场时起算，第 1 至第 N 回合有效；无视对手防御、特防的能力提升，能力下降照常生效。';
 export const POWER_WINDOW_ASSUMPTION = '威力修正约定：回合开始时判断，本回合内生效；对手威力下降作用于对手出招的技能威力，与自身修正均为乘算，先于属性克制与暴击。';
@@ -51,7 +51,7 @@ export function engineAtom(text, hook) {
   }
   if (/^若首回合受到致命伤害则保留1点体力$/.test(text) && hookIs(hook, 'onEntry')) {
     return {family: 'survive-lethal-hit', assumptions: [SURVIVE_ASSUMPTION], engine: true,
-      rules: [{hook: 'surviveLethal', if: [{op: 'roundIs', n: 1}], then: [{op: 'surviveLethal', keep: 1}]}]};
+      rules: [{hook: 'surviveLethal', if: [{op: 'turnsOnFieldIs', n: 1}], then: [{op: 'surviveLethal', keep: 1}]}]};
   }
   // --- no damage taken this turn ---------------------------------------------------------------------------
   if ((m = text.match(/^若(?:本)?回合内?没有受到伤害[，,]?则恢复(\d+)点体力$/)) && hookIs(hook, 'turnEnd')) {
@@ -109,8 +109,8 @@ export function engineAtom(text, hook) {
       rules: [{hook: 'beforeFoeSkill', op: 'negateFoeSkill', scope: 'status', chancePercent: Number(m[1])}]};
   }
   if (/^首次(?:上场|出场|登场)[，,]对手当回合技能失效$/.test(text) && hookIs(hook)) {
-    return {family: 'skill-disable', assumptions: [SKILL_DISABLE_ASSUMPTION, '“首次上场、当回合”按登场后的第 1 回合处理。'], engine: true,
-      rules: [{hook: 'beforeFoeSkill', if: [{op: 'roundIs', n: 1}], then: [{op: 'negateFoeSkill', scope: 'all'}]}]};
+    return {family: 'skill-disable', assumptions: [SKILL_DISABLE_ASSUMPTION, '“首次上场、当回合”按《时点一览》§2 + §7.③ 在该精灵首次登场当回合（turnsOnField === 1 && entryCount === 1）生效。'], engine: true,
+      rules: [{hook: 'beforeFoeSkill', if: [{op: 'turnsOnFieldIs', n: 1, firstEntry: true}], then: [{op: 'negateFoeSkill', scope: 'all'}]}]};
   }
   // --- spirit damage formula ---------------------------------------------------------------------------------
   if (/^(?:在战斗中)?攻击(?:和)?特攻等于(?:其中)?较高的一项$/.test(text) && hookIs(hook)) {

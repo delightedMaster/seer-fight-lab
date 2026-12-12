@@ -31,7 +31,8 @@ import {compileMetaBatch12Soul} from './grammar-meta-batch12.mjs'; // meta batch
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
 export const EXECUTE_ASSUMPTION = '秒杀按技能效果 691 结算：攻击技能结算后按概率造成等同对手当前体力的真实伤害。';
-export const ORDER_ASSUMPTION = '先后手按本回合排定的行动顺序判断，自身仍存活时，在技能成功命中及其附加效果结算后触发，属性技能也可触发；吃药、等待、被控及未命中不触发。对手吃药时本方按后手，对手被控或未命中不重排行动顺序。';
+export const ORDER_ASSUMPTION = '先后出手按本回合实际出手三态（movedFirst：先出手 / 后出手 / 未实际出手）判断，属性技能也可触发，吃药、等待与被控不触发；非伤害类条款（异常、回血、能力变化、清效果、禁疗、免控等）在命中前（beforeSkill，未命中或被对手魂印无效也触发）结算，固伤/百分比伤害类条款在命中后（afterSkill）结算。';
+export const FIRST_PRIORITY_ASSUMPTION = '“先手 / 后手”按本回合先手权判定（时点一览 §4，hasFirstPriority）在 turnOrder 节点结算，获得先手权即为先手方，被控但未放弃出手时仍按先手权判定。';
 const statNames = {攻击:'atk',防御:'def',特攻:'spAtk',特防:'spDef',速度:'spd',命中:'accuracy',双防:'bothDefenses',全属性:'all'};
 const timings = new Map([
   ['登场时','onEntry'],['出场时','onEntry'],['出战时','onEntry'],
@@ -193,7 +194,21 @@ function clause(text, inheritedHook) {
   if(predicates.length&&parsed.rules.some(n=>n.op===PERMANENT_STAT_OP))return null;
   // A timed immunity/must-crit needs a duration; it cannot become a permanent passive.
   if(hook&&!parsed.engine&&parsed.rules.some(n=>n.hook!==hook))return null;
-  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[]),...wrapAssumptions],rules:parsed.rules.map(node=>conditional(node,predicates))};
+  // 按《时点一览》§5.1 与华尔兹原文：魂印「先/后出手时」的非伤害类条款在命中前（beforeSkill，miss/被无效也触发）结算，
+  // 固伤/百分比伤害类条款继续留在命中后（afterSkill）。
+  const ORDERED_BEFORE_SKILL_FAMILIES=new Set(['timed-status','timed-heal','timed-stage','timed-clear','timed-shield','heal-block','timed-status-immunity','stateful-speed']);
+  const rewriteHook=(node)=> {
+    const out={...node};
+    if(out.hook==='afterSkill') out.hook='beforeSkill';
+    if(Array.isArray(out.then)) out.then=out.then.map(rewriteHook);
+    if(Array.isArray(out.else)) out.else=out.else.map(rewriteHook);
+    if(Array.isArray(out.actions)) out.actions=out.actions.map(rewriteHook);
+    return out;
+  };
+  const finalRules=(ordered&&ORDERED_BEFORE_SKILL_FAMILIES.has(parsed.family))
+    ? parsed.rules.map(rewriteHook)
+    : parsed.rules;
+  return {...parsed,assumptions:[...(parsed.assumptions??[]),...(ordered?[ORDER_ASSUMPTION]:[]),...wrapAssumptions],rules:finalRules.map(node=>conditional(node,predicates))};
 }
 
 // The panel bonus is applied once at battle start from top-level nodes only; a timed or
@@ -303,13 +318,13 @@ export function compileSoulText(source) {
     const team=teamClause(part); // #27 bag/teammate defaults (grammar-team.mjs)
     if(team?.skip)continue;
     if(team){
-      const inner=clause(team.text,inheritedHook)??guardPanel(timedClause(team.text,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}));
+      const inner=clause(team.text,inheritedHook)??guardPanel(timedClause(team.text,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION,firstPriorityAssumption:FIRST_PRIORITY_ASSUMPTION}));
       if(!inner)return {supported:false,reason:`未完整解析：${team.text}`,rules:[],families:[]};
       if(battleOnce&&inner.rules.some(r=>r.hook!=='onEntry'))return gateReason;
       rules.push(...inner.rules);families.add(inner.family);for(const note of [...(inner.assumptions??[]),...team.assumptions])assumptions.add(note);
       continue;
     }
-    const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION}))??triggerClause(part,inheritedHook);
+    const parsed=clause(part,inheritedHook)??guardPanel(timedClause(part,inheritedHook,{clause,conditional,orderAssumption:ORDER_ASSUMPTION,firstPriorityAssumption:FIRST_PRIORITY_ASSUMPTION}))??triggerClause(part,inheritedHook);
     if(!parsed){
       // Batch 29 step 5: "A，B" is accepted only when each half compiles on its own (grammar-misc.mjs joinedClause).
       // Halves compile without the header's inherited timing, so only untimed context may be split.

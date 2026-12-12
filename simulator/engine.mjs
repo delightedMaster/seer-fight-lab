@@ -1488,6 +1488,7 @@ function runEntry(state, sides = null, roundNum = 0, outEvents = null) {
     const f = state.fighters[i];
     const foe = state.fighters[1 - i];
     if (!f || f.hp <= 0) continue;
+    f.entryCount = (f.entryCount ?? 0) + 1;
     // 天启帝君 帝君之援：位于出战背包时，己方满血精灵登场当回合全技能先制+1
     if ((state.boss ?? 0) === 0 && hasBagMonster(state, i, 3550) && f.hp >= f.maxHp) {
       const benchTianqi = f.monsterId !== 3550;
@@ -1779,6 +1780,7 @@ function cloneFighter(f) {
   if(f.barrierLostLastRound!==undefined) cloned.barrierLostLastRound=f.barrierLostLastRound;
   if(f.barrierLostThisRound!==undefined) cloned.barrierLostThisRound=f.barrierLostThisRound;
   if(f.turnsOnField!==undefined) cloned.turnsOnField=f.turnsOnField;
+  if(f.entryCount!==undefined) cloned.entryCount=f.entryCount;
   return copyUnknownFields(f, cloned);
 }
 export function cloneBattleState(state) {
@@ -1815,7 +1817,10 @@ function copyEffectSpec(spec) {
 const activeSkillHealTracker = new WeakMap();
 function hurt(f,n){const actual=Math.min(f.hp,Math.max(0,Math.floor(n)));f.hp-=actual;return actual;}
 function restore(f,n){const actual=Math.min(Math.max(0, effectiveMaxHpOf(f)-f.hp),Math.max(0,Math.floor(n)));f.hp+=actual;return actual;}
-function restoreWithTraits(state, f, n) {
+function restoreWithTraits(state, f, n, {allowZeroHp = false} = {}) {
+  // 实机规则（时点一览 / 希拓 / 玛洛迪斯机制解析）：普通回血/吸血/续航在体力为 0 时不触发，
+  // 仅明确标注可 0 血触发的特例（如伤转体 allowZeroHp: true）允许 0 血回血。
+  if (!f || (f.hp <= 0 && !allowZeroHp)) return 0;
   // 帝皇之戎 连诛 / 4444 四杀鬼囹 / 4622 希拓对手烧伤：无法恢复体力
   if (n > 0 && (lianzhuBlocksHeal(state, f) || isSishaGuilingActive(state) || xituoBlocksFoeHeal(f, state))) return 0;
   let amount = n;
@@ -1966,13 +1971,14 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     },
   };
   // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
-  ctx.heal=(f,n)=>{
+  ctx.heal=(f,n,opts)=>{
+    if (!f || (f.hp <= 0 && !opts?.allowZeroHp)) return 0;
     if(!ctx.inTrait&&isHealBlocked(f,state)){ if(n>0)log(`${f.name} 本回合无法通过技能恢复体力`); return 0; }
     if(!ctx.inTrait && n>0){
       const tracker = activeSkillHealTracker.get(state);
       if (tracker && tracker.actor === f) tracker.used = true;
     }
-    return restoreWithTraits(state, f, n);
+    return restoreWithTraits(state, f, n, opts);
   };
   return ctx;
 }
@@ -2493,7 +2499,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     tryImmediateRebirth(victim);
     return true;
   }
-  function heal(f,n){return restoreWithTraits(state,f,n);}
+  function heal(f,n,opts){return restoreWithTraits(state,f,n,opts);}
   // Items occupy the whole action and resolve before skills; two items resolve in side order.
   // 双方都不出手（都用药）：挑战方先（华尔兹、PVE 百科）。
   // Declared before soulSurvive so lethal round-start/aura damage on 镇世·乔特鲁德 never hits TDZ.
@@ -3341,7 +3347,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         ensureSideState(state, i).lastRoundAtkImmuned = state.round;
       }
       if (pipe.convertedToHeal > 0) {
-        const healedHp = heal(target, pipe.convertedToHeal);
+        const healedHp = heal(target, pipe.convertedToHeal, {allowZeroHp: true});
         log(`${target.name} 将受到的 ${pipe.convertedToHeal} 点攻击伤害转化为自身体力，恢复 ${healedHp} 点体力`);
       } else {
         // 特性·瞬杀：攻击命中且未被狮盔拦截时判定，改血节点早于红伤落实（可被对手保命/留1血响应）

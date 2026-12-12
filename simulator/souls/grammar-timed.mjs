@@ -165,19 +165,41 @@ export function timedClause(source, inheritedHook, base) {
     text = text.slice(3);
     assumptions.push(TURN_END_ASSUMPTION);
   }
-  const ordered = text.match(/^(先|后)(?:出)?手(?:时)?[，,]?(.+)$/);
+  const ordered = text.match(/^(先|后)(出)?手(?:时)?[，,]?(.+)$/);
+  let orderedAct = false;
   if (ordered) {
     if (hook) return null;
-    hook = 'afterSkill';
-    predicates.push({op: 'movedFirst', value: ordered[1] === '先'});
-    assumptions.push(base.orderAssumption);
-    text = ordered[2];
+    if (!ordered[2]) {
+      // 「先手时 / 后手时」（无「出」字，如 #95）：按《时点一览》§4 走先手权（turnOrder + hasFirstPriority）
+      hook = 'turnOrder';
+      predicates.push({op: 'hasFirstPriority', value: ordered[1] === '先'});
+      assumptions.push(base.firstPriorityAssumption ?? base.orderAssumption);
+    } else {
+      // 「先出手 / 后出手」：按《时点一览》§4 + §5.1 走实际先后手（movedFirst）；非伤害类移至 beforeSkill（命中前）
+      orderedAct = true;
+      hook = 'afterSkill';
+      predicates.push({op: 'movedFirst', value: ordered[1] === '先'});
+      assumptions.push(base.orderAssumption);
+    }
+    text = ordered[3];
   }
   if (!text) return null;
   const body = wholeForm(text, hook, base) ?? base.clause(text, hook) ?? timedAtom(text, hook, base);
   if (!body) return null;
   if (hook && body.rules.some(node => node.hook !== hook)) return null;
   let rules = body.rules;
+  const ORDERED_BEFORE_SKILL_FAMILIES = new Set(['timed-status', 'timed-heal', 'timed-stage', 'timed-clear', 'timed-shield', 'heal-block', 'timed-status-immunity', 'stateful-speed']);
+  if (orderedAct && ORDERED_BEFORE_SKILL_FAMILIES.has(body.family)) {
+    const rewriteHook = (node) => {
+      const out = {...node};
+      if (out.hook === 'afterSkill') out.hook = 'beforeSkill';
+      if (Array.isArray(out.then)) out.then = out.then.map(rewriteHook);
+      if (Array.isArray(out.else)) out.else = out.else.map(rewriteHook);
+      if (Array.isArray(out.actions)) out.actions = out.actions.map(rewriteHook);
+      return out;
+    };
+    rules = rules.map(rewriteHook);
+  }
   if (bypass) {
     // The note only applies to attack-applied statuses; any other body keeps the clause unsupported.
     if (!rules.every(node => node.op === 'inflict')) return null;
