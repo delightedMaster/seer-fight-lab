@@ -1417,17 +1417,21 @@ test('4930 帝皇铠甲(2125): 背包4项条件与局内4项核心效果（金�
   let fatigueLanded = 0;
   for (let k = 0; k < 20; k++) {
     bHt1.fighters[0].statuses = [];
+    bHt1.fighters[0].resistImmuneTurns = 0;
     const r = applyStatusResult(bHt1.fighters[0], 6, 2, () => {}, bHt1.fighters[1], () => 0.99);
     if (r.succeeded) fatigueLanded++;
   }
   assert.equal(fatigueLanded, 0, '火土之烈岩应将唯一最高抗性（疲惫）提升至 100%');
-  // 非最高项（害怕 18%）不升至 100%
+  assert.equal(bHt1.fighters[0].resistImmuneTurns, 2, '异常抗性触发应赋予 2 回合异常免疫窗口');
+  // 非最高项（害怕 18%）不升至 100%（清掉上一轮抗性免疫窗口后独立验证概率）
   bHt1.fighters[0].statuses = [];
+  bHt1.fighters[0].resistImmuneTurns = 0;
   const secRes = applyStatusResult(bHt1.fighters[0], 7, 2, () => {}, bHt1.fighters[1], () => 0.5);
   assert.equal(secRes.succeeded, true, '非最高抗性项不应被火土之烈岩升至 100%');
   // 并列最高（55% / 55%）不唯一 -> 不升至 100%
   bHt1.fighters[0].resistance = {primary: 6, primaryPct: 55, secondary: 7, secondaryPct: 55, otherPct: 0};
   bHt1.fighters[0].statuses = [];
+  bHt1.fighters[0].resistImmuneTurns = 0;
   const tieRes = applyStatusResult(bHt1.fighters[0], 6, 2, () => {}, bHt1.fighters[1], () => 0.8);
   assert.equal(tieRes.succeeded, true, '存在并列最高抗性时不应升至 100%');
 

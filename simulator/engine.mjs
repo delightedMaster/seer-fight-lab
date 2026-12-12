@@ -550,6 +550,7 @@ function ensureGuardFields(fighter) {
   if (fighter.attackDamageImmuneTurns == null) fighter.attackDamageImmuneTurns = 0;
   if (fighter.mustCritHits == null) fighter.mustCritHits = 0;
   if (fighter.mustCritTurns == null) fighter.mustCritTurns = 0;
+  if (fighter.resistImmuneTurns == null) fighter.resistImmuneTurns = 0;
 }
 
 export function addShield(fighter, amount, log) {
@@ -701,6 +702,7 @@ export function tickGuardTimers(fighters, log) {
       ['attackImmuneTurns', '免疫攻击'],
       ['attackDamageImmuneTurns', '免疫攻击伤害'],
       ['mustCritTurns', '必定致命一击'],
+      ['resistImmuneTurns', '异常抗性免疫'],
     ];
     for (const [key, label] of timers) {
       if (fighter[key] <= 0) continue;
@@ -856,18 +858,26 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
   return applyShieldGuards(target, dealt, log, options);
 }
 
-/** 粉伤（固定 / 百分比）：只吃护罩，不吃护盾与攻击免疫。 */
-export function applyPinkDamage(target, amount, log, {ignoreImmunity = false} = {}) {
+/**
+ * 粉伤独立助手（供单测直接调用）：支持可选抗性 channel，严格按 抗性 → 免疫 → 免减 → 锁粉 → 护罩 结算。
+ * 局内完整粉伤管线由 damage(f, n, {channel: 'fixed'|'percent'}) 统一执行。
+ */
+export function applyPinkDamage(target, amount, log, {ignoreImmunity = false, channel = null, ignoreResistance = false} = {}) {
   ensureGuardFields(target);
-  const raw = Math.max(0, Math.floor(amount));
-  if (!ignoreImmunity && raw > 0) {
-    if (hasImmuneReflectPink(target)) return raw;
+  let cur = Math.max(0, Math.floor(amount));
+  if (cur <= 0) return 0;
+  if (!ignoreResistance && (channel === 'fixed' || channel === 'percent')) {
+    cur = applyDamageResistance(target, cur, channel);
+    if (cur <= 0) return 0;
+  }
+  if (!ignoreImmunity) {
+    if (hasImmuneReflectPink(target)) return cur;
     if (hasImmunePink(target)) {
       log?.(`${target.name} 免疫了本次粉伤伤害`);
       return 0;
     }
   }
-  const adjusted = incomingAdjust(target, {kind: 'pink', amount: raw, log, ignoreImmunity});
+  const adjusted = incomingAdjust(target, {kind: 'pink', amount: cur, log, ignoreImmunity});
   const reduced = ignoreImmunity ? adjusted : canglanShieldCapPink(target, adjusted, log);
   return absorbResource(target, 'barrier', reduced, '护罩', log);
 }
@@ -944,7 +954,7 @@ function fighter(config,data,mode) {
     hp:stats.hp,maxHp:stats.hp,stages:{atk:0,def:0,spAtk:0,spDef:0,accuracy:0,spd:0},moves,effects:[],statuses:[],
     shield:0,barrier:0,
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
-    mustCritHits:0,mustCritTurns:0,critResist,lastAttackTakenRound:null,
+    mustCritHits:0,mustCritTurns:0,resistImmuneTurns:0,critResist,lastAttackTakenRound:null,
     ...(resistance ? {resistance} : {}),
     ...(characteristic ? {characteristic} : {}),
   };
@@ -1235,6 +1245,7 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
   f.attackDamageImmuneTurns = 0;
   f.mustCritHits = 0;
   f.mustCritTurns = 0;
+  f.resistImmuneTurns = 0;
   f.turnsOnField = 0;
   f.shieldLostLastRound = 0;
   f.shieldLostThisRound = 0;
@@ -1927,12 +1938,8 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
         && (delta>=0 || !traitBlocks(who,peerOf(who),state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,who)))
         && (delta<=0 || !traitBlocksFoeStatUp(peerOf(who),who,state));
     },
-    applyPink:(who,n,opts)=>{
-      const beforeB = who.barrier ?? 0;
-      const d = applyPinkDamage(who,n,log,opts);
-      if (beforeB > 0 && who.barrier === 0) procBarrierBreakAuras(who, peerOf(who), log);
-      return d;
-    }, applyTrue:(who,n)=>applyTrueDamage(who,n),
+    applyPink:(_who,n)=>Math.max(0,Math.floor(n)),
+    applyTrue:(who,n)=>applyTrueDamage(who,n),
     blocksStatus:(victim,id,opts)=>{
       if (victim) victim._statusAttemptedThisRound = true;
       if (victim === target && self?._blockAttackDebuffs) return true;
@@ -2355,38 +2362,56 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       && srcSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, srcSide, meta.channel);
     const benchBypass = isPink && Boolean(meta?.source) && meta.source !== f
       && (Boolean(meta?.ignoreImmunity) || shenhunBypass);
-    if (!benchBypass && fSide >= 0 && (state.sideState?.[fSide]?.xinMarkTurns ?? 0) > 0 && isPink) {
-      log(`${f.name} 因辛之印记免疫固定与百分比伤害`);
-      return 0;
-    }
     if (fSide >= 0 && (state.sideState?.[fSide]?.foeNoDmgStatusTurns ?? 0) > 0 && meta?.source === fs[1 - fSide]) {
       return 0;
     }
-    if (amount > 0 && isPink) {
-      if (!meta?._pinkAmped) amount = applyPinkOutgoingAmp(meta?.source, amount);
-      if (meta?.source && hasXingzhe(meta.source)) {
-        amount = Math.floor(amount * 1.3); // 星哲：增粉 30%（乘算）
-      }
-      if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
-        amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
-      }
+    if (isPink) {
+      amount = Math.max(0, Math.floor(amount));
+      if (amount <= 0) return 0;
+      // ── 粉伤独立管线（官方顺序）：抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 ──
+      // 1. 抗性免减 (RESIST)
       if (!meta?._xinghuangFuryBypass && xinghuangImmuneFixedPercent(f, state)) {
         log(`${f.name} 免疫固定与百分比伤害（抗性视为 100%）`);
+        return 0;
+      }
+      if (!shenhunBypass && !meta?.ignoreResistance) {
+        if (hasHunyuanFullPinkResist(f, state, fSide)) {
+          log(`${f.name} 固定/百分比伤害抗性视为 100%，本次伤害归零`);
+          return 0;
+        }
+        amount = applyDamageResistance(f, amount, meta.channel);
+      }
+      if (amount <= 0) return 0;
+      // 2. 免疫粉伤 / 免疫并反弹 (IMMUNE)
+      if (!benchBypass && fSide >= 0 && (state.sideState?.[fSide]?.xinMarkTurns ?? 0) > 0) {
+        log(`${f.name} 因辛之印记免疫固定与百分比伤害`);
         return 0;
       }
       if (!benchBypass && xieyanBlocksPink(f, state, meta.channel)) {
         log(`${f.name} 形态免疫了本次${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
         return 0;
       }
-      if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, (who, amt) => applyPinkDamage(who, amt, log), log)) {
+      if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, null, log)) {
         return 0;
       }
-      if (!shenhunBypass && !meta?.ignoreResistance) {
-        if (hasHunyuanFullPinkResist(f, state, fSide)) {
-          amount = 0;
-          log(`${f.name} 固定/百分比伤害抗性视为 100%，本次伤害归零`);
-        } else {
-          amount = applyDamageResistance(f, amount, meta.channel);
+      if (!benchBypass && !meta?._shenhunRecoil && shenhunChannelImmune(f, state, meta.channel)) {
+        log(`${f.name} 处于神灵系，神魂之器免疫了${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
+        shenhunApplyRecoil(state, f, amount, damage, log);
+        return 0;
+      }
+      // 3. 百分比免减 (REDUCE_EXTRA：技能/状态/装备/魂印乘算连乘)
+      amount = incomingAdjust(f, {kind: 'pink', amount, log, ignoreImmunity: benchBypass});
+      if (amount <= 0) return 0;
+      if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
+        amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
+      }
+      if (meta?.source && !meta?._zhoubianApplied) {
+        const zhoubian = meta.source.traitState?.leoZhoubian ?? 0;
+        if (zhoubian > 0) {
+          const entryR = meta.source.traitState.leoZhoubianEntryRound ?? state.round ?? 0;
+          if (((state.round ?? 0) - entryR) < zhoubian) {
+            amount = Math.floor(amount * 0.5); // 4125 宙变之殢：在场前 N 回合非真实伤害减半
+          }
         }
       }
       const yyRed = f.traitState?.['yingyi:pinkReduce'];
@@ -2408,11 +2433,47 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           amount = Math.floor(amount * 0.75);
         }
       }
-    }
-    if (!benchBypass && !meta?._shenhunRecoil && amount > 0 && shenhunChannelImmune(f, state, meta?.channel)) {
-      log(`${f.name} 处于神灵系，神魂之器免疫了${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
-      shenhunApplyRecoil(state, f, amount, damage, log);
-      return 0;
+      if (amount > 0 && meta.channel === 'percent' && meta?.source) {
+        const wangScale = bailuoPercentDamageScale(f, meta.source, state);
+        if (wangScale !== 1) amount = Math.floor(amount * wangScale);
+      }
+      let modDamageCap = null;
+      if (f.traits?.length && amount > 0) {
+        const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
+        const mod = effectContext(state, log, damage, f, foeF, {
+          channel: meta.channel,
+          source: meta?.source ?? null,
+          damageAmount: n,
+          reflected: Boolean(meta?.reflected),
+          ignoreImmunity: benchBypass,
+        });
+        emit('modifyDamage', mod, f.traits);
+        if (mod.incomingMul !== 1) amount = Math.max(0, Math.floor(amount * mod.incomingMul));
+        if (mod.damageCap != null) modDamageCap = Math.max(0, Math.floor(mod.damageCap));
+      }
+      if (amount <= 0) return 0;
+      // 4. 粉伤提升 (AMP：排在所有免减之后、锁粉与护罩之前)
+      if (!meta?._pinkAmped) amount = applyPinkOutgoingAmp(meta?.source, amount);
+      if (meta?.source && hasXingzhe(meta.source)) {
+        amount = Math.floor(amount * 1.3); // 星哲：增粉 30%（乘算）
+      }
+      // 5. 锁粉 / 上限 (CAP)
+      if (!benchBypass && amount > 0) {
+        amount = canglanShieldCapPink(f, amount, log);
+      }
+      if (modDamageCap != null && amount > modDamageCap) {
+        amount = modDamageCap;
+      }
+      // 6. 护罩吸收 (HOOD：最后消费护罩，全额吸收则不落到本体)
+      if (amount > 0 && !meta?.ignoreBarrier) {
+        ensureGuardFields(f);
+        const beforeB = f.barrier ?? 0;
+        amount = absorbResource(f, 'barrier', amount, '护罩', log);
+        if (beforeB > 0 && f.barrier === 0 && fSide >= 0) {
+          procBarrierBreakAuras(f, fs[1 - fSide], log);
+        }
+      }
+      if (amount <= 0) return 0;
     }
     if (meta?.channel === 'attribute' && amount > 0 && meta?.source) {
       const attrEff = state.data && meta.moveType != null ? effectiveness(meta.moveType, f.type, state.data) : 1;
@@ -2422,7 +2483,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log,
       });
     }
-    if(f.traits?.length&&n>0){
+    if(!isPink && f.traits?.length&&n>0){
       const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
       const mod=effectContext(state,log,damage,f,foeF,{
         channel: meta?.channel ?? null,
@@ -2447,10 +2508,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       || (f.monsterId === 3741 && kubesaCanEndureLethal(f, state) && amount >= hpBefore)
       || (spTreatAsLethal && f.traits?.length)
     );
-    if (amount > 0 && meta?.channel === 'percent' && meta?.source) {
-      const wangScale = bailuoPercentDamageScale(f, meta.source, state);
-      if (wangScale !== 1) amount = Math.floor(amount * wangScale);
-    }
     const finalAmt = needsSurvive
       ? soulSurvive(f, meta?.source ?? fs[1 - Math.max(0, fSide)], amount, 0, null, Math.max(0, 1 - fSide), amount)
       : amount;
@@ -3317,7 +3374,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         strike,
         effectContext, emit, applySkillHook, applyBlockGuards,
         applyShieldGuards: (t, amt, lg, opts) => applyShieldGuards(t, amt, lg, {...opts, fengxieLayers}),
-        applyPink: (who, amt) => applyPinkDamage(who, amt, log),
+        applyPink: (_who, amt) => Math.max(0, Math.floor(amt)),
         damage,
       });
       if (incoming > 0 && (pipe.blocked || pipe.preShieldAmount === 0)) {
@@ -3818,13 +3875,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   tickWuxingTurns(state, wuxingPreRound, log);
   tickDuelDefeatDurations(state, log);
   // 7.③ end 通用时点（时点一览 §7.③）：回合数与异常回合数扣减依挑战方机制（房主优先，startOrder）。
-  const applyEndPink = (who, amt) => {
-    const beforeB = who.barrier ?? 0;
-    const d = applyPinkDamage(who, amt, log);
-    const idx = fs.indexOf(who);
-    if (beforeB > 0 && who.barrier === 0 && idx >= 0) procBarrierBreakAuras(who, fs[1 - idx], log);
-    return d;
-  };
+  const applyEndPink = (_who, amt) => Math.max(0, Math.floor(amt));
   tickStatusesOnRoundEnd(startOrder, {damage, heal, applyPink: applyEndPink, log});
   tickRoundEffects(startOrder, log);
   tickGuardTimers(startOrder, log);

@@ -69,19 +69,13 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
     && attSide >= 0
     && !isOffFieldTargetBlocked(ctx.state)
     && hasAliveBenchShenhun(ctx.state, attSide, effectiveChannel);
+  // 粉伤管线（抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩）由 engine.mjs damage() 统一按序执行；
+  // 仅在无 engine state 的独立轻量单测 mock 中保留兜底增粉。
   let effectiveAmount = amount;
   let pinkAmped = false;
-  if (effectiveChannel === 'fixed' || effectiveChannel === 'percent') {
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && !ctx.state) {
     effectiveAmount = applyPinkOutgoingAmp(ctx.self, effectiveAmount);
     pinkAmped = true;
-    // 4125 宙变之殢：每有 1 层，在场前 1 回合造成的非真实伤害减半
-    const zhoubian = ctx.self?.traitState?.leoZhoubian ?? 0;
-    if (zhoubian > 0 && ctx.state) {
-      const entryR = ctx.self.traitState.leoZhoubianEntryRound ?? ctx.state.round ?? 0;
-      if (((ctx.state.round ?? 0) - entryR) < zhoubian) {
-        effectiveAmount = Math.floor(effectiveAmount * 0.5);
-      }
-    }
   }
   const meta = {
     channel: effectiveChannel,
@@ -92,7 +86,8 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
   };
   if (effectiveChannel === 'trueDamage') return ctx.damage(target, ctx.applyTrue(target, effectiveAmount), meta);
   if (effectiveChannel === 'direct') return ctx.damage(target, effectiveAmount, meta);
-  const dealt = ctx.damage(target, ctx.applyPink(target, effectiveAmount), meta);
+  const rawPink = typeof ctx.applyPink === 'function' ? ctx.applyPink(target, effectiveAmount) : Math.max(0, Math.floor(effectiveAmount));
+  const dealt = ctx.damage(target, rawPink, meta);
   if (effectiveChannel === 'fixed' && dealt > 0 && ctx.state) {
     ctx.state.roundFixedDmg = (ctx.state.roundFixedDmg ?? 0) + dealt;
   }

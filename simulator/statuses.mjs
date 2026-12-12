@@ -94,7 +94,8 @@ function battleRandomOrThrow(random) {
 }
 
 export function hasStatusImmunity(fighter) {
-  return (fighter.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
+  return (fighter?.resistImmuneTurns ?? 0) > 0
+    || (fighter?.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
 
 export function hasControlImmunity(fighter) {
@@ -314,7 +315,14 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   if (!convert && !bypassImmunity && !activeToxic && fighter.resistance) {
     const resPct = effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap);
     if (resPct > 0 && battleRandomOrThrow(random)() * 100 < resPct) {
-      log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
+      const heroPrecept = fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
+      if (!heroPrecept) {
+        const immTurns = Number.isInteger(turns) && turns > 0 ? turns : 2;
+        fighter.resistImmuneTurns = Math.max(fighter.resistImmuneTurns ?? 0, immTurns);
+        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}并获得 ${immTurns} 回合异常免疫`);
+      } else {
+        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
+      }
       if (statusResistObserver) {
         try { statusResistObserver(fighter, resPct); } catch { /* observer must never break a roll */ }
       }
@@ -387,7 +395,13 @@ export function addWeaknessLayer(fighter, log, source, reflected, random, {ignor
     const resPct = effectiveStatusResistPct(fighter, 11, STATUS_DEFS[11], source, miZhouCap);
     const rng = typeof random === 'function' ? random : Math.random;
     if (resPct > 0 && rng() * 100 < resPct) {
-      log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱`);
+      const heroPrecept = fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
+      if (!heroPrecept) {
+        fighter.resistImmuneTurns = Math.max(fighter.resistImmuneTurns ?? 0, 2);
+        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱并获得 2 回合异常免疫`);
+      } else {
+        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱`);
+      }
       if (statusResistObserver) {
         try { statusResistObserver(fighter, resPct); } catch { /* observer must never break a roll */ }
       }
