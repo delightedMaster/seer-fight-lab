@@ -212,6 +212,7 @@ class TranslateTests(unittest.TestCase):
         import overlay_advisor as oa
 
         cands = [
+            RL_DIR / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt",
             RL_DIR / "checkpoints_v5_refresh_300upd" / "champion_6v6.pt",
             RL_DIR / "checkpoints_v5_refresh_300upd" / "best_6v6.pt",
             RL_DIR / "checkpoints_v5_refresh_300upd" / "latest_6v6.pt",
@@ -225,9 +226,12 @@ class TranslateTests(unittest.TestCase):
         v3_ckpt = RL_DIR / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
         expected = next((p for p in cands if p.exists()), v3_ckpt)
         if not expected.exists():
-            self.skipTest("No V5.1/V5/V4/V3 live checkpoint present")
+            self.skipTest("No V6/V5.1/V5/V4/V3 live checkpoint present")
         self.assertEqual(oa.DEFAULT_CKPT.resolve(), expected.resolve())
-        is_modern = expected.parent.name.endswith(("v5_refresh_300upd", "v5_dualpool", "v4_h6"))
+        is_modern = (
+            expected.parent.name in ("sports", "wild")
+            or expected.parent.name.endswith(("v5_refresh_300upd", "v5_dualpool", "v4_h6"))
+        )
         expected_dims = (34, 122, 34) if is_modern else (34, 112, 34)
 
         battle = _sample_battle()
@@ -264,6 +268,51 @@ class TranslateTests(unittest.TestCase):
             r2_sw = eng.advise_snapshot({**mid_t1, "turns": battle["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}})
             self.assertEqual((r2_sw["round"], r2_sw["phase"]), (2, "switch"))
             self.assertTrue(all(rec["kind"] == "switch" for rec in r2_sw["recommendations"]))
+
+    def test_dual_model_sports_wild_hot_swap(self):
+        import overlay_advisor as oa
+
+        sp_ckpt = RL_DIR / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt"
+        wd_ckpt = RL_DIR / "checkpoints_v6_67p" / "wild" / "champion_6v6.pt"
+        if not (sp_ckpt.exists() and wd_ckpt.exists()):
+            self.skipTest("V6 dual checkpoints not present")
+        self.assertEqual(oa.DEFAULT_CKPT.resolve(), sp_ckpt.resolve())
+        self.assertIsNotNone(oa.DEFAULT_WILD_CKPT)
+        self.assertEqual(oa.DEFAULT_WILD_CKPT.resolve(), wd_ckpt.resolve())
+
+        battle = _sample_battle()
+        snap = {k: v for k, v in battle.items() if k != "result"}
+        snap["result"] = None
+        snap["turns"] = []
+        snap["_live"] = {"trigger": "battle_begin"}
+
+        with LiveAdvisorEngine(sp_ckpt, wild_ckpt_path=wd_ckpt, side="player", obs_mode="live") as eng:
+            self.assertTrue(eng.has_wild_model)
+            self.assertEqual(eng.active_rule_mode, "sports")
+            proc_pid = eng.translator._proc.pid
+            summary_sp = eng.model_summary()
+            self.assertEqual(summary_sp["rule_mode"], "sports")
+            sp_upd = summary_sp["models"]["sports"]["update"]
+            wd_upd = summary_sp["models"]["wild"]["update"]
+            self.assertIsNotNone(sp_upd)
+            self.assertIsNotNone(wd_upd)
+            self.assertGreater(int(sp_upd), 0)
+            self.assertGreater(int(wd_upd), 0)
+
+            res_sp = eng.advise_snapshot(snap)
+            self.assertEqual(res_sp["rule_mode"], "sports")
+
+            # Hot-swap to wild via rule_mode without respawning translate.mjs
+            res_wd = eng.advise_snapshot({**snap, "rule_mode": "wild"})
+            self.assertEqual(res_wd["rule_mode"], "wild")
+            self.assertEqual(eng.active_rule_mode, "wild")
+            self.assertEqual(eng.meta.get("update"), wd_upd)
+            self.assertEqual(eng.translator._proc.pid, proc_pid)
+
+            # Hot-swap back to sports
+            self.assertEqual(eng.set_rule_mode("arena"), "sports")
+            self.assertEqual(eng.meta.get("update"), sp_upd)
+            self.assertEqual(eng.translator._proc.pid, proc_pid)
 
     def test_live_battle_recorder_multi_battle_and_roundtrip(self):
         import overlay_advisor as oa

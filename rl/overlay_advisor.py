@@ -38,11 +38,15 @@ from auto_clicker import (
 )
 from bp_engine import LiveBPAdvisor
 from capture_translator import LiveAdvisorEngine
+from search_engine import SearchConfig
 
 WINDOW_TITLE = "Seer AI 军师"
 POS_CONFIG_PATH = RL_DIR / ".overlay_pos.json"
 FLAG_LOG_PATH = RL_DIR / "flagged_reviews.jsonl"
 DEFAULT_SAVE_DIR = RL_DIR / "live_battles"
+V6_DIR = RL_DIR / "checkpoints_v6_67p"
+V6_SPORTS_CHAMPION_CKPT = V6_DIR / "sports" / "champion_6v6.pt"
+V6_WILD_CHAMPION_CKPT = V6_DIR / "wild" / "champion_6v6.pt"
 V5_REFRESH_DIR = RL_DIR / "checkpoints_v5_refresh_300upd"
 V5_REFRESH_CHAMPION_CKPT = V5_REFRESH_DIR / "champion_6v6.pt"
 V5_REFRESH_BEST_CKPT = V5_REFRESH_DIR / "best_6v6.pt"
@@ -61,6 +65,7 @@ LEGACY_LIVE_CKPT = RL_DIR / "checkpoints_30p_6v6_live" / "best_6v6.pt"
 
 def _resolve_default_ckpt() -> Path:
     for cand in (
+        V6_SPORTS_CHAMPION_CKPT,
         V5_REFRESH_CHAMPION_CKPT,
         V5_REFRESH_BEST_CKPT,
         V5_REFRESH_LATEST_CKPT,
@@ -75,10 +80,17 @@ def _resolve_default_ckpt() -> Path:
     ):
         if cand.exists():
             return cand
-    return V5_REFRESH_CHAMPION_CKPT
+    return V6_SPORTS_CHAMPION_CKPT
+
+
+def _resolve_default_wild_ckpt() -> Path | None:
+    if V6_WILD_CHAMPION_CKPT.exists():
+        return V6_WILD_CHAMPION_CKPT
+    return None
 
 
 DEFAULT_CKPT = _resolve_default_ckpt()
+DEFAULT_WILD_CKPT = _resolve_default_wild_ckpt()
 
 # Win32 constants for topmost non-activating click-through overlay
 GWL_EXSTYLE = -20
@@ -699,6 +711,123 @@ class CalibrationWizard:
             pass
 
 
+class _AdvisorWorker(threading.Thread):
+    """Dedicated background inference & online-search worker so Tk UI never blocks.
+
+    For each incoming battle snapshot:
+      1. Runs Stage-1 instant neural inference (~7ms) and pushes `stage='nn'` immediately.
+      2. If online search is enabled and no newer snapshot/cancel arrived, runs Stage-2
+         tree search reusing the already-encoded state and pushes `stage='search'`.
+    """
+
+    def __init__(self, engine: LiveAdvisorEngine, out_q: queue.Queue):
+        super().__init__(daemon=True, name="seer-hud-advisor")
+        self.engine = engine
+        self.out_q = out_q
+        self._job_q: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._gen = 0
+        self._stop = False
+
+    def submit(self, snap: dict[str, Any], bp_opp_pool: list[int] | None = None) -> int:
+        with self._lock:
+            self._gen += 1
+            gen = self._gen
+        self._job_q.put((gen, snap, list(bp_opp_pool) if bp_opp_pool else None))
+        return gen
+
+    def cancel_pending(self) -> None:
+        with self._lock:
+            self._gen += 1
+
+    def current_gen(self) -> int:
+        with self._lock:
+            return self._gen
+
+    def stop(self) -> None:
+        self._stop = True
+        self.cancel_pending()
+        self._job_q.put(None)
+
+    def run(self) -> None:
+        while not self._stop:
+            try:
+                item = self._job_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if item is None or self._stop:
+                break
+
+            # Drain bursty snapshots so we only search on the latest state while still
+            # forwarding intermediate snapshots for battle recording.
+            batch = [item]
+            while True:
+                try:
+                    nxt = self._job_q.get_nowait()
+                    if nxt is None:
+                        self._stop = True
+                        break
+                    batch.append(nxt)
+                except queue.Empty:
+                    break
+
+            for idx, (gen, snap, bp_pool) in enumerate(batch):
+                is_latest_in_batch = idx == len(batch) - 1
+                cfg = self.engine.search_config
+                want_search = is_latest_in_batch and cfg.enabled
+                try:
+                    adv_fast, s_ctx = self.engine.advise_fast(
+                        snap,
+                        allow_oov_rerank=(not want_search),
+                    )
+                except Exception as exc:
+                    self.out_q.put({
+                        "_hud_event": "advice_error",
+                        "gen": gen,
+                        "snap": snap,
+                        "error": str(exc),
+                    })
+                    continue
+
+                will_search = (
+                    want_search
+                    and s_ctx is not None
+                    and len(s_ctx.get("ranked") or []) > 1
+                    and self.current_gen() == gen
+                )
+                self.out_q.put({
+                    "_hud_event": "advice_ready",
+                    "gen": gen,
+                    "stage": "nn",
+                    "is_final": not will_search,
+                    "searching": will_search,
+                    "search_mode": cfg.resolved_preset if will_search else "off",
+                    "snap": snap,
+                    "advice": adv_fast,
+                })
+
+                if will_search and not self._stop and self.current_gen() == gen:
+                    try:
+                        adv_final = self.engine.refine_with_search(
+                            s_ctx,
+                            search_config=cfg,
+                            bp_opp_pool=bp_pool,
+                        )
+                    except Exception:
+                        adv_final = adv_fast
+                    if self.current_gen() == gen and not self._stop:
+                        self.out_q.put({
+                            "_hud_event": "advice_ready",
+                            "gen": gen,
+                            "stage": "search",
+                            "is_final": True,
+                            "searching": False,
+                            "search_mode": cfg.resolved_preset,
+                            "snap": snap,
+                            "advice": adv_final,
+                        })
+
+
 class OverlayHUD:
     """Compact non-activating desktop overlay for Seer AI move recommendations."""
 
@@ -746,8 +875,15 @@ class OverlayHUD:
         self.current_round = 0
         self.current_battle_id = 0
         self.latest_advice: dict[str, Any] | None = None
+        self.latest_snapshot: dict[str, Any] | None = None
+        self._bp_opp_pool: list[int] | None = None
+        self._bp_pool_battle_id: int | None = None
+        self._last_rendered_gen = 0
+        self._search_presets = ("1ply_wide", "mcts_fast", "mcts", "off")
         self.in_bp_mode = False
         self.latest_bp_advice: dict[str, Any] | None = None
+        self.advisor_worker = _AdvisorWorker(self.engine, self.in_q)
+        self.advisor_worker.start()
 
         self.root = tk.Tk()
         self.root.title(WINDOW_TITLE)
@@ -858,8 +994,12 @@ class OverlayHUD:
             for w in (row, tag, name_lbl, prob_lbl):
                 w.bind("<Button-1>", lambda _e, i=idx: self._on_click_rec_row(i))
             self.rec_rows.append((tag, name_lbl, prob_lbl))
+        self.pv_lbl = tk.Label(
+            self.rec_frame, text="", bg=card, fg="#7dd3fc",
+            font=("Microsoft YaHei UI", 7), anchor="w", justify="left", wraplength=292,
+        )
 
-        # 2.5 Auto-click control bar
+        # 2.5 Auto-click & online-search control bar
         self.ac_frame = tk.Frame(self.body, bg=card, padx=6, pady=4)
         self.ac_frame.pack(fill="x", pady=(0, 6))
         ac_top = tk.Frame(self.ac_frame, bg=card)
@@ -871,15 +1011,23 @@ class OverlayHUD:
             font=("Microsoft YaHei UI", 8, "bold"), command=self._on_cycle_ac_mode,
         )
         self.ac_mode_btn.pack(side="left", padx=(0, 4))
+        self.search_btn = tk.Button(
+            ac_top, text="", bg="#0e7490", fg="#e0f2fe",
+            relief="flat", bd=0, padx=5, pady=1, cursor="hand2",
+            activebackground="#0284c7", activeforeground="#ffffff",
+            font=("Microsoft YaHei UI", 8, "bold"), command=self._on_cycle_search_mode,
+        )
+        self.search_btn.pack(side="left", padx=(0, 4))
+        self._refresh_search_button()
         self.ac_cal_btn = tk.Button(
             ac_top, text="校准", bg="#1e3a5f", fg="#93c5fd",
-            relief="flat", bd=0, padx=6, pady=1, cursor="hand2",
+            relief="flat", bd=0, padx=5, pady=1, cursor="hand2",
             activebackground="#2563eb", activeforeground="#ffffff",
             font=("Microsoft YaHei UI", 8), command=self._open_calibration_wizard,
         )
         self.ac_cal_btn.pack(side="left", padx=(0, 4))
         self.ac_step_btn = tk.Button(
-            ac_top, text="点Top1[F10]", bg="#1e293b", fg="#38bdf8",
+            ac_top, text="Top1[F10]", bg="#1e293b", fg="#38bdf8",
             relief="flat", bd=0, padx=5, pady=1, cursor="hand2",
             activebackground="#334155", activeforeground="#ffffff",
             font=("Microsoft YaHei UI", 8), command=self._on_step_execute,
@@ -1066,6 +1214,30 @@ class OverlayHUD:
         self.flag_btn.config(text="★已标", fg="#f87171")
         self.root.after(1200, lambda: self.flag_btn.config(text="★标错", fg="#eef3fb"))
 
+    def _refresh_search_button(self) -> None:
+        m = self.engine.search_config.resolved_preset
+        if m == "mcts":
+            self.search_btn.config(text="搜:MCTS深", bg="#6d28d9", fg="#ffffff")
+        elif m == "mcts_fast":
+            self.search_btn.config(text="搜:MCTS快", bg="#0284c7", fg="#ffffff")
+        elif m in ("1ply_wide", "1ply"):
+            self.search_btn.config(text="搜:1ply广" if m == "1ply_wide" else "搜:1ply", bg="#0e7490", fg="#e0f2fe")
+        elif m != "off":
+            self.search_btn.config(text=f"搜:{m}", bg="#6d28d9", fg="#ffffff")
+        else:
+            self.search_btn.config(text="搜:关", bg="#334155", fg="#cbd5e1")
+
+    def _on_cycle_search_mode(self) -> None:
+        cur = self.engine.search_config.resolved_preset
+        order = self._search_presets
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else order[0]
+        self.engine.set_search_config(nxt)
+        self._refresh_search_button()
+        # Immediately re-evaluate current snapshot under the new search mode
+        if self.latest_snapshot is not None and not self.in_bp_mode:
+            pool = self._bp_opp_pool if self.engine.search_config.mode != "off" else None
+            self.advisor_worker.submit(self.latest_snapshot, bp_opp_pool=pool)
+
     def _refresh_ac_mode_button(self) -> None:
         m = self.auto_clicker.mode
         if m == "auto":
@@ -1165,6 +1337,7 @@ class OverlayHUD:
     def _poll_queue(self) -> None:
         snapshots: list[dict[str, Any]] = []
         bp_snapshots: list[dict[str, Any]] = []
+        advice_events: list[dict[str, Any]] = []
         last_kind: str = ""
         while True:
             try:
@@ -1180,7 +1353,10 @@ class OverlayHUD:
             elif msg.get("_hud_event") == "clicker_status":
                 self.ac_status_lbl.config(text=str(msg.get("text") or ""), fg=str(msg.get("color") or "#94a3b8"))
                 self._refresh_ac_mode_button()
+            elif msg.get("_hud_event") in ("advice_ready", "advice_error"):
+                advice_events.append(msg)
             elif msg.get("type") == "c2s_action_ack":
+                self.advisor_worker.cancel_pending()
                 self.auto_clicker.on_c2s_ack(msg)
             elif msg.get("type") == "bp_snapshot" and msg.get("bp"):
                 bp_snapshots.append(msg["bp"])
@@ -1189,38 +1365,80 @@ class OverlayHUD:
                 snapshots.append(msg["battle"])
                 last_kind = "battle"
 
-        latest_advice: dict[str, Any] | None = None
+        # Silently sync sports/wild rule_mode from captured BP packets (45137 mode=2/3)
+        # onto the dual-model battle engine before scoring any subsequent battle snapshots.
+        if bp_snapshots:
+            bp_rule = bp_snapshots[-1].get("rule_mode")
+            if bp_rule in ("sports", "wild"):
+                try:
+                    self.engine.set_rule_mode(bp_rule)
+                except Exception:
+                    pass
+
         for snap in snapshots:
-            try:
-                advice = self.engine.advise_snapshot(snap)
-                latest_advice = advice
+            bid = int(snap.get("battle_id") or 0)
+            if self._bp_pool_battle_id is None and bid:
+                self._bp_pool_battle_id = bid
+            elif bid and self._bp_pool_battle_id is not None and bid != self._bp_pool_battle_id:
+                # New battle started without an intervening BP snapshot: drop previous match's BP pool
+                self._bp_opp_pool = None
+                self._bp_pool_battle_id = bid
+            self.latest_snapshot = snap
+            eff_pool = self._bp_opp_pool if self.engine.search_config.mode != "off" else None
+            self.advisor_worker.submit(snap, bp_opp_pool=eff_pool)
+
+        latest_adv_event: dict[str, Any] | None = None
+        for ev in advice_events:
+            if ev.get("_hud_event") == "advice_error":
+                self.status_lbl.config(text=f"× 解析异常: {str(ev.get('error', ''))[:28]}", fg="#f87171")
                 if self.recorder is not None:
-                    self.recorder.record_snapshot(snap, advice)
-            except Exception as e:
-                self.status_lbl.config(text=f"× 解析异常: {str(e)[:28]}", fg="#f87171")
-                if self.recorder is not None:
-                    self.recorder.record_snapshot(snap, None)
+                    self.recorder.record_snapshot(ev["snap"], None)
+                continue
+            gen = int(ev.get("gen") or 0)
+            if ev.get("is_final") and self.recorder is not None:
+                self.recorder.record_snapshot(ev["snap"], ev["advice"])
+            if gen >= self._last_rendered_gen:
+                self._last_rendered_gen = gen
+                latest_adv_event = ev
 
         if last_kind == "bp" and bp_snapshots and self.bp_advisor is not None:
             try:
                 bp_adv = self.bp_advisor.advise(bp_snapshots[-1])
+                self._sync_bp_opp_pool(bp_adv)
                 self._render_bp_advice(bp_adv)
             except Exception as e:
                 self.status_lbl.config(text=f"× BP解析异常: {str(e)[:24]}", fg="#f87171")
-        elif latest_advice is not None:
+        elif latest_adv_event is not None:
             self.in_bp_mode = False
-            self._render_advice(latest_advice)
-            if not self.replay_path:
-                self.auto_clicker.on_advice(latest_advice)
+            adv = latest_adv_event["advice"]
+            self._render_advice(
+                adv,
+                searching=bool(latest_adv_event.get("searching", False)),
+                search_mode=str(latest_adv_event.get("search_mode") or "off"),
+            )
+            if latest_adv_event.get("is_final") and not self.replay_path:
+                self.auto_clicker.on_advice(adv)
         elif bp_snapshots and self.bp_advisor is not None:
             try:
                 bp_adv = self.bp_advisor.advise(bp_snapshots[-1])
+                self._sync_bp_opp_pool(bp_adv)
                 self._render_bp_advice(bp_adv)
             except Exception as e:
                 self.status_lbl.config(text=f"× BP解析异常: {str(e)[:24]}", fg="#f87171")
 
         if not self._stop:
             self.root.after(60, self._poll_queue)
+
+    def _sync_bp_opp_pool(self, bp_adv: dict[str, Any]) -> None:
+        self._bp_pool_battle_id = None
+        pool = bp_adv.get("opp_pool_summary") or []
+        ids = [
+            int(p["pet_id"])
+            for p in pool
+            if p.get("pet_id") and not p.get("banned")
+        ]
+        if ids:
+            self._bp_opp_pool = ids
 
     def _set_rec_row(self, idx: int, tag_text: str, tag_bg: str, label_text: str, right_text: str = "") -> None:
         if 0 <= idx < len(self.rec_rows):
@@ -1409,7 +1627,13 @@ class OverlayHUD:
         if not self.collapsed:
             self.root.geometry(f"{self.WIDTH}x{self.root.winfo_reqheight()}")
 
-    def _render_advice(self, adv: dict[str, Any]) -> None:
+    def _render_advice(
+        self,
+        adv: dict[str, Any],
+        *,
+        searching: bool = False,
+        search_mode: str = "off",
+    ) -> None:
         self.latest_advice = adv
         self.current_round = int(adv.get("round", 0) or 0)
         self.current_battle_id = int(adv.get("battle_id", 0) or 0)
@@ -1436,8 +1660,21 @@ class OverlayHUD:
         else:
             self.win_lbl.config(text="胜率 --")
 
+        sr = adv.get("search") or {}
         rr = adv.get("oov_rerank") or {}
-        if phase in ("battle", "switch") and rr.get("applied"):
+        pv_list = sr.get("principal_variation") or []
+        if phase in ("battle", "switch") and searching:
+            self.oov_lbl.config(text=f"⏳{search_mode}思考中...", bg="#1e3a5f", fg="#93c5fd")
+            self.oov_lbl.pack(side="right")
+        elif phase in ("battle", "switch") and sr.get("applied"):
+            st = sr.get("stats") or {}
+            ms = int(round(float(st.get("total_ms") or st.get("elapsed_ms") or 0.0)))
+            mode_tag = sr.get("mode", "search")
+            mark = "改" if sr.get("changed_top1") else "核"
+            bg_c = "#7c3aed" if sr.get("changed_top1") else "#0e7490"
+            self.oov_lbl.config(text=f"🔍{mode_tag}{mark} {ms}ms", bg=bg_c, fg="#f0f9ff")
+            self.oov_lbl.pack(side="right")
+        elif phase in ("battle", "switch") and rr.get("applied"):
             ms = int(round(float(rr.get("elapsed_ms") or 0.0)))
             mark = "改" if rr.get("changed_top1") else "核"
             self.oov_lbl.config(text=f"🔍模拟{mark} {ms}ms", bg="#0e7490", fg="#e0f2fe")
@@ -1452,6 +1689,12 @@ class OverlayHUD:
             self.oov_lbl.pack(side="right")
         else:
             self.oov_lbl.pack_forget()
+
+        if phase in ("battle", "switch") and sr.get("applied") and pv_list:
+            self.pv_lbl.config(text="推演: " + " → ".join(pv_list))
+            self.pv_lbl.pack(fill="x", pady=(3, 0))
+        else:
+            self.pv_lbl.pack_forget()
 
         recs = adv.get("recommendations", [])
         kind_badge = {"skill": ("技", "#2563eb"), "switch": ("切", "#7c3aed"), "item": ("药", "#0d9488")}
@@ -1521,6 +1764,7 @@ class OverlayHUD:
             self.root.mainloop()
         finally:
             self._stop = True
+            self.advisor_worker.stop()
             self.auto_clicker.close()
             if self._cal_wizard is not None:
                 self._cal_wizard.close()
@@ -1536,13 +1780,14 @@ def run_headless_smoke(
     ckpt_path: str,
     obs_mode: str = "live",
     save_dir: str | Path | None = None,
+    search_config: SearchConfig | None = None,
 ) -> list[dict[str, Any]]:
     """Simulate real-time `battle_start -> turn 1..N -> battle_end` without GUI."""
     battle = json.loads(Path(battle_path).read_text(encoding="utf-8"))
     turns_all = battle.get("turns", [])
     base = {k: v for k, v in battle.items() if k not in ("turns", "result")}
     out = []
-    with LiveAdvisorEngine(ckpt_path, side="player", obs_mode=obs_mode) as eng:
+    with LiveAdvisorEngine(ckpt_path, side="player", obs_mode=obs_mode, search_config=search_config) as eng:
         rec = LiveBattleRecorder(
             save_dir=save_dir,
             ckpt_path=ckpt_path,
@@ -1579,6 +1824,11 @@ def run_headless_smoke(
 def main() -> None:
     p = argparse.ArgumentParser(description="Seer AI Desktop Overlay HUD")
     p.add_argument("--ckpt", default=str(DEFAULT_CKPT))
+    p.add_argument(
+        "--wild-ckpt",
+        default=str(DEFAULT_WILD_CKPT) if DEFAULT_WILD_CKPT else "",
+        help="Optional dedicated Wild-mode checkpoint (auto-switched silently via 45137 rule_mode)",
+    )
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=17788)
     p.add_argument("--side", default="player", choices=["player", "enemy"])
@@ -1590,23 +1840,53 @@ def main() -> None:
     p.add_argument("--replay", default="", help="Replay a battle_*.json step-by-step on the HUD")
     p.add_argument("--interval", type=float, default=1.2, help="Seconds per turn in --replay mode")
     p.add_argument("--no-oov-rerank", action="store_true", help="Disable 1-ply simulator lookahead rerank on OOV monsters")
+    p.add_argument(
+        "--search",
+        default="mcts_fast",
+        choices=["off", "1ply_wide", "mcts_fast", "mcts", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide", "mcts_deep"],
+        help="Online tree search preset (default: mcts_fast, ~0.50s CPU, +177 Elo; toggleable live on HUD)",
+    )
+    p.add_argument("--search-worlds", type=int, default=0, help="Override number of FOW worlds (0 = preset default)")
+    p.add_argument("--search-budget-ms", type=float, default=0.0, help="Override search hard timeout ms (0 = preset default)")
     p.add_argument("--bp-matrix", default="", help="Optional matchup matrix JSON for live Peak BP advisor")
     p.add_argument("--bp-rule", default="sports", choices=["sports", "wild"], help="Peak BP rule mode for ladder priors")
     p.add_argument("--no-bp", action="store_true", help="Disable live Peak BP Ban/Pick/Lead HUD mode")
     p.add_argument("--headless-smoke", default="", help="Verify live engine on a battle JSON without UI")
     args = p.parse_args()
 
+    search_cfg = SearchConfig.from_preset(
+        args.search,
+        num_worlds=(args.search_worlds if args.search_worlds > 0 else None),
+        time_budget_ms=(args.search_budget_ms if args.search_budget_ms > 0 else None),
+    )
+
     if args.headless_smoke:
         smoke_save = None if args.no_save else (args.save_dir if args.save_replay else None)
-        res = run_headless_smoke(args.headless_smoke, args.ckpt, obs_mode=args.obs_mode, save_dir=smoke_save)
-        print(f"Headless live snapshots processed: {len(res)}")
+        res = run_headless_smoke(
+            args.headless_smoke,
+            args.ckpt,
+            obs_mode=args.obs_mode,
+            save_dir=smoke_save,
+            search_config=search_cfg,
+        )
+        print(f"Headless live snapshots processed: {len(res)} (search={search_cfg.resolved_preset}, W={search_cfg.num_worlds})")
         for r in res[:6]:
             top1 = r["recommendations"][0] if r["recommendations"] else None
             ea = r["ui"].get("enemy_active")
-            print(f"  R{r['round']:2d} [{r['trigger']:12s} {r['phase']:6s}] V={r['win_prob']} top1={top1} foe={ea['name'] if ea else None}")
+            sr = r.get("search") or {}
+            sr_tag = f" [search:{sr.get('mode')} {(sr.get('stats') or {}).get('total_ms', 0):.0f}ms]" if sr.get("applied") else ""
+            print(f"  R{r['round']:2d} [{r['trigger']:12s} {r['phase']:6s}] V={r['win_prob']} top1={top1} foe={ea['name'] if ea else None}{sr_tag}")
         return
 
-    engine = LiveAdvisorEngine(args.ckpt, side=args.side, obs_mode=args.obs_mode, oov_rerank=(not args.no_oov_rerank))
+    engine = LiveAdvisorEngine(
+        args.ckpt,
+        side=args.side,
+        obs_mode=args.obs_mode,
+        oov_rerank=(not args.no_oov_rerank),
+        wild_ckpt_path=(args.wild_ckpt or None),
+        rule_mode=args.bp_rule,
+        search_config=search_cfg,
+    )
     save_enabled = (not args.no_save) and (not args.replay or args.save_replay)
     recorder = LiveBattleRecorder(
         save_dir=args.save_dir,
@@ -1619,11 +1899,15 @@ def main() -> None:
         matrix_path=(args.bp_matrix or None),
         rule_mode=args.bp_rule,
     )
+    summary = engine.model_summary()
+    sp_upd = summary["models"].get("sports", {}).get("update")
+    wd_info = summary["models"].get("wild")
+    dual_txt = f" + wild={Path(wd_info['ckpt']).parent.name}/{Path(wd_info['ckpt']).name}(u{wd_info.get('update')})" if wd_info else ""
     print(
-        f"[Seer AI 军师] 模型={Path(args.ckpt).parent.name}/{Path(args.ckpt).name} "
+        f"[Seer AI 军师] 模型=sports:{Path(args.ckpt).parent.name}/{Path(args.ckpt).name}(u{sp_upd}){dual_txt} "
         f"dims=({engine.cfg['global_dim']}/{engine.cfg['fighter_dim']}/{engine.cfg['action_dim']}) "
         f"vocab={len(engine.meta.get('monster_vocab', {}))}宠/{len(engine.meta.get('move_vocab', {}))}技 "
-        f"obs_mode={args.obs_mode} oov_rerank={'ON' if engine.oov_rerank else 'OFF'} "
+        f"obs_mode={args.obs_mode} search={search_cfg.resolved_preset}(W={search_cfg.num_worlds}) oov_rerank={'ON' if engine.oov_rerank else 'OFF'} "
         f"bp={'ON(' + str(bp_advisor.base_roster_size) + 'p)' if bp_advisor else 'OFF'}"
     )
     if save_enabled:

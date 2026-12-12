@@ -29,10 +29,10 @@ def main() -> None:
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
     p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles")
     p.add_argument("--sparring-max", type=int, default=2)
-    p.add_argument("--games", type=int, default=64, help="Even number of mirrored 6v6 Core games per opponent")
+    p.add_argument("--games", type=int, default=128, help="Even number of mirrored 6v6 Core games per opponent")
     p.add_argument("--games-sparring", type=int, default=0, help="Asymmetric Core-vs-Sparring games per checkpoint")
     p.add_argument("--sparring-bot", type=str, default="teacher_d1", choices=["teacher", "teacher_d1", "heuristic", "peak_script"])
-    p.add_argument("--workers", type=int, default=24)
+    p.add_argument("--workers", type=int, default=32)
     p.add_argument("--envs-per-worker", type=int, default=4)
     p.add_argument("--seed", type=int, default=20261208)
     p.add_argument("--cpu", action="store_true")
@@ -53,6 +53,7 @@ def main() -> None:
                 cands.append(bc_path)
                 break
     cands.extend(sorted(ckpt_dir.glob("upd*_6v6.pt")))
+    cands.extend(sorted(ckpt_dir.glob("ema_upd*_6v6.pt")))
     best_path = ckpt_dir / "best_6v6.pt"
     if best_path.exists():
         cands.append(best_path)
@@ -142,7 +143,11 @@ def main() -> None:
                 flush=True,
             )
 
-    rows_sorted = sorted(rows, key=lambda r: r["combo_score"], reverse=True)
+    rows_sorted = sorted(
+        rows,
+        key=lambda r: (r["combo_score"], r["vs_teacher"]["score"], int(r.get("update") or 0)),
+        reverse=True,
+    )
     champ = rows_sorted[0]
     champ_dst = ckpt_dir / "champion_6v6.pt"
     shutil.copy2(champ["path"], champ_dst)

@@ -45,11 +45,12 @@ from bp_engine import (
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
-def load_roster_fast() -> list[dict]:
+def load_roster_fast(rule_mode: str = "sports") -> list[dict]:
     """Load the live READY roster from rl/roster.mjs without spinning up multi-worker envs."""
+    rm = "wild" if str(rule_mode).strip().lower() == "wild" else "sports"
     code = (
         "import {loadReadyRoster} from './rl/roster.mjs';"
-        "const {roster} = loadReadyRoster();"
+        f"const {{roster}} = loadReadyRoster(null, {{ruleMode: '{rm}'}});"
         "console.log(JSON.stringify(roster.map((r, idx) => "
         "({idx, id: r.id, rank: r.rank, name: r.name, limit: r.limit, role: r.role ?? 'core', exclusiveGroup: r.exclusiveGroup ?? null}))));"
     )
@@ -481,7 +482,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=20261206)
     args = p.parse_args()
 
-    roster = load_roster_fast()
+    roster = load_roster_fast(args.rule_mode)
     model, priors = ensure_matchup_model(
         roster,
         rule_mode=args.rule_mode,

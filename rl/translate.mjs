@@ -8,12 +8,17 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 import {loadData, defaultDataRoot} from '../simulator/data.mjs';
-import {skillPools, isTeamBattle, createBattle, stepBattle, isPlayableMonsterId, getMoveById} from '../simulator/engine.mjs';
+import {
+  skillPools, isTeamBattle, createBattle, stepBattle, cloneBattleState,
+  isPlayableMonsterId, getMoveById,
+  markObservedInitialEffects, replayObservedSwitch, replayObservedTurn,
+} from '../simulator/engine.mjs';
 import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
 import {engineStatusFromClient} from '../simulator/statuses.mjs';
 import {loadReadyRoster} from './roster.mjs';
 import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 import {encodeObservation, actionIndexToEngine, numActionsForTeamSize, numFightersForTeamSize} from './encoder.mjs';
+import {createSearchSession} from './online_search.mjs';
 
 const SUIT_NAME_TO_ID = new Map([
   ['晨曦之星战甲', 'chenxi_zhixing'],
@@ -201,6 +206,7 @@ function makeFighter(pet, suitId, {data, monsterById, revealed = true, forceFull
     level: Number(pet.level || 100),
     hp,
     maxHp,
+    initMaxHp: maxHp,
     shield: Number(pet.special?.shield ?? pet.special?.shield_round_end ?? 0),
     barrier: Number(pet.special?.barrier ?? pet.special?.barrier_round_end ?? 0),
     stats: rawStats,
@@ -237,8 +243,10 @@ function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAllMoves =
       snap.statuses, snap.signs, fighter.maxHp,
     );
     fighter.statuses = statuses;
-    fighter.effects = effects;
+    const prevInferred = (fighter.effects || []).filter(e => e && e.inferredFromHistory);
+    fighter.effects = prevInferred.length ? [...effects, ...prevInferred] : effects;
     fighter.traitState = {...fighter.traitState, ...traitState};
+    if (snap.btl_elemtype) fighter.type = Number(snap.btl_elemtype);
     if (validSkills(snap.skills).length) {
       syncMovesFromServer(fighter, snap.skills, monsterById, {revealAllMoves});
     }
@@ -263,6 +271,189 @@ function clearSwitchedOutState(f) {
   f.shield = 0;
   f.barrier = 0;
   f.turnsOnField = 0;
+}
+
+function isActionFailed(act) {
+  return Boolean(
+    act && (
+      (Array.isArray(act.skill_result) && act.skill_result.includes(1)) ||
+      (Number(act.skill_id ?? 0) > 0 && act.atk_times === 0)
+    ),
+  );
+}
+
+/**
+ * Create a real hydrated simulator battle for Single-Source-of-Truth Observed Replay.
+ * All 67 spirits' entry auras, skill afterAttack effects, soul traits, two-life flags,
+ * round clears, and turn/delay expirations come directly from `simulator/engine.mjs`.
+ */
+function createObservedReplaySim(state, sideIdx, ctx) {
+  if (!state?.teams?.[0]?.length || !state?.teams?.[1]?.length) return null;
+  const teamCfgs = [
+    state.teams[0].map(f => buildSimFighterConfig(f, sideIdx === 0, ctx)),
+    state.teams[1].map(f => buildSimFighterConfig(f, sideIdx === 1, ctx)),
+  ];
+  const sim = createBattle({
+    teams: teamCfgs,
+    active: [...state.active],
+    seed: 1,
+    mode: 'experimental',
+    maxRounds: state.maxRounds || 50,
+    challenger: state.challenger ?? 0,
+    skipLimitations: true,
+  }, ctx.data);
+  for (let s = 0; s < 2; s++) {
+    for (let k = 0; k < state.teams[s].length; k++) {
+      const lf = state.teams[s][k];
+      const sf = sim.teams[s][k];
+      if (!lf || !sf) continue;
+      sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
+      sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
+      if (lf.type) sf.type = Number(lf.type);
+    }
+  }
+  markObservedInitialEffects(sim);
+  return sim;
+}
+
+function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx) {
+  const switches = [];
+  const skills = [];
+  const switchSeenSides = new Set();
+  for (const a of turnRec.actions || []) {
+    const sIdx = a.side === 'enemy' ? 1 : 0;
+    if (a.action_type === 'switch') {
+      const slot = findPetSlot(state.teams[sIdx], {
+        catchTime: Number(a.to_catch_time ?? 0),
+        petId: Number(a.to_pet_id ?? 0),
+      });
+      if (slot >= 0) {
+        const hasSkillSameTurn = (turnRec.actions || []).some(
+          x => x.side === a.side && (x.action_type === 'skill' || x.action_type === 'item'),
+        );
+        switches.push({
+          side: sIdx,
+          slot,
+          forced: Boolean((Number(hpBefore?.[sIdx] ?? 1) <= 0) || hasSkillSameTurn),
+          hp: a.hp != null ? Number(a.hp) : null,
+          maxHp: a.max_hp ? Number(a.max_hp) : null,
+        });
+        switchSeenSides.add(sIdx);
+      }
+    } else if (a.action_type === 'skill') {
+      const sid = Number(a.skill_id ?? 0);
+      if (sid > 0) {
+        skills.push({
+          side: sIdx,
+          moveId: sid,
+          failed: isActionFailed(a),
+          damage: Number(a.damage ?? 0),
+          crit: Boolean(a.crit || a.is_crit),
+          targetHpAfter: a.target_hp != null ? Number(a.target_hp) : null,
+          attackerHpAfter: a.attacker_hp != null ? Number(a.attacker_hp) : null,
+        });
+      }
+    }
+  }
+  // Implicit switch (when hpRec.pet_id changed without an explicit switch action)
+  for (const sName of ['player', 'enemy']) {
+    const sIdx = sName === 'enemy' ? 1 : 0;
+    if (switchSeenSides.has(sIdx)) continue;
+    const hpRec = turnRec.hp?.[sName];
+    if (hpRec?.pet_id) {
+      const slot = findPetSlot(state.teams[sIdx], {petId: Number(hpRec.pet_id)});
+      if (slot >= 0 && slot !== activeBefore[sIdx]) {
+        switches.push({
+          side: sIdx,
+          slot,
+          forced: Boolean(Number(hpBefore?.[sIdx] ?? 1) <= 0),
+          hp: hpRec.hp != null ? Number(hpRec.hp) : null,
+          maxHp: hpRec.max_hp ? Number(hpRec.max_hp) : null,
+        });
+      }
+    }
+  }
+
+  const endSnapshots = [null, null];
+  for (const sName of ['player', 'enemy']) {
+    const sIdx = sName === 'enemy' ? 1 : 0;
+    const f = state.teams[sIdx][state.active[sIdx]];
+    const rawSnap = turnRec.state?.[sName] || turnRec.hp?.[sName];
+    if (!f) continue;
+    const authEffects = (f.effects || []).filter(e => e && !e.inferredFromHistory);
+    endSnapshots[sIdx] = {
+      hp: f.hp,
+      maxHp: f.maxHp,
+      stages: f.stages,
+      shield: f.shield,
+      barrier: f.barrier,
+      statuses: f.statuses,
+      type: f.type,
+      effects: authEffects,
+      hasAuthStatuses: Boolean(rawSnap && (rawSnap.statuses != null || rawSnap.signs != null)),
+    };
+  }
+  return {
+    round: Number(turnRec.turn ?? 1),
+    switches,
+    skills,
+    endSnapshots,
+  };
+}
+
+function syncReplayStateToLiveState(replaySim, state) {
+  if (!replaySim || !state?.teams) return;
+  for (let s = 0; s < 2; s++) {
+    for (let k = 0; k < state.teams[s].length; k++) {
+      const lf = state.teams[s][k];
+      const sf = replaySim.teams?.[s]?.[k];
+      if (!lf || !sf) continue;
+      const serverTs = lf.traitState && Object.keys(lf.traitState).length ? lf.traitState : null;
+      lf.traitState = sf.traitState ? structuredClone(sf.traitState) : {};
+      if (serverTs) {
+        // Preserve sign/counter fields explicitly synced from server snapshots
+        for (const [tk, tv] of Object.entries(serverTs)) {
+          if (lf.traitState[tk] === undefined) lf.traitState[tk] = structuredClone(tv);
+        }
+      }
+      if (k === state.active[s]) {
+        const authFx = (lf.effects || []).filter(e => e && !e.inferredFromHistory);
+        const hasAuth48 = authFx.some(e => e.id === 48 || e.immuneStatus);
+        const authSignIds = new Set(authFx.filter(e => e.signId != null).map(e => e.signId));
+        const inferredFx = (sf.effects || [])
+          .filter(e => {
+            if (!e || e._serverAuth) return false;
+            if (hasAuth48 && (e.id === 48 || e.immuneStatus)) return false;
+            if (e.signId != null && authSignIds.has(e.signId)) return false;
+            return true;
+          })
+          .map(e => ({...e, inferredFromHistory: true}));
+        lf.effects = [...authFx, ...inferredFx];
+      } else {
+        lf.effects = (lf.effects || []).filter(e => e && !e.inferredFromHistory);
+      }
+    }
+  }
+  if (Array.isArray(replaySim.sideState)) {
+    state.sideState = structuredClone(replaySim.sideState);
+  }
+}
+
+function makeReplayTurnSig(turnRec) {
+  const acts = (turnRec?.actions || [])
+    .map(a => `${a.action_type}:${a.side}:${a.skill_id ?? 0}:${a.damage ?? 0}:${a.to_pet_id ?? 0}:${a.atk_times ?? ''}:${a.target_hp ?? ''}`)
+    .join(',');
+  const ps = turnRec?.state?.player || turnRec?.hp?.player;
+  const es = turnRec?.state?.enemy || turnRec?.hp?.enemy;
+  const stStr = s => s ? `${s.hp ?? ''}/${s.max_hp ?? ''}:${JSON.stringify(s.stages || '')}` : '';
+  return `${turnRec?.turn ?? 0}|${acts}|${stStr(ps)}|${stStr(es)}`;
+}
+
+function makeReplayBattleKey(battle, side, obsMode, teams, active) {
+  const tSig = sideIdx => (teams[sideIdx] || [])
+    .map(f => `${f.monsterId}:${f.catchTime}:${f.maxHp}`)
+    .join(',');
+  return `${battle.battle_id ?? 0}|${side}|${obsMode}|${battle.be_challenged ?? 0}|${active[0]},${active[1]}|${tSig(0)}|${tSig(1)}`;
 }
 
 function findPetSlot(team, {catchTime = 0, petId = 0} = {}) {
@@ -516,8 +707,12 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
   const active = [act0, act1];
 
   // Apply initial starter metadata (skills/resistance for revealed starters; enemy moves stay hidden in live mode)
-  if (pPets[act0]) applyPetSnapshot(teams[0][act0], null, pPets[act0], ctx.monsterById, {revealAllMoves: sideIdx === 0 || obsMode !== 'live'});
-  if (ePets[act1]) applyPetSnapshot(teams[1][act1], null, ePets[act1], ctx.monsterById, {revealAllMoves: sideIdx === 1 || obsMode !== 'live'});
+  if (pPets[act0]) {
+    applyPetSnapshot(teams[0][act0], null, pPets[act0], ctx.monsterById, {revealAllMoves: sideIdx === 0 || obsMode !== 'live'});
+  }
+  if (ePets[act1]) {
+    applyPetSnapshot(teams[1][act1], null, ePets[act1], ctx.monsterById, {revealAllMoves: sideIdx === 1 || obsMode !== 'live'});
+  }
 
   const liveView = {
     K,
@@ -582,6 +777,8 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
 
   const steps = [];
   const turns = battle.turns || [];
+  const replaySim = createObservedReplaySim(state, sideIdx, ctx);
+  if (replaySim) syncReplayStateToLiveState(replaySim, state);
 
   for (let ti = 0; ti < turns.length; ti++) {
     const turnRec = turns[ti];
@@ -629,6 +826,10 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
           syncMovesFromServer(selfTeam[toSlot], switchAct.skills, ctx.monsterById, {revealAllMoves: true});
         }
         applyPetSnapshot(selfTeam[toSlot], null, rawSelfList[toSlot], ctx.monsterById, {revealAllMoves: true});
+        if (replaySim) {
+          replayObservedSwitch(replaySim, sideIdx, toSlot, {forced: true, hp: selfTeam[toSlot].hp, maxHp: selfTeam[toSlot].maxHp});
+          syncReplayStateToLiveState(replaySim, state);
+        }
       }
       state.phase = 'battle';
       state.pendingSwitch[sideIdx] = false;
@@ -656,6 +857,11 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
 
     // Advance state to end-of-turn for Turn `turnRec.turn`
     const activeBefore = [...state.active];
+    const hpBefore = [state.fighters[0]?.hp ?? 0, state.fighters[1]?.hp ?? 0];
+    const stagesBefore = [
+      {...(state.fighters[0]?.stages || {})},
+      {...(state.fighters[1]?.stages || {})},
+    ];
 
     // Apply switches that happened during this turn
     for (const a of turnRec.actions || []) {
@@ -666,12 +872,17 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
           petId: Number(a.to_pet_id ?? 0),
         });
         if (slot >= 0) {
-          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
-          state.active[sIdx] = slot;
-          state.fighters[sIdx] = state.teams[sIdx][slot];
-          state.teams[sIdx][slot].turnsOnField = 0;
+          const didSwitch = slot !== state.active[sIdx];
+          if (didSwitch) {
+            clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
+            state.active[sIdx] = slot;
+            state.fighters[sIdx] = state.teams[sIdx][slot];
+            state.teams[sIdx][slot].turnsOnField = 0;
+          }
           if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
           if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
+          hpBefore[sIdx] = state.teams[sIdx][slot].hp;
+          stagesBefore[sIdx] = {...(state.teams[sIdx][slot].stages || {})};
           const rawPetList = sIdx === 0 ? pPets : ePets;
           if (validSkills(a.skills).length) {
             syncMovesFromServer(state.teams[sIdx][slot], a.skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
@@ -709,6 +920,7 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
       if (hpRec?.pet_id) {
         const slot = findPetSlot(state.teams[sIdx], {petId: Number(hpRec.pet_id)});
         if (slot >= 0 && slot !== state.active[sIdx]) {
+          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
           state.active[sIdx] = slot;
           state.fighters[sIdx] = state.teams[sIdx][slot];
         }
@@ -735,6 +947,11 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
       }
     }
 
+    state.round = Number(turnRec.turn ?? ti + 1);
+    if (replaySim) {
+      replayObservedTurn(replaySim, buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx), ctx.data);
+      syncReplayStateToLiveState(replaySim, state);
+    }
     updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx, side);
   }
 
@@ -861,11 +1078,44 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
   };
 
   // Replay completed turns chronologically so `liveView` matches `obs_mode`.
+  // Use incremental per-battle Observed Replay cache (`simulator/engine.mjs` single source of truth).
   const turns = battle.turns || [];
+  let replaySim = null;
+  let replayStartTi = 0;
+  let replayCacheKey = null;
+  let replayTurnSigs = null;
+  if (hasStarted && state.teams[0].length && state.teams[1].length) {
+    ctx._observedReplayCache ??= new Map();
+    replayCacheKey = makeReplayBattleKey(battle, side, obsMode, state.teams, state.active);
+    replayTurnSigs = turns.map(makeReplayTurnSig);
+    const cached = ctx._observedReplayCache.get(replayCacheKey);
+    let canReuse = Boolean(cached && cached.sim && cached.replayedTurns <= turns.length);
+    if (canReuse) {
+      for (let i = 0; i < cached.replayedTurns; i++) {
+        if (cached.turnSigs[i] !== replayTurnSigs[i]) {
+          canReuse = false;
+          break;
+        }
+      }
+    }
+    if (canReuse) {
+      replaySim = cached.sim;
+      replayStartTi = cached.replayedTurns;
+    } else {
+      replaySim = createObservedReplaySim(state, sideIdx, ctx);
+      replayStartTi = 0;
+    }
+  }
+
   for (let ti = 0; ti < turns.length; ti++) {
     const turnRec = turns[ti];
     state.round = Number(turnRec.turn ?? ti + 1);
     const activeBefore = [...state.active];
+    const hpBefore = [state.fighters[0]?.hp ?? 0, state.fighters[1]?.hp ?? 0];
+    const stagesBefore = [
+      {...(state.fighters[0]?.stages || {})},
+      {...(state.fighters[1]?.stages || {})},
+    ];
     for (const a of turnRec.actions || []) {
       if (a.action_type === 'switch') {
         const sIdx = a.side === 'enemy' ? 1 : 0;
@@ -874,11 +1124,16 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
           petId: Number(a.to_pet_id ?? 0),
         });
         if (slot >= 0) {
-          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
-          state.active[sIdx] = slot;
-          state.fighters[sIdx] = state.teams[sIdx][slot];
+          const didSwitch = slot !== state.active[sIdx];
+          if (didSwitch) {
+            clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
+            state.active[sIdx] = slot;
+            state.fighters[sIdx] = state.teams[sIdx][slot];
+          }
           if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
           if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
+          hpBefore[sIdx] = state.teams[sIdx][slot].hp;
+          stagesBefore[sIdx] = {...(state.teams[sIdx][slot].stages || {})};
           const rawList = sIdx === 0 ? pPets : ePets;
           if (validSkills(a.skills).length) {
             syncMovesFromServer(state.teams[sIdx][slot], a.skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
@@ -911,6 +1166,7 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
       if (hpRec?.pet_id) {
         const slot = findPetSlot(state.teams[sIdx], {petId: Number(hpRec.pet_id)});
         if (slot >= 0 && slot !== state.active[sIdx]) {
+          clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
           state.active[sIdx] = slot;
           state.fighters[sIdx] = state.teams[sIdx][slot];
         }
@@ -936,10 +1192,34 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
         }
       }
     }
+    if (replaySim && ti >= replayStartTi) {
+      replayObservedTurn(replaySim, buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx), ctx.data);
+    }
     updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx, side);
+  }
+  if (replaySim && replayCacheKey) {
+    ctx._observedReplayCache.set(replayCacheKey, {
+      sim: replaySim,
+      replayedTurns: turns.length,
+      turnSigs: replayTurnSigs,
+    });
+    if (ctx._observedReplayCache.size > 16) {
+      const oldestKey = ctx._observedReplayCache.keys().next().value;
+      ctx._observedReplayCache.delete(oldestKey);
+    }
   }
 
   // Apply live mid-turn updates (ONLY when trigger is switch/item before next 2505 settles!)
+  let effectiveReplaySim = replaySim;
+  let clonedForPending = false;
+  const ensureMutablePendingSim = () => {
+    if (!effectiveReplaySim) return null;
+    if (!clonedForPending) {
+      effectiveReplaySim = cloneBattleState(effectiveReplaySim);
+      clonedForPending = true;
+    }
+    return effectiveReplaySim;
+  };
   const liveMeta = battle._live || {};
   const trigger = liveMeta.trigger || (battle.result ? 'battle_end' : (hasStarted ? 'turn_end' : 'battle_start'));
   const pendingSwitches = liveMeta.pending_switches || [];
@@ -954,7 +1234,9 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
         petId: Number(sw.to_pet_id ?? 0),
       });
       if (slot >= 0) {
-        if (slot !== state.active[sIdx]) {
+        const didSwitch = slot !== state.active[sIdx];
+        const prevHp = state.teams[sIdx][state.active[sIdx]]?.hp ?? 0;
+        if (didSwitch) {
           clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
           state.active[sIdx] = slot;
           state.fighters[sIdx] = state.teams[sIdx][slot];
@@ -967,6 +1249,10 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
           syncMovesFromServer(fSw, sw.skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
         }
         applyPetSnapshot(fSw, null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+        if (didSwitch) {
+          const pSim = ensureMutablePendingSim();
+          if (pSim) replayObservedSwitch(pSim, sIdx, slot, {forced: prevHp <= 0, hp: fSw.hp, maxHp: fSw.maxHp});
+        }
         if (sIdx === foeIdx && hasStarted) {
           liveView.revealed[slot] = true;
           liveView.lastSeenHp[slot] = fSw.hp;
@@ -991,6 +1277,7 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
           petId: Number(pl.active_pet_id ?? 0),
         });
         if (slot >= 0 && slot !== state.active[sIdx]) {
+          const prevHp = state.teams[sIdx][state.active[sIdx]]?.hp ?? 0;
           clearSwitchedOutState(state.teams[sIdx][state.active[sIdx]]);
           state.active[sIdx] = slot;
           state.fighters[sIdx] = state.teams[sIdx][slot];
@@ -1000,6 +1287,8 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
             syncMovesFromServer(fSw, rawList[slot].skills, ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
           }
           applyPetSnapshot(fSw, null, rawList[slot], ctx.monsterById, {revealAllMoves: sIdx === sideIdx || obsMode !== 'live'});
+          const pSim = ensureMutablePendingSim();
+          if (pSim) replayObservedSwitch(pSim, sIdx, slot, {forced: prevHp <= 0, hp: fSw.hp, maxHp: fSw.maxHp});
           if (sIdx === foeIdx && hasStarted) {
             liveView.revealed[slot] = true;
             liveView.lastSeenHp[slot] = fSw.hp;
@@ -1008,6 +1297,10 @@ export function translateLiveSnapshot(battle, ctx, {side = 'player', obsMode = '
         }
       }
     }
+  }
+
+  if (effectiveReplaySim) {
+    syncReplayStateToLiveState(effectiveReplaySim, state);
   }
 
   const selfF = state.teams[sideIdx][state.active[sideIdx]];
@@ -1233,11 +1526,17 @@ function hydrateSimState(live, ctx, seed) {
     skipLimitations: true,
   }, ctx.data);
 
+  const isFreshOpening = (liveState.round ?? 0) === 0 && (liveState.active?.[0] ?? 0) === 0 && (liveState.active?.[1] ?? 0) === 0;
   for (let s = 0; s < 2; s++) {
     for (let i = 0; i < liveState.teams[s].length; i++) {
       const lf = liveState.teams[s][i];
       const sf = sim.teams[s][i];
       if (!lf || !sf) continue;
+      if (!isFreshOpening) {
+        // Clear stale slot-0 entry effects/statuses produced by createBattle() after turn 0 or switch.
+        sf.effects = [];
+        sf.statuses = [];
+      }
       sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
       sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
       sf.stages = {...sf.stages, ...(lf.stages || {})};
@@ -1248,7 +1547,10 @@ function hydrateSimState(live, ctx, seed) {
         sf.statuses = lf.statuses.map(st => ({...st}));
       }
       if (Array.isArray(lf.effects) && lf.effects.length) {
-        sf.effects = [...(sf.effects || []), ...lf.effects.map(ef => ({...ef}))];
+        const base = (sf.effects || []).filter(
+          existing => !lf.effects.some(ne => ne && existing && ne.id === existing.id && ne.spec?.op === existing.spec?.op),
+        );
+        sf.effects = [...base, ...lf.effects.map(ef => ({...ef}))];
       }
       if (lf.traitState && Object.keys(lf.traitState).length) {
         sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
@@ -1273,6 +1575,9 @@ function hydrateSimState(live, ctx, seed) {
   sim.fighters = [sim.teams[0][sim.active[0]], sim.teams[1][sim.active[1]]];
   sim.phase = liveState.phase;
   sim.pendingSwitch = [...(liveState.pendingSwitch || [false, false])];
+  if (Array.isArray(liveState.sideState)) {
+    sim.sideState = structuredClone(liveState.sideState);
+  }
   sim.round = liveState.round ?? 0;
   sim.result = null;
   return sim;
@@ -1541,6 +1846,59 @@ if (isMain) {
         if (req.cmd === 'simulate_1ply') {
           const res = simulate1PlyLive(req, defaultCtx);
           process.stdout.write(JSON.stringify({ok: true, ...res}) + '\n');
+          return;
+        }
+        if (req.cmd === 'search_start') {
+          let live = defaultCtx._lastLive;
+          if (req.battle && (!live || live.battleId !== (req.battle.battle_id ?? 0))) {
+            translateLiveSnapshot(req.battle, defaultCtx, {side: req.side || 'player', obsMode: req.obs_mode || 'live'});
+            live = defaultCtx._lastLive;
+          }
+          if (!live || live.phase === 'over' || live.phase === 'ready') {
+            process.stdout.write(JSON.stringify({
+              ok: true,
+              session_id: null,
+              done: true,
+              result: {applied: false, skipped_reason: live?.phase ?? 'ready'},
+            }) + '\n');
+            return;
+          }
+          if (!defaultCtx._searchSessions) defaultCtx._searchSessions = new Map();
+          const sid = (defaultCtx._nextSearchId = (defaultCtx._nextSearchId || 0) + 1);
+          const session = createSearchSession(live.state, live.liveView, live.sideIdx, defaultCtx, {
+            ...(req.options || {}),
+            obsMode: req.obs_mode || live.obsMode || 'live',
+            encCtx: live.encCtx,
+            stateIsHydrated: false,
+            rootProbsSelf: req.root_probs_self ?? null,
+            rootVal: req.root_val ?? null,
+            seed: ((live.battleId * 131 + live.round * 977 + 20261212) >>> 0) || 1,
+          });
+          const stepOut = session.start();
+          if (!stepOut.done) {
+            defaultCtx._searchSessions.set(sid, session);
+          }
+          process.stdout.write(JSON.stringify({ok: true, session_id: stepOut.done ? null : sid, ...stepOut}) + '\n');
+          return;
+        }
+        if (req.cmd === 'search_step') {
+          const sid = req.session_id;
+          const session = defaultCtx._searchSessions?.get(sid);
+          if (!session) {
+            process.stdout.write(JSON.stringify({ok: false, error: `unknown search session_id: ${sid}`}) + '\n');
+            return;
+          }
+          const stepOut = session.advance({probs: req.probs || [], values: req.values || []});
+          if (stepOut.done) {
+            defaultCtx._searchSessions.delete(sid);
+          }
+          process.stdout.write(JSON.stringify({ok: true, session_id: stepOut.done ? null : sid, ...stepOut}) + '\n');
+          return;
+        }
+        if (req.cmd === 'search_cancel') {
+          if (req.session_id != null) defaultCtx._searchSessions?.delete(req.session_id);
+          else defaultCtx._searchSessions?.clear();
+          process.stdout.write(JSON.stringify({ok: true}) + '\n');
           return;
         }
         process.stdout.write(JSON.stringify({ok: false, error: `unknown cmd: ${req.cmd}`}) + '\n');

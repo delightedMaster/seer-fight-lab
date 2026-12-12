@@ -798,3 +798,50 @@ test('rl/peak-script-bot.mjs V2 covers all 67 READY spirits and enforces Chongju
     assert.ok(expectedBoostSet.has(chosenId), `Layer 6: expected onFoeBoost move in ${[...expectedBoostSet]}, got ${chosenId}`);
   }
 });
+
+test('rl/bridge.mjs deterministic mirrored build sampling: same (teams, seed) yields identical & true-mirrored loadouts', async () => {
+  for (const buildMode of ['resist_only', 'random']) {
+    const bridge = startBridge(2, 6, ['--build-mode', buildMode, '--obs-mode', 'live']);
+    try {
+      const info = await bridge.send({cmd: 'info'});
+      const core = info.core_indices.slice(0, 12);
+      const t1 = core.slice(0, 6);
+      const t2 = core.slice(6, 12);
+      const mirroredTeams = [[t1, t2], [t2, t1]];
+      const mirroredSeeds = [50007, 50007];
+
+      // 1. Two independent resets with identical (teams, seeds) MUST be bit-for-bit identical
+      const r1 = await bridge.send({cmd: 'reset_batch', teams: mirroredTeams, seeds: mirroredSeeds});
+      // Advance global nextRand by doing an unseeded reset in between
+      await bridge.send({cmd: 'reset_batch'});
+      const r2 = await bridge.send({cmd: 'reset_batch', teams: mirroredTeams, seeds: mirroredSeeds});
+      assert.deepEqual(r1.obs0, r2.obs0, `${buildMode}: repeated seeded reset obs0 must be identical`);
+      assert.deepEqual(r1.obs1, r2.obs1, `${buildMode}: repeated seeded reset obs1 must be identical`);
+
+      // 2. True mirror check: Game 0 Side A (T1) must match Game 1 Side B (T1),
+      //    and Game 0 Side B (T2) must match Game 1 Side A (T2) in stats, suit, resistances, and moveIds.
+      assert.deepEqual(
+        r1.obs0[0].fighters.slice(0, 6),
+        r1.obs1[1].fighters.slice(0, 6),
+        `${buildMode}: mirrored pair must keep exact same self loadouts for T1`,
+      );
+      assert.deepEqual(
+        r1.obs1[0].fighters.slice(0, 6),
+        r1.obs0[1].fighters.slice(0, 6),
+        `${buildMode}: mirrored pair must keep exact same self loadouts for T2`,
+      );
+      assert.deepEqual(
+        r1.obs0[0].move_ids,
+        r1.obs1[1].move_ids,
+        `${buildMode}: mirrored pair must keep exact same skill stones / moveIds for T1`,
+      );
+      assert.deepEqual(
+        r1.obs1[0].move_ids,
+        r1.obs0[1].move_ids,
+        `${buildMode}: mirrored pair must keep exact same skill stones / moveIds for T2`,
+      );
+    } finally {
+      bridge.close();
+    }
+  }
+});

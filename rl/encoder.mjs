@@ -68,7 +68,7 @@ const TAG_BITS = [
   TAG_FIXED_OR_PINK,     // bit 8 -> vec[28]
 ];
 const _moveTagCache = new WeakMap();
-function getMoveTagBits(move) {
+export function getMoveTagBits(move) {
   let bits = _moveTagCache.get(move);
   if (bits !== undefined) return bits;
   bits = 0;
