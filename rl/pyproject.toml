@@ -2,6 +2,7 @@
 name = "seer-rl"
 version = "0.1.0"
 description = "Reinforcement Learning pipeline (Entity Transformer + MaskablePPO + PFSP) for Seer Fight Lab"
+license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.7.0",

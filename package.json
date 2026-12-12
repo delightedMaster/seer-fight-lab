@@ -1,6 +1,7 @@
 {
   "name": "seer-fight-lab",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "start": "node simulator/server.mjs",
