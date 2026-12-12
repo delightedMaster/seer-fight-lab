@@ -3,12 +3,12 @@ import test, {describe} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {createBattle, stepBattle, cloneBattleState, defaultStats, effectiveness} from '../../engine.mjs';
+import {createBattle, stepBattle, cloneBattleState, defaultStats, effectiveness, applyPinkDamage, clearRoundEffects, tickGuardTimers} from '../../engine.mjs';
 import {AWAKEN_RACES, resolveAwakenedMonster, buildPresetStats} from '../../stat-presets.mjs';
 import {loadData, defaultDataRoot} from '../../data.mjs';
 import {buildPeakFighterConfig} from '../../../rl/builds.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
-import {applyStatus} from '../../statuses.mjs';
+import {applyStatus, addWeaknessLayer, hasStatusImmunity} from '../../statuses.mjs';
 import {longyanIgnoresShield} from '../../traits/meta-ops-b7a.mjs';
 import {hasComputeLimit} from '../../effects/meta-batch2b.mjs';
 import {dihuangRole} from '../../effects/meta-batch3b.mjs';
@@ -391,6 +391,142 @@ test('P0 #4: target.lastAttackTakenRound tracks attack-damage round, survives cl
   const b4 = stepBattle(b3, [2, {type: 'switch', slot: 1}], data);
   assert.equal(b4.teams[1][0].lastAttackTaken, undefined, 'switch-out clears lastAttackTaken');
   assert.equal(b4.teams[1][0].lastAttackTakenRound, null, 'switch-out resets lastAttackTakenRound to null');
+});
+
+// ============================================================================
+// P0 #5: 粉伤管线顺序（抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩）
+// ============================================================================
+test('P0 #5a: pink damage pipeline applies resistance and reductions BEFORE amp and barrier absorption', () => {
+  const data = makeSyntheticData([
+    mv(1, {Power: 150}),
+    mv(2, {Category: 4, Power: 0}),
+    // 1066 / 571 delayedFixedBomb or plain fixed damage via 63 (if available) -> use delayedFixedBomb directly via effects!
+    mv(3, {Category: 4, Power: 0}),
+    mv(4, {Category: 4, Power: 0}),
+  ]);
+
+  // Case 1: 300 fixed damage vs barrier=100 + fixedPct=35%
+  // Official: 300 -> resist 35% = 195 -> barrier 100 -> 95 HP lost (old bug: 300-100=200 -> 130 HP lost!)
+  const b300 = createBattle({
+    seed: 101,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}, resistance: {fixedPct: 35, percentPct: 35, critPct: 35}},
+    ],
+  }, data);
+  b300.fighters[1].barrier = 100;
+  b300.fighters[1].effects.push({id: 571, kind: 'turn', turns: 1, spec: {op: 'delayedFixedBomb', amount: 300, sourceSide: 0}});
+  const r300 = stepBattle(b300, [2, 2], data);
+  assert.equal(1000 - r300.fighters[1].hp, 95, '300 固伤经 35% 抗性(=195)再扣 100 护罩应实扣 95 体力');
+  assert.equal(r300.fighters[1].barrier, 0, '100 护罩应被全额消耗');
+
+  // Case 2: 150 fixed damage vs barrier=100 + fixedPct=35%
+  // Official: 150 -> resist 35% = 97 -> barrier 100 absorbs 97 -> 0 HP lost, barrier left = 3!
+  const b150 = createBattle({
+    seed: 102,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}, resistance: {fixedPct: 35, percentPct: 35, critPct: 35}},
+    ],
+  }, data);
+  b150.fighters[1].barrier = 100;
+  b150.fighters[1].effects.push({id: 571, kind: 'turn', turns: 1, spec: {op: 'delayedFixedBomb', amount: 150, sourceSide: 0}});
+  const r150 = stepBattle(b150, [2, 2], data);
+  assert.equal(r150.fighters[1].hp, 1000, '150 固伤经 35% 抗性(=97)应被 100 护罩完全挡下，体力不变');
+  assert.equal(r150.fighters[1].barrier, 3, '护罩应剩余 100 - 97 = 3 点');
+
+  // Case 3: AMP (pinkOutgoingAmp +50% / 星哲 +30%) runs AFTER resistance & reductions, BEFORE barrier!
+  // 200 fixed -> 35% resist = 130 -> yingyi 25% = floor(130*75/100)=97 -> +50% pinkOutgoingAmp = floor(97*150/100)=145 -> barrier 100 -> 45 HP lost
+  const bAmp = createBattle({
+    seed: 103,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}, resistance: {fixedPct: 35, percentPct: 35, critPct: 35}},
+    ],
+  }, data);
+  bAmp.fighters[0].effects.push({id: 1469, kind: 'turn', turns: 2, spec: {op: 'pinkOutgoingAmp', pct: 50}});
+  bAmp.fighters[1].barrier = 100;
+  bAmp.fighters[1].traitState = {'yingyi:pinkReduce': {k: 'mark', a: 1, b: 1, n: 25}};
+  bAmp.fighters[1].effects.push({id: 571, kind: 'turn', turns: 1, spec: {op: 'delayedFixedBomb', amount: 200, sourceSide: 0}});
+  const rAmp = stepBattle(bAmp, [2, 2], data);
+  assert.equal(1000 - rAmp.fighters[1].hp, 45, '200 -> 抗性35%(130) -> 影翼25%(97) -> 增粉50%(145) -> 护罩100 -> 掉血45');
+  assert.equal(rAmp.fighters[1].barrier, 0);
+
+  // Case 4: Standalone applyPinkDamage with channel respects resist-before-barrier
+  const standalone = {name: 'T', barrier: 100, effects: [], resistance: {fixedPct: 35}};
+  assert.equal(applyPinkDamage(standalone, 300, () => {}, {channel: 'fixed'}), 95);
+  assert.equal(standalone.barrier, 0);
+});
+
+// ============================================================================
+// P0 #6: 异常抗性触发后赋予「异常免疫」回合窗口（抗断回合、下场清零、英雄之诫除外）
+// ============================================================================
+test('P0 #6: status resistance proc grants resistImmuneTurns window immune to clearRoundEffects, ticks down, and resets on switch', () => {
+  const data = makeSyntheticData();
+  const teamA = [
+    {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}, resistance: {primary: 8, primaryPct: 100, secondary: 7, secondaryPct: 0, otherPct: 0}},
+    {monsterId: 903, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 200}},
+  ];
+  const teamB = [
+    {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}},
+    {monsterId: 904, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}},
+  ];
+  const b0 = createBattle({seed: 201, mode: 'experimental', teams: [teamA, teamB]}, data);
+  const fA = b0.fighters[0];
+  const fB = b0.fighters[1];
+  assert.equal(fA.resistImmuneTurns, 0);
+  assert.equal(hasStatusImmunity(fA), false);
+
+  // 1) Resisting primary status (睡眠 id=8, explicit 2 turns) grants 2-turn resistImmuneTurns
+  const logs = [];
+  const res1 = applyStatus(fA, 8, 2, msg => logs.push(msg), fB, false, () => 0.1);
+  assert.equal(res1, false, '100% 睡眠抗性应拦截睡眠');
+  assert.equal(fA.resistImmuneTurns, 2, '抵抗 2 回合睡眠应赋予 2 回合异常抗性免疫');
+  assert.equal(hasStatusImmunity(fA), true, 'hasStatusImmunity 应识别抗性免疫窗口');
+  assert.ok(logs.some(l => l.includes('获得 2 回合异常免疫')));
+
+  // 2) While window is active, a different status with 0% resistance (害怕 id=7) is ALSO blocked
+  const res2 = applyStatus(fA, 7, 2, () => {}, fB, false, () => 0.99);
+  assert.equal(res2, false, '抗性免疫窗口期间应免疫其他异常（害怕）');
+
+  // 3) clearRoundEffects (断回合) must NOT clear resistImmuneTurns
+  fA.effects.push({id: 48, kind: 'round', turns: 3});
+  clearRoundEffects(fA, () => {});
+  assert.equal(fA.resistImmuneTurns, 2, '断回合不得清除异常抗性免疫窗口');
+  assert.equal(hasStatusImmunity(fA), true);
+
+  // 4) activeToxic (主动毒) and ignoreImmunity bypass resistImmuneTurns
+  const resToxic = applyStatus(fA, 5, 2, () => {}, fB, false, () => 0.99, {activeToxic: true});
+  assert.equal(resToxic, true, '主动毒应穿透抗性异常免疫窗口');
+  fA.statuses = [];
+
+  // 5) tickGuardTimers decrements resistImmuneTurns (2 -> 1 -> 0); after expiry, 0%-resist 害怕 lands
+  tickGuardTimers([fA], () => {});
+  assert.equal(fA.resistImmuneTurns, 1);
+  assert.equal(hasStatusImmunity(fA), true);
+  tickGuardTimers([fA], () => {});
+  assert.equal(fA.resistImmuneTurns, 0);
+  assert.equal(hasStatusImmunity(fA), false);
+  const resAfter = applyStatus(fA, 7, 2, () => {}, fB, false, () => 0.99);
+  assert.equal(resAfter, true, '窗口结束后 0% 抗性的害怕应正常命中');
+
+  // 6) Switch-out resets resistImmuneTurns to 0
+  fA.statuses = [];
+  applyStatus(fA, 8, 3, () => {}, fB, false, () => 0.1);
+  assert.equal(fA.resistImmuneTurns, 3);
+  const bSw = stepBattle(b0, [{type: 'switch', slot: 1}, 2], data);
+  assert.equal(bSw.teams[0][0].resistImmuneTurns, 0, '主动下场应清除异常抗性免疫窗口');
+
+  // 7) 英雄之诫 (wuji:heroPrecept) resists without granting resistImmuneTurns
+  const fHero = {name: 'Hero', statuses: [], effects: [], resistance: {primary: 8, primaryPct: 55, otherPct: 0}, traitState: {'wuji:heroPrecept': {a: 1}}};
+  const rHero = applyStatus(fHero, 8, 2, () => {}, fB, false, () => 0.1);
+  assert.equal(rHero, false);
+  assert.equal(fHero.resistImmuneTurns ?? 0, 0, '英雄之诫触发抗性不应赋予全异常免疫窗口');
+
+  // 8) addWeaknessLayer resistance proc also grants 2-turn resistImmuneTurns
+  const fWeak = {name: 'WeakT', statuses: [], effects: [], resistance: {primary: 11, primaryPct: 100, otherPct: 0}};
+  assert.equal(addWeaknessLayer(fWeak, () => {}, fB, false, () => 0.1), false);
+  assert.equal(fWeak.resistImmuneTurns, 2, '抵抗衰弱也应赋予 2 回合异常免疫窗口');
 });
 });
 
