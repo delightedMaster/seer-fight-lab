@@ -1,5 +1,7 @@
 # 魂印与共享效果注册表
 
+> **版本提示（2026-12-12）**：本文档为早期 `base-lab-0.12` / `soul-rules-3` 魂印编译框架设计说明（初始 14 只精灵）。后续魂印时点统一映射、`battlePhaseEnd`/`turnEnd`/`unbeatenEnd` 拆分、先手权与实际先后手分离（#4）、延迟死亡三节点（#6）及核心巅峰池魂印请另参见 [battle-mechanism-findings.md](../research/battle-mechanism-findings.md)、[soul-batches/](../soul-batches/) 与 [时点一览](../mechanics-reference/timings/时点一览.md)。
+
 规则版本 `base-lab-0.12`，魂印规范版本 `soul-rules-3`。技能附加效果与魂印使用同一组底层操作，魂印的配置、来源和触发状态单独保存。
 
 ## 当前支持范围

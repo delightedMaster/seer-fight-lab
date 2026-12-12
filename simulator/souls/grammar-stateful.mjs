@@ -124,10 +124,10 @@ export function statefulAtom(text, hook) {
       ]}]},
     ]};
   }
-  // 209: 先出手时下回合自身速度+1 (the 先出手时 wrapper is applied by compile.mjs clause(), so hook is afterSkill).
-  if (hook === 'afterSkill' && (m = text.match(/^下回合自身速度\+(\d+)$/))) {
+  // 209: 先出手时下回合自身速度+1 (the 先出手时 wrapper is applied by compile.mjs clause(), routed to beforeSkill).
+  if ((hook === 'afterSkill' || hook === 'beforeSkill') && (m = text.match(/^下回合自身速度\+(\d+)$/))) {
     return {family: 'stateful-speed', engine: true, assumptions: [FIRST_MOVE_ASSUMPTION], rules: [
-      {hook: 'afterSkill', duration: 'nextTurn', refresh: true, actions: [{hook: 'speed', op: 'speedStage', delta: Number(m[1])}]},
+      {hook, duration: 'nextTurn', refresh: true, actions: [{hook: 'speed', op: 'speedStage', delta: Number(m[1])}]},
     ]};
   }
   // 348: 受到攻击时,将受到伤害的30%反馈给对手（boss无效），并且下两回合附加150点固定伤害.

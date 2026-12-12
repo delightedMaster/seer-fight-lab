@@ -16,8 +16,23 @@
 - 每个回合类 / 次数类效果对象带 `bind: 'self' | 'foe'`（相对于施法者）。`grantTurn` 默认 `self`，`foe` 需显式传入（禁疗系列）。
 - **存放位置 = 绑定的一方。** 对手绑定的禁疗存放在对手身上；施法者绑定但作用于对手的效果（478 / 695 / 781 / 1019 / 936 / 2369 / 2433 的封印，54 的攻击伤害降低，619 / 723 / 867 / 868 / 937 / 1026 的先制下降）存放在施法者身上，带 `spec.actsOn: 'foe'`，由对手一侧读取（`auraPriority` / `auraOutgoingMul` / `statusMoveBlockedByAura` 增加 `foe` 参数）。
 - `countBased: true` 标记次数类（`turns == null`，或 46 / 49 / 570 等）。`origin: 'trait'` 标记特性 / 魂 / 装备的效果，始终不被清除（`traits/index.mjs` 在调用技能效果后打标）。
-- `clearRoundEffects(fighter)` 清除该方身上可清除的 `round` / `turn` 效果（含延迟的「下回合」光环），以及计时的必定致命、免疫攻击计数器（`mustCritTurns`、`attackImmuneTurns`、`attackDamageImmuneTurns`）。不清除次数类（`mustCritHits`、`attackImmuneHits`、护盾 / 护罩点数）。
+- `clearRoundEffects(fighter)` 清除该方身上可清除的 `round` / `turn` 效果（含延迟的「下回合」光环），以及计时的必定致命、免疫攻击计数器（`mustCritTurns`、`attackImmuneTurns`、`attackDamageImmuneTurns`）。不清除次数类（`mustCritHits`、`attackImmuneHits`、护盾 / 护罩点数）。**2026-12-12 校准**：`180` 及同族即时「消除对手回合类效果」在命中后、伤害计算前的 `skillEffect` 节点结算（见 [battle-mechanism-findings.md](../research/battle-mechanism-findings.md)）。
 - 「消除双方」由两次 `clearRound` 完成（自己一侧、对手一侧，各自检查 821）。
+
+## 持续时长分类：立即释放 vs 延迟释放（用户确认）
+
+「N 回合内」与「下 N 回合」是否包含施放当回合按**效果释放类型**明确拆分，而非一刀切（实现见 `simulator/effects/registry.mjs`）：
+
+1. **立即释放（含施放当回合，常见文案「N 回合内」）**：
+   - `grantTurn(fighter, id, turns, ...)`：无 `delay`，施放后当回合立即生效，并在当回合 `end` 通用节点扣减 1 回合（共覆盖施放当回合 + 后续 `N-1` 回合）。
+   - `skillGate` / `turnGate`：写入 `turns` 与 `born: ctx.round`，并在**施放当次立即执行一次** `runSpec`；后续 `N-1` 个回合在出招（`gate: 'skill'`）或回合初（`gate: 'turn'`）各触发一次（因 `born === ctx.round` 当回合不重复触发），总计生效 `N` 次。
+2. **延迟释放（不含施放当回合，常见文案「下 N 回合」/ 次回合起生效）**：
+   - `delayedAura(ctx, id, turns, spec, fighter)`：写入 `delay: 1`，施放当回合不生效；当回合末 `end` 节点仅清除 `delay`（不扣减 `turns`），从下回合起完整覆盖 `N` 回合。
+   - `turnAura(ctx, id, turns, spec)`（以及部分 `turns: a[0] + 1, born: c.round` 延迟触发光环）：当回合不触发，当回合末扣减 1 后剩余 `N`，从下回合起完整覆盖 `N` 回合。
+3. **后手不空转延长特例**：
+   - 如 `821`（「自身的回合类效果无法被消除，后出手时回合数 +1」）、`1432`、`1784`、`2516` 等，按技能原文在后出手施放时额外 `+1` 回合。
+4. **次数类（`countBased: true`，`turns == null`）**：
+   - 「下 N 次」「抵挡 N 次」「护盾/护罩点数」按触发次数或点数消耗，不参与回合末倒计时，也不被消回合清除。
 
 ## 分类表
 

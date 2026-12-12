@@ -177,15 +177,20 @@ test('opponent item grants first-strike right; miss counts as acted-first while 
   assert.equal(pink(stepBattle(controlled.state,[3,1],controlled.data)),0);
 });
 
-test('a defeated actor cannot execute its pending ordered effect, and fear is not added to a defeated target',()=>{
+test('a defeated actor cannot execute its pending ordered effect, and beforeSkill fear triggers before lethal damage',()=>{
   const x=fixture(392,{slow:true});x.state.fighters[0].hp=1;
   const next=stepBattle(x.state,[3,1],x.data);assert.equal(next.result,'B');assert.equal(pink(next),0);
   const recoil=fixture(392,{slow:true});recoil.state.fighters[0].hp=1;
   Object.assign(recoil.data.moves[0],{SideEffect:[6],SideEffectArg:[1]});
   const dead=stepBattle(recoil.state,[1,3],recoil.data);assert.equal(dead.result,'B');assert.equal(pink(dead),0);
+  // 时点一览 §5.1 + 华尔兹原文：魂印「先出手时 100% 使对手害怕」在命中前（beforeSkill）结算，早于本次攻击造成致死伤害，且未命中时也触发
   const raw=buildSoulCatalog([{Id:2,petId:[3032],tips:'先出手时100%使对手害怕'}],[]);
   const y=fixture(392);y.data.soulCatalog=raw;y.initial.fighters[0].soul.id='effectIcon:2';y.state=createBattle(y.initial,y.data);y.state.fighters[1].hp=1;
-  const killed=stepBattle(y.state,[1,3],y.data);assert.equal(killed.fighters[1].statuses.length,0);
+  const killed=stepBattle(y.state,[1,3],y.data);assert.equal(killed.fighters[1].statuses.length,1);
+  const missCase=fixture(392);missCase.data.soulCatalog=raw;missCase.initial.fighters[0].soul.id='effectIcon:2';
+  Object.assign(missCase.data.moves[0],{Accuracy:0,MustHit:0});
+  missCase.state=createBattle(missCase.initial,missCase.data);
+  const missed=stepBattle(missCase.state,[1,3],missCase.data);assert.equal(missed.fighters[1].statuses.some(s=>s.id===7),true);
 });
 
 test('the reusable rules also cover the full crit/heal and stage/clear variants',()=>{

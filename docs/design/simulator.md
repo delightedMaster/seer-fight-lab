@@ -1,5 +1,11 @@
 # 基础战斗实验室 0.13
 
+> **版本提示（2026-12-12）**：本文档记录 0.13 基础实验室阶段的设计规格与历史批次范围。后续 **0.14+ 战斗时点、统一红伤 11 阶段管线、异常通道、先手权与实际先后手分离（#4）、延迟死亡三节点（#6）及核心 67 精灵巅峰池实现** 请以以下最新文档为准：
+> - 权威时点参考：[时点一览](../mechanics-reference/timings/时点一览.md) · [简化版时点一览](../mechanics-reference/timings/简化版时点一览.md)
+> - 引擎机制与校准记录：[battle-mechanism-findings.md](../research/battle-mechanism-findings.md)
+> - 异常状态（ID 1–37）：[status-catalog.md](status-catalog.md)
+> - 回合类绑定与立即/延迟时长分类：[round-binding.md](round-binding.md)
+
 已实现本地浏览器模拟器。启动：在项目目录执行 `npm start`，打开 http://127.0.0.1:4173 。不需要安装依赖，不需要启动或登录游戏。依赖本机已解码的 `data/client-decoded/` 数据。
 
 ## 使用

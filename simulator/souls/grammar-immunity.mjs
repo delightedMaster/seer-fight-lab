@@ -7,7 +7,7 @@ export const CRIT_IMMUNITY_ASSUMPTION = '致命一击免疫约定：对手的攻
 export const STATUS_CHANCE_ASSUMPTION = '概率免疫异常约定：每次异常状态施加（技能、特性、魂印）前独立掷一次，成功则该次施加失败；先于施加概率与护盾等其他判定；转化类异常（感染、冰封等）不掷骰。';
 export const STAT_CHANCE_ASSUMPTION = '概率免疫能力下降约定：每次能力下降结算前独立掷一次，成功则该次下降不生效；能力提升不受影响。';
 export const PRIORITY_ASSUMPTION = '“先制技能”“先手技能”“带有先手效果的技能”均指招式先制值大于 0 的技能，与「先制技能」约定相同；判定的是对手本回合的招式，无论其先后手。';
-export const ORDER_ASSUMPTION_R2 = '“对方先出手”按本回合排定的行动顺序判断（对方先于本方行动），仅在对方出招的时点生效，即本回合内对方施加的异常状态失败。';
+export const ORDER_ASSUMPTION_R2 = '“对方先出手”按本回合实际先后出手（movedFirst）判断，仅在对方实际先于本方出招的时点生效，对方被控或放弃出手时不满足。';
 export const TIMED_FIRST_ASSUMPTION = '“先出手时N回合内”：先出手一方完成出招的当回合起算，计为第 1 回合，共 N 个回合（含当回合）内有效，之后失效；对手的同类异常在窗口内施加时失败。';
 export const SHIELD_CHARGE_ASSUMPTION = '“得到一块护盾，免疫一次异常状态”：原文未给出护盾点数，按一次异常状态免疫的次数计，不吸收伤害；原文未写获得时点，按登场时获得。';
 export const STATUS_CAP_ASSUMPTION = '持续一回合约定：自身受到的异常状态（技能、特性、魂印施加，含被反弹到对手的部分）持续回合固定为 1，不论源文写明几回合，也不掷 2~3 回合；转化类异常与易燃等转化不受影响；原文未写时点，按登场时生效。';
@@ -65,9 +65,9 @@ const FORMS = [
   // hook of a direct body), so the immunity scan can see the running window.
   [/^(\d+)回合内免疫异常状态$/, (m, hook) => {
     const n = Number(m[1]);
-    if (hook !== 'afterSkill' || !(Number.isInteger(n) && n >= 1)) return null;
+    if ((hook !== 'afterSkill' && hook !== 'beforeSkill') || !(Number.isInteger(n) && n >= 1)) return null;
     return {family: 'timed-status-immunity', assumptions: [TIMED_FIRST_ASSUMPTION], engine: true,
-      rules: [{hook: 'afterSkill', if: [{op: 'turnAtLeast', n: 0}], then: [{hook: 'afterSkill', duration: 'nTurns', n,
+      rules: [{hook, if: [{op: 'turnAtLeast', n: 0}], then: [{hook, duration: 'nTurns', n,
         actions: [{op: 'immuneStatus'}]}]}]};
   }],
   // 199 / 436 (second clause, after the caller strips 后出手时): heal a fraction of max HP right after the skill.
