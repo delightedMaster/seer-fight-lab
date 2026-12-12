@@ -179,6 +179,7 @@ class _NodeWorker:
         sparring_max: int = 2,
         node_bin: str = "node",
         binary: bool = True,
+        privileged_obs: bool = False,
     ):
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
@@ -188,6 +189,7 @@ class _NodeWorker:
         self.sparring_rate = float(sparring_rate)
         self.sparring_max = int(sparring_max)
         self.binary = binary
+        self.privileged_obs = bool(privileged_obs)
         cmd = [
             node_bin,
             str(BRIDGE_SCRIPT),
@@ -202,6 +204,8 @@ class _NodeWorker:
         ]
         if binary:
             cmd.append("--binary")
+        if privileged_obs:
+            cmd.append("--privileged-obs")
         if build_profile:
             cmd.extend(["--build-profile", str(build_profile)])
         if pool_file:
@@ -292,6 +296,7 @@ class SeerVecEnv:
         sparring_max: int = 2,
         node_bin: str = "node",
         binary: bool = True,
+        privileged_obs: bool = False,
     ):
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
@@ -304,6 +309,7 @@ class SeerVecEnv:
         self.sparring_rate = float(sparring_rate)
         self.sparring_max = int(sparring_max)
         self.binary = binary
+        self.privileged_obs = bool(privileged_obs)
         self.num_envs = num_workers * envs_per_worker
         self.workers = [
             _NodeWorker(
@@ -319,6 +325,7 @@ class SeerVecEnv:
                 sparring_max=sparring_max,
                 node_bin=node_bin,
                 binary=binary,
+                privileged_obs=privileged_obs,
             )
             for _ in range(num_workers)
         ]
@@ -420,6 +427,66 @@ class SeerVecEnv:
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1
 
+    def reset_privileged(
+        self,
+        pairs: list[list[int]] | None = None,
+        teams: list[list[list[int]]] | None = None,
+        seeds: list[int] | None = None,
+        builds: list[Any] | None = None,
+    ) -> tuple[ObsBatch, ObsBatch, ObsBatch, ObsBatch]:
+        """Reset all envs and return both live observations `(obs0, obs1)` and oracle observations `(orc0, orc1)`."""
+        assert self.privileged_obs, "reset_privileged requires SeerVecEnv(privileged_obs=True)"
+        if not self.binary:
+            def _run_json(w_idx: int) -> dict[str, Any]:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                payload: dict[str, Any] = {"cmd": "reset_batch"}
+                if teams is not None:
+                    payload["teams"] = teams[s:e]
+                elif pairs is not None:
+                    payload["pairs"] = pairs[s:e]
+                if seeds is not None:
+                    payload["seeds"] = seeds[s:e]
+                if builds is not None:
+                    payload["builds"] = builds[s:e]
+                return self.workers[w_idx].call(payload)
+
+            results = list(self.pool.map(_run_json, range(self.num_workers)))
+            obs0 = ObsBatch.from_list([o for r in results for o in r["obs0"]])
+            obs1 = ObsBatch.from_list([o for r in results for o in r["obs1"]])
+            orc0 = ObsBatch.from_list([o for r in results for o in r["oracle_obs0"]])
+            orc1 = ObsBatch.from_list([o for r in results for o in r["oracle_obs1"]])
+            return obs0, obs1, orc0, orc1
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        orc0 = ObsBatch.empty(self.num_envs, self.dims)
+        orc1 = ObsBatch.empty(self.num_envs, self.dims)
+
+        def _run_bin(w_idx: int) -> None:
+            s = w_idx * self.envs_per_worker
+            e = s + self.envs_per_worker
+            payload: dict[str, Any] = {"cmd": "reset_batch"}
+            if teams is not None:
+                payload["teams"] = teams[s:e]
+            elif pairs is not None:
+                payload["pairs"] = pairs[s:e]
+            if seeds is not None:
+                payload["seeds"] = seeds[s:e]
+            if builds is not None:
+                payload["builds"] = builds[s:e]
+            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, orc0, s)
+            _unpack_obs_block_into(mv, off, n, self.dims, orc1, s)
+
+        list(self.pool.map(_run_bin, range(self.num_workers)))
+        return obs0, obs1, orc0, orc1
+
     def step_async(
         self,
         actions0: np.ndarray | list[int] | None = None,
@@ -489,6 +556,81 @@ class SeerVecEnv:
             f.result()
         outcomes = [_OUTCOME_LUT[c] for c in outcome_codes.tolist()]
         return obs0, obs1, r0, r1, dones, outcomes
+
+    def step_async_privileged(
+        self,
+        actions0: np.ndarray | list[int] | None = None,
+        actions1: np.ndarray | list[int] | None = None,
+        bot0: str | list[str] | None = None,
+        bot1: str | list[str] | None = None,
+        shaping: float = 0.0,
+        gamma: float | None = None,
+        ko_bonus: float | None = None,
+        auto_reset: bool = True,
+    ) -> tuple[list[Future], ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Dispatch parallel worker steps returning both live and oracle observations for Privileged Critic PPO."""
+        assert self.binary and self.privileged_obs, "step_async_privileged requires binary=True and privileged_obs=True"
+        a0_list = actions0.tolist() if isinstance(actions0, np.ndarray) else ([None if x is None else int(x) for x in actions0] if actions0 is not None else None)
+        a1_list = actions1.tolist() if isinstance(actions1, np.ndarray) else ([None if x is None else int(x) for x in actions1] if actions1 is not None else None)
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        orc0 = ObsBatch.empty(self.num_envs, self.dims)
+        orc1 = ObsBatch.empty(self.num_envs, self.dims)
+        r0 = np.empty((self.num_envs,), dtype=np.float32)
+        r1 = np.empty((self.num_envs,), dtype=np.float32)
+        dones = np.empty((self.num_envs,), dtype=np.bool_)
+        outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
+
+        def _run_bin(w_idx: int) -> None:
+            s = w_idx * self.envs_per_worker
+            e = s + self.envs_per_worker
+            payload: dict[str, Any] = {
+                "cmd": "step_batch",
+                "shaping": shaping,
+                "auto_reset": auto_reset,
+            }
+            if gamma is not None:
+                payload["gamma"] = gamma
+            if a0_list is not None:
+                payload["actions0"] = a0_list[s:e]
+            if bot0 is not None:
+                payload["bot0"] = bot0[s:e] if isinstance(bot0, list) else bot0
+            if ko_bonus is not None:
+                payload["ko_bonus"] = ko_bonus
+            if a1_list is not None:
+                payload["actions1"] = a1_list[s:e]
+            if bot1 is not None:
+                payload["bot1"] = bot1[s:e] if isinstance(bot1, list) else bot1
+            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            r0[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
+            off += n * 4
+            r1[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
+            off += n * 4
+            dones[s:e] = np.frombuffer(mv, dtype=np.bool_, count=n, offset=off)
+            off += _align4(n)
+            outcome_codes[s:e] = np.frombuffer(mv, dtype=np.uint8, count=n, offset=off)
+            off += _align4(n)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, orc0, s)
+            _unpack_obs_block_into(mv, off, n, self.dims, orc1, s)
+
+        futs = [self.pool.submit(_run_bin, w_idx) for w_idx in range(self.num_workers)]
+        return futs, obs0, obs1, orc0, orc1, r0, r1, dones, outcome_codes
+
+    @staticmethod
+    def step_wait_privileged(
+        handle: tuple[list[Future], ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    ) -> tuple[ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, list[str | None]]:
+        futs, obs0, obs1, orc0, orc1, r0, r1, dones, outcome_codes = handle
+        for f in futs:
+            f.result()
+        outcomes = [_OUTCOME_LUT[c] for c in outcome_codes.tolist()]
+        return obs0, obs1, orc0, orc1, r0, r1, dones, outcomes
 
     def step(
         self,
@@ -676,6 +818,48 @@ class SeerVecEnv:
 
     def describe_env(self, worker_idx: int = 0, env_idx: int = 0) -> dict[str, Any]:
         return self.workers[worker_idx].call({"cmd": "describe_env", "env_idx": env_idx})
+
+    def search_start(
+        self,
+        worker_idx: int,
+        env_idx: int,
+        side: int,
+        *,
+        options: dict[str, Any] | None = None,
+        root_probs_self: list[float] | None = None,
+        root_val: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cmd": "search_start",
+            "env_idx": int(env_idx),
+            "side": int(side),
+            "options": options or {},
+        }
+        if root_probs_self is not None:
+            payload["root_probs_self"] = root_probs_self
+        if root_val is not None:
+            payload["root_val"] = float(root_val)
+        return self.workers[worker_idx].call(payload)
+
+    def search_step(
+        self,
+        worker_idx: int,
+        session_id: int,
+        probs: list[list[float]],
+        values: list[float],
+    ) -> dict[str, Any]:
+        return self.workers[worker_idx].call({
+            "cmd": "search_step",
+            "session_id": int(session_id),
+            "probs": probs,
+            "values": values,
+        })
+
+    def search_cancel(self, worker_idx: int, session_id: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"cmd": "search_cancel"}
+        if session_id is not None:
+            payload["session_id"] = int(session_id)
+        return self.workers[worker_idx].call(payload)
 
     def close(self) -> None:
         self.pool.shutdown(wait=False)

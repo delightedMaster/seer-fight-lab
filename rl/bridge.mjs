@@ -37,6 +37,7 @@ import {
   pickPeakScriptAction,
   DEFAULT_OPEN_SOURCE_PEAK_DIR,
 } from './peak-script-bot.mjs';
+import {createSearchSession} from './online_search.mjs';
 
 const args = process.argv.slice(2);
 const getArg = (flag, fallback) => {
@@ -60,6 +61,7 @@ const SPARRING_RATE = Math.max(0, Math.min(1, getArg('--sparring-rate', 0)));
 const SPARRING_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--sparring-max', 2))));
 const BUILD_MODE = normalizeBuildMode(getStrArg('--build-mode', 'fixed')); // 'fixed', 'random', or 'resist_only' (lock EV/mintmark, evolve resistance/suit/title)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
+const PRIVILEGED_OBS = args.includes('--privileged-obs');
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
 const POOL_FILE = getStrArg('--pool-file', '');
 const PEAK_SCRIPT_DIR = getStrArg('--peak-script-dir', DEFAULT_OPEN_SOURCE_PEAK_DIR);
@@ -88,7 +90,20 @@ if (rosterLimitations.length > 0) {
 }
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
 const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+const rosterById = new Map(roster.map(r => [r.id, r]));
 const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
+const searchCtx = {
+  data,
+  roster,
+  rosterById,
+  monsterVocab,
+  moveVocab,
+  moveById,
+  monsterById,
+  publicMoveIdsByMonster,
+};
+const activeSearchSessions = new Map();
+let nextSearchSessionId = 1;
 const encCtx = {
   data,
   monsterVocab,
@@ -99,6 +114,10 @@ const encCtx = {
   teamSize: TEAM_SIZE,
   obsMode: OBS_MODE,
 };
+const oracleEncCtx = {
+  ...encCtx,
+  obsMode: 'oracle',
+};
 
 let rngState = (Date.now() ^ (process.pid * 2654435761)) >>> 0;
 function nextRand() {
@@ -107,6 +126,39 @@ function nextRand() {
   t = Math.imul(t ^ (t >>> 15), t | 1);
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function makeSeededRand(seed) {
+  let state = (Number(seed) >>> 0) || 1;
+  return function seededRand() {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Derive a deterministic build-sampling seed from `(battleSeed, teamIndices)`.
+ * Because it depends on `(seed, teamIndices)` rather than side index or global `nextRand`,
+ * mirrored evaluation pairs `([T1, T2], s)` and `([T2, T1], s)` preserve the EXACT same
+ * suit/title/archetype/resistance/stone/gem loadouts for `T1` and `T2` across both halves
+ * and across every evaluated checkpoint.
+ */
+function hashSeedAndTeam(seed, indices) {
+  let h = ((Number(seed) >>> 0) ^ 0x9E3779B9) >>> 0;
+  for (let i = 0; i < indices.length; i++) {
+    h = Math.imul(h ^ (((indices[i] | 0) + 1) >>> 0), 0x85EBCA6B) >>> 0;
+    h = ((h << 13) | (h >>> 19)) >>> 0;
+    h = (Math.imul(h, 5) + 0xE6546B64) >>> 0;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7FEB352D) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846CA68B) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
 }
 
 const envs = new Array(NUM_ENVS).fill(null);
@@ -319,7 +371,7 @@ function pickBuiltInAction(state, side, botType, envIdx = 0) {
   return legal[0];
 }
 
-function buildConfigsForIndices(indices, buildSpec = null) {
+function buildConfigsForIndices(indices, buildSpec = null, rand = nextRand) {
   if (Array.isArray(buildSpec) && buildSpec.length === indices.length) {
     return indices.map((i, k) => buildPeakFighterConfig(roster[i], roster[i].monster, buildSpec[k] || {}));
   }
@@ -327,10 +379,10 @@ function buildConfigsForIndices(indices, buildSpec = null) {
     return indices.map(i => buildPeakFighterConfig(roster[i], roster[i].monster, buildSpec));
   }
   if (BUILD_MODE === BUILD_MODES.RANDOM) {
-    return sampleTeamBuildConfigs(roster, indices, nextRand, BUILD_PROFILE);
+    return sampleTeamBuildConfigs(roster, indices, rand, BUILD_PROFILE);
   }
   if (BUILD_MODE === BUILD_MODES.RESIST_ONLY) {
-    return sampleTeamBuildConfigs(roster, indices, nextRand, BUILD_PROFILE, {lockArchetypes: true});
+    return sampleTeamBuildConfigs(roster, indices, rand, BUILD_PROFILE, {lockArchetypes: true});
   }
   return indices.map(i => roster[i].config);
 }
@@ -339,7 +391,8 @@ const inPlaceClone = (s) => s;
 
 function resetOne(idx, spec = null, seed = null, buildPair = null) {
   peakMemories[idx] = createPeakScriptMemory();
-  const s = seed ?? (Math.floor(nextRand() * 0x7fffffff) + 1);
+  const hasExplicitSeed = seed != null;
+  const s = hasExplicitSeed ? seed : (Math.floor(nextRand() * 0x7fffffff) + 1);
   if (TEAM_SIZE > 1) {
     let teamAIdx, teamBIdx;
     if (Array.isArray(spec) && spec.length === 2 && Array.isArray(spec[0]) && Array.isArray(spec[1])) {
@@ -348,13 +401,15 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
     } else {
       [teamAIdx, teamBIdx] = samplePairTeamsForEnv(idx, TEAM_SIZE);
     }
+    const randA = hasExplicitSeed ? makeSeededRand(hashSeedAndTeam(s, teamAIdx)) : nextRand;
+    const randB = hasExplicitSeed ? makeSeededRand(hashSeedAndTeam(s, teamBIdx)) : nextRand;
     const state = createBattle({
       seed: s,
       mode: 'experimental',
       skipLimitations: !CHECK_LIMITATIONS,
       teams: [
-        buildConfigsForIndices(teamAIdx, buildPair?.[0] ?? null),
-        buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null),
+        buildConfigsForIndices(teamAIdx, buildPair?.[0] ?? null, randA),
+        buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null, randB),
       ],
     }, data);
     envs[idx] = state;
@@ -370,8 +425,10 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
     aIdx = teamA1[0];
     bIdx = teamB1[0];
   }
-  const [cfgA] = buildConfigsForIndices([aIdx], buildPair?.[0] ? [buildPair[0]] : null);
-  const [cfgB] = buildConfigsForIndices([bIdx], buildPair?.[1] ? [buildPair[1]] : null);
+  const randA = hasExplicitSeed ? makeSeededRand(hashSeedAndTeam(s, [aIdx])) : nextRand;
+  const randB = hasExplicitSeed ? makeSeededRand(hashSeedAndTeam(s, [bIdx])) : nextRand;
+  const [cfgA] = buildConfigsForIndices([aIdx], buildPair?.[0] ? [buildPair[0]] : null, randA);
+  const [cfgB] = buildConfigsForIndices([bIdx], buildPair?.[1] ? [buildPair[1]] : null, randB);
   const state = createBattle({
     seed: s,
     mode: 'experimental',
@@ -389,6 +446,14 @@ function packObs(state, idx) {
   return [
     encodeObservation(state, 0, encCtx, mem?.[0] ?? null),
     encodeObservation(state, 1, encCtx, mem?.[1] ?? null),
+  ];
+}
+
+function packOracleObs(state, idx) {
+  const mem = liveMemories[idx];
+  return [
+    encodeObservation(state, 0, oracleEncCtx, mem?.[0] ?? null),
+    encodeObservation(state, 1, oracleEncCtx, mem?.[1] ?? null),
   ];
 }
 
@@ -434,11 +499,18 @@ function bindObsBlock(ab, byteOff, n) {
 let cachedResetBuf = null;
 function getResetBinBuf(n) {
   if (cachedResetBuf && cachedResetBuf.n === n) return cachedResetBuf;
-  const totalBytes = obsBlockByteSize(n) * 2;
+  const totalBytes = obsBlockByteSize(n) * (PRIVILEGED_OBS ? 4 : 2);
   const ab = new ArrayBuffer(totalBytes);
   const b0 = bindObsBlock(ab, 0, n);
   const b1 = bindObsBlock(ab, b0.nextOff, n);
-  cachedResetBuf = {n, buf: Buffer.from(ab), obs0: b0.views, obs1: b1.views, totalBytes};
+  const rec = {n, buf: Buffer.from(ab), obs0: b0.views, obs1: b1.views, totalBytes};
+  if (PRIVILEGED_OBS) {
+    const bo0 = bindObsBlock(ab, b1.nextOff, n);
+    const bo1 = bindObsBlock(ab, bo0.nextOff, n);
+    rec.oracleObs0 = bo0.views;
+    rec.oracleObs1 = bo1.views;
+  }
+  cachedResetBuf = rec;
   return cachedResetBuf;
 }
 
@@ -447,7 +519,7 @@ function getStepBinBuf(n, returnPolicies) {
   if (cachedStepBuf && cachedStepBuf.n === n && cachedStepBuf.returnPolicies === returnPolicies) {
     return cachedStepBuf;
   }
-  let totalBytes = obsBlockByteSize(n) * 2
+  let totalBytes = obsBlockByteSize(n) * (PRIVILEGED_OBS ? 4 : 2)
     + n * 4 // rewards0
     + n * 4 // rewards1
     + align4(n) // dones
@@ -480,6 +552,12 @@ function getStepBinBuf(n, returnPolicies) {
     rec.act1 = new Int32Array(ab, off, n); off += n * 4;
     rec.hasPol0 = new Uint8Array(ab, off, n); off += align4(n);
     rec.hasPol1 = new Uint8Array(ab, off, n); off += align4(n);
+  }
+  if (PRIVILEGED_OBS) {
+    const bo0 = bindObsBlock(ab, off, n);
+    const bo1 = bindObsBlock(ab, bo0.nextOff, n);
+    rec.oracleObs0 = bo0.views;
+    rec.oracleObs1 = bo1.views;
   }
   cachedStepBuf = rec;
   return rec;
@@ -536,6 +614,7 @@ rl.on('line', async (line) => {
         sparring_indices: sparringIndices,
         build_mode: BUILD_MODE,
         obs_mode: OBS_MODE,
+        privileged_obs: PRIVILEGED_OBS,
         check_limitations: CHECK_LIMITATIONS,
         roster_limitations: rosterLimitations,
         build_spaces: {suits: SUIT_POOL, titles: TITLE_POOL, archetypes: ARCHETYPE_IDS, resistances: CORE_RESIST_NAMES},
@@ -607,20 +686,36 @@ rl.on('line', async (line) => {
           const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
           encodeObservationInto(st, 0, encCtx, bin.obs0, k, liveMemories[idx]?.[0] ?? null);
           encodeObservationInto(st, 1, encCtx, bin.obs1, k, liveMemories[idx]?.[1] ?? null);
+          if (PRIVILEGED_OBS) {
+            encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, liveMemories[idx]?.[0] ?? null);
+            encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, liveMemories[idx]?.[1] ?? null);
+          }
         }
-        sendResponse({ok: true, n: indices.length}, bin.buf);
+        sendResponse({ok: true, n: indices.length, has_oracle: PRIVILEGED_OBS}, bin.buf);
         return;
       }
       const obs0 = [];
       const obs1 = [];
+      const oracleObs0 = PRIVILEGED_OBS ? [] : null;
+      const oracleObs1 = PRIVILEGED_OBS ? [] : null;
       for (let k = 0; k < indices.length; k++) {
         const idx = indices[k];
         const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
         const [o0, o1] = packObs(st, idx);
         obs0.push(o0);
         obs1.push(o1);
+        if (PRIVILEGED_OBS) {
+          const [oo0, oo1] = packOracleObs(st, idx);
+          oracleObs0.push(oo0);
+          oracleObs1.push(oo1);
+        }
       }
-      sendResponse({ok: true, obs0, obs1});
+      const resetResp = {ok: true, obs0, obs1};
+      if (PRIVILEGED_OBS) {
+        resetResp.oracle_obs0 = oracleObs0;
+        resetResp.oracle_obs1 = oracleObs1;
+      }
+      sendResponse(resetResp);
       return;
     }
 
@@ -641,6 +736,8 @@ rl.on('line', async (line) => {
       const bin = BINARY_MODE ? getStepBinBuf(NUM_ENVS, returnPolicies) : null;
       const obs0 = BINARY_MODE ? null : [];
       const obs1 = BINARY_MODE ? null : [];
+      const oracleObs0 = (!BINARY_MODE && PRIVILEGED_OBS) ? [] : null;
+      const oracleObs1 = (!BINARY_MODE && PRIVILEGED_OBS) ? [] : null;
       const rewards0 = BINARY_MODE ? null : [];
       const rewards1 = BINARY_MODE ? null : [];
       const dones = BINARY_MODE ? null : [];
@@ -702,6 +799,10 @@ rl.on('line', async (line) => {
           if (BINARY_MODE) {
             encodeObservationInto(st, 0, encCtx, bin.obs0, i, liveMemories[i]?.[0] ?? null);
             encodeObservationInto(st, 1, encCtx, bin.obs1, i, liveMemories[i]?.[1] ?? null);
+            if (PRIVILEGED_OBS) {
+              encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, i, liveMemories[i]?.[0] ?? null);
+              encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, i, liveMemories[i]?.[1] ?? null);
+            }
             bin.rewards0[i] = 0;
             bin.rewards1[i] = 0;
             bin.dones[i] = 1;
@@ -718,6 +819,11 @@ rl.on('line', async (line) => {
             const [o0, o1] = packObs(st, i);
             obs0.push(o0);
             obs1.push(o1);
+            if (PRIVILEGED_OBS) {
+              const [oo0, oo1] = packOracleObs(st, i);
+              oracleObs0.push(oo0);
+              oracleObs1.push(oo1);
+            }
             rewards0.push(0);
             rewards1.push(0);
             dones.push(true);
@@ -798,6 +904,10 @@ rl.on('line', async (line) => {
         if (BINARY_MODE) {
           encodeObservationInto(finalState, 0, encCtx, bin.obs0, i, liveMemories[i]?.[0] ?? null);
           encodeObservationInto(finalState, 1, encCtx, bin.obs1, i, liveMemories[i]?.[1] ?? null);
+          if (PRIVILEGED_OBS) {
+            encodeObservationInto(finalState, 0, oracleEncCtx, bin.oracleObs0, i, liveMemories[i]?.[0] ?? null);
+            encodeObservationInto(finalState, 1, oracleEncCtx, bin.oracleObs1, i, liveMemories[i]?.[1] ?? null);
+          }
           bin.rewards0[i] = r0;
           bin.rewards1[i] = r1;
           bin.dones[i] = done ? 1 : 0;
@@ -806,6 +916,11 @@ rl.on('line', async (line) => {
           const [o0, o1] = packObs(finalState, i);
           obs0.push(o0);
           obs1.push(o1);
+          if (PRIVILEGED_OBS) {
+            const [oo0, oo1] = packOracleObs(finalState, i);
+            oracleObs0.push(oo0);
+            oracleObs1.push(oo1);
+          }
           rewards0.push(r0);
           rewards1.push(r1);
           dones.push(done);
@@ -814,10 +929,14 @@ rl.on('line', async (line) => {
       }
 
       if (BINARY_MODE) {
-        sendResponse({ok: true, n: NUM_ENVS, has_pol: returnPolicies}, bin.buf);
+        sendResponse({ok: true, n: NUM_ENVS, has_pol: returnPolicies, has_oracle: PRIVILEGED_OBS}, bin.buf);
         return;
       }
       const resp = {ok: true, obs0, obs1, rewards0, rewards1, dones, outcomes};
+      if (PRIVILEGED_OBS) {
+        resp.oracle_obs0 = oracleObs0;
+        resp.oracle_obs1 = oracleObs1;
+      }
       if (returnPolicies) {
         resp.pol0 = pol0Out;
         resp.pol1 = pol1Out;
@@ -906,6 +1025,57 @@ rl.on('line', async (line) => {
           describeFighter(st.fighters[1], st.teams?.[1] ?? null, st.active?.[1] ?? 0),
         ],
       });
+      return;
+    }
+
+    if (req.cmd === 'search_start') {
+      const idx = req.env_idx ?? 0;
+      const side = req.side ?? 0;
+      const st = envs[idx];
+      if (!st || st.result || !sideNeedsAction(st, side)) {
+        sendResponse({
+          ok: true,
+          session_id: null,
+          done: true,
+          result: {applied: false, skipped_reason: !st ? 'uninitialized' : (st.result ? 'terminal' : 'no_action_needed')},
+        });
+        return;
+      }
+      const sid = nextSearchSessionId++;
+      const lv = liveMemories[idx]?.[side] ?? null;
+      const session = createSearchSession(st, lv, side, searchCtx, {
+        ...(req.options || {}),
+        obsMode: OBS_MODE,
+        encCtx,
+        stateIsHydrated: true,
+        strictLiveFow: req.options?.strictLiveFow ?? (OBS_MODE === 'live'),
+        rootProbsSelf: req.root_probs_self ?? null,
+        rootVal: req.root_val ?? null,
+        seed: ((envMeta[idx]?.seed ?? 1) * 131 + (st.round ?? 0) * 977 + side * 31 + 20261212) >>> 0,
+      });
+      const out = session.start();
+      if (!out.done) activeSearchSessions.set(sid, session);
+      sendResponse({ok: true, session_id: out.done ? null : sid, ...out});
+      return;
+    }
+
+    if (req.cmd === 'search_step') {
+      const sid = req.session_id;
+      const session = activeSearchSessions.get(sid);
+      if (!session) {
+        sendResponse({ok: false, error: `unknown search session_id: ${sid}`});
+        return;
+      }
+      const out = session.advance({probs: req.probs || [], values: req.values || []});
+      if (out.done) activeSearchSessions.delete(sid);
+      sendResponse({ok: true, session_id: out.done ? null : sid, ...out});
+      return;
+    }
+
+    if (req.cmd === 'search_cancel') {
+      if (req.session_id != null) activeSearchSessions.delete(req.session_id);
+      else activeSearchSessions.clear();
+      sendResponse({ok: true});
       return;
     }
 

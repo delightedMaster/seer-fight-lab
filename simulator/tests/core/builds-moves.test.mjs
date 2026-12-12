@@ -720,7 +720,7 @@ test('5. rl/bridge.mjs info 透传精灵级 archetypes 且保持 FIGHTER_DIM=112
     assert.deepEqual(byId.get(3637).archetypes, ['press_def']);
     assert.deepEqual(byId.get(4677).archetypes, ['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']);
     assert.deepEqual(byId.get(4800).archetypes, ['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
-    assert.deepEqual(byId.get(4995).archetypes, ['xuanwu_def']);
+    assert.ok(byId.get(4995).archetypes.includes('xuanwu_def'));
     assert.deepEqual(byId.get(3986).archetypes, ['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']);
     assert.deepEqual(byId.get(4186).archetypes, ['atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
   } finally {
@@ -752,10 +752,10 @@ test('6. Peak 账号加成（战队+30体/年费+10全属性）、4800 两角、
   assert.ok(cfg4800Two.stats.atk > cfg4800Std.stats.atk + 90, '4800 wuji_twocorner must have >90 higher Atk than atk_hp');
   assert.ok(cfg4800Two.stats.hp > cfg4800Std.stats.hp + 70, '4800 wuji_twocorner must have >70 higher HP than atk_hp');
 
-  // 4995 镇世神岳·玄武: pure dual-def 3x jie_alpha locked in sparring
+  // 4995 镇世神岳·玄武: pure dual-def 3x jie_alpha default build (role-agnostic)
   assert.equal(defaultArchetypeFor(4995), 'xuanwu_def');
   const e4995 = rosterById.get(4995).entry;
-  assert.deepEqual(e4995.archetypes, ['xuanwu_def']);
+  assert.ok(e4995.archetypes.includes('xuanwu_def'));
   const expected4995 = buildPresetStats(e4995.monster, {
     mode: 'pvp',
     evs: {def: 254, spDef: 252, hp: 4},

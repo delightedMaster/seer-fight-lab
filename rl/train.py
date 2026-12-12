@@ -605,6 +605,12 @@ def train(args: argparse.Namespace) -> None:
     shaping_end_frac = max(0.0, min(1.0, args.shaping_end_frac))
     eval_episodes = args.eval_episodes if args.eval_episodes > 0 else (98 if team_size == 1 else 48)
     use_double_buffer = bool(args.double_buffer and args.workers >= 4)
+    use_priv_critic = bool(args.privileged_critic and args.obs_mode == "live")
+    if args.privileged_critic and args.obs_mode != "live":
+        print("[seer-rl] Note: --privileged-critic ignored because --obs-mode is already full/oracle", flush=True)
+    grad_accum = max(1, int(args.grad_accum))
+    ema_decay = max(0.0, min(0.99999, float(args.ema_decay)))
+    live_val_distill = max(0.0, min(1.0, float(args.live_val_distill)))
 
     worker_splits = (
         [args.workers // 2, args.workers - (args.workers // 2)]
@@ -631,6 +637,7 @@ def train(args: argparse.Namespace) -> None:
                     pool_file=args.pool_file,
                     sparring_rate=0.0,
                     sparring_max=args.sparring_max,
+                    privileged_obs=use_priv_critic,
                 )
             )
         if not args.async_eval:
@@ -661,8 +668,9 @@ def train(args: argparse.Namespace) -> None:
         print(
             f"[seer-rl] total_envs={total_B} ({args.workers} workers x {args.envs_per_worker} envs, "
             f"double_buf={use_double_buffer}, async_eval={args.async_eval}) | "
-            f"dims={env0.dims} | rollout={rollout_steps} gamma={gamma} gae={gae_lambda} "
-            f"pbrs={shaping_start}->0.0@{int(shaping_end_frac*100)}%"
+            f"dims={env0.dims} | rollout={rollout_steps} grad_accum={grad_accum} gamma={gamma} gae={gae_lambda} "
+            f"pbrs={shaping_start}->0.0@{int(shaping_end_frac*100)}% | "
+            f"priv_critic={use_priv_critic}(distill={live_val_distill:.2f}) ema={ema_decay}"
         )
 
         dims = env0.dims
@@ -745,6 +753,44 @@ def train(args: argparse.Namespace) -> None:
         except TypeError:
             optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, eps=1e-5, weight_decay=1e-4)
 
+        suffix = f"_{team_size}v{team_size}" if team_size > 1 else ""
+
+        priv_critic: SeerEntityTransformer | None = None
+        critic_optimizer: torch.optim.Optimizer | None = None
+        if use_priv_critic:
+            priv_critic = SeerEntityTransformer(**model.config).to(device)
+            priv_resume_path = ckpt_dir / f"priv_critic_latest{suffix}.pt"
+            if args.resume and not args.reset_update and priv_resume_path.exists():
+                pc_loaded, pc_meta = load_checkpoint(priv_resume_path, device)
+                load_state_dict_compat(priv_critic, pc_loaded.state_dict(), src_meta=pc_meta, dst_meta=env0.info)
+                print(f"[seer-rl] Resumed Privileged Critic from {priv_resume_path}", flush=True)
+            else:
+                priv_critic.load_state_dict({k: v.detach().clone() for k, v in model.state_dict().items()})
+                print("[seer-rl] Initialized Privileged Critic (oracle obs) from Actor weights", flush=True)
+            try:
+                critic_optimizer = torch.optim.AdamW(
+                    priv_critic.parameters(), lr=args.lr, eps=1e-5, weight_decay=1e-4, fused=(device.type == "cuda")
+                )
+            except TypeError:
+                critic_optimizer = torch.optim.AdamW(
+                    priv_critic.parameters(), lr=args.lr, eps=1e-5, weight_decay=1e-4
+                )
+
+        ema_model: SeerEntityTransformer | None = None
+        if ema_decay > 0.0:
+            ema_model = SeerEntityTransformer(**model.config).to(device)
+            ema_resume_path = ckpt_dir / f"ema_latest{suffix}.pt"
+            if args.resume and not args.reset_update and ema_resume_path.exists():
+                em_loaded, em_meta = load_checkpoint(ema_resume_path, device)
+                load_state_dict_compat(ema_model, em_loaded.state_dict(), src_meta=em_meta, dst_meta=env0.info)
+                print(f"[seer-rl] Resumed EMA weights (decay={ema_decay}) from {ema_resume_path}", flush=True)
+            else:
+                ema_model.load_state_dict({k: v.detach().clone() for k, v in model.state_dict().items()})
+                print(f"[seer-rl] Initialized step-level EMA (decay={ema_decay}) from Actor weights", flush=True)
+            ema_model.eval()
+            for p_ema in ema_model.parameters():
+                p_ema.requires_grad_(False)
+
         league = LeaguePool(max_recent=args.league_max_recent, max_pinned=args.league_max_pinned)
         league.add(model.state_dict(), pinned=True, tag="init")
         print(
@@ -794,8 +840,17 @@ def train(args: argparse.Namespace) -> None:
                 flush=True,
             )
 
-        obs_states: list[tuple[ObsBatch, ObsBatch]] = [e.reset() for e in envs]
-        suffix = f"_{team_size}v{team_size}" if team_size > 1 else ""
+        obs_states: list[tuple[ObsBatch, ObsBatch]] = []
+        orc_states: list[tuple[ObsBatch, ObsBatch] | None] = []
+        for e in envs:
+            if use_priv_critic:
+                o0, o1, c0, c1 = e.reset_privileged()
+                obs_states.append((o0, o1))
+                orc_states.append((c0, c1))
+            else:
+                o0, o1 = e.reset()
+                obs_states.append((o0, o1))
+                orc_states.append(None)
         n_halves = len(envs)
         t_start = time.perf_counter()
         session_steps = 0
@@ -863,7 +918,7 @@ def train(args: argparse.Namespace) -> None:
             except Exception as exc:
                 print(f"[seer-rl] [async-eval] Failed reading result: {exc}", flush=True)
 
-        def _launch_async_eval(upd: int, steps: int) -> None:
+        def _launch_async_eval(upd: int, steps: int, eval_model: SeerEntityTransformer) -> None:
             nonlocal eval_proc, eval_pending_info
             pending_ckpt = ckpt_dir / f"_eval_pending{suffix}.pt"
             pending_json = ckpt_dir / f"_eval_result{suffix}.json"
@@ -872,7 +927,7 @@ def train(args: argparse.Namespace) -> None:
                     pending_json.unlink()
                 except OSError:
                     pass
-            save_checkpoint(pending_ckpt, model, _base_meta(upd, steps))
+            save_checkpoint(pending_ckpt, eval_model, _base_meta(upd, steps))
             cmd = [
                 sys.executable,
                 "-u",
@@ -915,6 +970,9 @@ def train(args: argparse.Namespace) -> None:
                 shaping_now = 0.0
             for pg in optimizer.param_groups:
                 pg["lr"] = lr_now
+            if critic_optimizer is not None:
+                for pg in critic_optimizer.param_groups:
+                    pg["lr"] = lr_now
 
             sampled_snaps = league.sample_indices(n_opp_models)
             n_active_opps = len(sampled_snaps)
@@ -928,6 +986,7 @@ def train(args: argparse.Namespace) -> None:
 
             T = rollout_steps
             buf_obs: list[list[ObsBatch]] = [[] for _ in range(n_halves)]
+            buf_orc: list[list[ObsBatch]] | None = ([[] for _ in range(n_halves)] if use_priv_critic else None)
             buf_act_t: list[torch.Tensor] = []
             buf_logp_t: list[torch.Tensor] = []
             buf_val_t: list[torch.Tensor] = []
@@ -952,8 +1011,12 @@ def train(args: argparse.Namespace) -> None:
                 r1: np.ndarray,
                 dones: np.ndarray,
                 outcomes: list[str | None],
+                orc0_next: ObsBatch | None = None,
+                orc1_next: ObsBatch | None = None,
             ) -> None:
                 obs_states[h] = (obs0_next, obs1_next)
+                if orc0_next is not None and orc1_next is not None:
+                    orc_states[h] = (orc0_next, orc1_next)
                 m = mixes[h]
                 Bh = m["B"]
                 buf_rew[h][step_t, :Bh] = r0
@@ -977,11 +1040,17 @@ def train(args: argparse.Namespace) -> None:
 
             pending_handles: list = [None] * n_halves
             model.eval()
+            if priv_critic is not None:
+                priv_critic.eval()
             for t in range(T):
                 for h in range(n_halves):
                     if pending_handles[h] is not None:
-                        res_tuple = envs[h].step_wait(pending_handles[h])
-                        _record_step_result(h, t - 1, *res_tuple)
+                        if use_priv_critic:
+                            o0_n, o1_n, c0_n, c1_n, r0_n, r1_n, d_n, out_n = envs[h].step_wait_privileged(pending_handles[h])
+                            _record_step_result(h, t - 1, o0_n, o1_n, r0_n, r1_n, d_n, out_n, c0_n, c1_n)
+                        else:
+                            res_tuple = envs[h].step_wait(pending_handles[h])
+                            _record_step_result(h, t - 1, *res_tuple)
                         pending_handles[h] = None
 
                     obs0_h, obs1_h = obs_states[h]
@@ -996,6 +1065,15 @@ def train(args: argparse.Namespace) -> None:
                     act_all, logp_all, val_all, _ = model.act(
                         step_obs, device, deterministic=False, use_amp=use_amp, return_probs=False
                     )
+                    if use_priv_critic and priv_critic is not None and buf_orc is not None:
+                        orc_pair = orc_states[h]
+                        assert orc_pair is not None
+                        orc0_h, orc1_h = orc_pair
+                        step_orc = concat_obs([orc0_h, orc1_h.select(sp_arr)]) if n_sp_h > 0 else orc0_h
+                        buf_orc[h].append(step_orc)
+                        _, _, val_all, _ = priv_critic.act(
+                            step_orc, device, deterministic=True, use_amp=use_amp, return_probs=False
+                        )
                     buf_act_t[h][t] = act_all
                     buf_logp_t[h][t] = logp_all
                     buf_val_t[h][t] = val_all
@@ -1021,23 +1099,28 @@ def train(args: argparse.Namespace) -> None:
                             c_obs, m["fast_curr_bots"]
                         )
 
+                    step_fn = envs[h].step_async_privileged if use_priv_critic else envs[h].step_async
                     if m["has_node_bots"]:
                         node_mask = m["node_bot_mask"]
                         actions1_send: np.ndarray | list[int | None] = [
                             None if node_mask[i] else int(actions1_arr[i]) for i in range(Bh)
                         ]
-                        pending_handles[h] = envs[h].step_async(
+                        pending_handles[h] = step_fn(
                             actions0, actions1=actions1_send, bot1=m["node_bot1"], shaping=shaping_now, gamma=gamma
                         )
                     else:
-                        pending_handles[h] = envs[h].step_async(
+                        pending_handles[h] = step_fn(
                             actions0, actions1=actions1_arr, shaping=shaping_now, gamma=gamma
                         )
 
             for h in range(n_halves):
                 if pending_handles[h] is not None:
-                    res_tuple = envs[h].step_wait(pending_handles[h])
-                    _record_step_result(h, T - 1, *res_tuple)
+                    if use_priv_critic:
+                        o0_n, o1_n, c0_n, c1_n, r0_n, r1_n, d_n, out_n = envs[h].step_wait_privileged(pending_handles[h])
+                        _record_step_result(h, T - 1, o0_n, o1_n, r0_n, r1_n, d_n, out_n, c0_n, c1_n)
+                    else:
+                        res_tuple = envs[h].step_wait(pending_handles[h])
+                        _record_step_result(h, T - 1, *res_tuple)
                     pending_handles[h] = None
 
             total_steps += T * total_B
@@ -1050,16 +1133,29 @@ def train(args: argparse.Namespace) -> None:
             ret_flat_list: list[np.ndarray] = []
             with torch.no_grad():
                 for h in range(n_halves):
-                    obs0_h, obs1_h = obs_states[h]
                     m = mixes[h]
-                    next_obs_h = (
-                        concat_obs([obs0_h, obs1_h.select(m["sp_idx_arr"])])
-                        if m["n_sp"] > 0
-                        else obs0_h
-                    )
-                    _, _, next_val_t, _ = model.act(
-                        next_obs_h, device, deterministic=True, use_amp=use_amp, return_probs=False
-                    )
+                    if use_priv_critic and priv_critic is not None:
+                        orc_pair = orc_states[h]
+                        assert orc_pair is not None
+                        orc0_h, orc1_h = orc_pair
+                        next_val_obs = (
+                            concat_obs([orc0_h, orc1_h.select(m["sp_idx_arr"])])
+                            if m["n_sp"] > 0
+                            else orc0_h
+                        )
+                        _, _, next_val_t, _ = priv_critic.act(
+                            next_val_obs, device, deterministic=True, use_amp=use_amp, return_probs=False
+                        )
+                    else:
+                        obs0_h, obs1_h = obs_states[h]
+                        next_val_obs = (
+                            concat_obs([obs0_h, obs1_h.select(m["sp_idx_arr"])])
+                            if m["n_sp"] > 0
+                            else obs0_h
+                        )
+                        _, _, next_val_t, _ = model.act(
+                            next_val_obs, device, deterministic=True, use_amp=use_amp, return_probs=False
+                        )
                     next_val = next_val_t.cpu().numpy()
                     buf_val = buf_val_t[h].cpu().numpy()
                     adv_h = np.zeros_like(buf_rew[h])
@@ -1075,6 +1171,7 @@ def train(args: argparse.Namespace) -> None:
                     ret_flat_list.append(ret_h.reshape(-1))
 
             flat_obs = concat_obs([o for h in range(n_halves) for o in buf_obs[h]])
+            flat_orc = concat_obs([o for h in range(n_halves) for o in buf_orc[h]]) if (use_priv_critic and buf_orc is not None) else None
             flat_act = torch.cat([buf_act_t[h].reshape(-1) for h in range(n_halves)], dim=0)
             flat_logp = torch.cat([buf_logp_t[h].reshape(-1) for h in range(n_halves)], dim=0)
             N = int(flat_act.shape[0])
@@ -1097,6 +1194,7 @@ def train(args: argparse.Namespace) -> None:
                 flat_adv = (flat_adv - adv_mean) / adv_std
 
             all_tensors = model.obs_to_tensors(flat_obs, device)
+            all_orc_tensors = priv_critic.obs_to_tensors(flat_orc, device) if (priv_critic is not None and flat_orc is not None) else None
 
             # Precompute frozen KL anchor log-probs ONCE per update (saves 3/4 anchor forwards!)
             use_kl = anchor_model is not None and args.kl_coef > 0.0
@@ -1117,17 +1215,50 @@ def train(args: argparse.Namespace) -> None:
                 all_anc_logp = torch.cat(anc_chunks, dim=0)
 
             model.train()
+            if priv_critic is not None:
+                priv_critic.train()
             vf_loss_sum = torch.zeros((), device=device)
+            pvf_loss_sum = torch.zeros((), device=device)
             ent_sum = torch.zeros((), device=device)
             kl_sum = torch.zeros((), device=device)
             mb_count = 0
+
+            def _update_ema() -> None:
+                if ema_model is None:
+                    return
+                with torch.no_grad():
+                    for p_e, p_c in zip(ema_model.parameters(), model.parameters()):
+                        p_e.mul_(ema_decay).add_(p_c.data, alpha=1.0 - ema_decay)
+                    for b_e, b_c in zip(ema_model.buffers(), model.buffers()):
+                        b_e.copy_(b_c)
+
             for _epoch in range(args.ppo_epochs):
                 perm = torch.randperm(N, device=device)
-                for start in range(0, N, args.minibatch):
+                starts = list(range(0, N, args.minibatch))
+                n_mbs = len(starts)
+                optimizer.zero_grad(set_to_none=True)
+                if critic_optimizer is not None:
+                    critic_optimizer.zero_grad(set_to_none=True)
+                for mb_idx, start in enumerate(starts):
                     mb = perm[start : start + args.minibatch]
                     mb_tensors = tuple(x[mb] for x in all_tensors)
                     mb_dec = flat_decided[mb]
                     denom = mb_dec.sum().clamp_min(1.0)
+                    rem_in_epoch = n_mbs - (mb_idx // grad_accum) * grad_accum
+                    accum_div = float(min(grad_accum, rem_in_epoch))
+
+                    priv_val_detached: torch.Tensor | None = None
+                    if priv_critic is not None and critic_optimizer is not None and all_orc_tensors is not None:
+                        mb_orc_tensors = tuple(x[mb] for x in all_orc_tensors)
+                        if use_amp and device.type == "cuda":
+                            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                                _, priv_val = priv_critic(*mb_orc_tensors)
+                        else:
+                            _, priv_val = priv_critic(*mb_orc_tensors)
+                        pvf_loss = 0.5 * (((priv_val - flat_ret[mb]) ** 2) * mb_dec).sum() / denom
+                        (pvf_loss / accum_div).backward()
+                        pvf_loss_sum += pvf_loss.detach()
+                        priv_val_detached = priv_val.detach()
 
                     if use_kl:
                         new_logp, entropy, new_val, cur_logits = model.evaluate_actions(
@@ -1144,7 +1275,11 @@ def train(args: argparse.Namespace) -> None:
                     surr1 = ratio * mb_adv
                     surr2 = ratio.clamp(1.0 - args.clip_eps, 1.0 + args.clip_eps) * mb_adv
                     pg_loss = -(torch.min(surr1, surr2) * mb_dec).sum() / denom
-                    vf_loss = 0.5 * (((new_val - flat_ret[mb]) ** 2) * mb_dec).sum() / denom
+                    if priv_val_detached is not None and live_val_distill > 0.0:
+                        live_val_target = (1.0 - live_val_distill) * flat_ret[mb] + live_val_distill * priv_val_detached
+                    else:
+                        live_val_target = flat_ret[mb]
+                    vf_loss = 0.5 * (((new_val - live_val_target) ** 2) * mb_dec).sum() / denom
                     ent = (entropy * mb_dec).sum() / denom
                     loss = pg_loss + args.vf_coef * vf_loss - ent_coef * ent
                     if use_kl and cur_logits is not None and all_anc_logp is not None:
@@ -1156,14 +1291,22 @@ def train(args: argparse.Namespace) -> None:
                         loss = loss + args.kl_coef * kl_loss
                         kl_sum += kl_loss.detach()
 
-                    optimizer.zero_grad(set_to_none=True)
-                    loss.backward()
-                    nn.utils.clip_grad_norm_(model.parameters(), 0.5)
-                    optimizer.step()
+                    (loss / accum_div).backward()
+                    is_step_boundary = ((mb_idx + 1) % grad_accum == 0) or (mb_idx + 1 == n_mbs)
+                    if is_step_boundary:
+                        nn.utils.clip_grad_norm_(model.parameters(), 0.5)
+                        optimizer.step()
+                        optimizer.zero_grad(set_to_none=True)
+                        _update_ema()
+                        if priv_critic is not None and critic_optimizer is not None:
+                            nn.utils.clip_grad_norm_(priv_critic.parameters(), 0.5)
+                            critic_optimizer.step()
+                            critic_optimizer.zero_grad(set_to_none=True)
                     vf_loss_sum += vf_loss.detach()
                     ent_sum += ent.detach()
                     mb_count += 1
             mean_vf = (vf_loss_sum / max(1, mb_count)).item()
+            mean_pvf = (pvf_loss_sum / max(1, mb_count)).item()
             mean_ent = (ent_sum / max(1, mb_count)).item()
             mean_kl = (kl_sum / max(1, mb_count)).item()
 
@@ -1173,7 +1316,8 @@ def train(args: argparse.Namespace) -> None:
                 league.add(model.state_dict(), pinned=False, tag=f"upd{update}")
 
             if anchor_model is not None and args.kl_refresh_every > 0 and update % args.kl_refresh_every == 0:
-                anchor_model.load_state_dict({k: v.detach().clone() for k, v in model.state_dict().items()})
+                src_anc = ema_model if ema_model is not None else model
+                anchor_model.load_state_dict({k: v.detach().clone() for k, v in src_anc.state_dict().items()})
                 print(f"[seer-rl] Refreshed moving KL anchor -> upd {update}", flush=True)
 
             if args.async_eval:
@@ -1181,42 +1325,54 @@ def train(args: argparse.Namespace) -> None:
 
             is_eval_upd = update % args.eval_interval == 0 or update == start_update or update == args.updates
             is_milestone_upd = args.save_milestone_every > 0 and update % args.save_milestone_every == 0
+            eval_target_model = ema_model if ema_model is not None else model
+
+            def _save_aux_checkpoints(meta_obj: dict, save_milestone: bool) -> None:
+                if priv_critic is not None:
+                    save_checkpoint(ckpt_dir / f"priv_critic_latest{suffix}.pt", priv_critic, meta_obj)
+                if ema_model is not None:
+                    ema_meta = {**meta_obj, "is_ema": True, "ema_decay": ema_decay}
+                    save_checkpoint(ckpt_dir / f"ema_latest{suffix}.pt", ema_model, ema_meta)
+                    if save_milestone:
+                        save_checkpoint(ckpt_dir / f"ema_upd{update:04d}{suffix}.pt", ema_model, ema_meta)
 
             if is_eval_upd:
                 elapsed = time.perf_counter() - t_start
                 sps = session_steps / max(1e-6, elapsed)
                 kl_str = f" kl={mean_kl:.3f}" if use_kl else ""
+                pvf_str = f" pvf={mean_pvf:.3f}" if use_priv_critic else ""
                 if args.async_eval:
                     meta = _base_meta(update, total_steps)
                     save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
                     if is_milestone_upd:
                         save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
+                    _save_aux_checkpoints(meta, is_milestone_upd)
                     if update == args.updates and eval_proc is not None:
                         _poll_async_eval(wait=True)
                     ev_tag = "eval=queued"
                     if eval_proc is None:
-                        _launch_async_eval(update, total_steps)
+                        _launch_async_eval(update, total_steps, eval_target_model)
                     else:
                         ev_tag = "eval=busy(skip)"
                     print(
                         f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) | "
-                        f"shp={shaping_now:.2f} ent={mean_ent:.2f} vf={mean_vf:.3f}{kl_str} | "
+                        f"shp={shaping_now:.2f} ent={mean_ent:.2f} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
                         f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R | {ev_tag}",
                         flush=True,
                     )
                 else:
                     assert eval_env is not None
-                    ev_rand = evaluate_vs_bot(model, eval_env, device, "random", episodes=eval_episodes)
-                    ev_greed = evaluate_vs_bot(model, eval_env, device, "greedy", episodes=eval_episodes)
-                    ev_heur = evaluate_vs_bot(model, eval_env, device, "heuristic", episodes=eval_episodes)
+                    ev_rand = evaluate_vs_bot(eval_target_model, eval_env, device, "random", episodes=eval_episodes)
+                    ev_greed = evaluate_vs_bot(eval_target_model, eval_env, device, "greedy", episodes=eval_episodes)
+                    ev_heur = evaluate_vs_bot(eval_target_model, eval_env, device, "heuristic", episodes=eval_episodes)
                     eval_dict = {"random": ev_rand, "greedy": ev_greed, "heuristic": ev_heur}
                     if args.eval_teacher > 0:
                         eval_dict["teacher"] = evaluate_vs_bot(
-                            model, eval_env, device, "teacher", episodes=args.eval_teacher
+                            eval_target_model, eval_env, device, "teacher", episodes=args.eval_teacher
                         )
                     if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
                         eval_dict["sparring"] = evaluate_vs_bot(
-                            model,
+                            eval_target_model,
                             eval_env,
                             device,
                             args.eval_sparring_bot,
@@ -1229,7 +1385,7 @@ def train(args: argparse.Namespace) -> None:
                     print(
                         f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) | "
                         f"{_format_eval_str(eval_dict)} | "
-                        f"shp={shaping_now:.2f} ent={mean_ent:.2f} vf={mean_vf:.3f}{kl_str} | "
+                        f"shp={shaping_now:.2f} ent={mean_ent:.2f} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
                         f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R",
                         flush=True,
                     )
@@ -1237,15 +1393,18 @@ def train(args: argparse.Namespace) -> None:
                     save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
                     if is_milestone_upd:
                         save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
+                    _save_aux_checkpoints(meta, is_milestone_upd)
                     if combo > best_score:
                         best_score = combo
-                        save_checkpoint(ckpt_dir / f"best{suffix}.pt", model, meta)
+                        save_checkpoint(ckpt_dir / f"best{suffix}.pt", eval_target_model, meta)
                         try:
-                            export_onnx(model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
+                            export_onnx(eval_target_model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
                         except Exception as exc:
                             print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
             elif is_milestone_upd:
-                save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, _base_meta(update, total_steps))
+                meta = _base_meta(update, total_steps)
+                save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
+                _save_aux_checkpoints(meta, True)
 
         if args.async_eval and eval_proc is not None:
             print("[seer-rl] Waiting for final background evaluation to finish...", flush=True)
@@ -1282,6 +1441,10 @@ def main() -> None:
     p.add_argument("--updates", type=int, default=60)
     p.add_argument("--ppo-epochs", type=int, default=4)
     p.add_argument("--minibatch", type=int, default=256)
+    p.add_argument("--grad-accum", type=int, default=1, help="Gradient accumulation steps across minibatches (effective batch = minibatch * grad_accum)")
+    p.add_argument("--privileged-critic", action="store_true", help="Asymmetric Actor-Critic: train a separate oracle-observation Privileged Critic for low-variance GAE while keeping Actor strictly live FOW")
+    p.add_argument("--live-val-distill", type=float, default=0.5, help="Blend weight (0..1) of detached Privileged Critic oracle value into live value_head supervision (0=pure GAE return, 1=pure oracle distillation)")
+    p.add_argument("--ema-decay", type=float, default=0.0, help="Step-level Exponential Moving Average decay for model weights (e.g. 0.999; 0=off)")
     p.add_argument("--d-model", type=int, default=128)
     p.add_argument("--layers", type=int, default=4)
     p.add_argument("--nhead", type=int, default=None, help="Attention heads (default: inherit on --resume, else 8 if divisible by 8 else 4)")

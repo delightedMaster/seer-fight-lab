@@ -12,6 +12,7 @@ import atexit
 import json
 import math
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ import torch
 
 from env import ObsBatch
 from model import SeerEntityTransformer
+from search_engine import SearchConfig, evaluate_obs_with_model, run_single_search
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TRANSLATE_SCRIPT = REPO_ROOT / "rl" / "translate.mjs"
@@ -192,6 +194,49 @@ class CaptureTranslator:
             payload["battle"] = battle
         return self._rpc(payload)
 
+    def search_start(
+        self,
+        *,
+        options: dict[str, Any] | None = None,
+        battle: dict[str, Any] | None = None,
+        side: str = "player",
+        obs_mode: str = "live",
+        root_probs_self: list[float] | None = None,
+        root_val: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cmd": "search_start",
+            "options": options or {},
+            "side": side,
+            "obs_mode": obs_mode,
+        }
+        if battle is not None:
+            payload["battle"] = battle
+        if root_probs_self is not None:
+            payload["root_probs_self"] = root_probs_self
+        if root_val is not None:
+            payload["root_val"] = float(root_val)
+        return self._rpc(payload)
+
+    def search_step(
+        self,
+        session_id: int,
+        probs: list[list[float]],
+        values: list[float],
+    ) -> dict[str, Any]:
+        return self._rpc({
+            "cmd": "search_step",
+            "session_id": int(session_id),
+            "probs": probs,
+            "values": values,
+        })
+
+    def search_cancel(self, session_id: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"cmd": "search_cancel"}
+        if session_id is not None:
+            payload["session_id"] = int(session_id)
+        return self._rpc(payload)
+
     def close(self) -> None:
         if getattr(self, "_proc", None) is not None and self._proc.poll() is None:
             try:
@@ -218,8 +263,17 @@ def load_pt_policy(
     return load_checkpoint(Path(ckpt_path), torch.device(device))
 
 
+def _normalize_rule_mode(mode: Any) -> str:
+    m = str(mode or "sports").strip().lower()
+    return "wild" if m == "wild" else "sports"
+
+
 class LiveAdvisorEngine:
-    """Reusable stateful engine: live battle snapshot -> Top-K recommendations + win prob."""
+    """Reusable stateful engine: live battle snapshot -> Top-K recommendations + win prob.
+
+    Supports hot-swapping between dedicated ``sports`` and ``wild`` checkpoints while
+    sharing a single persistent ``translate.mjs`` worker.
+    """
 
     def __init__(
         self,
@@ -229,19 +283,101 @@ class LiveAdvisorEngine:
         device: str = "cpu",
         oov_rerank: bool = True,
         oov_seeds_per_pair: int = 2,
+        wild_ckpt_path: str | Path | None = None,
+        rule_mode: str = "sports",
+        search_config: SearchConfig | None = None,
+        search_mode: str | None = None,
     ):
-        self.ckpt_path = Path(ckpt_path)
         self.side = side
         self.obs_mode = obs_mode
         self.device = torch.device(device)
         self.oov_rerank = bool(oov_rerank)
         self.oov_seeds_per_pair = max(1, int(oov_seeds_per_pair))
-        self.model, self.meta = load_pt_policy(self.ckpt_path, device=device)
-        self.cfg = self.model.config
+        self._lock = threading.RLock()
+        if search_config is not None:
+            self.search_config: SearchConfig = search_config
+        elif search_mode is not None:
+            self.search_config = SearchConfig.from_preset(search_mode)
+        else:
+            self.search_config = SearchConfig(mode="off")
+
+        sports_path = Path(ckpt_path)
+        sports_model, sports_meta = load_pt_policy(sports_path, device=device)
+        self._models: dict[str, tuple[SeerEntityTransformer, dict[str, Any], dict[str, Any], Path]] = {
+            "sports": (sports_model, sports_meta, sports_model.config, sports_path),
+        }
+        if wild_ckpt_path:
+            w_path = Path(wild_ckpt_path)
+            if w_path.exists():
+                if w_path.resolve() == sports_path.resolve():
+                    self._models["wild"] = self._models["sports"]
+                else:
+                    w_model, w_meta = load_pt_policy(w_path, device=device)
+                    self._models["wild"] = (w_model, w_meta, w_model.config, w_path)
+
+        self.active_rule_mode: str = "sports"
+        self.model, self.meta, self.cfg, self.ckpt_path = self._models["sports"]
         self.translator = CaptureTranslator(
             monster_vocab=self.meta.get("monster_vocab"),
             move_vocab=self.meta.get("move_vocab"),
         )
+        self.set_rule_mode(rule_mode)
+
+    @property
+    def has_wild_model(self) -> bool:
+        return "wild" in self._models
+
+    def set_search_config(self, cfg: SearchConfig | str) -> SearchConfig:
+        """Hot-update inference search preset/config at runtime (thread-safe)."""
+        new_cfg = SearchConfig.from_preset(cfg) if isinstance(cfg, str) else cfg
+        with self._lock:
+            self.search_config = new_cfg
+        return new_cfg
+
+    def set_rule_mode(self, rule_mode: Any) -> str:
+        """Switch active policy checkpoint between 'sports' and 'wild' (zero respawn)."""
+        with self._lock:
+            target = _normalize_rule_mode(rule_mode)
+            if target not in self._models:
+                target = "sports"
+            if target == self.active_rule_mode:
+                return self.active_rule_mode
+            prev_meta = self.meta
+            model, meta, cfg, path = self._models[target]
+            self.model = model
+            self.meta = meta
+            self.cfg = cfg
+            self.ckpt_path = path
+            self.active_rule_mode = target
+            if (
+                meta.get("monster_vocab") != prev_meta.get("monster_vocab")
+                or meta.get("move_vocab") != prev_meta.get("move_vocab")
+            ):
+                self.translator.set_vocab(
+                    meta.get("monster_vocab"),
+                    meta.get("move_vocab"),
+                )
+            return self.active_rule_mode
+
+    def model_summary(self) -> dict[str, Any]:
+        models_info = {
+            mode: {
+                "ckpt": str(path),
+                "update": meta.get("update"),
+                "total_steps": meta.get("total_steps"),
+                "team_size": meta.get("team_size"),
+            }
+            for mode, (_, meta, _, path) in self._models.items()
+        }
+        return {
+            "rule_mode": self.active_rule_mode,
+            "ckpt": str(self.ckpt_path),
+            "update": self.meta.get("update"),
+            "total_steps": self.meta.get("total_steps"),
+            "team_size": self.meta.get("team_size"),
+            "dual_model": self.has_wild_model,
+            "models": models_info,
+        }
 
     def _select_oov_candidates(
         self,
@@ -418,21 +554,118 @@ class LiveAdvisorEngine:
         return recs, blended_wp, rerank_info
 
     @torch.no_grad()
-    def advise_snapshot(self, battle: dict[str, Any], top_k: int = 4) -> dict[str, Any]:
-        t_res = self.translator.encode_live(battle, side=self.side, obs_mode=self.obs_mode)
-        out: dict[str, Any] = {
-            "battle_id": t_res["battle_id"],
-            "round": t_res["round"],
-            "trigger": t_res["trigger"],
-            "phase": t_res["phase"],
-            "result": t_res.get("result"),
-            "ui": t_res["ui"],
-            "win_prob": None,
-            "recommendations": [],
-            "oov_rerank": {"applied": False},
+    def _apply_online_search(
+        self,
+        t_res: dict[str, Any],
+        probs: np.ndarray,
+        val: float,
+        ranked: list[int],
+        top_k: int,
+        *,
+        search_cfg: SearchConfig,
+        bp_opp_pool: list[int] | None = None,
+    ) -> tuple[list[dict[str, Any]], float, dict[str, Any]] | None:
+        if len(ranked) <= 1:
+            return None
+        ui = t_res.get("ui") or {}
+        self_ready = bool(ui.get("self_sim_ready", True))
+        enemy_ready = bool(ui.get("enemy_sim_ready", True))
+        # Trust gating: down-weight simulator search smoothly if active pets are not sim-ready
+        if self_ready and enemy_ready:
+            sim_trust = 1.0
+        elif self_ready or enemy_ready:
+            sim_trust = 0.45
+        else:
+            return None
+
+        js_opts = search_cfg.to_js_options(sim_trust=sim_trust, bp_opp_pool=bp_opp_pool)
+        res = run_single_search(
+            start_fn=lambda: self.translator.search_start(
+                options=js_opts,
+                side=self.side,
+                obs_mode=self.obs_mode,
+                root_probs_self=[float(x) for x in probs],
+                root_val=float(val),
+            ),
+            step_fn=lambda sid, p, v: self.translator.search_step(sid, p, v),
+            eval_fn=lambda obs_l: evaluate_obs_with_model(self.model, obs_l, self.device),
+            cancel_fn=lambda sid: self.translator.search_cancel(sid),
+            time_budget_ms=search_cfg.time_budget_ms,
+        )
+        if not res.get("applied"):
+            return None
+
+        search_probs = np.asarray(res.get("probs") or probs, dtype=np.float64)
+        labels = t_res["labels"]
+        action_meta = t_res.get("action_meta") or []
+        q_vals = res.get("q_values") or {}
+        cand_a = [int(a) for a in (res.get("cand_a") or ranked)]
+        order = sorted(cand_a, key=lambda a: float(search_probs[a]), reverse=True)
+        recs: list[dict[str, Any]] = []
+        for a in order[:top_k]:
+            kind = "skill" if a < 5 else ("item" if a in (5, 6) else "switch")
+            meta = action_meta[a] if a < len(action_meta) else {}
+            recs.append({
+                "action": a,
+                "kind": kind,
+                "label": labels[a] if a < len(labels) else f"ACT_{a}",
+                "prob": float(search_probs[a]),
+                "raw_prob": float(probs[a]),
+                "sim_q": q_vals.get(str(a)),
+                "meta": meta,
+            })
+
+        blended_wp = float(res.get("win_prob", np.clip((val + 1.0) * 0.5, 0.0, 1.0)))
+        search_info = {
+            "applied": True,
+            "mode": search_cfg.mode,
+            "changed_top1": bool(res.get("changed_top1", False)),
+            "raw_top1": int(res.get("raw_top1", ranked[0])),
+            "chosen_action": int(res.get("action", recs[0]["action"])),
+            "raw_win_prob": res.get("raw_win_prob"),
+            "search_win_prob": res.get("search_win_prob"),
+            "principal_variation": res.get("principal_variation") or [],
+            "q_values": q_vals,
+            "stats": res.get("stats") or {},
         }
-        obs = t_res.get("obs")
-        if obs is not None and t_res["phase"] in ("battle", "switch"):
+        return recs, blended_wp, search_info
+
+    @torch.no_grad()
+    def advise_fast(
+        self,
+        battle: dict[str, Any],
+        top_k: int = 4,
+        rule_mode: str | None = None,
+        allow_oov_rerank: bool = True,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Stage-1 instant (~7ms) neural inference.
+
+        Returns `(advice_dict, search_ctx)`. When `search_ctx` is non-None, the caller may
+        immediately invoke `refine_with_search(search_ctx, ...)` to upgrade `advice_dict`
+        with online tree search without re-encoding the snapshot or rerunning root NN.
+        """
+        with self._lock:
+            req_mode = rule_mode if rule_mode is not None else battle.get("rule_mode")
+            if req_mode is not None and str(req_mode).strip():
+                self.set_rule_mode(req_mode)
+            t_res = self.translator.encode_live(battle, side=self.side, obs_mode=self.obs_mode)
+            out: dict[str, Any] = {
+                "battle_id": t_res["battle_id"],
+                "round": t_res["round"],
+                "trigger": t_res["trigger"],
+                "phase": t_res["phase"],
+                "result": t_res.get("result"),
+                "rule_mode": self.active_rule_mode,
+                "ui": t_res["ui"],
+                "win_prob": None,
+                "recommendations": [],
+                "oov_rerank": {"applied": False},
+                "search": {"applied": False},
+            }
+            obs = t_res.get("obs")
+            if obs is None or t_res["phase"] not in ("battle", "switch"):
+                return out, None
+
             batch = adapt_obs_batch(
                 [obs],
                 global_dim=self.cfg["global_dim"],
@@ -453,17 +686,18 @@ class LiveAdvisorEngine:
             mask = batch.mask[0]
             ranked = [int(a) for a in np.argsort(-probs) if mask[a]]
 
-            ui = t_res.get("ui") or {}
-            enemy_oov_ready = (not ui.get("enemy_in_vocab", True)) and bool(ui.get("enemy_sim_ready", False))
-            self_oov_ready = (not ui.get("self_in_vocab", True)) and bool(ui.get("self_sim_ready", False))
-            if self.oov_rerank and (enemy_oov_ready or self_oov_ready) and len(ranked) > 1:
-                try:
-                    rr = self._apply_oov_1ply_rerank(t_res, probs, ranked, base_wp, top_k=top_k)
-                    if rr is not None:
-                        out["recommendations"], out["win_prob"], out["oov_rerank"] = rr
-                        return out
-                except Exception as exc:
-                    out["oov_rerank"] = {"applied": False, "error": str(exc)}
+            if allow_oov_rerank:
+                ui = t_res.get("ui") or {}
+                enemy_oov_ready = (not ui.get("enemy_in_vocab", True)) and bool(ui.get("enemy_sim_ready", False))
+                self_oov_ready = (not ui.get("self_in_vocab", True)) and bool(ui.get("self_sim_ready", False))
+                if self.oov_rerank and (enemy_oov_ready or self_oov_ready) and len(ranked) > 1:
+                    try:
+                        rr = self._apply_oov_1ply_rerank(t_res, probs, ranked, base_wp, top_k=top_k)
+                        if rr is not None:
+                            out["recommendations"], out["win_prob"], out["oov_rerank"] = rr
+                            return out, None
+                    except Exception as exc:
+                        out["oov_rerank"] = {"applied": False, "error": str(exc)}
 
             recs = []
             for a in ranked[:top_k]:
@@ -477,7 +711,87 @@ class LiveAdvisorEngine:
                     "meta": meta,
                 })
             out["recommendations"] = recs
-        return out
+            search_ctx = {
+                "base_out": out,
+                "t_res": t_res,
+                "probs": probs,
+                "val": val,
+                "base_wp": base_wp,
+                "ranked": ranked,
+                "top_k": top_k,
+            }
+            return out, search_ctx
+
+    @torch.no_grad()
+    def refine_with_search(
+        self,
+        search_ctx: dict[str, Any],
+        *,
+        search_config: SearchConfig | None = None,
+        bp_opp_pool: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Stage-2 online tree search refinement using an already-encoded `search_ctx`."""
+        with self._lock:
+            base_out = dict(search_ctx["base_out"])
+            t_res = search_ctx["t_res"]
+            probs = search_ctx["probs"]
+            val = float(search_ctx["val"])
+            base_wp = float(search_ctx["base_wp"])
+            ranked = list(search_ctx["ranked"])
+            top_k = int(search_ctx["top_k"])
+            eff_search = search_config if search_config is not None else self.search_config
+
+            if eff_search.enabled and len(ranked) > 1:
+                try:
+                    sr = self._apply_online_search(
+                        t_res, probs, val, ranked, top_k=top_k,
+                        search_cfg=eff_search, bp_opp_pool=bp_opp_pool,
+                    )
+                    if sr is not None:
+                        base_out["recommendations"], base_out["win_prob"], base_out["search"] = sr
+                        return base_out
+                except Exception as exc:
+                    base_out["search"] = {"applied": False, "error": str(exc)}
+
+            # Fallback to OOV 1-ply rerank if search was disabled or skipped
+            ui = t_res.get("ui") or {}
+            enemy_oov_ready = (not ui.get("enemy_in_vocab", True)) and bool(ui.get("enemy_sim_ready", False))
+            self_oov_ready = (not ui.get("self_in_vocab", True)) and bool(ui.get("self_sim_ready", False))
+            if self.oov_rerank and (enemy_oov_ready or self_oov_ready) and len(ranked) > 1:
+                try:
+                    rr = self._apply_oov_1ply_rerank(t_res, probs, ranked, base_wp, top_k=top_k)
+                    if rr is not None:
+                        base_out["recommendations"], base_out["win_prob"], base_out["oov_rerank"] = rr
+                except Exception as exc:
+                    base_out["oov_rerank"] = {"applied": False, "error": str(exc)}
+            return base_out
+
+    @torch.no_grad()
+    def advise_snapshot(
+        self,
+        battle: dict[str, Any],
+        top_k: int = 4,
+        rule_mode: str | None = None,
+        search_config: SearchConfig | None = None,
+        bp_opp_pool: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Synchronous one-call advisor (ideal for offline packet senders / batch eval)."""
+        with self._lock:
+            eff_search = search_config if search_config is not None else self.search_config
+            use_search = eff_search.enabled
+            out, s_ctx = self.advise_fast(
+                battle,
+                top_k=top_k,
+                rule_mode=rule_mode,
+                allow_oov_rerank=(not use_search),
+            )
+            if use_search and s_ctx is not None:
+                return self.refine_with_search(
+                    s_ctx,
+                    search_config=eff_search,
+                    bp_opp_pool=bp_opp_pool,
+                )
+            return out
 
     def close(self) -> None:
         self.translator.close()
@@ -588,11 +902,12 @@ def evaluate_battle_with_checkpoint(
 def main() -> None:
     p = argparse.ArgumentParser(description="Translate captured battle JSON to RL observations and score actions")
     p.add_argument("--battle", required=True, help="Path to battle_*.json from seer-fight-record")
+    v6_default = REPO_ROOT / "rl" / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt"
     v5r_default = REPO_ROOT / "rl" / "checkpoints_v5_refresh_300upd" / "champion_6v6.pt"
     v5_default = REPO_ROOT / "rl" / "checkpoints_45p_6v6_v5_dualpool" / "champion_6v6.pt"
     v4_default = REPO_ROOT / "rl" / "checkpoints_37p_6v6_v4_h6" / "upd0950_6v6.pt"
     v3_default = REPO_ROOT / "rl" / "checkpoints_30p_6v6_v3_live" / "champion_6v6.pt"
-    default_ckpt = next((p for p in (v5r_default, v5_default, v4_default) if p.exists()), v3_default)
+    default_ckpt = next((p for p in (v6_default, v5r_default, v5_default, v4_default) if p.exists()), v3_default)
     p.add_argument("--ckpt", default=str(default_ckpt))
     p.add_argument("--side", default="player", choices=["player", "enemy"])
     p.add_argument("--obs-mode", default="live", choices=["live", "full"])

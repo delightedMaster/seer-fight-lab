@@ -789,23 +789,40 @@ def build_rl_6v6_matchup_matrix(
     prior_strength: float = 4.0,
     save_path: Path | None = None,
     base_seed: int = 97000,
+    obs_mode: str = "live",
+    build_mode: str = "resist_only",
+    build_profile: str | Path | None = None,
+    pool_mode: str = "all",
+    verbose: bool = False,
 ) -> tuple[list[dict], np.ndarray]:
     """Calibrate an empirical NxN matchup matrix directly from full 6v6 RL self-play battles.
 
     Captures true 6v6 team-role mechanics (e.g. 无极圣武 team +65 buff, 薇尔诗 positional soul,
     混元天尊 首发封切 & 辛之印记, 蓓丽安特 off-field 星执者) that 1v1 battles cannot observe.
     """
+    import time
     import torch
     from env import SeerVecEnv
     from model import load_checkpoint
     from recommend_team import simulate_matchups
 
+    t0 = time.perf_counter()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, ck_meta = load_checkpoint(str(checkpoint), device)
     if ck_meta.get("team_size") != 6:
         raise ValueError(f"Expected 6v6 checkpoint, got team_size={ck_meta.get('team_size')}")
 
-    with SeerVecEnv(num_workers=workers, envs_per_worker=envs_per_worker, team_size=6, rule_mode=rule_mode) as env:
+    bp_str = str(build_profile) if build_profile is not None else None
+    with SeerVecEnv(
+        num_workers=workers,
+        envs_per_worker=envs_per_worker,
+        team_size=6,
+        rule_mode=rule_mode,
+        obs_mode=obs_mode,
+        build_mode=build_mode,
+        build_profile=bp_str,
+        pool_mode=pool_mode,
+    ) as env:
         roster = env.roster
         n = len(roster)
         if len(ck_meta.get("roster", [])) != n:
@@ -822,16 +839,49 @@ def build_rl_6v6_matchup_matrix(
             rng.shuffle(tb)
             matchups.append((ta, tb))
 
-        outcomes, _, _ = simulate_matchups(env, matchups, model, device, base_seed=base_seed)
+        if verbose:
+            print(
+                f"[bp-matrix] rule={rule_mode} roster={n} games={num_games} "
+                f"workers={workers}x{envs_per_worker} device={device} "
+                f"obs={obs_mode} build={build_mode} ckpt={Path(checkpoint).name}",
+                flush=True,
+            )
+
+        # Run in chunks if verbose so progress is visible
+        outcomes: list[str] = []
+        chunk_size = max(env.num_envs, 256) if verbose else len(matchups)
+        for start in range(0, len(matchups), chunk_size):
+            end = min(len(matchups), start + chunk_size)
+            chunk_out, _, _ = simulate_matchups(
+                env, matchups[start:end], model, device, base_seed=base_seed + start
+            )
+            outcomes.extend(chunk_out)
+            if verbose:
+                el = time.perf_counter() - t0
+                rate = end / max(el, 1e-6)
+                eta = (len(matchups) - end) / max(rate, 1e-6)
+                print(
+                    f"[bp-matrix] {rule_mode}: {end}/{len(matchups)} games "
+                    f"({el:.1f}s elapsed, {rate:.1f} g/s, ETA {eta:.1f}s)",
+                    flush=True,
+                )
 
         # Accumulate cross-team pair outcomes (excluding mirrored monsters present on both sides)
         wins = np.zeros((n, n), dtype=np.float64)
         counts = np.zeros((n, n), dtype=np.float64)
+        mon_wins = np.zeros(n, dtype=np.float64)
+        mon_games = np.zeros(n, dtype=np.float64)
         for (ta, tb), out in zip(matchups, outcomes):
             sc = 1.0 if out == "A" else (0.0 if out == "B" else 0.5)
             sa, sb = set(ta), set(tb)
             only_a = sa - sb
             only_b = sb - sa
+            for a in only_a:
+                mon_wins[a] += sc
+                mon_games[a] += 1.0
+            for b in only_b:
+                mon_wins[b] += 1.0 - sc
+                mon_games[b] += 1.0
             for a in only_a:
                 for b in only_b:
                     wins[a, b] += sc
@@ -844,13 +894,40 @@ def build_rl_6v6_matchup_matrix(
         M = 0.5 * (M + (1.0 - M.T))
         np.fill_diagonal(M, 0.5)
 
+        legal_mask = np.array(
+            [not (rule_mode == "sports" and r.get("limit") == "ban") for r in roster],
+            dtype=bool,
+        )
+        legal_idx = np.flatnonzero(legal_mask)
+        pair_counts = [
+            counts[i, j]
+            for idx_a, i in enumerate(legal_idx)
+            for j in legal_idx[idx_a + 1 :]
+        ]
+        mon_wr = [
+            round(float(mon_wins[i] / mon_games[i]), 4) if mon_games[i] > 0 else 0.5
+            for i in range(n)
+        ]
+
         if save_path is not None:
+            save_path = Path(save_path)
             save_path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "source": "6v6_rl_selfplay",
                 "checkpoint": str(checkpoint),
+                "checkpoint_update": ck_meta.get("update"),
                 "rule_mode": rule_mode,
+                "obs_mode": obs_mode,
+                "build_mode": build_mode,
+                "build_profile": bp_str,
                 "num_games": num_games,
+                "prior_strength": prior_strength,
+                "elapsed_s": round(time.perf_counter() - t0, 2),
+                "legal_count": int(len(legal_idx)),
+                "pair_games_mean": round(float(np.mean(pair_counts)), 2) if pair_counts else 0.0,
+                "pair_games_min": int(min(pair_counts)) if pair_counts else 0,
+                "monster_games": [int(x) for x in mon_games],
+                "monster_win_rates": mon_wr,
                 "monster_ids": [int(r["id"]) for r in roster],
                 "monster_names": [r["name"] for r in roster],
                 "matrix": np.round(M, 4).tolist(),
@@ -878,16 +955,29 @@ LEAD_REASON_BY_ID: dict[int, str] = {
     4946: "残局收割",
 }
 
-LIVE_MATRIX_CANDIDATES: tuple[Path, ...] = (
+LIVE_MATRIX_CANDIDATES_SPORTS: tuple[Path, ...] = (
+    Path(__file__).resolve().parent / "checkpoints_v6_67p" / "sports" / "matchup_67p_sports.json",
     Path(__file__).resolve().parent / "checkpoints_37p_6v6_v4_h6" / "matchup_37p_upd950.json",
     Path(__file__).resolve().parent / "checkpoints_30p_6v6_sports" / "matchup_30p_rl6v6.json",
     Path(__file__).resolve().parent / "checkpoints" / "matchup_20p_rl6v6.json",
     DEFAULT_MATRIX_PATH,
 )
 
+LIVE_MATRIX_CANDIDATES_WILD: tuple[Path, ...] = (
+    Path(__file__).resolve().parent / "checkpoints_v6_67p" / "wild" / "matchup_67p_wild.json",
+    Path(__file__).resolve().parent / "checkpoints_v6_67p" / "sports" / "matchup_67p_sports.json",
+    Path(__file__).resolve().parent / "checkpoints_37p_6v6_v4_h6" / "matchup_37p_upd950.json",
+    Path(__file__).resolve().parent / "checkpoints_30p_6v6_sports" / "matchup_30p_rl6v6.json",
+    Path(__file__).resolve().parent / "checkpoints" / "matchup_20p_rl6v6.json",
+    DEFAULT_MATRIX_PATH,
+)
 
-def resolve_default_matchup_matrix() -> Path | None:
-    for cand in LIVE_MATRIX_CANDIDATES:
+LIVE_MATRIX_CANDIDATES: tuple[Path, ...] = LIVE_MATRIX_CANDIDATES_SPORTS
+
+
+def resolve_default_matchup_matrix(rule_mode: str = "sports") -> Path | None:
+    cands = LIVE_MATRIX_CANDIDATES_WILD if str(rule_mode).strip().lower() == "wild" else LIVE_MATRIX_CANDIDATES_SPORTS
+    for cand in cands:
         if cand.exists():
             return cand
     return None
@@ -1117,8 +1207,8 @@ class LiveBPAdvisor:
     ):
         self.rule_mode = "wild" if str(rule_mode).lower() == "wild" else "sports"
         self.prior_blend = float(prior_blend)
-        resolved = Path(matrix_path) if matrix_path else resolve_default_matchup_matrix()
-        self.matrix_path = resolved
+        self._explicit_matrix_path: Path | None = Path(matrix_path) if matrix_path else None
+        self.matrix_path: Path | None = None
         self.base_id_to_idx: dict[int, int] = {}
         self.base_model: MatchupModel | None = None
         self.base_roster_size: int = 0
@@ -1126,45 +1216,60 @@ class LiveBPAdvisor:
         self._raw_mids: list[int] = []
         self._raw_mnames: list[str] = []
         self._raw_matrix: np.ndarray | None = None
-        self._rule_cache: dict[str, tuple[dict[int, dict], MatchupModel | None]] = {}
-
-        if resolved is not None and resolved.exists():
-            raw = json.loads(resolved.read_text(encoding="utf-8"))
-            self._raw_mids = [int(x) for x in raw["monster_ids"]]
-            self._raw_mnames = raw.get("monster_names") or [str(x) for x in self._raw_mids]
-            self._raw_matrix = np.asarray(raw["matrix"], dtype=np.float64)
-            self.base_id_to_idx = {mid: i for i, mid in enumerate(self._raw_mids)}
-            self.base_roster_size = len(self._raw_mids)
+        self._matrix_cache: dict[str, tuple[list[int], list[str], np.ndarray]] = {}
+        self._rule_cache: dict[str, tuple[Path | None, dict[int, dict], MatchupModel | None, dict[int, int], int]] = {}
 
         self.set_rule_mode(self.rule_mode)
 
+    def _load_raw_matrix(self, path: Path | None) -> tuple[list[int], list[str], np.ndarray | None]:
+        if path is None or not path.exists():
+            return [], [], None
+        key = str(path.resolve())
+        cached = self._matrix_cache.get(key)
+        if cached is not None:
+            return cached
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        mids = [int(x) for x in raw["monster_ids"]]
+        mnames = raw.get("monster_names") or [str(x) for x in mids]
+        mat = np.asarray(raw["matrix"], dtype=np.float64)
+        self._matrix_cache[key] = (mids, mnames, mat)
+        return mids, mnames, mat
+
     def set_rule_mode(self, rule_mode: str) -> str:
-        """Silently switch active ladder BP priors between `sports` and `wild` (cached)."""
+        """Silently switch active ladder BP priors & mode-specific matchup matrix (`sports` vs `wild`)."""
         norm = "wild" if str(rule_mode).strip().lower() == "wild" else "sports"
         cached = self._rule_cache.get(norm)
         if cached is None:
+            resolved = self._explicit_matrix_path if self._explicit_matrix_path is not None else resolve_default_matchup_matrix(norm)
+            mids, mnames, mat = self._load_raw_matrix(resolved)
             meta_by_id = _load_meta_by_id(norm)
             base_model: MatchupModel | None = None
-            if self._raw_matrix is not None and self._raw_mids:
+            id_to_idx: dict[int, int] = {}
+            if mat is not None and mids:
+                id_to_idx = {mid: i for i, mid in enumerate(mids)}
                 base_roster = [
                     {
                         "id": mid,
                         "name": nm,
                         "limit": (meta_by_id.get(mid) or {}).get("limit"),
                     }
-                    for mid, nm in zip(self._raw_mids, self._raw_mnames)
+                    for mid, nm in zip(mids, mnames)
                 ]
                 priors = load_meta_bp_priors(base_roster, rule_mode=norm)
                 base_model = MatchupModel(
                     roster=base_roster,
-                    matrix=self._raw_matrix,
+                    matrix=mat,
                     bp_priors=priors,
                     prior_blend=self.prior_blend,
                 )
-            cached = (meta_by_id, base_model)
+            cached = (resolved, meta_by_id, base_model, id_to_idx, len(mids))
             self._rule_cache[norm] = cached
         self.rule_mode = norm
-        self.meta_by_id, self.base_model = cached
+        self.matrix_path, self.meta_by_id, self.base_model, self.base_id_to_idx, self.base_roster_size = cached
+        if self.matrix_path is not None:
+            self._raw_mids, self._raw_mnames, self._raw_matrix = self._load_raw_matrix(self.matrix_path)
+        else:
+            self._raw_mids, self._raw_mnames, self._raw_matrix = [], [], None
         return norm
 
     def _oov_strength_and_bonus(self, pet_id: int) -> tuple[float, float, str]:
@@ -1180,7 +1285,7 @@ class LiveBPAdvisor:
             strength = float(np.clip(0.50 + 0.85 * (wr - 0.50) + 0.08 * (ban_share - 0.25) + lim_bonus, 0.36, 0.72))
             threat_bonus = float(np.clip(0.06 * max(0.0, ban_share - 0.35) + 0.5 * lim_bonus, 0.0, 0.08))
             return strength, threat_bonus, "meta7d"
-        return 0.47, 0.0, "unknown"
+        return 0.41, 0.0, "unknown"
 
     def _build_dynamic_model(
         self,

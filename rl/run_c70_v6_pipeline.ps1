@@ -213,14 +213,14 @@ if ($Branch -in @("all", "sports")) {
 
   if (-not (Test-Path (Join-Path $sportsDir "champion_6v6.pt"))) {
     Run-Step "Branch A / Step 5c: V6-Sports Milestone Sweep -> sports/champion_6v6.pt" `
-      "`"$py`" -u eval_milestones.py --dir `"$sportsDir`" --bc-ckpt `"$bcFullPt`" --obs-mode live --rule-mode sports --build-mode resist_only --build-profile `"$sportsProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --games 64 --games-sparring 64 --sparring-bot teacher_d1 --workers 24 --envs-per-worker 4 --out `"$(Join-Path $sportsDir 'milestone_sweep_64g.json')`""
+      "`"$py`" -u eval_milestones.py --dir `"$sportsDir`" --bc-ckpt `"$bcFullPt`" --obs-mode live --rule-mode sports --build-mode resist_only --build-profile `"$sportsProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --games 128 --games-sparring 128 --sparring-bot teacher_d1 --workers 32 --envs-per-worker 4 --out `"$(Join-Path $sportsDir 'milestone_sweep_128g.json')`""
   } else {
     Log-Line "=== [Step 5c] Skipped (already exists: $sportsDir\champion_6v6.pt) ==="
   }
 
   if (-not (Test-Path (Join-Path $sportsDir "benchmark_5way_champion_128g.json"))) {
-    Run-Step "Branch A / Step 5d: V6-Sports Final 128g Core + 64g Sparring Benchmark" `
-      "`"$py`" -u benchmark_4way.py --obs-mode live --rule-mode sports --build-mode resist_only --build-profile `"$sportsProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --ckpt `"$(Join-Path $sportsDir 'champion_6v6.pt')`" --bc-ckpt `"$bcFullPt`" --games-full 128 --games-sparring 64 --games-overlap 0 --workers 24 --envs-per-worker 4 --out `"$(Join-Path $sportsDir 'benchmark_5way_champion_128g.json')`""
+    Run-Step "Branch A / Step 5d: V6-Sports Final 128g Core + 128g Sparring Benchmark" `
+      "`"$py`" -u benchmark_4way.py --obs-mode live --rule-mode sports --build-mode resist_only --build-profile `"$sportsProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --ckpt `"$(Join-Path $sportsDir 'champion_6v6.pt')`" --bc-ckpt `"$bcFullPt`" --games-full 128 --games-sparring 128 --games-overlap 0 --workers 32 --envs-per-worker 4 --out `"$(Join-Path $sportsDir 'benchmark_5way_champion_128g.json')`""
   } else {
     Log-Line "=== [Step 5d] Skipped (already exists: $sportsDir\benchmark_5way_champion_128g.json) ==="
   }
@@ -253,14 +253,14 @@ if ($Branch -in @("all", "wild")) {
 
   if (-not (Test-Path (Join-Path $wildDir "champion_6v6.pt"))) {
     Run-Step "Branch B / Step 6c: V6-Wild Milestone Sweep -> wild/champion_6v6.pt" `
-      "`"$py`" -u eval_milestones.py --dir `"$wildDir`" --bc-ckpt `"$bcFullPt`" --obs-mode live --rule-mode wild --build-mode resist_only --build-profile `"$wildProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --games 64 --games-sparring 64 --sparring-bot teacher_d1 --workers 24 --envs-per-worker 4 --out `"$(Join-Path $wildDir 'milestone_sweep_64g.json')`""
+      "`"$py`" -u eval_milestones.py --dir `"$wildDir`" --bc-ckpt `"$bcFullPt`" --obs-mode live --rule-mode wild --build-mode resist_only --build-profile `"$wildProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --games 128 --games-sparring 128 --sparring-bot teacher_d1 --workers 32 --envs-per-worker 4 --out `"$(Join-Path $wildDir 'milestone_sweep_128g.json')`""
   } else {
     Log-Line "=== [Step 6c] Skipped (already exists: $wildDir\champion_6v6.pt) ==="
   }
 
   if (-not (Test-Path (Join-Path $wildDir "benchmark_5way_champion_128g.json"))) {
-    Run-Step "Branch B / Step 6d: V6-Wild Final 128g Core + 64g Sparring Benchmark" `
-      "`"$py`" -u benchmark_4way.py --obs-mode live --rule-mode wild --build-mode resist_only --build-profile `"$wildProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --ckpt `"$(Join-Path $wildDir 'champion_6v6.pt')`" --bc-ckpt `"$bcFullPt`" --games-full 128 --games-sparring 64 --games-overlap 0 --workers 24 --envs-per-worker 4 --out `"$(Join-Path $wildDir 'benchmark_5way_champion_128g.json')`""
+    Run-Step "Branch B / Step 6d: V6-Wild Final 128g Core + 128g Sparring Benchmark" `
+      "`"$py`" -u benchmark_4way.py --obs-mode live --rule-mode wild --build-mode resist_only --build-profile `"$wildProfile`" --pool-mode core_vs_sparring --sparring-max $SparringMax --ckpt `"$(Join-Path $wildDir 'champion_6v6.pt')`" --bc-ckpt `"$bcFullPt`" --games-full 128 --games-sparring 128 --games-overlap 0 --workers 32 --envs-per-worker 4 --out `"$(Join-Path $wildDir 'benchmark_5way_champion_128g.json')`""
   } else {
     Log-Line "=== [Step 6d] Skipped (already exists: $wildDir\benchmark_5way_champion_128g.json) ==="
   }
