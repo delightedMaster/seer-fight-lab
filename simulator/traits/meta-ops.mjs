@@ -545,8 +545,9 @@ export function installMetaPrimitives(PRIMITIVES) {
         for (const sid of attempted) {
           const def = STATUS_DEFS[sid];
           if (!def) continue;
-          if (!hasStatusImmunity(foe) && !ctx.blocksStatus?.(foe, sid)) {
-            applyStatusResult(foe, sid, null, ctx.log, self, ctx.random);
+          const ignoreImmunity = Boolean(self?._shenhunIgnoreStatus);
+          if (ignoreImmunity || !ctx.blocksStatus?.(foe, sid)) {
+            applyStatusResult(foe, sid, null, ctx.log, self, ctx.random, {ignoreImmunity});
           }
         }
         const selfCount = self.statuses?.length ?? 0;

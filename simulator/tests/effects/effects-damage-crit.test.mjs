@@ -696,7 +696,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-09 (P0 KO round-end deduction): surviving winner's round effects/guards now tick down on KO rounds (0 RNG/HP/result changes).
   // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '8e0e37c8b682b1e55642ca6193c907c366c99dd2d9786ba38540d22825e392f4');
+  // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '878726d4c8ad690254768fcba03dcabcedad8615a1d7ec4ff1bf9dd86a9b7b96');
 });
 });
 
@@ -758,7 +759,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-09 (P0 KO round-end deduction): surviving winner's round effects/guards now tick down on KO rounds (0 RNG/HP/result changes).
   // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '025754cc616fb07f88e0416e972527b7210e83b124c7db1d2c4da35a0f304baa');
+  // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '29b377b7d04c39654d2557b30c0b416fe1ef25b883789635045bf1fce099361c');
 });
 
 test('秒杀: 36 kills on a landed hit at 100%, never at 0%', () => {

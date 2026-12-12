@@ -421,7 +421,7 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
   if (kind === 'statDown' && !bossOnly && (battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, kind)) return true;
   if (!bossOnly && metaBatch2BBlocks(fighter, kind, random)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, kind)) return true;
+  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, kind, battle)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, kind, id)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, kind, battle)) return true;
   if (!bossOnly && (battle?.boss ?? 0) === 0 && kind === 'status' && metaBatch7BBlocksStatus(fighter, id, battle)) return true;

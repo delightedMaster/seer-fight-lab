@@ -8,7 +8,7 @@ import {AWAKEN_RACES, resolveAwakenedMonster, buildPresetStats} from '../../stat
 import {loadData, defaultDataRoot} from '../../data.mjs';
 import {buildPeakFighterConfig} from '../../../rl/builds.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
-import {applyStatus, addWeaknessLayer, hasStatusImmunity} from '../../statuses.mjs';
+import {applyStatus, addWeaknessLayer, hasStatusImmunity, STATUS_DEFS} from '../../statuses.mjs';
 import {longyanIgnoresShield} from '../../traits/meta-ops-b7a.mjs';
 import {hasComputeLimit} from '../../effects/meta-batch2b.mjs';
 import {dihuangRole} from '../../effects/meta-batch3b.mjs';
@@ -527,6 +527,131 @@ test('P0 #6: status resistance proc grants resistImmuneTurns window immune to cl
   const fWeak = {name: 'WeakT', statuses: [], effects: [], resistance: {primary: 11, primaryPct: 100, otherPct: 0}};
   assert.equal(addWeaknessLayer(fWeak, () => {}, fB, false, () => 0.1), false);
   assert.equal(fWeak.resistImmuneTurns, 2, '抵抗衰弱也应赋予 2 回合异常免疫窗口');
+});
+
+// ============================================================================
+// P1 #7: 回合末「异常到期衍化/束缚结算」早于「回合类效果扣减」
+// ============================================================================
+test('P1 #7: round-end status expiration resolves before tickRoundEffects decrements 1-turn auras', () => {
+  const data = makeSyntheticData();
+  const b0 = createBattle({
+    seed: 301,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, hp: 800, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, hp: 800, spd: 100}},
+    ],
+  }, data);
+  // A has 1-turn 束缚 (id=14, deals 1/8 maxHp = 100 percent dmg on end) AND 1-turn immunePink aura
+  b0.fighters[0].statuses.push({id: 14, turns: 1});
+  b0.fighters[0].effects.push({id: 2527, kind: 'turn', turns: 1, spec: {op: 'immunePink'}});
+  const b1 = stepBattle(b0, [2, 2], data);
+  assert.equal(b1.fighters[0].hp, 800, '束缚在同回合到期时，剩余 1 回合的免疫粉伤光环尚未被扣减，应拦下 100 粉伤');
+  assert.equal(b1.fighters[0].statuses.length, 0, '束缚应已到期移除');
+  assert.equal(b1.fighters[0].effects.some(e => e.spec?.op === 'immunePink'), false, '随后 tickRoundEffects 应正常扣掉 1 回合免疫粉伤');
+});
+
+// ============================================================================
+// P1 #8: 打盔（技能无效）照样判定暴击破防（物理清防御正强化 / 特殊清特防正强化）
+// ============================================================================
+test('P1 #8: attack negated by shield/skill-invalid still rolls crit defense break (ignoring statDownImmune)', () => {
+  const data = makeSyntheticData([
+    mv(1, {Category: 1, Power: 120}),
+    mv(2, {Category: 4, Power: 0}),
+    mv(3, {Category: 2, Power: 120}),
+    mv(4, {Category: 4, Power: 0}),
+  ]);
+
+  // 1) Soul-negated (_nextSkillNegated) + physical mustCrit -> 0 dmg, def +3 -> 0, spDef +2 unchanged
+  const bSoul = createBattle({
+    seed: 302,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}},
+    ],
+  }, data);
+  bSoul.fighters[0]._nextSkillNegated = true;
+  bSoul.fighters[0].mustCritHits = 1;
+  bSoul.fighters[1].stages.def = 3;
+  bSoul.fighters[1].stages.spDef = 2;
+  bSoul.fighters[1].effects.push({id: 47, kind: 'round', turns: 3}); // 免弱挡不住暴击破防
+  const rSoul = stepBattle(bSoul, [1, 2], data);
+  assert.equal(rSoul.fighters[1].hp, 1000, '技能无效不应造成红伤');
+  assert.equal(rSoul.fighters[1].stages.def, 0, '物理打盔暴击应清除防御正强化');
+  assert.equal(rSoul.fighters[1].stages.spDef, 2, '物理暴击不应清除特防强化');
+
+  // 2) Aura-negated (attackBlock) + special mustCrit -> 0 dmg, spDef +2 -> 0, def +3 unchanged
+  const bAura = createBattle({
+    seed: 303,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}},
+    ],
+  }, data);
+  bAura.fighters[0].effects.push({id: 999, kind: 'turn', turns: 2, spec: {op: 'blockAttack'}});
+  bAura.fighters[0].mustCritHits = 1;
+  bAura.fighters[1].stages.def = 3;
+  bAura.fighters[1].stages.spDef = 2;
+  const rAura = stepBattle(bAura, [3, 2], data);
+  assert.equal(rAura.fighters[1].hp, 1000, '光环封攻不应造成红伤');
+  assert.equal(rAura.fighters[1].stages.spDef, 0, '特殊打盔暴击应清除特防正强化');
+  assert.equal(rAura.fighters[1].stages.def, 3, '特殊暴击不应清除防御强化');
+});
+
+// ============================================================================
+// P1 #9: 多段连击 (hitCount > 1) 视为变威力，暴击时先破防再重算 ×N
+// ============================================================================
+test('P1 #9: multi-hit combo move (hitCount > 1) breaks defense BEFORE recalculating crit damage', () => {
+  const data = makeSyntheticData([
+    mv(1, {Category: 1, Power: 50}),                                       // 单段 50 威力
+    mv(2, {Category: 4, Power: 0}),
+    mv(3, {Category: 1, Power: 50, AtkNum: 3}),                             // 固定 3 连击 50 威力
+    mv(4, {Category: 4, Power: 0}),
+  ]);
+  const makePair = () => {
+    const b = createBattle({
+      seed: 304,
+      fighters: [
+        {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, hp: 3000, atk: 400, spd: 300}},
+        {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, hp: 3000, def: 200, spd: 100}},
+      ],
+    }, data);
+    b.fighters[0].mustCritHits = 1;
+    b.fighters[1].stages.def = 2; // 2x 防御
+    return b;
+  };
+  const rSingle = stepBattle(makePair(), [1, 2], data, undefined, {meanRoll: true});
+  const rCombo = stepBattle(makePair(), [3, 2], data, undefined, {meanRoll: true});
+  const dmgSingle = 3000 - rSingle.fighters[1].hp;
+  const dmgCombo = 3000 - rCombo.fighters[1].hp;
+  assert.equal(rSingle.fighters[1].stages.def, 0, '单段暴击结算后破防');
+  assert.equal(rCombo.fighters[1].stages.def, 0, '连击暴击先破防再重算');
+  // 3 倍连击 × ~2 倍破防增益 ≈ 6 倍单段伤害（远大于单纯 3 倍）
+  assert.ok(dmgCombo > dmgSingle * 5, `3 连击必暴应先破防再 ×3，伤害应约 6× 单段（combo=${dmgCombo} vs single=${dmgSingle}）`);
+});
+
+// ============================================================================
+// P2 #10: 流血 DoT 改走 fixed 粉伤通道 & 渐冻 (id=35) 归附属类 (tab=3)
+// ============================================================================
+test('P2 #10: bleed DoT uses fixed pink channel (resist + barrier) and 渐冻 is tab 3 auxiliary', () => {
+  assert.equal(STATUS_DEFS[35].name, '渐冻');
+  assert.equal(STATUS_DEFS[35].tab, 3, '渐冻应归附属类 (tab=3)');
+  assert.equal(STATUS_DEFS[35].control, false);
+
+  const data = makeSyntheticData();
+  const b0 = createBattle({
+    seed: 305,
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 100}, resistance: {fixedPct: 35, percentPct: 35, critPct: 35}},
+    ],
+  }, data);
+  // B has 流血 (id=4, 80 fixed dmg on opponent A's action start) + fixedPct=35% + barrier=20
+  // Expected: 80 -> resist 35% = 52 -> barrier 20 -> 32 HP lost, barrier = 0 (old bug: 80 true dmg!)
+  b0.fighters[1].statuses.push({id: 4, turns: 2});
+  b0.fighters[1].barrier = 20;
+  const b1 = stepBattle(b0, [2, 2], data);
+  assert.equal(1000 - b1.fighters[1].hp, 32, '流血 80 固伤经 35% 抗性(=52)再扣 20 护罩应实扣 32 体力');
+  assert.equal(b1.fighters[1].barrier, 0, '流血固伤应正常消耗护罩');
 });
 });
 

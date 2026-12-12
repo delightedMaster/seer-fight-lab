@@ -38,7 +38,7 @@ export const STATUS_DEFS = {
   32: {id:32, name:'雷解', tab:3, control:false},
   33: {id:33, name:'星哲', tab:3, control:false},
   34: {id:34, name:'神游', tab:1, control:true, onEnd:'shenyou'},
-  35: {id:35, name:'渐冻', tab:2, control:false},
+  35: {id:35, name:'渐冻', tab:3, control:false},
   36: {id:36, name:'狂暴', tab:3, control:false},
   37: {id:37, name:'星赎', tab:3, control:false},
 };
@@ -534,7 +534,7 @@ export function tickStatusesOnOpponentActionStart(holder, opponent, {damage, hea
       const lost = damage(holder, holder.maxHp / 8, {channel: 'trueDamage'});
       log(`${holder.name} 因${name}失去 ${lost} 点体力`);
     } else if (status.id === 4) {
-      const lost = damage(holder, 80, {channel: 'trueDamage'});
+      const lost = damage(holder, 80, {channel: 'fixed'});
       log(`${holder.name} 因流血失去 ${lost} 点体力`);
     } else if (status.id === 10) {
       if (random() * 100 < 5) {

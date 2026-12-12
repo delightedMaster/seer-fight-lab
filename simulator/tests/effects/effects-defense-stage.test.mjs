@@ -201,7 +201,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-09 (P0 KO round-end deduction): surviving winner's round effects/guards now tick down on KO rounds (0 RNG/HP/result changes).
   // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '31ce19c6d0a5d539e1f8c562b73abfb29b0ea4a2a7615178bfc69ac99c69d119');
+  // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'd193970ddedda6b9ef4b00be495ec0edd5e72d133a1665f343afdb739cd134e5');
 });
 });
 

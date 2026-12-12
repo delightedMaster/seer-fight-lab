@@ -118,12 +118,15 @@ export const PRIMITIVES = {
     const id = statusId(node.status);
     // bypassTraitImmunity (soul note "无视boss特效中的免疫异常状态") skips only trait/soul immunity, not skill effects.
     // Batch 29 r2 (321): a boss-tier (高级) immunity is not bypassed; only low-tier immunity is.
-    const blocked = node.bypassTraitImmunity ? ctx.blocksStatus?.(victim, id, {bossOnly: true}) : ctx.blocksStatus?.(victim, id);
-    if (blocked || hasStatusImmunity(victim)) {
+    const ignoreImmunity = Boolean(source?._shenhunIgnoreStatus);
+    const blocked = ignoreImmunity
+      ? false
+      : (node.bypassTraitImmunity ? ctx.blocksStatus?.(victim, id, {bossOnly: true}) : ctx.blocksStatus?.(victim, id));
+    if (blocked) {
       ctx.log(`${victim.name} 免疫异常，${STATUS_DEFS[id].name}未生效`);
       return false;
     }
-    return applyStatusResult(victim, id, node.turns ?? null, ctx.log, source, ctx.random).succeeded;
+    return applyStatusResult(victim, id, node.turns ?? null, ctx.log, source, ctx.random, {ignoreImmunity}).succeeded;
   },
   immuneStatus() {
     return false;

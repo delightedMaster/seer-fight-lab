@@ -1,7 +1,7 @@
 // Meta Top 30 Batch 4B soul primitives:
 // 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973).
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
-import {applyStatus, applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
+import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
 import {starDialTicks, isStarDialReturning, addDevilCurse, devilCurseLayers} from '../effects/meta-batch4b.mjs';
 import {liumengHasHope, liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
 
@@ -112,13 +112,14 @@ function triggerXuanwuActBranch(ctx, actorMovedFirst) {
       if (low == null || m.pp < low.pp) low = m;
     }
     if (low) {
+      if (low.pp > 0) {
+        low.pp = Math.max(0, low.pp - 1);
+        ctx.log?.(`${self.name} 触发先手分支：令 ${foe.name} PP 最低的首位技能 PP-1（剩余 ${low.pp}）`);
+      }
       if (low.pp === 0) {
         for (const sl of self.moves || []) if (sl.maxPp != null) sl.pp = sl.maxPp;
         ctx.log?.(`${self.name} 触发先手分支：对手最低 PP 技能为 0，恢复自身所有 PP`);
         grantBafangTurns(self, 2, ctx.log);
-      } else {
-        low.pp = Math.max(0, low.pp - 1);
-        ctx.log?.(`${self.name} 触发先手分支：令 ${foe.name} PP 最低的首位技能 PP-1（剩余 ${low.pp}）`);
       }
     }
   } else {
@@ -129,8 +130,11 @@ function triggerXuanwuActBranch(ctx, actorMovedFirst) {
     const healBlocked = (self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healReduce' && e.spec.pct >= 100);
     const pinkAmt = g > 0 ? g : (wasFull && !healBlocked ? amt : 0);
     if (pinkAmt > 0 && foe.hp > 0) {
+      const hpBefore = foe.hp;
+      const barrierBefore = foe.barrier ?? 0;
       const dealt = applyChanneledDamage(ctx, foe, pinkAmt, 'percent');
-      if (dealt === 0) {
+      // 仅当对手未掉血且护罩未承伤（非臣服导致）时，才判定为免疫百分比伤害
+      if (dealt === 0 && foe.hp === hpBefore && (foe.barrier ?? 0) === barrierBefore && !hasSubjugated(self)) {
         if (!ctx.blocksStatus?.(foe, 9)) {
           applyStatusResult(foe, 9, null, ctx.log, self, ctx.random);
         }

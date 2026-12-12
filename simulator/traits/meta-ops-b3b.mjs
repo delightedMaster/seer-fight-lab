@@ -30,16 +30,68 @@ function teamOf(state, side, fallback) {
 }
 
 /** Check if Batch 3B souls block status or statDown (薇尔诗 / 雷伊觉醒 / 帝皇之戎·星皇之佑). */
-export function metaBatch3BBlocks(holder, kind) {
+export function metaBatch3BBlocks(holder, kind, state = null) {
   if (!holder?.traitState) return false;
   if (isLeiyiAwakened(holder) && (kind === 'status' || kind === 'statDown')) return true;
   // 星皇之佑（effectDes 408）：免疫异常与能力下降；帝皇之戎在队时只能指定帝皇之戎且回合数不会减少
   if (holder.monsterId === 4950 && holder.traitState['dihuang:xhYou']?.a === 1 && (kind === 'status' || kind === 'statDown')) return true;
   if (holder.monsterId === 4000) {
+    if (state) {
+      const side = state.fighters?.indexOf(holder) ?? -1;
+      if (side >= 0) syncWeiershiTeamMarks(holder, state, side);
+    }
     if (kind === 'statDown' && holder.traitState['wei:adjDead']?.a === 1) return true;
     if (kind === 'status' && holder.traitState['wei:gapDead']?.a === 1) return true;
   }
   return false;
+}
+
+// =================== 薇尔诗 (2098) helpers ===================
+
+/** 实时同步薇尔诗与相邻/隔位/首末位队友的存亡状态（仅在有 teams 时刷新，兼容 1v1 孤立单测）。 */
+export function syncWeiershiTeamMarks(self, state, side) {
+  const st = ensureTs(self);
+  const s = (side != null && side >= 0) ? side : (state?.fighters?.indexOf(self) ?? -1);
+  if (s >= 0 && Array.isArray(state?.teams?.[s])) {
+    const team = state.teams[s];
+    const slot = team.indexOf(self) >= 0 ? team.indexOf(self) : (state.active?.[s] ?? 0);
+    const adj = [team[slot - 1], team[slot + 1]].filter(Boolean);
+    const gap = [team[slot - 2], team[slot + 2]].filter(Boolean);
+    const first = team[0];
+    const last = team[team.length - 1];
+    st['wei:adjAlive'] = {k: 'mark', a: adj.length === 0 || adj.some(m => m.hp > 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
+    st['wei:adjDead'] = {k: 'mark', a: adj.some(m => m.hp <= 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
+    st['wei:gapDead'] = {k: 'mark', a: gap.some(m => m.hp <= 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
+    st['wei:firstDead'] = {k: 'mark', a: first && first.hp <= 0 ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
+    st['wei:lastDead'] = {k: 'mark', a: last && last.hp <= 0 ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
+    return {adj, gap, first, last};
+  }
+  // 无 teams 时（1v1），仅在尚未初始化时写入默认值，保留单测手动预设标记
+  if (!st['wei:adjAlive']) st['wei:adjAlive'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+  if (!st['wei:adjDead']) st['wei:adjDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
+  if (!st['wei:gapDead']) st['wei:gapDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
+  if (!st['wei:firstDead']) st['wei:firstDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
+  if (!st['wei:lastDead']) st['wei:lastDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
+  return {adj: [], gap: [], first: self, last: self};
+}
+
+/** 4000 薇尔诗 末位存活：对手使用任意技能（攻击或属性）后，自身全技能恢复 1 PP。 */
+export function onFoeSkillCompleteWeiershi(ctx) {
+  if (!ctx || ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
+  const self = ctx.self;
+  if (!self || self.hp <= 0 || self.monsterId !== 4000 || !self.traits?.length) return false;
+  const side = ctx.side ?? ctx.state?.fighters?.indexOf(self);
+  syncWeiershiTeamMarks(self, ctx.state, side);
+  if (self.traitState?.['wei:lastDead']?.a === 1) return false;
+  let restored = 0;
+  for (const sl of self.moves || []) {
+    if ((sl.maxPp ?? 0) > sl.pp) {
+      sl.pp += 1;
+      restored++;
+    }
+  }
+  if (restored > 0) ctx.log?.(`${self.name} 末位存活生效：对手使用技能后自身全技能恢复 1 点 PP`);
+  return restored > 0;
 }
 
 // =================== 帝皇之戎 helpers ===================
@@ -238,15 +290,16 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
         }
       }
       if (ctx.foe.hp <= 0) return true;
-      // 命中后为对手附加「讨」
-      if (ctx.hit && !hasTao(ctx.foe)) {
-        ctx.foe.effects.push({id: 2149, kind: 'turn', turns: null, hits: null, shield: null, bind: 'target', origin: 'soul', spec: {op: 'dihuangTao'}});
-        ctx.log(`${ctx.foe.name} 被附加「讨」`);
-      }
-      // 讨：帝皇之戎对其造成攻击伤害为 0 时，对手受最大体力 50% 百分比伤害
+      // 讨：帝皇之戎对已持有「讨」的对手造成攻击伤害为 0 时，对手受最大体力 50% 百分比伤害
+      // （必须先判旧「讨」，再挂新「讨」，避免首次 0 伤命中尚未持「讨」的对手时立即误触发）
       if (ctx.hit && ctx.dealt === 0 && hasTao(ctx.foe)) {
         const pd = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp * 0.5), 'percent');
         ctx.log(`${ctx.foe.name} 因「讨」承受 0 攻伤惩罚，受到 ${pd} 点百分比伤害`);
+      }
+      // 命中后为对手附加「讨」
+      if (ctx.hit && ctx.foe.hp > 0 && !hasTao(ctx.foe)) {
+        ctx.foe.effects.push({id: 2149, kind: 'turn', turns: null, hits: null, shield: null, bind: 'target', origin: 'soul', spec: {op: 'dihuangTao'}});
+        ctx.log(`${ctx.foe.name} 被附加「讨」`);
       }
       // 副位为钺（主位为御=1）时累计每 300 伤害回合末控场
       if (dihuangRole(ctx.self) === 1 && ctx.dealt > 0) {
@@ -282,10 +335,17 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe || ctx.foe.hp <= 0) return false;
       const acc = ctx.self.traitState?.['dihuang:dmgAcc'];
       if (dihuangRole(ctx.self) === 1 && acc && acc.n >= 300) {
+        const rolls = Math.floor(acc.n / 300);
         acc.n %= 300;
-        const sid = CTRL_IDS[Math.floor(ctx.random() * CTRL_IDS.length)];
-        if (sid) applyStatusResult(ctx.foe, sid, null, ctx.log, ctx.self, ctx.random);
-        return true;
+        let any = false;
+        for (let r = 0; r < rolls && ctx.foe.hp > 0; r++) {
+          const sid = CTRL_IDS[Math.floor(ctx.random() * CTRL_IDS.length)];
+          if (sid && !ctx.blocksStatus?.(ctx.foe, sid)) {
+            applyStatusResult(ctx.foe, sid, null, ctx.log, ctx.self, ctx.random);
+            any = true;
+          }
+        }
+        return any;
       }
       return false;
     },
@@ -293,19 +353,8 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     // =================== 薇尔诗 (2098) ===================
     weiershiEntry(_node, ctx) {
       if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      const side = ctx.state?.fighters?.indexOf(ctx.self) ?? 0;
-      const team = ctx.state?.teams?.[side] ?? [ctx.self];
-      const slot = ctx.state?.active?.[side] ?? 0;
-      const adj = [team[slot - 1], team[slot + 1]].filter(Boolean);
-      const gap = [team[slot - 2], team[slot + 2]].filter(Boolean);
-      const first = team[0];
-      const last = team[team.length - 1];
-      st['wei:adjAlive'] = {k: 'mark', a: adj.length === 0 || adj.some(m => m.hp > 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-      st['wei:adjDead'] = {k: 'mark', a: adj.some(m => m.hp <= 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-      st['wei:gapDead'] = {k: 'mark', a: gap.some(m => m.hp <= 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-      st['wei:firstDead'] = {k: 'mark', a: first && first.hp <= 0 ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-      st['wei:lastDead'] = {k: 'mark', a: last && last.hp <= 0 ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
+      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self) ?? 0;
+      const {gap} = syncWeiershiTeamMarks(ctx.self, ctx.state, side);
       // 隔位存活：登场双方免疫下 1 次异常
       if (gap.length === 0 || gap.some(m => m.hp > 0)) {
         for (const f of ctx.state?.fighters || [ctx.self]) {
@@ -316,9 +365,10 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     },
 
     weiershiOutgoing(_node, ctx) {
+      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
+      syncWeiershiTeamMarks(ctx.self, ctx.state, side);
       // 首位存活：己方全队每损失 1% 体力，自身攻击伤害提升 1%（常规增伤）
       if (ctx.self.traitState?.['wei:firstDead']?.a !== 1) {
-        const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
         const team = (side >= 0 && ctx.state?.teams?.[side]) ? ctx.state.teams[side] : [ctx.self];
         let totalMax = 0, totalLost = 0;
         for (const m of team) {
@@ -345,6 +395,8 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     },
 
     weiershiDamageBlock(_node, ctx) {
+      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
+      syncWeiershiTeamMarks(ctx.self, ctx.state, side);
       if (ctx.channel === 'percent' && ctx.self.traitState?.['wei:firstDead']?.a === 1) { ctx.incomingMul = 0; return true; }
       if (ctx.channel === 'fixed' && ctx.self.traitState?.['wei:lastDead']?.a === 1) { ctx.incomingMul = 0; return true; }
       return false;
@@ -352,10 +404,8 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
 
     weiershiAfterHit(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      // 末位存活：对手使用技能后自身全技能恢复 1 PP
-      if (ctx.self.traitState?.['wei:lastDead']?.a !== 1) {
-        for (const sl of ctx.self.moves || []) if ((sl.maxPp ?? 0) > sl.pp) sl.pp += 1;
-      }
+      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
+      syncWeiershiTeamMarks(ctx.self, ctx.state, side);
       // 相邻存活：受到技能伤害后回复 1/3 最大体力并附加溢出量 26% 真伤
       if (ctx.dealt > 0 && ctx.self.traitState?.['wei:adjAlive']?.a === 1) {
         const want = Math.floor(ctx.self.maxHp / 3);
@@ -365,8 +415,9 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
           const td = ctx.damage(ctx.foe, Math.floor(overflow * 0.26), {channel: 'trueDamage', source: ctx.self});
           if (td > 0) ctx.log(`${ctx.self.name} 溢出回血附加 ${td} 点真实伤害`);
         }
+        return true;
       }
-      return true;
+      return false;
     },
 
     // =================== 万霆神律·雷伊 (2146) ===================
@@ -469,7 +520,13 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
         ctx.self.hp = ctx.self.maxHp;
         if (ctx.foe?.hp > 0) {
           ctx.clearRound?.(ctx.foe);
-          ctx.clearShieldBarrier?.(ctx.foe);
+          // 官方/DD/SBL 口径：仅消除对手护盾效果，不消除护罩
+          if ((ctx.foe.shield ?? 0) > 0) {
+            const sh = ctx.foe.shield;
+            ctx.foe.shieldLostThisRound = (ctx.foe.shieldLostThisRound ?? 0) + sh;
+            ctx.foe.shield = 0;
+            ctx.log?.(`${ctx.foe.name} 的护盾被消除（${sh} 点）`);
+          }
         }
         resetLeichen(ctx.self);
         lightLeichen(ctx.self, 4, {shaped: true});

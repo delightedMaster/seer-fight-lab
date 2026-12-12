@@ -38,7 +38,7 @@ import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentu
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {qiao2028FlushPendingPink, liuhunGuOnHeal} from './traits/meta-ops-b3a.mjs';
-import {lianzhuBlocksHeal, dihuangTaoBenchTarget, leiyiObserveFoeStatusChance, resolveChenlvTurnEnd, leiyiAwakenedOverrides} from './traits/meta-ops-b3b.mjs';
+import {lianzhuBlocksHeal, dihuangTaoBenchTarget, leiyiObserveFoeStatusChance, resolveChenlvTurnEnd, leiyiAwakenedOverrides, onFoeSkillCompleteWeiershi} from './traits/meta-ops-b3b.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import {
   hasHunyuanFullPinkResist, snapshotBenchResources, syncBenchGuard, clearWuxinWhiteScaleOnSwitchOut,
@@ -2370,11 +2370,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (amount <= 0) return 0;
       // ── 粉伤独立管线（官方顺序）：抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 ──
       // 1. 抗性免减 (RESIST)
-      if (!meta?._xinghuangFuryBypass && xinghuangImmuneFixedPercent(f, state)) {
-        log(`${f.name} 免疫固定与百分比伤害（抗性视为 100%）`);
-        return 0;
-      }
       if (!shenhunBypass && !meta?.ignoreResistance) {
+        if (!meta?._xinghuangFuryBypass && xinghuangImmuneFixedPercent(f, state)) {
+          log(`${f.name} 免疫固定与百分比伤害（抗性视为 100%）`);
+          return 0;
+        }
         if (hasHunyuanFullPinkResist(f, state, fSide)) {
           log(`${f.name} 固定/百分比伤害抗性视为 100%，本次伤害归零`);
           return 0;
@@ -2939,6 +2939,31 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         applyTypedSoulDamage(curseCtx, target, 250, 19, '虐龙古咒·邪灵');
       }
     }
+    // 打盔/技能无效出口的暴击破防（官方口径：只有 miss 阻止暴击，打狮盔/技能无效照样判定暴击并破除防御/特防正强化）。
+    const tryNegatedCritDefenseBreak = () => {
+      const cat = Number(move.Category);
+      if (![1, 2].includes(cat) || target.hp <= 0) return;
+      const defKey = cat === 1 ? 'def' : 'spDef';
+      if ((target.stages?.[defKey] ?? 0) <= 0) return;
+      let critOnNegated = forcedCritAgainst(target) || takeMustCrit(self)
+        || (state.sideState?.[i]?.xinMarkTurns ?? 0) > 0
+        || (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0
+        || guangtangHasNextCrit(self, state)
+        || maluodisiHasNextCrit(self, state)
+        || yingzhengHasJunlinMustHitCrit(self, state);
+      if (!critOnNegated) {
+        let chance = Math.max(critChance(move, effects), fighterCritBonus(self));
+        const forced = self.traits?.length ? traitMustCrit(self, target, state) : null;
+        if (forced != null) chance = Math.max(chance, forced / 100);
+        if (chance > 0) {
+          const critDraw = battleRandom(state);
+          critOnNegated = meanRoll ? chance >= 0.5 : critDraw < chance;
+        }
+      }
+      if (critOnNegated) {
+        applyCritDefenseBreak(target, cat, log);
+      }
+    };
     let wuweiNegatedRed = false;
     if (negated && !bafangActive) {
       if (wuweiForceExec) {
@@ -2948,6 +2973,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         state.lastTurnSkillFailed[i] = true;
         if (Number(move.Category) === 4) self.statusFailedRound = state.round;
         log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
+        tryNegatedCritDefenseBreak();
         if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
         if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
         continue;
@@ -2993,6 +3019,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log(`${self.name} 触发暴击强命，无视攻击无效并强制执行命中效果`);
       } else {
         state.lastTurnSkillFailed[i] = true;
+        tryNegatedCritDefenseBreak();
         if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
         if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
         continue;
@@ -3292,8 +3319,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         foeCritImmune = {op: 'qiaoCritGuard'};
         if (!critSuppressed) consumeQiaoCritGuard(target, log, f => clearRoundEffects(f));
       }
-      // 变威力暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
-      earlyBreak = variablePower && critHit && (!foeCritImmune || critSuppressed) && incoming > 0;
+      // 变威力与多段连击（L453/L99/L101）暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
+      const effectiveVarPower = variablePower || hitCount > 1;
+      earlyBreak = effectiveVarPower && critHit && (!foeCritImmune || critSuppressed) && incoming > 0;
       if (earlyBreak) {
         applyCritDefenseBreak(target, effCat, log);
         incoming = calcBase(defNow());
@@ -3310,7 +3338,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
       if (hitCount > 1) incoming *= hitCount;
-      strike.variablePower = variablePower;
+      strike.variablePower = effectiveVarPower;
       strike.traitOutgoingMul = traitOutgoingMul;
       strike.rawOutgoingMul = rawOutgoingMul;
       strike.ignoreShield = ignoreShield;
@@ -3610,10 +3638,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if(attackResolved) emit('afterAttack', actx, self.traits);
     }
     if (target.hp > 0) {
-      onFoeSkillCompleteB4B(
-        effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: attackResolved, crit: critHit, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data),
-        actorMovedFirst,
-      );
+      const foeDoneCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: attackResolved, crit: critHit, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
+      onFoeSkillCompleteB4B(foeDoneCtx, actorMovedFirst);
+      onFoeSkillCompleteWeiershi(foeDoneCtx);
     }
     // 行动结束时（时点一览 §5.1）：二代控场宝石 (756: 冰封/焚烬/感染/失明/失神) 在出手流程结束时结算，
     // 独立于己方回合类效果（被断回合不影响附加真正异常）；未命中/攻击失效/任一方倒下时不结算。
@@ -3874,12 +3901,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   liumengTickHopeFlowerTeam(state, log);
   tickWuxingTurns(state, wuxingPreRound, log);
   tickDuelDefeatDurations(state, log);
-  // 7.③ end 通用时点（时点一览 §7.③）：回合数与异常回合数扣减依挑战方机制（房主优先，startOrder）。
+  // 7.③ end 通用时点（时点一览 §7.③ & 官方 idx=59）：先执行异常回合结算与到期衍化转化，再扣减回合类效果与护卫计时器（依挑战方机制，startOrder）。
   const applyEndPink = (_who, amt) => Math.max(0, Math.floor(amt));
   tickStatusesOnRoundEnd(startOrder, {damage, heal, applyPink: applyEndPink, log});
-  tickRoundEffects(startOrder, log);
-  tickGuardTimers(startOrder, log);
-  syncShenhunStatusFlags(state);
   tickStatusDurations(startOrder, {damage, heal, applyPink: applyEndPink, round: state.round, random: () => battleRandom(state), log,
     canStage:(f,delta)=>{
       const fIdx = fs.indexOf(f);
@@ -3897,6 +3921,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (!isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'status')) return false;
       return traitBlocks(f,fs[oppIdx],state,'status',id,()=>battleRandom(state),turnInfoFor(state,f));
     }});
+  tickRoundEffects(startOrder, log);
+  tickGuardTimers(startOrder, log);
+  syncShenhunStatusFlags(state);
   // 星盘 1 回合 99% 减伤护盾到期递减（在未击败/星盘新转盘前先扣减旧的）
   for (const f of endOrder) {
     if (f.hp <= 0) continue;
