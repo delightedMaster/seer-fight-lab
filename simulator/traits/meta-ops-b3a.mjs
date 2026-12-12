@@ -1,6 +1,7 @@
 // Meta BP Batch 3A soul primitives: 镇世·乔特鲁德 (2028), 无极圣武 (2009), 混沌地王莱茵哈特 (1985).
 import {applyChanneledDamage, applyOutgoingAmp, STAT_KEYS} from '../effects/ops.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns, grantWeiqie, grantWuzhu} from '../effects/meta-batch3a.mjs';
+import {CHARACTERISTICS} from '../equipment/characteristics.mjs';
 
 export const META_B3A_PASSIVE_OPS = new Set([
   'wujiIgnorePassive',
@@ -17,21 +18,34 @@ function ensureSideState(state, side) {
   return state.sideState[side];
 }
 
-function hasLowProbStatusMove(mate, data) {
-  if (!data?.moves || !mate?.moves?.length) return false;
-  const moveMap = new Map(data.moves.map(m => [m.ID, m]));
-  // Low-prob status infliction check (SideEffect or Info <= 50%)
-  const STATUS_INF_IDS = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 117, 175, 452, 453, 622, 623, 698, 709, 803, 1277, 1447, 1670, 2176, 2530]);
-  for (const sl of mate.moves) {
-    const m = moveMap.get(sl.id);
-    if (!m) continue;
-    if (typeof m.Info === 'string' && /(?:^|[^\d])([1-4]?\d|50)%[^，。；;]*(?:令对手|使对手|触发|进入)?(?:异常|麻痹|害怕|疲惫|睡眠|冻伤|冰封|焚烬|烧伤|中毒|寄生|感染|束缚|石化|瘫痪|衰弱|诅咒|流血|失明|混乱|易伤|凝滞|臣服)/.test(m.Info)) {
-      return true;
+function hasInflictLe50Node(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(hasInflictLe50Node);
+  if (node.op === 'inflict' && typeof node.chance === 'number' && node.chance > 0 && node.chance <= 50) return true;
+  return hasInflictLe50Node(node.then) || hasInflictLe50Node(node.else) || hasInflictLe50Node(node.actions);
+}
+
+/**
+ * 判定队友的「特性（通用特性 + 魂印）」是否含有概率不高于 50% 的异常状态附加效果：
+ * - 通用特性：颤栗(8%)、静电(8%) 等主动/被动接触毒特性 → 含有 (-1)
+ * - 魂印：含 <=50% 概率异常附加效果（转化/转移不计） → 含有 (-1)
+ */
+export function hasLowProbStatusTraitOrSoul(mate, data) {
+  if (!mate) return false;
+  const charId = typeof mate.characteristic === 'string' ? mate.characteristic : mate.characteristic?.id;
+  const ch = charId ? CHARACTERISTICS[charId] : null;
+  if (ch?.statusId && ch.chancePct > 0 && ch.chancePct <= 50) return true;
+  if (hasInflictLe50Node(mate.traits)) return true;
+  const soulText = mate.soul?.text
+    || (mate.soul?.id && data?.soulCatalog?.definitions?.find?.(s => s.id === mate.soul.id)?.text)
+    || '';
+  if (soulText) {
+    for (const seg of soulText.split(/[；;。，,]/)) {
+      if (/转化|转移|免疫|抗性|低于|不高于/.test(seg)) continue;
+      if (/(?:^|[^\d])([1-4]?\d|50)%[^，。；;]*(?:令对手|使对手|触发|进入|附加)?(?:随机)?(?:异常|麻痹|害怕|疲惫|睡眠|冻伤|冰封|焚烬|烧伤|中毒|寄生|感染|束缚|石化|瘫痪|衰弱|诅咒|流血|失明|混乱|易伤|凝滞|臣服)/.test(seg)) {
+        return true;
+      }
     }
-    const ids = String(m.SideEffect || '').trim().split(/\s+/).map(Number).filter(Boolean);
-    const rawArgs = String(m.SideEffectArg || '').trim().split(/\s+/).map(Number);
-    // Quick heuristic for single-effect basic status moves with chance <= 50
-    if (ids.length === 1 && STATUS_INF_IDS.has(ids[0]) && rawArgs[0] > 0 && rawArgs[0] <= 50) return true;
   }
   return false;
 }
@@ -43,12 +57,13 @@ function initWujiHeroGlory(ctx) {
   const team = (side >= 0 && ctx.state?.teams?.[side]) ? ctx.state.teams[side] : [ctx.self];
   let layers = 3;
   if (team.length > 1) {
-    let qualified = 0;
+    // 官方口径：每有 1 个特性不含 <=50% 异常附加的其他精灵 +1 层，每有 1 个含有的 -1 层（最低 0，上限 5）
+    let delta = 0;
     for (const m of team) {
       if (m === ctx.self) continue;
-      if (!hasLowProbStatusMove(m, ctx.data)) qualified++;
+      delta += hasLowProbStatusTraitOrSoul(m, ctx.data) ? -1 : 1;
     }
-    layers = Math.max(0, Math.min(5, qualified));
+    layers = Math.max(0, Math.min(5, delta));
   }
   st['counter:heroGlory'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: layers};
   // 英雄之耀：每层将双攻差值 15% 累加至除双攻外全能力值（含双防、速度与体力上限）
@@ -162,7 +177,7 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       const st = ensureTs(ctx.self);
       if (st['qiao:jinzu']?.a !== 1) return false;
       const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
-      const entryShield = qiaoUnionEntryShield(ctx.self, ctx.state, side);
+      const entryShield = st['qiao:entryShield']?.n ?? qiaoUnionEntryShield(ctx.self, ctx.state, side);
       if (entryShield > 0 && ctx.damageAmount != null && ctx.damageAmount <= entryShield) return false;
       st['qiao:jinzu'].a = 0; // 金祖之龍牺牲
       if (side >= 0 && ctx.state?.sideState?.[side]) ctx.state.sideState[side].jinzuAlive = false;

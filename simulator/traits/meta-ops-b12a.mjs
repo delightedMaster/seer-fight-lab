@@ -415,6 +415,12 @@ function teamHasXinghuang(state, side) {
   return list.some((m) => m && isXinghuangFighter(m));
 }
 
+function teamHasDihuang4950(state, side) {
+  if (!state || side < 0 || side > 1) return false;
+  const list = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
+  return list.some((m) => m && m.monsterId === 4950 && m.traits?.length > 0);
+}
+
 export function xinghuangBattleStart(...args) {
   const {ctx, self} = resolveArgs(...args);
   const state = ctx?.state ?? null;
@@ -423,6 +429,11 @@ export function xinghuangBattleStart(...args) {
 
   const side = findSide(state, self);
   if (state && side >= 0) {
+    // 4950 帝皇之戎在队时，星皇之赐/星皇之佑只能指定帝皇之戎为目标（由 4950 自身魂印结算翻倍星皇之赐与不减回合星皇之佑）
+    if (teamHasDihuang4950(state, side)) {
+      ctx?.log?.('瀚宇星皇支援生效：己方存在帝皇之戎，「星皇之赐」与「星皇之佑」仅指定帝皇之戎为目标');
+      return true;
+    }
     const ss = ensureSideState(state, side);
     ss.xinghuangBlessing = true;
     const team = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side] ?? self];
@@ -449,8 +460,10 @@ export function xinghuangBattleStart(...args) {
 
 export function xinghuangHasBlessing(fighter, state = null) {
   if (!fighter || fighter.hp <= 0) return false;
-  if (fighter.traitState?.xinghuangBlessing) return true;
   const side = findSide(state, fighter);
+  // 4950 帝皇之戎在队时，星皇之赐只指定帝皇之戎（且其翻倍回血由 dihuangAfterSkill 独立结算，避免叠加成 3 倍）
+  if (side >= 0 && teamHasDihuang4950(state, side)) return false;
+  if (fighter.traitState?.xinghuangBlessing) return true;
   if (side >= 0) {
     if (state?.sideState?.[side]?.xinghuangBlessing) return true;
     if (teamHasXinghuang(state, side)) return true;

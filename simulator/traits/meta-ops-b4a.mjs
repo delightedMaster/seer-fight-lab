@@ -272,9 +272,9 @@ export function installMetaB4APrimitives(PRIMITIVES) {
         const d = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
         if (d > 0) ctx.heal(ctx.self, d);
       } else if (ctx.dealt === 0 && st['dilu:lowHp']?.b === round) {
-        const d = applyChanneledDamage(ctx, ctx.foe, ctx.foe.hp, 'percent');
+        const d = applyChanneledDamage(ctx, ctx.foe, ctx.foe.maxHp, 'percent');
         if (d > 0) ctx.heal(ctx.self, d);
-        ctx.log(`${ctx.self.name} 低血 0 攻伤触发反吸 ${d} 点体力`);
+        ctx.log(`${ctx.self.name} 低血 0 攻伤触发反吸对手最大体力 100%（造成 ${d} 点百分比伤害）`);
       }
       return true;
     },
