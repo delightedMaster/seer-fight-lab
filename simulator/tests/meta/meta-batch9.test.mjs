@@ -1038,9 +1038,9 @@ test('4354 狂沙之主·萨特进阶: 枯骨遗沙镇 (2352+2354) 异常增伤/
   st1788True = stepBattle(st1788True, [38348, WAIT], data);
   assert.ok(st1788True.events.some(e => e.text?.includes('受到 300 点真实伤害')), '1788 failed bind vs percent-immune foe must convert to 300 trueDamage');
 
-  //   (c) 2440 when 0 attack damage dealt (foe has attackImmune) -> 2-turn switchBlock!
+  //   (c) 2440 when 0 attack damage dealt (foe has count-based attackImmuneHits, which 2438 cannot clear) -> 2-turn switchBlock!
   let st2440 = createBattle({seed: 113, mode: 'experimental', fighters: [sate, plainFoe]}, data);
-  st2440.fighters[1].attackImmuneTurns = 1;
+  st2440.fighters[1].attackImmuneHits = 1;
   st2440 = stepBattle(st2440, [38348, WAIT], data);
   assert.ok(st2440.fighters[1].effects.some(e => e.id === 2440 && e.spec?.op === 'switchBlock'), '2440 with 0 attack dmg must inflict 2-turn switchBlock');
 });

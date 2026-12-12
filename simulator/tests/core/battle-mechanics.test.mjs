@@ -68,17 +68,125 @@ test('round-start skill effects follow the given side order and skip a blocked (
   assert.deepEqual(run([0, 1], f => f.name === 'A'), ['A 的全部技能 PP 减少了 5 点']);
 });
 
-test('attacker mechanism: the defender\'s on-hit reflect (462) resolves before the attacker\'s round-effect clear (180)', () => {
-  const moves = [mv(1, {SideEffect: [180]}), mv(2, {Category: 4, Power: 0, SideEffect: [462], SideEffectArg: [3, 100]}), mv(3, {Category: 4, Power: 0}), mv(4)];
+test('skillEffect timing (时点一览 §5.1): 180 clears foe round-based on-hit reflect (462) before damage, while count-based reflect (855) still resolves before attacker afterAttack', () => {
+  // 1) 180 在「技能效果时点（伤害前）」结算，先断掉对手的回合类受击触发 462，本次攻击不吃 462 反弹。
+  const moves = [
+    mv(1, {SideEffect: [180]}),
+    mv(2, {Category: 4, Power: 0, SideEffect: [462], SideEffectArg: [3, 100]}),
+    mv(3, {Category: 4, Power: 0}),
+    mv(4, {Category: 4, Power: 0, SideEffect: [855], SideEffectArg: [100]}),
+  ];
   const d = {...data, moves};
   let s = createBattle({seed: 10, fighters: [901, 902].map(id => ({monsterId: id, stats: {...BASE}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
   s = stepBattle(s, [3, 2], d);
   s = stepBattle(s, [1, 3], d);
   const texts = s.events.filter(e => e.round === 2).map(e => e.text);
-  const reflect = texts.findIndex(t => t.includes('受到 100 点固定伤害'));
   const cleared = texts.findIndex(t => t.includes('回合类效果被消除'));
-  assert.ok(reflect >= 0 && cleared > reflect, texts.join('\n'));
-  assert.equal(s.fighters[0].hp, 900);
+  const hitIdx = texts.findIndex(t => t.includes('受到') && t.includes('点伤害'));
+  assert.ok(cleared >= 0 && hitIdx > cleared, texts.join('\n'));
+  assert.equal(texts.some(t => t.includes('受到 100 点固定伤害')), false, '462 should be cleared in skillEffect before hit trigger');
+  assert.equal(s.fighters[0].hp, 1000);
+
+  // 2) 攻击方机制（同一时点被动先于主动）：855 为次数类（不被 180 清除），仍在行动后先于攻方 afterAttack 结算。
+  const moves2 = [
+    mv(1, {SideEffect: [180, 466], SideEffectArg: [50]}),
+    mv(2, {Category: 4, Power: 0}),
+    mv(3, {Category: 4, Power: 0}),
+    mv(4, {Category: 4, Power: 0, SideEffect: [855], SideEffectArg: [100]}),
+  ];
+  const d2 = {...data, moves: moves2};
+  let s2 = createBattle({seed: 10, fighters: [901, 902].map(id => ({monsterId: id, stats: {...BASE}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d2);
+  s2.fighters[0].hp = 900;
+  s2 = stepBattle(s2, [2, 4], d2);
+  s2 = stepBattle(s2, [1, 2], d2);
+  const texts2 = s2.events.filter(e => e.round === 2).map(e => e.text);
+  const reflectIdx = texts2.findIndex(t => t.includes('固定伤害'));
+  const healIdx = texts2.findIndex(t => t.includes('恢复') && t.includes('点体力'));
+  assert.ok(reflectIdx >= 0 && healIdx > reflectIdx, `count-based 855 reflect must precede attacker afterAttack heal:\n${texts2.join('\n')}`);
+});
+
+test('skillEffect timing (Issue #39): 180 strips round-based reduction/cap/block before damage, respects 821, preserves count-based guards and lion helm', () => {
+  const moves = [
+    mv(1, {Power: 100, SideEffect: [180]}),
+    mv(2, {Power: 100}),
+    mv(3, {Category: 4, Power: 0}),
+    mv(4, {Category: 4, Power: 0}),
+  ];
+  const d = {...data, moves};
+  const makeState = () => createBattle({seed: 10, fighters: [901, 902].map((id, idx) => ({monsterId: id, stats: {...BASE, spd: idx ? 80 : 120}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+
+  const plain = stepBattle(makeState(), [2, 3], d);
+  const plainDmg = 1000 - plain.fighters[1].hp;
+  assert.ok(plainDmg > 60);
+
+  // 1) 回合类减伤(50/491)、锁伤(125)、挡伤(576) 在 180 技效时被清除，本次打出全额伤害
+  const sClear = makeState();
+  sClear.fighters[1].effects.push(
+    createRoundEffect(50, [2]),
+    {id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct: 50}},
+    {id: 125, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', cap: 10}},
+    {id: 576, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', immuneBelow: 999}},
+  );
+  const rClear = stepBattle(sClear, [1, 3], d);
+  assert.equal(1000 - rClear.fighters[1].hp, plainDmg, '180 must strip round-based defenses before damage pipeline');
+
+  // 2) 对手挂 821 回合保护时，180 消除失败，回合类锁伤(125:10) 照常生效
+  const sProt = makeState();
+  sProt.fighters[1].effects.push(
+    createRoundEffect(821, [2], {movedFirst: true}),
+    {id: 125, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', cap: 10}},
+  );
+  const rProt = stepBattle(sProt, [1, 3], d);
+  assert.equal(1000 - rProt.fighters[1].hp, 10, '821 protects round defenses from 180');
+
+  // 3) 次数类(46 抵挡1次 / 1265 下1次减伤50%) 不被 180 清除
+  const sCount = makeState();
+  sCount.fighters[1].effects.push(createRoundEffect(46, [1]));
+  const rCount = stepBattle(sCount, [1, 3], d);
+  assert.equal(1000 - rCount.fighters[1].hp, 0, 'count-based 46 must survive 180 and block damage');
+
+  // 4) 狮盔（命中时无效攻击）早于技效时：攻击技带 180 打不穿狮盔，也不会消除对手回合类效果
+  const sHelm = makeState();
+  sHelm.fighters[1].effects.push(
+    {id: 125, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', cap: 10}},
+  );
+  sHelm.fighters[0].effects.push({id: 792, kind: 'turn', turns: 1, spec: {op: 'blockAttack'}});
+  const rHelm = stepBattle(sHelm, [1, 3], d);
+  assert.equal(1000 - rHelm.fighters[1].hp, 0, '180 attack move cannot bypass attack-move block (狮盔)');
+  assert.ok(rHelm.fighters[1].effects.some(e => e.id === 125), 'blocked attack move must not execute skillEffect 180');
+});
+
+test('on-hit timing (时点一览 §5.1): sleep wakes on hit before skillEffect/damage, and convertAttackDamage (128) runs in BLOCK before shields', () => {
+  // 1) 受击解睡早于技效时：对手处于睡眠时，攻击命中即打醒，afterAttack 判无异常(1046)能感知到睡眠已解除
+  const moves = [
+    mv(1, {Power: 100}),
+    mv(2, {Category: 4, Power: 0, SideEffect: [128], SideEffectArg: [2]}),
+    mv(3, {Category: 4, Power: 0}),
+    mv(4, {Power: 100, SideEffect: [180]}),
+  ];
+  const d = {...data, moves};
+  const sSleep = createBattle({seed: 10, fighters: [901, 902].map((id, idx) => ({monsterId: id, stats: {...BASE, spd: idx ? 80 : 120}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+  sSleep.fighters[1].statuses.push({id: 8, turns: 2});
+  const rSleep = stepBattle(sSleep, [1, 3], d);
+  const sleepTexts = rSleep.events.filter(e => e.round === 1).map(e => e.text);
+  const wakeIdx = sleepTexts.findIndex(t => t.includes('睡眠被攻击解除'));
+  const dmgIdx = sleepTexts.findIndex(t => t.includes('受到') && t.includes('点伤害'));
+  assert.ok(wakeIdx >= 0 && dmgIdx > wakeIdx, `sleep must wake on hit before damage:\n${sleepTexts.join('\n')}`);
+
+  // 2) 伤转体(128) 在规范挡伤时点（早于护盾结算）：带护盾受击时直接转体，护盾不消耗；遇 180 则先被断掉，正常扣护盾
+  const sConv = createBattle({seed: 10, fighters: [901, 902].map((id, idx) => ({monsterId: id, stats: {...BASE, spd: idx ? 120 : 80}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+  sConv.fighters[1].hp = 500;
+  sConv.fighters[1].shield = 200;
+  const rConv = stepBattle(sConv, [1, 2], d);
+  assert.ok(rConv.fighters[1].hp > 500, '128 converts attack damage to HP');
+  assert.equal(rConv.fighters[1].shield, 200, '128 runs in BLOCK before FINAL_CORRECT shields, so shield is untouched');
+
+  const sConvBroken = createBattle({seed: 10, fighters: [901, 902].map((id, idx) => ({monsterId: id, stats: {...BASE, spd: idx ? 120 : 80}, moveIds: [1, 2, 3, 4], soul: {mode: 'off'}, experimental: true}))}, d);
+  sConvBroken.fighters[1].hp = 500;
+  sConvBroken.fighters[1].shield = 200;
+  const rConvBroken = stepBattle(sConvBroken, [4, 2], d);
+  assert.equal(rConvBroken.fighters[1].hp, 500, '180 clears 128 before damage, so shield absorbs the hit instead of healing');
+  assert.ok(rConvBroken.fighters[1].shield < 200, 'shield absorbs hit once 128 is cleared in skillEffect');
 });
 
 // #34 skill timing fixes.

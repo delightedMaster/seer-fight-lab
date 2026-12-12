@@ -50,7 +50,7 @@ function clearBoth(c) {
 
 export function buildConditionalRoundClear(h, {clearedRound} = {}) {
   const defs = new Map();
-  const def = (id, label, apply) => defs.set(id, {hooks: ['afterAttack'], label, apply});
+  const def = (id, label, apply) => defs.set(id, {hooks: ['skillEffect'], label, apply});
 
   def(1237, '双方 PP 归零并消除双方能力变化与回合类效果', c => {
     let changed = false;
@@ -94,11 +94,23 @@ export function buildConditionalRoundClear(h, {clearedRound} = {}) {
     return true;
   });
 
-  def(1179, '消除成功则下 N 次攻击伤害额外提升', (c, a) => {
-    if (!clearedRound(c)) return false;
-    h.grantTurn(c.self, 1179, null, {spec: {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true, extra: true, left: a[0]}});
-    c.log(`${c.self.name} 获得下 ${a[0]} 次攻击技能造成的伤害额外提升 ${a[1]}%`);
-    return true;
+  // 1179: 在技效时断回合（伤害前）；「下 N 次攻击伤害额外提升」延后到 afterAttack 挂载，避免本次攻击立即自消耗 1 次。
+  defs.set(1179, {
+    hooks: ['skillEffect', 'afterAttack'],
+    label: '消除成功则下 N 次攻击伤害额外提升',
+    apply(c, a) {
+      if (c.hook === 'skillEffect') {
+        const ok = clearedRound(c);
+        c.self._cleared1179 = ok;
+        return ok;
+      }
+      const ok = c.self._cleared1179 === true;
+      delete c.self._cleared1179;
+      if (!ok) return false;
+      h.grantTurn(c.self, 1179, null, {spec: {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true, extra: true, left: a[0]}});
+      c.log(`${c.self.name} 获得下 ${a[0]} 次攻击技能造成的伤害额外提升 ${a[1]}%`);
+      return true;
+    },
   });
 
   return defs;

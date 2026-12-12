@@ -219,7 +219,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     return true;
   });
 
-  def(1337, '高血概率异常，未触发则消除对手回合类效果', ['afterAttack'], (c, a) => {
+  def(1337, '高血概率异常，未触发则消除对手回合类效果', ['skillEffect'], (c, a) => {
     const triggered = c.self.hp > c.target.hp && rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]));
     if (triggered) return true;
     return clearedRound(c);
@@ -234,7 +234,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     return false;
   });
 
-  def(1756, '消除回合类效果，成功概率异常，否则下N次对手属性技能无效', ['afterAttack'], (c, a) => {
+  def(1756, '消除回合类效果，成功概率异常，否则下N次对手属性技能无效', ['skillEffect'], (c, a) => {
     if (clearedRound(c) && rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
     h.grantTurn(c.self, 1756, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe', left: a[2]}});
     c.log(`${c.target.name} 下 ${a[2]} 次属性技能无效`);
@@ -475,7 +475,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     return true;
   });
 
-  def(1234, '消除对手回合类效果，成功则对手全属性下降', ['afterAttack'], (c, a) => {
+  def(1234, '消除对手回合类效果，成功则对手全属性下降', ['skillEffect'], (c, a) => {
     if (!clearedRound(c)) return false;
     return h.buffAll(c, -a[0], c.target);
   });
@@ -492,7 +492,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     return applied;
   });
 
-  def(2331, '无视攻击免疫，成功则消除对手回合类效果', ['afterAttack'], (c) => {
+  def(2331, '无视攻击免疫，成功则消除对手回合类效果', ['skillEffect'], (c) => {
     if (!c.ignoredAttackImmune) return false;
     return clearedRound(c);
   }, {ignoreAttackImmune: true});

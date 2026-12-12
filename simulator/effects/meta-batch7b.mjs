@@ -46,11 +46,12 @@ export function isStatusSkillCurrentlyBlocked(fighter, foe = null) {
 
 export function buildMetaBatch7B(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
+  const skillFx = apply => ({hooks: ['skillEffect'], apply});
   const onUse = apply => ({hooks: ['onUse'], apply});
 
   return {
     // 2625: 反转对手能力提升状态，反转成功则消除对手回合类效果，反转失败则消除对手能力提升状态，消除成功则对手下{0}次攻击技能无效
-    2625: after((c, a) => {
+    2625: skillFx((c, a) => {
       const flipped = reverseFoeUp({...c, h});
       const revOk = Object.values(flipped).some(Boolean);
       let clearedOk = false;
@@ -102,7 +103,7 @@ export function buildMetaBatch7B(h) {
     }),
 
     // 1083: 若后出手则消除对手回合类效果
-    1083: after((c) => {
+    1083: skillFx((c) => {
       if (c.movedFirst !== false) return false;
       const {cleared} = c.clearRound(c.target);
       if (cleared > 0) c.log(`${c.self.name} 后出手消除 ${c.target.name} 回合类效果`);

@@ -149,13 +149,13 @@ export function buildMetaBatch6(h) {
     }),
 
     // =================== 混元天尊 (3788) ===================
-    789: after((c, a) => {
+    789: {hooks: ['skillEffect'], apply(c, a) {
       if (c.clearRound(c.target).cleared > 0) {
         h.delayedAura(c, 789, a[0], {op: 'incoming', kind: 'attack', pct: -100}, c.target);
         h.delayedAura(c, 789, a[0], {op: 'incoming', kind: 'pink', pct: -100}, c.target);
         c.log(`${c.self.name} 断回合成功，${c.target.name} 下 ${a[0]} 回合受到的伤害翻倍`);
       }
-    }),
+    }},
     1431: {
       hooks: ['priority', 'outgoing'],
       apply(c) {
@@ -258,7 +258,7 @@ export function buildMetaBatch6(h) {
     }),
 
     // =================== 镇世·乔特鲁德(觉) (4186) ===================
-    1414: after((c, a) => {
+    1414: {hooks: ['skillEffect'], apply(c, a) {
       const r1 = c.clearRound(c.self).cleared > 0;
       const r2 = c.clearRound(c.target).cleared > 0;
       if (r1 || r2) {
@@ -268,7 +268,7 @@ export function buildMetaBatch6(h) {
           putStatus(c, 'foe', sid, null);
         }
       }
-    }),
+    }},
     1665: after((c, a) => {
       const side = c.side ?? c.state?.fighters?.indexOf(c.self);
       const dead = (side >= 0 && c.state?.teams?.[side])
@@ -340,12 +340,12 @@ export function buildMetaBatch6(h) {
     }),
 
     // =================== 无极圣武 (4800) ===================
-    2195: after((c, a) => {
+    2195: {hooks: ['skillEffect'], apply(c, a) {
       if (c.clearRound(c.target).cleared > 0) {
         h.delayedAura(c, 2195, a[0], {op: 'priority', a: -a[1]}, c.target);
         c.log(`${c.self.name} 断回合成功，${c.target.name} 下 ${a[0]} 回合先制 -${a[1]}`);
       }
-    }),
+    }},
     2342: after((c, a) => {
       const levels = STAT_KEYS.reduce((s, k) => s + Math.max(0, c.target.stages?.[k] ?? 0), 0);
       const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;

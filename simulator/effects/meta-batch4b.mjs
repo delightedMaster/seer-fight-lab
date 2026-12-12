@@ -261,12 +261,12 @@ export function buildMetaBatch4B(h) {
       h.grantTurn(c.self, 802, a[0], {spec: {op: 'immuneControl'}});
       c.log(`${c.self.name} ${a[0]} 回合内免疫控制类异常状态`);
     }),
-    976: after((c, a) => {
+    976: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (!res.blocked && res.cleared > 0) {
         h.grantTurn(c.target, 976, null, {hits: a[0], spec: {op: 'blockStatus', chance: 100}});
       }
-    }),
+    }},
     1056: after((c, a) => {
       const flipped = reverseSelfDown({...c, h});
       if (Object.keys(flipped).length > 0) {

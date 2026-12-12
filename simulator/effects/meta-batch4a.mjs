@@ -275,16 +275,25 @@ export function buildMetaBatch4A(h) {
       }
     }),
     1959: {
-      hooks: ['outgoing', 'afterAttack'],
+      hooks: ['skillEffect', 'afterAttack'],
       apply(c, a) {
-        if (c.hook === 'afterAttack') {
+        if (c.hook === 'skillEffect') {
           const res = c.clearRound(c.target);
           if (!res.blocked && res.cleared > 0) {
             const sid = eng(a[1]);
-            if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
+            if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) {
+              c.self._hit1959 = true;
+              return;
+            }
           }
-          // 未触发则下一次/本回合伤害翻倍标记
-          h.grantTurn(c.self, 1959, 1, {spec: {op: 'outgoingMul', a: 2, attacksOnly: true}});
+          c.self._hit1959 = false;
+        } else if (c.hook === 'afterAttack') {
+          const hit = c.self._hit1959 === true;
+          delete c.self._hit1959;
+          if (!hit) {
+            // 未触发则下一次/本回合伤害翻倍标记
+            h.grantTurn(c.self, 1959, 1, {spec: {op: 'outgoingMul', a: 2, attacksOnly: true}});
+          }
         }
       },
     },
@@ -300,7 +309,7 @@ export function buildMetaBatch4A(h) {
       },
     },
     2476: {
-      hooks: ['priority', 'afterAttack'],
+      hooks: ['priority', 'skillEffect'],
       apply(c, a) {
         const selfFifthPp = c.self.moves?.find(m => m.fifth)?.pp ?? 0;
         const foeFifthPp = c.target.moves?.find(m => m.fifth)?.pp ?? 0;
@@ -480,13 +489,13 @@ export function buildMetaBatch4A(h) {
       h.grantTurn(c.self, 1427, a[0], {spec: {op: 'evade', dodge: a[1], category: null}});
       h.grantTurn(c.self, 1427, a[0], {spec: {op: 'incoming', kind: 'attack', pct: a[2]}});
     }),
-    1878: after((c, a) => {
+    1878: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (res.cleared === 0 && c.target.hp > 0) {
         const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / Math.max(1, a[0])));
         h.logDrain(c, removed, gained);
       }
-    }),
+    }},
     2057: after((c, a) => {
       const isAdv = (c.rawFactor ?? 1) > 1;
       h.buffAll(c, isAdv ? a[0] * 2 : a[0], c.self);
@@ -571,13 +580,13 @@ export function buildMetaBatch4A(h) {
     792: after((c) => {
       if (c.movedFirst) h.grantTurn(c.target, 792, 1, {spec: {op: 'blockAttack'}});
     }),
-    1164: after((c) => {
+    1164: {hooks: ['skillEffect'], apply(c) {
       const flipped = reverseFoeUp({...c, h});
       if (Object.keys(flipped).length === 0) {
         clearStageSign(c.target, 'up');
         c.clearRound(c.target);
       }
-    }),
+    }},
     1226: after((c, a) => {
       h.grantTurn(c.self, 1226, a[0], {spec: {op: 'incoming', kind: 'attack', flat: a[1]}});
       h.grantTurn(c.self, 1226, a[0], {spec: {op: 'turnEndNoHitDrain', amount: a[2]}});
@@ -595,7 +604,7 @@ export function buildMetaBatch4A(h) {
         return false;
       },
     },
-    2557: after((c, a) => {
+    2557: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (!res.blocked && res.cleared > 0) {
         for (const idx of a) {
@@ -603,7 +612,7 @@ export function buildMetaBatch4A(h) {
           if (sid) putStatus(c, 'foe', sid, null);
         }
       }
-    }),
+    }},
     2558: after((c, a) => {
       if (clearStageSign(c.target, 'up')) {
         for (const idx of a) {

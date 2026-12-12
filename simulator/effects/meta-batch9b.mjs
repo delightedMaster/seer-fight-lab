@@ -68,6 +68,7 @@ function resolveFoeSide(c) {
 
 export function buildMetaBatch9B(h) {
   const after = (apply, label) => (label ? {hooks: ['afterAttack'], label, apply} : {hooks: ['afterAttack'], apply});
+  const skillFx = (apply, label) => (label ? {hooks: ['skillEffect'], label, apply} : {hooks: ['skillEffect'], apply});
   const pow = apply => ({hooks: ['power'], apply});
   const out = apply => ({hooks: ['outgoing'], apply});
 
@@ -136,7 +137,7 @@ export function buildMetaBatch9B(h) {
     }),
 
     // 1859: 消除对手回合类效果，消除成功则附加{0}点真实伤害，若自身龙胆层数达到7则真实伤害无视前提条件
-    1859: after((c, a) => {
+    1859: skillFx((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
       const res = c.clearRound(c.target);
       if ((res?.cleared ?? 0) > 0 || zhaoyunLongdan(c.self) >= 7) {
@@ -216,7 +217,7 @@ export function buildMetaBatch9B(h) {
     2439: after((c) => grantAnqiongDust(c.self, c.target, c)),
 
     // 2438: 消除对手回合类效果，消除成功{0}%令对手{1}，{2}%令对手{3}，自身体力低于{4}%时取消触发条件
-    2438: after((c, a) => {
+    2438: skillFx((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
       const res = c.clearRound(c.target);
       const cleared = (res?.cleared ?? 0) > 0;
@@ -268,7 +269,7 @@ export function buildMetaBatch9B(h) {
     // ==================== 圣谕邪魇 (4554) ====================
 
     // 2062: 墟埪
-    2062: after((c) => {
+    2062: skillFx((c) => {
       if (!c.target || c.target.hp <= 0) return false;
       const hasTurn = (c.target.effects || []).some(
         e => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin && (e.turns == null || e.turns > 0),

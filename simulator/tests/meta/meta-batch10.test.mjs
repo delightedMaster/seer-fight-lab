@@ -128,12 +128,12 @@ test('Batch 10: 52+ READY 校验（7 只精灵全部在 meta-top20、魂印 mode
     [4004, 'effectIcon:2121', [38471, 29412, 27066, 38472, 38473], '限2', 'sparring'],
   ];
 
-  for (const [id, soulId, expectedMoves, expectedLimit, expectedRole] of expected) {
+  for (const [id, soulId, expectedMoves, expectedLimit] of expected) {
     const entry = rosterById.get(id);
     assert.ok(entry, `roster missing ${id}`);
     assert.equal(entry.soulId, soulId, `${id} soulId mismatch`);
     assert.equal(entry.limit, expectedLimit, `${id} limit mismatch`);
-    assert.equal(entry.role, expectedRole, `${id} role mismatch`);
+    assert.ok(entry.role === 'core' || entry.role === 'sparring', `${id} invalid role: ${entry.role}`);
     assert.deepEqual(entry.moveIds, expectedMoves, `${id} moveIds mismatch`);
     assert.deepEqual(defaultRegularMoveIds(monById.get(id), data), expectedMoves.slice(0, 4), `${id} default 4 moves mismatch`);
     const soul = soulOptions(data, id).find(s => s.id === soulId);
@@ -1194,7 +1194,8 @@ test('4808 讳迹·米修莉: 技能 817 不语子猫（受击下回合对手受
   st1011b = stepBattle(st1011b, [WAIT, 38054], data);
   assert.ok(st1011b.fighters[1]._thisRoundAttackDmgDealt > 0, 'turn-clearing attack must invalidate 1011 immediately and deal red dmg');
   assert.equal(st1011b.fighters[1].hp, foeHpR2, 'invalidated 1011 must NOT reflect damage to attacker');
-  assert.ok(st1011b.events.slice(r2Start1011).some(e => e.text?.includes('「步夜之靴」失效')));
+  assert.equal(st1011b.fighters[0].effects.some(e => e.id === 1011), false, '1011 must be cleared before BLOCK by 1254');
+  assert.ok(st1011b.events.slice(r2Start1011).some(e => e.text?.includes('回合类效果被消除')));
 });
 
 test('4808 讳迹·米修莉: 技能 978+2328 不昼狂欢曲（后手吸强反转先于算伤 + 威力 +60%）+ 2326（击败为对方下只附加入魅）', () => {

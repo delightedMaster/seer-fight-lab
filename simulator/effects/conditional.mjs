@@ -355,9 +355,15 @@ export function buildConditional(h) {
   for (const [id, def] of Object.entries(buildMetaBatch11B(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch12A(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch12B(h))) defs.set(Number(id), def);
+  // 即时断回合类 T 条目位于「技能效果时点（技效时）」（初伤公式后、伤害管线前），在对手回合类减伤/锁伤/挡伤/受击触发前消除。
+  const SKILL_EFFECT_T_IDS = new Set([
+    942, 945, 879, 1114, 1523, 959, 913, 1124, 1224, 1423, 1297, 1370, 1877,
+    889, 973, 1138, 1187, 915,
+  ]);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
-    defs.set(id, {hooks: ['afterAttack'], label: act.label, apply(c, a) {
+    const hooks = SKILL_EFFECT_T_IDS.has(id) ? ['skillEffect'] : ['afterAttack'];
+    defs.set(id, {hooks, label: act.label, apply(c, a) {
       if (!cond(c, a)) return false;
       return act(c, a, dbl?.(c, a) ? 2 : 1, id);
     }});

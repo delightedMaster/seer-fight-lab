@@ -737,7 +737,8 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       if (layers <= 0) return false;
       applyOutgoingAmp(ctx, layers * 5, {extra: false});
       if (!ctx.approx && ctx.foe && ctx.random() * 100 < layers * 3) {
-        ctx.damageFloor = Math.max(ctx.damageFloor ?? 0, ctx.foe.maxHp);
+        // 新保底伤害时点（时点一览 §5.1 第 10 步）：晚于大部分增伤、早于减伤
+        ctx.preReduceFloor = Math.max(ctx.preReduceFloor ?? 0, ctx.foe.maxHp);
       }
       return true;
     },

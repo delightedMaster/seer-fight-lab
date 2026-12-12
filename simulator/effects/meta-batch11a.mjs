@@ -403,6 +403,7 @@ export function runMetaBatch11ASpecOp(spec, ctx, h = null) {
 
 export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
   const after = (apply, label) => (label ? {hooks: ['afterAttack'], label, apply} : {hooks: ['afterAttack'], apply});
+  const skillFx = (apply, label) => (label ? {hooks: ['skillEffect'], label, apply} : {hooks: ['skillEffect'], apply});
   const pow = apply => ({hooks: ['power'], apply});
   const out = apply => ({hooks: ['outgoing'], apply});
 
@@ -496,18 +497,29 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     }),
 
     // 2471 (蔑天行·残虐 [chance, foeSt, selfSt]): chance%令对手进入foeSt(31=臣服)，未触发则消对手回合并令自身进入selfSt(14=狂暴)
-    2471: after((c, a) => {
-      const foeSid = eng(a[1]);
-      const inflicted = Boolean(foeSid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', foeSid, null));
-      if (inflicted) return true;
-      if (c.target && typeof c.clearRound === 'function') {
-        const res = c.clearRound(c.target);
-        if ((res?.cleared ?? 0) > 0) c.log?.(`${c.self.name} 消除了 ${c.target.name} 的回合类效果`);
-      }
-      const selfSid = eng(a[2]);
-      if (selfSid) putStatus(c, 'self', selfSid, null);
-      return true;
-    }),
+    // 技效时完成控场/断回合（伤害前）；若未触发，自身狂暴延后到 afterAttack 挂上避免当次即翻倍。
+    2471: {
+      hooks: ['skillEffect', 'afterAttack'],
+      apply(c, a) {
+        if (c.hook === 'skillEffect') {
+          const foeSid = eng(a[1]);
+          const inflicted = Boolean(foeSid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', foeSid, null));
+          c.self._inflicted2471 = inflicted;
+          if (inflicted) return true;
+          if (c.target && typeof c.clearRound === 'function') {
+            const res = c.clearRound(c.target);
+            if ((res?.cleared ?? 0) > 0) c.log?.(`${c.self.name} 消除了 ${c.target.name} 的回合类效果`);
+          }
+          return true;
+        }
+        const inflicted = c.self._inflicted2471 === true;
+        delete c.self._inflicted2471;
+        if (inflicted) return false;
+        const selfSid = eng(a[2]);
+        if (selfSid) putStatus(c, 'self', selfSid, null);
+        return true;
+      },
+    },
 
     // 2377 (蔑天行·残虐 [perStat]): 对手每有1项能力等级<0，威力+perStat
     2377: pow((c, a) => {
@@ -617,7 +629,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     }),
 
     // 2565 (源·神庭轰坠 []): 若自身有能力下降，将每项下降值转为等量提升(-2 -> +2)；否则消除对手回合类效果
-    2565: after((c) => {
+    2565: skillFx((c) => {
       const uncond = (c.move?.SideEffect || []).includes(2566)
         && huanyuanHasExecImmunityThisTurn(c.self, c.state);
       let changed = false;
@@ -704,7 +716,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     // ==================== #4644 克雷弗德 (12) ====================
 
     // 2149 (协议I·激 []): 构造I：先出手时消除对手回合类效果并获得构造1
-    2149: after((c) => {
+    2149: skillFx((c) => {
       if (!isMovedFirst(c)) return false;
       if (c.target && typeof c.clearRound === 'function') {
         const res = c.clearRound(c.target);
@@ -778,7 +790,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     },
 
     // 1747 (协议IV·解 [charges]): 消除对手回合类效果，成功则免疫下 charges 次异常状态
-    1747: after((c, a) => {
+    1747: skillFx((c, a) => {
       if (!c.target || typeof c.clearRound !== 'function') return false;
       const res = c.clearRound(c.target);
       if (!((res?.cleared ?? 0) > 0)) return false;
@@ -844,7 +856,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
 
     // 2153 (超越式·变革律 []): 继承本次在场已生效构造并取消先出手要求
     2153: {
-      hooks: ['outgoing', 'afterAttack'],
+      hooks: ['outgoing', 'skillEffect'],
       apply(c) {
         if (c.hook === 'outgoing') {
           if (keleifudeHasConstruct(c.self, 4)) return applyOutgoingAmp(c, 50);
@@ -920,7 +932,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     }),
 
     // 1688 (临世圣歌 [denom, chance, st]): 消除双方能力提升与回合类效果，任一项成功则吸对手最大体力1/denom且chance%令对手进入st(11=衰弱)
-    1688: after((c, a) => {
+    1688: skillFx((c, a) => {
       let anyCleared = false;
       if (c.self && hasStatUp(c.self) && !c.blocksClearStatUp?.(c.self) && !hasLockStatUp(c.self)) {
         if (clearStageSign(c.self, 'up')) anyCleared = true;

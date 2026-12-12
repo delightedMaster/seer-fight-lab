@@ -264,12 +264,12 @@ export function buildMetaBatch3B(h) {
         c.log(`${c.self.name} 双倍吸取强化成功，${c.target.name} 下 ${a[0]} 回合先制-${a[1]}`);
       }
     }),
-    1343: after((c, a) => {
+    1343: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (!res.blocked && res.cleared > 0) {
         h.grantTurn(c.self, 1343, null, {hits: a[0], spec: {op: 'convertAttackDamage'}});
       }
-    }),
+    }},
     1616: out((c) => {
       if ((c.rawFactor ?? 1) > 1) c.forceStab = true;
     }),
@@ -420,12 +420,12 @@ export function buildMetaBatch3B(h) {
         spec: {op: 'customSkillAura', kind: 'flatDrainOrTrue', amount: a[1], thresh: a[2], trueDmg: a[3]},
       });
     }),
-    1922: after((c, a) => {
+    1922: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (!res.blocked && res.cleared > 0) {
         h.grantTurn(c.target, 1922, a[0], {spec: {op: 'blockStatus', chance: 100}});
       }
-    }),
+    }},
     2075: after((c, a) => {
       if (c.target.hp > 0) h.delayedAura(c, 2075, a[0], {op: 'lockStatDown'}, c.target);
     }),

@@ -483,50 +483,56 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
     // ==================== #3291 瀚宇星皇 (5) ====================
 
     // 1094 (圣世惩杀 []): 消回合成功随机2技PP归0；消强成功下2回合怒气概率+20%；结束后对手hp>0则50%触发星皇之怒
-    1094: after((c) => {
-      let fired = false;
-      const round = c.state?.round ?? c.round ?? 0;
+    1094: {
+      hooks: ['skillEffect', 'afterAttack'],
+      apply(c) {
+        if (c.hook === 'afterAttack') {
+          // 3. 技能结束后对手体力 > 0 → 触发星皇之怒
+          if (c.self?.hp > 0 && c.target?.hp > 0) {
+            const res = invokeFury(c, 1094);
+            return Boolean(res.triggered);
+          }
+          return false;
+        }
+        let fired = false;
+        const round = c.state?.round ?? c.round ?? 0;
 
-      // 1. 消除对手回合类效果，成功则令对手随机 2 项有 PP 技能归零（PvP）
-      if (c.target && typeof c.clearRound === 'function') {
-        const res = c.clearRound(c.target);
-        if ((res?.cleared ?? 0) > 0) {
-          c.log?.(`${c.self.name} 消除了 ${c.target.name} 的回合类效果`);
-          fired = true;
-          if (isPvp(c)) {
-            const avail = (c.target.moves || []).filter((sl) => sl && sl.pp > 0);
-            if (avail.length > 0) {
-              const picked = sampleWithoutReplacement(avail, Math.min(2, avail.length), c.random ?? Math.random);
-              clearMoveSlotsPp(c.target, picked, c);
-              c.log?.(`${c.self.name} 令 ${c.target.name} 随机 ${picked.length} 项技能 PP 归零`);
+        // 1. 消除对手回合类效果，成功则令对手随机 2 项有 PP 技能归零（PvP）
+        if (c.target && typeof c.clearRound === 'function') {
+          const res = c.clearRound(c.target);
+          if ((res?.cleared ?? 0) > 0) {
+            c.log?.(`${c.self.name} 消除了 ${c.target.name} 的回合类效果`);
+            fired = true;
+            if (isPvp(c)) {
+              const avail = (c.target.moves || []).filter((sl) => sl && sl.pp > 0);
+              if (avail.length > 0) {
+                const picked = sampleWithoutReplacement(avail, Math.min(2, avail.length), c.random ?? Math.random);
+                clearMoveSlotsPp(c.target, picked, c);
+                c.log?.(`${c.self.name} 令 ${c.target.name} 随机 ${picked.length} 项技能 PP 归零`);
+              }
             }
           }
         }
-      }
 
-      // 2. 消除对手能力提升状态，成功则下 2 回合星皇之怒概率 +20%（PvP）
-      if (c.target && hasStatUp(c.target) && !c.blocksClearStatUp?.(c.target) && !hasLockStatUp(c.target)) {
-        const cnt = STAT_KEYS.filter((k) => (c.target.stages?.[k] ?? 0) > 0).length;
-        if (clearStageSign(c.target, 'up')) {
-          c.log?.(`${c.self.name} 消除了 ${c.target.name} 的能力提升状态`);
-          procStatUpClearedAuras(c.target, c.self, cnt, c);
-          if (isPvp(c)) {
-            const ts = ensureTs(c.self);
-            ts.xinghuang1094ChanceStart = round + 1;
-            ts.xinghuang1094ChanceUntil = round + 2;
-            c.log?.(`${c.self.name} 下 2 回合使用技能触发星皇之怒的概率提升 20%`);
+        // 2. 消除对手能力提升状态，成功则下 2 回合星皇之怒概率 +20%（PvP）
+        if (c.target && hasStatUp(c.target) && !c.blocksClearStatUp?.(c.target) && !hasLockStatUp(c.target)) {
+          const cnt = STAT_KEYS.filter((k) => (c.target.stages?.[k] ?? 0) > 0).length;
+          if (clearStageSign(c.target, 'up')) {
+            c.log?.(`${c.self.name} 消除了 ${c.target.name} 的能力提升状态`);
+            procStatUpClearedAuras(c.target, c.self, cnt, c);
+            if (isPvp(c)) {
+              const ts = ensureTs(c.self);
+              ts.xinghuang1094ChanceStart = round + 1;
+              ts.xinghuang1094ChanceUntil = round + 2;
+              c.log?.(`${c.self.name} 下 2 回合使用技能触发星皇之怒的概率提升 20%`);
+            }
+            fired = true;
           }
-          fired = true;
         }
-      }
 
-      // 3. 技能结束后对手体力 > 0 → 触发星皇之怒
-      if (c.self?.hp > 0 && c.target?.hp > 0) {
-        const res = invokeFury(c, 1094);
-        if (res.triggered) fired = true;
-      }
-      return fired;
-    }),
+        return fired;
+      },
+    },
 
     // 1095 (瀚空之门 []): 3回合敌用属性技命中前全技降1-3PP + 3回合敌用攻技受1/3粉 + 己方2次免控 + 星皇之怒
     1095: after((c) => {

@@ -72,7 +72,7 @@ export function buildConditionalDamage(h, k) {
   const defs = new Map();
   for (const [idText, [cond, act]] of Object.entries(AFTER)) {
     const id = Number(idText);
-    defs.set(id, {hooks: ['afterAttack'], apply(c, a) { return cond(c, a) && act(c, a); }});
+    defs.set(id, {hooks: [id === 990 ? 'skillEffect' : 'afterAttack'], apply(c, a) { return cond(c, a) && act(c, a); }});
   }
   // Streak effects need the 'onUse' bump before their own hook reads the counter.
   for (const [idText, [kind, amount]] of Object.entries(STREAK)) {

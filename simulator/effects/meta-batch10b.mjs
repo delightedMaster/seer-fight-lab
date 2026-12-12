@@ -415,14 +415,7 @@ export function runMetaBatch10BSpecOp(spec, ctx) {
   if (spec.op === 'mxReflectAtkDamage') {
     const cat = Number(ctx.move?.Category);
     if (cat !== 1 && cat !== 2) return {handled: true, immune: false, reflected: 0};
-    // Live-game core: an attacking move with turn-effect clearing invalidates 1011 immediately (no immune, no reflect).
-    if (moveClearsTurnEffects(ctx.move)) {
-      if (holder?.effects) {
-        holder.effects = holder.effects.filter(e => e.spec !== spec && e.id !== 1011);
-      }
-      ctx.log?.(`${opponent?.name ?? '攻击方'} 的攻击技能带有消除回合类效果，${holder?.name ?? '防御方'} 的「步夜之靴」失效`);
-      return {handled: true, immune: false, reflected: 0, invalidated: true};
-    }
+    // 1011 为标准回合类效果：对手带即时断回合的攻击技已在「技能效果时点」提前清除了本效果（若受 821 保护则照常生效）。
     const chance = spec.chance ?? 100;
     const rng = ctx.random ?? Math.random;
     if (chance < 100 && rng() * 100 >= chance) {

@@ -175,7 +175,7 @@ export function buildMetaBatch2A(h) {
     2298: prio((c) => {
       if (!hasStatUp(c.self)) c.priorityAdd += 2;
     }),
-    2299: after((c) => {
+    2299: {hooks: ['skillEffect'], apply(c) {
       const res = c.clearRound(c.target);
       if (!res.blocked && res.cleared > 0) {
         const atkSlots = (c.target.moves || []).filter(m => {
@@ -185,7 +185,7 @@ export function buildMetaBatch2A(h) {
         const zeroed = clearMoveSlotsPp(c.target, atkSlots.length ? atkSlots : c.target.moves, c);
         c.log(`${c.self.name} 消除回合类效果成功，令 ${c.target.name} ${zeroed} 个攻击技能 PP 归零`);
       }
-    }),
+    }},
     2300: after((c, a) => {
       // 攻击伤害被限制（被免疫/抵挡/护盾吸收导致实际扣血为0或低于预期）
       if (c.hit && c.dealt === 0 && c.target.hp > 0 && rollStatusChance(c, a[0])) {
