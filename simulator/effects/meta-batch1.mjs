@@ -158,13 +158,13 @@ export function buildMetaBatch1(h, {clearedRound}) {
     return true;
   });
 
-  def(901, '消除回合类效果，成功则提升自身能力', ['afterAttack'], (c, a) => {
+  def(901, '消除回合类效果，成功则提升自身能力', ['skillEffect'], (c, a) => {
     if (!clearedRound(c)) return false;
     return h.applyStageVector(c, c.self, a.slice(0, 6));
   });
 
   // ---- 艾夏拉 (3673) & 共享高复用原语 ----
-  def(928, '消除回合类效果，成功则免疫下N次异常', ['afterAttack'], (c, a) => {
+  def(928, '消除回合类效果，成功则免疫下N次异常', ['skillEffect'], (c, a) => {
     if (!clearedRound(c)) return false;
     return grantImmuneStatusCharges(h, c, c.self, 928, a[0]);
   });
@@ -265,7 +265,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
     return h.delayedAura(c, 871, a[0], {op: 'damageFloor', floor: a[1]}, c.self);
   });
 
-  def(2001, '对手强化时消除回合类效果并概率附加指定回合异常', ['afterAttack'], (c, a) => {
+  def(2001, '对手强化时消除回合类效果并概率附加指定回合异常', ['skillEffect'], (c, a) => {
     if (!hasStatUp(c.target)) return false;
     clearedRound(c);
     if (!rollStatusChance(c, a[0])) return false;

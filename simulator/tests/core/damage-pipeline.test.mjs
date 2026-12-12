@@ -338,6 +338,66 @@ test('FINAL_CORRECT shields run after CAP/BLOCK and 1568 skips resource shield w
   assert.equal(next.fighters[1].shield, 200);
   assert.equal(next.fighters[1].effects.find(e => e.id === 49), undefined);
 });
+
+test('时点一览 §5.1: soul unconditional flatIncoming runs after REDUCE_PCT, preReduceFloor runs before REDUCE_PCT, and convertAttackDamage runs in BLOCK before shield', () => {
+  // 1) 魂印无条件点数减伤在百分比减伤之后：base=200，50% 减伤 -> 100，魂印点数减伤 30 -> 70（而非 (200-30)*0.5 = 85）
+  const targetFlat = {
+    name: 'T', hp: 1000, maxHp: 1000, shield: 0, barrier: 0,
+    traits: [{hook: 'modifyIncoming', op: 'flatIncoming', n: 30}],
+    effects: [{id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct: 50}}],
+  };
+  const selfPlain = {name: 'A', hp: 1000, maxHp: 1000, effects: [], traits: [], statuses: []};
+  const move = {ID: 1, Category: 1, Type: 1, Power: 100};
+  const pipeFlat = runAttackDamagePipeline({
+    baseAmount: 200, self: selfPlain, target: targetFlat, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1, incomingFlat: 0, reduceAddPct: 0}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeFlat.amount, 70, 'soul flatIncoming (30) must apply after 50% REDUCE_PCT: 200*0.5 - 30 = 70');
+
+  // 2) 新保底伤害 (preReduceFloor) 晚于增伤、早于减伤：base=100 -> preReduceFloor 300 -> 50% 减伤 -> 150
+  const targetPct = {
+    name: 'T', hp: 1000, maxHp: 1000, shield: 0, barrier: 0, traits: [],
+    effects: [{id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct: 50}}],
+  };
+  const pipeFloor = runAttackDamagePipeline({
+    baseAmount: 100, self: selfPlain, target: targetPct, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {preReduceFloor: 300},
+    effectContext: () => ({incoming: 0, incomingMul: 1}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeFloor.amount, 150, 'preReduceFloor (300) runs before 50% REDUCE_PCT -> 150');
+
+  // 3) 伤转体 (convertAttackDamage) 在 BLOCK 阶段运行，早于护盾结算且受 damageSuppress 打断
+  const targetConv = {
+    name: 'T', hp: 500, maxHp: 1000, shield: 80, barrier: 0, traits: [],
+    effects: [{id: 128, kind: 'turn', turns: 2, spec: {op: 'convertAttackDamage'}}],
+  };
+  const pipeConv = runAttackDamagePipeline({
+    baseAmount: 120, self: selfPlain, target: targetConv, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeConv.convertedToHeal, 120);
+  assert.equal(pipeConv.amount, 0);
+  assert.equal(targetConv.shield, 80, 'shield must not be consumed when convertAttackDamage triggers in BLOCK');
+
+  const pipeSuppressed = runAttackDamagePipeline({
+    baseAmount: 120, self: selfPlain, target: targetConv, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {damageSuppress: true},
+    effectContext: () => ({incoming: 0, incomingMul: 1}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeSuppressed.convertedToHeal, 0);
+  assert.equal(pipeSuppressed.amount, 40, 'damageSuppress disables convertAttackDamage so shield absorbs 80 and 40 lands');
+  assert.equal(targetConv.shield, 0);
+});
 });
 
 describe('damage-rounding', () => {

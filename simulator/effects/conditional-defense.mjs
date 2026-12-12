@@ -221,7 +221,7 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
     cond: c => c.self.hp < c.self.maxHp});
   next(969, '下回合受到伤害降低', {turns: () => 1, spec: a => inc({kind: ATTACK, flat: a[0]}),
     cond: c => c.movedFirst === false});
-  next(1034, '免疫攻击伤害', {turns: A(0), spec: () => inc({kind: ATTACK, immuneAll: true}), cond: c => clearedRound(c)});
+  next(1034, '免疫攻击伤害', {turns: A(0), spec: () => inc({kind: ATTACK, immuneAll: true}), cond: c => clearedRound(c), hooks: ['skillEffect']});
   charges(811, '下次受伤减免', {count: () => 1, spec: (a, c) => inc({kind: ATTACK, flat: c.dealt}), cond: c => c.dealt > 0});
   charges(1202, '下次受伤降低', {count: A(1), spec: a => inc({kind: ATTACK, flat: a[2]}),
     cond: (c, a) => hit(c) && c.dealt < a[0]});
@@ -240,7 +240,7 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
   lasting(106, '特殊攻击必定 MISS', {turns: A(0), spec: () => evade({dodge: 100, category: 2})});
   lasting(432, '对手攻击必定 MISS（必中技能有效）', {turns: A(0), spec: () => evade({dodge: 100})});
   next(721, '对手攻击 MISS', {turns: A(0), spec: () => evade({dodge: 100}), cond: c => c.movedFirst === false});
-  lasting(950, '对手攻击 MISS', {turns: A(0), spec: () => evade({dodge: 100}), cond: c => clearedRound(c)});
+  lasting(950, '对手攻击 MISS', {turns: A(0), spec: () => evade({dodge: 100}), cond: c => clearedRound(c), hooks: ['skillEffect']});
   lasting(568, '躲避所有攻击', {turns: A(0), spec: () => evade({dodge: 100}), cond: clearSelfDown});
   next(81, '自身攻击必定命中', {turns: A(0), spec: () => ({op: 'sure', attacksOnly: true})});
 

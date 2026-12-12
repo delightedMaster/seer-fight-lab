@@ -32,6 +32,7 @@ const roll = (c, p) => c.random() * 100 < p;
 
 export function buildMetaBatch8(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
+  const skillFx = apply => ({hooks: ['skillEffect'], apply});
   const pow = apply => ({hooks: ['power'], apply});
 
   return {
@@ -109,7 +110,7 @@ export function buildMetaBatch8(h) {
     }),
 
     // 2163: 消除对手回合类效果，若无法被消除则对手{0}技能PP归0（a[0]=5 表示所有技能）
-    2163: after((c, a) => {
+    2163: skillFx((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
       const res = c.clearRound(c.target);
       if (res?.blocked) {

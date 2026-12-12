@@ -7,7 +7,7 @@
 // 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
 import {incomingStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
-import {auraOutgoingEntries, attackDamageFloor} from './effects/registry.mjs';
+import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
 import {resolveGaiaWudaoBlock} from './traits/meta-ops-b2a.mjs';
 import {qionghuaOutgoingMul, qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
@@ -188,7 +188,7 @@ export function runAttackDamagePipeline({
 }) {
   const traces = {};
   if (!(baseAmount > 0)) {
-    return {amount: 0, preShieldAmount: 0, blocked: false, canReflect: false, critReflected: 0, phases: traces};
+    return {amount: 0, preShieldAmount: 0, blocked: false, blockedAmount: 0, convertedToHeal: 0, canReflect: false, critReflected: 0, capPinkReflected: 0, phases: traces};
   }
 
   // 1. GUARD_DETECT (犀牛类受高伤检测，读取增伤前红伤)
@@ -286,11 +286,11 @@ export function runAttackDamagePipeline({
   const specFlat = extraFlatIncomingFromSpec(target);
   if (!bypassReduce) {
     if (huotuPierce50) {
-      const afterFullFlat = applyDefenseFlat(specs, amount, traitFlat + specFlat);
+      const afterFullFlat = applyDefenseFlat(specs, amount, specFlat);
       const flatCut = amount - afterFullFlat;
       amount = Math.max(0, amount - Math.floor(flatCut * 0.5));
     } else {
-      amount = applyDefenseFlat(specs, amount, traitFlat + specFlat);
+      amount = applyDefenseFlat(specs, amount, specFlat);
     }
   }
   // 4258 孤虹流星 1717：对手使用属性技能后下 2 回合造成的攻击伤害减少 300 点
@@ -360,6 +360,13 @@ export function runAttackDamagePipeline({
   } else {
     amount = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * foeExtraMul * selfPenaltyMul, effTraitAddPct);
   }
+  // 魂印无条件点数减伤（时点一览 §5.1 第 16 步）：位于百分比减伤之后、通用锁伤之前
+  if (!bypassReduce && traitFlat > 0 && amount > 0) {
+    const effFlat = huotuPierce50
+      ? Math.floor(traitFlat * 0.5)
+      : (ignoreReducePct > 0 && ignoreReducePct < 100 ? Math.floor(traitFlat * (100 - ignoreReducePct) / 100) : traitFlat);
+    amount = Math.max(0, amount - effFlat);
+  }
   // 万霆神律·雷伊 2146：对手的伤害减少效果（点数 + 百分比）合计比例不超过 foeReduceCapPct
   if (strike.foeReduceCapPct != null && preMitigate > 0) {
     const capFloor = Math.floor(preMitigate * selfPenaltyMul * (100 - strike.foeReduceCapPct) / 100);
@@ -412,9 +419,10 @@ export function runAttackDamagePipeline({
   // Consume REDUCE_FLAT / REDUCE_PCT charges for hits reaching mitigation.
   if (specs.length) consumeIncomingDefenseCharges(target, specs);
 
-  // 9. BLOCK (挡伤 / 免伤：可被 damageSuppress「使对手挡伤失效」跳过；MITIGATE/FLOOR/CAP 不受影响；蚀砚之泪>=4不可免疫)
+  // 9. BLOCK (挡伤 / 免伤 / 伤转体：可被 damageSuppress「使对手挡伤失效」跳过；MITIGATE/FLOOR/CAP 不受影响；蚀砚之泪>=4不可免疫；早于护盾结算)
   let blocked = false;
   let blockedAmount = 0;
+  let convertedToHeal = 0;
   const suppressed = Boolean(strike.damageSuppress);
   const blockDisabled = suppressed || hasShiyanNoImmune(target);
   if (!blockDisabled) {
@@ -512,8 +520,14 @@ export function runAttackDamagePipeline({
           blocked = true;
         }
       }
+      // 规范挡伤时点·伤转体（时点一览 §5.1 第 20 步）：早于护盾结算，不被无视攻击免疫穿透，可被水王四泪/挡伤失效穿透
+      if (amount > 0 && convertAttackDamageActive(target)) {
+        convertedToHeal = amount;
+        amount = 0;
+        blocked = true;
+      }
     }
-    if (amount === 0 && preBlock > 0) blockedAmount = preBlock;
+    if (!convertedToHeal && amount === 0 && preBlock > 0) blockedAmount = preBlock;
   }
   if (specs.length && (amount === 0 || amount < preMitigate)) {
     log(amount === 0
@@ -547,5 +561,5 @@ export function runAttackDamagePipeline({
   amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});
   traces.FINAL_CORRECT = amount;
 
-  return {amount, preShieldAmount, blocked, blockedAmount, canReflect, critReflected, capPinkReflected, phases: traces};
+  return {amount, preShieldAmount, blocked, blockedAmount, convertedToHeal, canReflect, critReflected, capPinkReflected, phases: traces};
 }

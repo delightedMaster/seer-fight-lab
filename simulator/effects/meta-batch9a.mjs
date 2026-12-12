@@ -54,6 +54,7 @@ function resolveFoeSide(c) {
 
 export function buildMetaBatch9A(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
+  const skillFx = apply => ({hooks: ['skillEffect'], apply});
   const out = apply => ({hooks: ['outgoing'], apply});
 
   return {
@@ -309,7 +310,7 @@ export function buildMetaBatch9A(h) {
     }),
 
     // 2123: 消除对手回合类效果，成功则令对手感染并按灵茉之芯数量附加中毒/睡眠/寄生；未触发则吸取1/{0}最大体力
-    2123: after((c, a) => {
+    2123: skillFx((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
       const res = c.clearRound(c.target);
       if ((res?.cleared ?? 0) > 0) {

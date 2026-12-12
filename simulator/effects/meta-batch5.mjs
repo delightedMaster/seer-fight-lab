@@ -43,7 +43,7 @@ export function buildMetaBatch5(h) {
 
   return {
     // 2602: 消除对手回合类效果，消除成功则令对手{0}，若对手回合类效果无法被消除则令对手{1}回合内无法行动
-    2602: after((c, a) => {
+    2602: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (res.cleared > 0) {
         c.log(`${c.target.name} 的 ${res.cleared} 个回合类效果被消除`);
@@ -56,7 +56,7 @@ export function buildMetaBatch5(h) {
         return true;
       }
       return false;
-    }),
+    }},
 
     // 2444: 吸取对手能力提升状态，吸取成功则对手{0}回合内属性技能无效，对手不处于能力提升状态时自身下{1}回合攻击技能先制+{2}
     2444: after((c, a) => {

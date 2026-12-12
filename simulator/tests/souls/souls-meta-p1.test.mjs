@@ -1431,11 +1431,11 @@ test('4930 帝皇铠甲(2125): 背包4项条件与局内4项核心效果（金�
   const tieRes = applyStatusResult(bHt1.fighters[0], 6, 2, () => {}, bHt1.fighters[1], () => 0.8);
   assert.equal(tieRes.succeeded, true, '存在并列最高抗性时不应升至 100%');
 
-  // 50% 穿透减伤对比：同一受击方挂 60% 减伤，有火土之烈岩时伤害应高于无火土之烈岩
+  // 50% 穿透减伤对比：同一受击方挂次数型 60% 减伤（不被 38391 技效时断回合清除），有火土之烈岩时伤害应高于无火土之烈岩
   const bCmpA = createBattle({seed: 109, mode: 'experimental', fighters: [ally, foeLead]}, data);
   const bCmpB = createBattle({seed: 109, mode: 'experimental', fighters: [ally, foeLead]}, data);
-  bCmpA.fighters[1].effects.push({id: 127, kind: 'turn', turns: 3, hits: null, shield: null, bind: 'self', spec: {op: 'incoming', kind: 'attack', pct: 60}});
-  bCmpB.fighters[1].effects.push({id: 127, kind: 'turn', turns: 3, hits: null, shield: null, bind: 'self', spec: {op: 'incoming', kind: 'attack', pct: 60}});
+  bCmpA.fighters[1].effects.push({id: 1265, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, spec: {op: 'incoming', kind: 'attack', pct: 60, left: 1}});
+  bCmpB.fighters[1].effects.push({id: 1265, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, spec: {op: 'incoming', kind: 'attack', pct: 60, left: 1}});
   grantWuxingMark(bCmpB, 0, WUXING_MARKS.HUOTU, 5);
   const rA = stepBattle(bCmpA, [38391, 29048], data);
   const rB = stepBattle(bCmpB, [38391, 29048], data);

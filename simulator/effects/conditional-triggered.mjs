@@ -79,8 +79,8 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   // ---- status-move block (caster-bound): the foe's status (Category 4) moves are 无效 while the aura lives.
   def(478, '属性技能无效', ['afterAttack'], (c, a) => block(c, 478, a[0], 100));
   def(695, '属性技能概率无效', ['afterAttack'], (c, a) => block(c, 695, a[0], a[1]));
-  // 781 clears the foe's round-class effects first; the restriction applies only if that clear succeeded.
-  def(781, '消除成功则属性技能无效', ['afterAttack'], (c, a) => (clearedRound(c) ? block(c, 781, a[0], 100) : false));
+  // 781 clears the foe's round-class effects first (技效时，伤害前); the restriction applies only if that clear succeeded.
+  def(781, '消除成功则属性技能无效', ['skillEffect'], (c, a) => (clearedRound(c) ? block(c, 781, a[0], 100) : false));
   def(980, '属性技能无效', ['afterAttack'], c => (c.movedFirst === true ? block(c, 980, 1, 100) : false));
   def(985, '属性技能无效', ['afterAttack'], (c, a) => {
     const got = takeFoeUp({...c, h});

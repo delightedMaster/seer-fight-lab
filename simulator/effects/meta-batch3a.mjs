@@ -134,12 +134,12 @@ export function buildMetaBatch3A(h) {
       const dbl = roll(c, Math.min(100, alive * a[1]));
       h.buffAll(c, dbl ? a[0] * 2 : a[0], c.self);
     }),
-    1670: after((c, a) => {
+    1670: {hooks: ['skillEffect'], apply(c, a) {
       const bonus = c.foeCounters ? a[2] : 0;
       const sid = eng(a[1]);
       if (sid && rollStatusChance(c, Math.min(100, a[0] + bonus)) && putStatus(c, 'foe', sid, null)) return;
       c.clearRound(c.target);
-    }),
+    }},
     1672: after((c, a) => {
       if (c.self.hp < c.self.maxHp && c.target.hp > 0) {
         const {removed, gained} = h.skillDrain(c, c.target, a[0], 'fixed');

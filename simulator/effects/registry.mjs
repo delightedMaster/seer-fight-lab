@@ -374,8 +374,8 @@ function clearRounds(ctx, args, id) {
   }
   return result.cleared>0;
 }
-reg(180, {hooks: ['afterAttack'], apply(ctx, args) { return clearRounds(ctx, args, 180); }});
-reg(856, {hooks: ['afterAttack'], apply(ctx, args) { return clearRounds(ctx, args, 856); }});
+reg(180, {hooks: ['skillEffect'], apply(ctx, args) { return clearRounds(ctx, args, 180); }});
+reg(856, {hooks: ['skillEffect'], apply(ctx, args) { return clearRounds(ctx, args, 856); }});
 
 reg(1989, {hooks: ['afterAttack'], apply(ctx) {
   const had=ctx.target.shield>0||ctx.target.barrier>0;
@@ -533,7 +533,7 @@ reg(1148, {hooks: ['afterAttack'], apply(ctx, args) {
   logDrain(ctx, removed, gained); return removed>0 || gained>0;
 }});
 
-reg(1254, {hooks: ['afterAttack'], apply(ctx, args) {
+reg(1254, {hooks: ['skillEffect'], apply(ctx, args) {
   if (ctx.turnIndex !== 0) return false;
   return clearRounds(ctx, args, 180);
 }});
@@ -1126,7 +1126,7 @@ reg(776, {hooks: ['afterAttack'], apply(ctx, args) {
   return delayedAura(ctx, 776, args[0], {op: 'outgoingMul', a: 2, attacksOnly: true});
 }});
 
-reg(797, {hooks: ['afterAttack'], apply(ctx, args) {
+reg(797, {hooks: ['skillEffect'], apply(ctx, args) {
   const result = ctx.clearRound(ctx.target);
   if (result.blocked) ctx.log(`${ctx.target.name} 的回合类效果受保护，消除失败`);
   else if (result.cleared === 0) ctx.log(`${ctx.target.name} 没有可消除的回合类效果`);

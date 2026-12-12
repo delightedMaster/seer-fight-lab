@@ -99,6 +99,7 @@ export function installRuneChainOrCurse(c, mult = 2) {
 
 export function buildMetaBatch7A(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
+  const skillFx = apply => ({hooks: ['skillEffect'], apply});
   const prio = apply => ({hooks: ['priority'], apply});
   const pow = apply => ({hooks: ['power'], apply});
   const out = apply => ({hooks: ['outgoing'], apply});
@@ -183,7 +184,7 @@ export function buildMetaBatch7A(h) {
     }),
 
     // 1399: 消除对手回合类效果，消除成功则对手{0}，未触发则自身免疫下{1}次受到的异常状态
-    1399: after((c, a) => {
+    1399: skillFx((c, a) => {
       const {cleared} = c.clearRound(c.target);
       if (cleared > 0) {
         c.log(`${c.target.name} 回合类效果被消除`);
@@ -348,7 +349,7 @@ export function buildMetaBatch7A(h) {
     }),
 
     // 1139: 消除敌我双方回合类效果并令双方{1}{0}回合，自身{2}状态解除后则恢复自身全部体力
-    1139: after((c, a) => {
+    1139: skillFx((c, a) => {
       c.clearRound(c.self);
       c.clearRound(c.target);
       const sid = eng(a[1]);

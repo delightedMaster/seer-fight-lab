@@ -270,7 +270,7 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
     delete c.self.stole1310;
     return stole ? grantFirst(c, 1310, a[0], {allSkills: true}) : false;
   });
-  def(1817, '技能必定先手', ['afterAttack'], c => (clearedRound(c) ? grantFirst(c, 1817, 1, {allSkills: true}) : false));
+  def(1817, '技能必定先手', ['skillEffect'], c => (clearedRound(c) ? grantFirst(c, 1817, 1, {allSkills: true}) : false));
   def(823, '必定先出手', ['afterAttack'], (c, a) => (c.target.hp > 0 ? grantFirst(c, 823, a[0], {allSkills: true}) : false));
   // ---- same-round 必先 on this move: checked when the order is decided (priority pass).
   const firstIf = (id, label, cond, tier) => def(id, label, ['priority'], c => {
@@ -303,10 +303,10 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
   delayed(619, '令对手先制下降', A(0), a => -a[1], {fighter: 'foe'});
   delayed(1026, '令对手先制下降', A(0), a => -a[1], {fighter: 'foe'});
   delayed(868, '对手下回合先制下降', ONE, a => -a[0], {fighter: 'foe', cond: c => clearedUp(c)});
-  delayed(867, '对手下回合先制下降', ONE, a => -a[0], {fighter: 'foe', cond: c => clearedRound(c)});
+  delayed(867, '对手下回合先制下降', ONE, a => -a[0], {fighter: 'foe', cond: c => clearedRound(c), hooks: ['skillEffect']});
   // ---- priority: self auras after a stage / effect operation
-  delayed(979, '所有技能先制提升', A(0), a => a[1], {cond: c => clearedRound(c)});
-  delayed(880, '下回合所有技能先制提升', ONE, a => a[0], {cond: c => clearedRound(c)});
+  delayed(979, '所有技能先制提升', A(0), a => a[1], {cond: c => clearedRound(c), hooks: ['skillEffect']});
+  delayed(880, '下回合所有技能先制提升', ONE, a => a[0], {cond: c => clearedRound(c), hooks: ['skillEffect']});
   delayed(1123, '所有技能先制提升', A(0), a => a[1], {cond: c => count(takeFoeUp({...c, h})) > 0});
   delayed(743, '先制提升', A(0), a => a[1], {cond: c => count(reverseFoeUp({...c, h})) > 0});
   delayed(1223, '所有技能先制提升', A(1), a => a[2], {cond: (c, a) => c.dealt > a[0]});

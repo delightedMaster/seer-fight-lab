@@ -213,12 +213,12 @@ export function buildMetaBatch2B(h) {
       c.log(`${c.self.name} 下次攻击忽略对手双防 ${a[0]}%`);
     }),
     1808: {
-      hooks: ['outgoing', 'afterAttack'],
+      hooks: ['outgoing', 'skillEffect'],
       apply(c, a) {
         const hasRound = (c.target.effects || []).some(e => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin);
         if (c.hook === 'outgoing') {
           if (hasRound) applyOutgoingAmp(c, a[0], false);
-        } else if (c.hook === 'afterAttack') {
+        } else if (c.hook === 'skillEffect') {
           if (hasRound) c.clearRound(c.target);
         }
       },

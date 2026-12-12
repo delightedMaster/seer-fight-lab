@@ -427,6 +427,7 @@ export function tryHandle1617OnHit(defender, attacker, ctx) {
 
 function createMetaBatch11BEffects(h = null) {
   const after = (apply, label) => (label ? {hooks: ['afterAttack'], label, apply} : {hooks: ['afterAttack'], apply});
+  const skillFx = (apply, label) => (label ? {hooks: ['skillEffect'], label, apply} : {hooks: ['skillEffect'], apply});
 
   return {
     // ==================== #4468 始皇帝·嬴政 (10) ====================
@@ -443,7 +444,7 @@ function createMetaBatch11BEffects(h = null) {
     },
 
     // 1900: 消除对手回合类效果，消除成功则对手{0}，若对手不处于回合类效果则获得{1}方永昌玺
-    1900: after((c, a) => {
+    1900: skillFx((c, a) => {
       const [st, sealGain] = a;
       const {cleared} = clearFoeRoundEffects(c);
       if (cleared) {
@@ -537,7 +538,7 @@ function createMetaBatch11BEffects(h = null) {
     },
 
     // 1906: 八方无人来朝（每场限成功 1 次）
-    1906: after((c) => {
+    1906: skillFx((c) => {
       if (!c.self || c.self.hp <= 0) return false;
       const ts = ensureTs(c.self);
       if (ts.yingzheng1906Used) return false;
@@ -597,7 +598,7 @@ function createMetaBatch11BEffects(h = null) {
     }, '双方体力差系别固伤'),
 
     // 2034: 消除对手回合类效果，消除成功则{0}%令对手{1}，未触发则{2}回合内自身受到的攻击伤害减少{3}%
-    2034: after((c, a) => {
+    2034: skillFx((c, a) => {
       const [chance, st, turns, reducePct] = a;
       const {cleared} = clearFoeRoundEffects(c);
       let inflicted = false;
