@@ -54,10 +54,10 @@ const lastRollDamage = state => [...state.events].reverse().find(e => typeof e.r
 
 test('pipeline metadata covers the 11 Issue #41 phases in exact order', () => {
   assert.deepEqual(DAMAGE_PHASES, [
+    'REDUCE_TRAIT',
     'GUARD_DETECT',
     'AMP',
     'AMP_EXTRA',
-    'REDUCE_TRAIT',
     'REDUCE_FLAT',
     'REDUCE_PCT',
     'FLOOR',
@@ -122,13 +122,13 @@ test('REDUCE_PCT additive slot clamps at 100% and compounds with multiplicative 
   );
   assert.equal(lastRollDamage(stepBattle(stClamp, [1, 201], baseData)), 0);
 
-  // Additive 40% + multiplicative effect 44 (50%): factor = (1 - 0.4) * 0.5 = 0.3
+  // Additive 40% + multiplicative effect 44 (50%): factor = (1 - 0.4) * 0.5 = 0.3 (减伤结果入算 ceil)
   const stComp = mkState({data: baseData});
   stComp.fighters[1].effects.push(
     createRoundEffect(44, [2]),
     {id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct: 40}},
   );
-  assert.equal(lastRollDamage(stepBattle(stComp, [1, 201], baseData)), Math.floor(plainDmg * 0.6 * 0.5));
+  assert.equal(lastRollDamage(stepBattle(stComp, [1, 201], baseData)), Math.ceil(Math.round(plainDmg * 0.6 * 0.5 * 1e9) / 1e9));
 });
 
 test('FLOOR (447) runs after REDUCE_FLAT/REDUCE_PCT, before CAP (125) and BLOCK (576)', () => {
@@ -210,11 +210,11 @@ test('GUARD_DETECT (犀牛类阈值) reads pre-AMP damage so 693 bypasses thresh
   st = stepBattle(st, [2, 201], data);
   assert.equal(lastRollDamage(st), dmgNoRhinoT2);
 
-  // High-base move (> 120 pre-AMP) DOES trigger rhino's 50% reduction in REDUCE_PCT.
+  // High-base move (> 120 pre-AMP) DOES trigger rhino's 50% reduction in REDUCE_PCT (减伤结果入算 ceil).
   const bigPlain = lastRollDamage(stepBattle(mkState({data}), [3, 201], data));
   assert.ok(bigPlain > 120);
   const bigRhino = lastRollDamage(stepBattle(mkState({data, traitsB: rhinoTrait}), [3, 201], data));
-  assert.equal(bigRhino, Math.floor(bigPlain * 0.5));
+  assert.equal(bigRhino, Math.ceil(bigPlain * 0.5));
 });
 
 test('skillNegated (打盔 / beforeFoeSkill) skips entire pipeline and preserves 811/1202/1265 charges', () => {
@@ -397,6 +397,68 @@ test('时点一览 §5.1: soul unconditional flatIncoming runs after REDUCE_PCT,
   assert.equal(pipeSuppressed.convertedToHeal, 0);
   assert.equal(pipeSuppressed.amount, 40, 'damageSuppress disables convertAttackDamage so shield absorbs 80 and 40 lands');
   assert.equal(targetConv.shield, 0);
+});
+
+test('时点一览 §5.1 早期管线: 衰弱 → 坚硬 → 犀牛(GUARD_DETECT) → 强袭/精神 → 通用增伤(AMP) → 额外增伤(AMP_EXTRA) 与减伤入算', () => {
+  const selfPlain = {name: 'A', hp: 1000, maxHp: 1000, effects: [], traits: [], statuses: []};
+  const move = {ID: 1, Category: 1, Type: 1, Power: 100};
+  const rhino110 = [{
+    hook: 'modifyIncoming',
+    if: [{op: 'incomingCompare', value: 110, compare: 'gt'}],
+    then: [{op: 'mulIncoming', pct: -50}],
+  }];
+
+  // 1) 衰弱 (status 11, 2回合=1.5x) 在 GUARD_DETECT 之前：base=100 -> 衰弱 150 > 110 触发犀牛 -50% -> ceil(150 * 0.5) = 75
+  const targetWeak = {name: 'T', hp: 1000, maxHp: 1000, shield: 0, barrier: 0, traits: rhino110, effects: [], statuses: [{id: 11, turns: 2}]};
+  const pipeWeak = runAttackDamagePipeline({
+    baseAmount: 100, self: selfPlain, target: targetWeak, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1, incomingFlat: 0, reduceAddPct: 0}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeWeak.phases.REDUCE_TRAIT, 150);
+  assert.equal(pipeWeak.phases.GUARD_DETECT, 150);
+  assert.equal(pipeWeak.amount, 75, '衰弱将红伤推高至 150 > 110，触发犀牛 -50% 减伤');
+
+  // 2) 坚硬 (-10%) 在 GUARD_DETECT 之前：base=120 -> 坚硬 108 <= 110 不触发犀牛，最终保持 108
+  const targetHard = {name: 'T', hp: 1000, maxHp: 1000, shield: 0, barrier: 0, characteristic: 'jianying', traits: rhino110, effects: [], statuses: []};
+  const pipeHard = runAttackDamagePipeline({
+    baseAmount: 120, self: selfPlain, target: targetHard, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1, incomingFlat: 0, reduceAddPct: 0}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeHard.phases.REDUCE_TRAIT, 108);
+  assert.equal(pipeHard.phases.GUARD_DETECT, 108);
+  assert.equal(pipeHard.amount, 108, '坚硬先于犀牛判红伤：120 -> 108 <= 110 避开犀牛减伤');
+
+  // 3) 强袭 (+8%) 在 GUARD_DETECT 之后、通用增伤 (AMP) 之前：base=105 <= 110 不触发犀牛，强袭 floor(105*1.08)=113，再通用 +50% -> floor(113*1.5)=169
+  const selfQiang = {...selfPlain, characteristic: 'qiangxi'};
+  const targetRhinoOnly = {name: 'T', hp: 1000, maxHp: 1000, shield: 0, barrier: 0, traits: rhino110, effects: [], statuses: []};
+  const pipeQiang = runAttackDamagePipeline({
+    baseAmount: 105, self: selfQiang, target: targetRhinoOnly, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {ampAddPct: 50},
+    effectContext: () => ({incoming: 0, incomingMul: 1, incomingFlat: 0, reduceAddPct: 0}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeQiang.phases.GUARD_DETECT, 105);
+  assert.equal(pipeQiang.phases.AMP, Math.floor(Math.floor(105 * 1.08) * 1.5));
+  assert.equal(pipeQiang.amount, 169);
+
+  // 4) 通用减伤结果入算 (ceil) 且无 IEEE-754 浮点漂移（101 * 0.5 -> 51；100 * (1 - 70%) -> 30 而非 31）
+  const runPct = (base, pct) => runAttackDamagePipeline({
+    baseAmount: base, self: selfPlain,
+    target: {name: 'T', hp: 1000, maxHp: 1000, shield: 0, barrier: 0, traits: [], effects: [{id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct}}]},
+    move, effects: [], data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1, incomingFlat: 0, reduceAddPct: 0}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  }).amount;
+  assert.equal(runPct(101, 50), 51, '减伤结果入算：101 减 50% 余 51');
+  assert.equal(runPct(100, 70), 30, '100 减 70% 精确等于 30（无 0.30000000000000004 浮点漂移）');
 });
 });
 

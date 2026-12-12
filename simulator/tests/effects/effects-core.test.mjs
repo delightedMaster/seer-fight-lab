@@ -182,11 +182,11 @@ test('effects 585 / 433 / 448 read a six-stat stage vector, not a nested effect 
 });
 
 test('effect 598 PP restore stops at each slot MaxPP', () => {
-  // 矫健身姿 shape: the used slot is spent first, then every slot is topped up but never above MaxPP.
+  // 矫健身姿 shape（时点一览·自然扣 PP 在行动结束时）：技效先将各槽回满至 MaxPP，行动结束再扣本次使用技能 1 点 PP。
   const built = lab({moves: [{ID: 1, SideEffect: [598], SideEffectArg: [100, 2]}]});
   built.state.fighters[0].moves[1].pp = 19;
   const next = stepBattle(built.state, [1, 2], built.data);
-  assert.deepEqual(next.fighters[0].moves.map(slot => slot.pp), [20, 20, 20, 20]);
+  assert.deepEqual(next.fighters[0].moves.map(slot => slot.pp), [19, 20, 20, 20]);
 });
 
 test('stage vector drops respect stat-down immunity but raises still apply', () => {
@@ -318,7 +318,7 @@ test('stat transfer, conditional buffs, pp restore and the damage-cap marker', (
   const marked = play({moves: [{ID: 1, SideEffect: [697], SideEffectArg: []}]});
   assert.ok(texts(marked.next).some(text => text.includes('效果 697')));
   const restored = play({moves: [{ID: 1, SideEffect: [598], SideEffectArg: [100, 3]}]});
-  assert.equal(restored.next.fighters[0].moves[0].pp, 20);
+  assert.equal(restored.next.fighters[0].moves[0].pp, 19);
   assert.equal(restored.next.fighters[0].moves[1].pp, 20);
   const statusPink = lab({moves: [{ID: 1, SideEffect: [1084], SideEffectArg: [10]}]});
   statusPink.state.fighters[1].statuses.push({id: 5, turns: null});

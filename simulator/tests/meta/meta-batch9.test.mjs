@@ -547,8 +547,9 @@ test('3414 索伦森: 烈火净世击 (1216) 反转回满血满PP & 混沌灭世
   assert.equal(st1.fighters[1].stages.spAtk, -2, '1216 must reverse foe spAtk +2 -> -2');
   assert.equal(st1.fighters[1].stages.atk, -1, '1216 must reverse foe atk +1 -> -1');
   assert.equal(st1.fighters[0].hp, 1200, '1216 reverse success must heal Soren to full HP');
+  // 自然扣 PP 位于行动结束时：1216 回满全部 PP 后，行动结束再扣本次使用技能 30994 的 1 点 PP
   for (const sl of st1.fighters[0].moves) {
-    assert.equal(sl.pp, sl.maxPp, `1216 reverse success must refill PP for move ${sl.id}`);
+    assert.equal(sl.pp, sl.id === 30994 ? sl.maxPp - 1 : sl.maxPp, `1216 reverse success must refill PP for move ${sl.id}`);
   }
 
   // 1217 混沌灭世决: clears foe stat ups & grants 2-hit blockAttack

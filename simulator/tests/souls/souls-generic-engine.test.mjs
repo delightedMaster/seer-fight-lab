@@ -165,14 +165,16 @@ test('ordered conditions follow priority then speed and break equal-speed ties r
   assert.deepEqual([...results].sort(),[0,1]);
 });
 
-test('opponent item grants first-strike right; miss or control retains scheduled-order model',()=>{
+test('opponent item grants first-strike right; miss counts as acted-first while control skips action flow',()=>{
   const item=fixture(392,{slow:true});assert.equal(pink(stepBattle(item.state,[3,{type:'item',item:'hp'}],item.data)),0);
-  for(const cause of ['miss','controlled']){
-    const x=fixture(392,{slow:true});
-    if(cause==='miss')Object.assign(x.data.moves[0],{Accuracy:0,MustHit:0});
-    else x.state.fighters[1].statuses=[{id:7,turns:2}];
-    assert.equal(pink(stepBattle(x.state,[3,1],x.data)),1);
-  }
+  // 对手未命中属于已进入出手流程（先出手），后手方仍算后出手 -> 触发 392 粉伤
+  const missed=fixture(392,{slow:true});
+  Object.assign(missed.data.moves[0],{Accuracy:0,MustHit:0});
+  assert.equal(pink(stepBattle(missed.state,[3,1],missed.data)),1);
+  // 时点一览 §4：对手获先手权但被害怕控住跳过出手流程（未实际先出手），后手方不满足后出手条件 -> 不触发 392 粉伤
+  const controlled=fixture(392,{slow:true});
+  controlled.state.fighters[1].statuses=[{id:7,turns:2}];
+  assert.equal(pink(stepBattle(controlled.state,[3,1],controlled.data)),0);
 });
 
 test('a defeated actor cannot execute its pending ordered effect, and fear is not added to a defeated target',()=>{

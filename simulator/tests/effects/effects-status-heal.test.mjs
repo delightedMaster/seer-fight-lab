@@ -387,29 +387,46 @@ const foe = r => r.next.fighters[1];
 const ppOf = (fighter, id) => fighter.moves.find(slot => slot.id === id).pp;
 
 test('PP actions cap restores at maxPp and floor drops at 0', () => {
+  // 自然扣 PP 位于行动结束时（时点一览 §5）：技效回 PP 上限为 MaxPP，行动结束再扣本次使用技能 1 点 PP
   const built = lab({moves: [fx(444, [])]});
+  built.state.fighters[0].moves.find(slot => slot.id === 3).pp = 19;
   built.state.fighters[1].moves.find(slot => slot.id === 3).pp = 0;
   const next = stepBattle(built.state, [1, 2], built.data);
-  assert.equal(ppOf(next.fighters[0], 1), 20); // used (19) then +1, capped at 20
-  assert.equal(ppOf(next.fighters[0], 3), 20);
-  assert.equal(ppOf(next.fighters[1], 3), 0);   // floor
+  assert.equal(ppOf(next.fighters[0], 1), 19); // topped at 20 during effect, then -1 at action end
+  assert.equal(ppOf(next.fighters[0], 3), 20); // 19 + 1 -> 20
+  assert.equal(ppOf(next.fighters[1], 3), 0);  // floor
   assert.equal(ppOf(next.fighters[1], 4), 19);
-  const full = run({}, fx(87, []));
-  assert.equal(ppOf(self(full), 1), 20);
+  const fullBuilt = lab({moves: [fx(87, [])]});
+  fullBuilt.state.fighters[0].moves.find(slot => slot.id === 3).pp = 5;
+  const fullNext = stepBattle(fullBuilt.state, [1, 2], fullBuilt.data);
+  assert.equal(ppOf(fullNext.fighters[0], 1), 19);
+  assert.equal(ppOf(fullNext.fighters[0], 3), 20);
   const drop = run(FIRST, fx(700, [100]));
   assert.ok(foe(drop).moves.every(slot => slot.pp === 0));
-  const restore = run({}, fa(134, [100000, 5]));
-  assert.equal(ppOf(self(restore), 1), 20);
+  const restoreBuilt = lab({moves: [fa(134, [100000, 5])]});
+  restoreBuilt.state.fighters[0].moves.find(slot => slot.id === 3).pp = 12;
+  const restoreNext = stepBattle(restoreBuilt.state, [1, 2], restoreBuilt.data);
+  assert.equal(ppOf(restoreNext.fighters[0], 1), 19);
+  assert.equal(ppOf(restoreNext.fighters[0], 3), 17);
   const zero = run({}, fx(656, [100, 2]));
   assert.equal(foe(zero).moves.filter(slot => slot.pp === 0).length, 2);
   const none = run({}, fx(656, [0, 2]));
   assert.equal(foe(none).moves.filter(slot => slot.pp === 0).length, 0);
-  const missed = run({}, fa(1821, [3]));
-  assert.equal(ppOf(self(missed), 1), 20);
-  const ko = run({hp: [300, 1]}, fa(1286, []));
-  assert.equal(ppOf(self(ko), 1), 20);
-  const nokoRun = run({}, fa(1286, []));
-  assert.equal(ppOf(self(nokoRun), 1), 19);
+  const missedBuilt = lab({moves: [fa(1821, [3])]});
+  missedBuilt.state.fighters[0].moves.find(slot => slot.id === 3).pp = 15;
+  const missedNext = stepBattle(missedBuilt.state, [1, 2], missedBuilt.data);
+  assert.equal(ppOf(missedNext.fighters[0], 1), 19);
+  assert.equal(ppOf(missedNext.fighters[0], 3), 18);
+  const koBuilt = lab({hp: [300, 1], moves: [fa(1286, [])]});
+  koBuilt.state.fighters[0].moves.find(slot => slot.id === 3).pp = 4;
+  const koNext = stepBattle(koBuilt.state, [1, 2], koBuilt.data);
+  assert.equal(ppOf(koNext.fighters[0], 1), 19);
+  assert.equal(ppOf(koNext.fighters[0], 3), 20);
+  const nokoBuilt = lab({moves: [fa(1286, [])]});
+  nokoBuilt.state.fighters[0].moves.find(slot => slot.id === 3).pp = 4;
+  const nokoNext = stepBattle(nokoBuilt.state, [1, 2], nokoBuilt.data);
+  assert.equal(ppOf(nokoNext.fighters[0], 1), 19);
+  assert.equal(ppOf(nokoNext.fighters[0], 3), 4);
 });
 
 test('消除 conditions: success, nothing to clear and blocked, clearing once', () => {

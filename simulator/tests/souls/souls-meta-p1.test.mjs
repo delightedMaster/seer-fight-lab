@@ -497,7 +497,7 @@ test('圣光莫妮卡 (3711 / 2072) 琼华之庇: 每有 1 个 0-PP 技能 +8% �
   const qhTaken = dmgEventsQh[1]?.damage ?? 0;
 
   assert.equal(qhDealt, Math.floor(baseDealt * 1.24), `expected exact +24% outgoing (${qhDealt} vs base ${baseDealt})`);
-  assert.equal(qhTaken, Math.floor(baseTaken * 0.88), `expected exact -12% incoming (${qhTaken} vs base ${baseTaken})`);
+  assert.equal(qhTaken, Math.ceil(Math.round(baseTaken * 0.88 * 1e9) / 1e9), `expected exact -12% incoming (${qhTaken} vs base ${baseTaken})`);
 });
 
 test('圣光莫妮卡 (3711 / 2072) 宁界之律 5 层: 下场保留、保护己方场下体力与 PP（4 层不保护，且不保护敌方场下）', () => {

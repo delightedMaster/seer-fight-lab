@@ -55,7 +55,10 @@ function expectedHit(state, data, hit, {attacker = 0, power = 100, outgoingMul =
   let v = Math.max(1, Math.floor(raw));
   if (hit.crit) v = Math.floor(v * 2);
   if (outgoingMul !== 1) v = Math.floor(v * outgoingMul);
-  if (incomingMul !== 1) v = Math.floor(v * incomingMul);
+  if (incomingMul !== 1) {
+    const scaled = Math.round(v * incomingMul * 1e9) / 1e9;
+    v = incomingMul < 1 ? Math.ceil(scaled) : Math.floor(scaled);
+  }
   return v;
 }
 const limitationWarnings = state => state.limitations.flatMap(l => l.warnings ?? []);
@@ -783,7 +786,7 @@ test('all-damage reduction on attack hits uses the attack multiplier once', () =
     if (lastHit(b).crit) continue;
     checked += 1;
     const plainHit = 1000 - b.fighters[0].hp;
-    assert.equal(1000 - a.fighters[0].hp, Math.floor(plainHit * 0.95), `seed ${seed}`);
+    assert.equal(1000 - a.fighters[0].hp, Math.ceil(Math.round(plainHit * 0.95 * 1e9) / 1e9), `seed ${seed}`);
   }
   assert.ok(checked > 0);
 });

@@ -333,8 +333,8 @@ export function buildMetaBatch6(h) {
 
     // =================== 伽玛星魂(绊) (3896) ===================
     1784: after((c, a) => {
-      // 实测：后出手时延续到下回合；通用挡伤（可被穿盔）
-      const turns = c.movedFirst === false ? a[0] + 1 : a[0];
+      // 实测：非先出手（对手本回合不再行动）时延续到下回合；通用挡伤（可被穿盔）
+      const turns = c.movedFirst !== true ? a[0] + 1 : a[0];
       h.grantTurn(c.self, 1784, turns, {hits: 1, spec: {op: 'nonCritBlock'}});
       c.log(`${c.self.name} 获得 ${turns} 回合免疫下 1 次非致命一击攻击伤害`);
     }),

@@ -770,8 +770,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
       if (!isMovedFirst(c)) return false;
       const slot = c.slot ?? (c.self?.moves || []).find(m => m && m.id === c.move?.ID);
       if (slot && typeof slot.pp === 'number') {
-        const cap = slot.maxPp ?? slot.MaxPP ?? slot.pp + 1;
-        slot.pp = Math.min(cap, slot.pp + 1);
+        slot._ppRefunded = (slot._ppRefunded ?? 0) + 1;
       }
       c.log?.(`${c.self.name} 构造III生效，返还本次技能消耗的 1 点 PP`);
       keleifudeGrantConstruct(c.self, 3, c.log);
@@ -876,8 +875,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
         if (keleifudeHasConstruct(c.self, 3)) {
           const slot = c.slot ?? (c.self?.moves || []).find(m => m && m.id === c.move?.ID);
           if (slot && typeof slot.pp === 'number') {
-            const cap = slot.maxPp ?? slot.MaxPP ?? slot.pp + 1;
-            slot.pp = Math.min(cap, slot.pp + 1);
+            slot._ppRefunded = (slot._ppRefunded ?? 0) + 1;
           }
           c.log?.(`${c.self.name} 继承构造III，返还本次技能消耗的 1 点 PP`);
           fired = true;

@@ -428,7 +428,7 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
       random: c.random,
       log: c.log,
       turnIndex: c.turnIndex,
-      movedFirst: isMovedFirst(c),
+      movedFirst: c.movedFirst,
       ampAddPct: c.ampAddPct,
       ampExtraMuls: c.ampExtraMuls,
       outgoingMul: c.outgoingMul,

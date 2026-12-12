@@ -214,11 +214,11 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
   lasting(2052, '对手必定致命一击', A(0), () => ({op: 'critAgainst'}));
   // 506 / 1068: the next N rounds' lethal hits leave `keep` HP (endure in conditional-defense.mjs).
   def(506, '下回合致命伤害残留体力', ['afterAttack'], (c, a) => {
-    h.delayedAura(c, 506, 1, {op: 'incoming', kind: 'attack', endure: a[0]}, c.self);
+    h.delayedAura(c, 506, 1, {op: 'incoming', kind: 'attack', endure: a[0], actionEndEndure: true}, c.self);
     return true;
   });
   def(1068, '下N回合致命伤害残留体力', ['afterAttack'], (c, a) => {
-    h.delayedAura(c, 1068, a[0], {op: 'incoming', kind: 'attack', endure: a[1]}, c.self);
+    h.delayedAura(c, 1068, a[0], {op: 'incoming', kind: 'attack', endure: a[1], actionEndEndure: true}, c.self);
     return true;
   });
   sureCritIf(1640, '满体力时必定致命', c => c.self.hp >= c.self.maxHp);
