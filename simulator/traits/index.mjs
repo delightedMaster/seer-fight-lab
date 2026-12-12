@@ -332,7 +332,8 @@ function scan(fighter, foe, battle, visitNode, turn = null, {descend = false} = 
     boss: battle?.boss ?? 0,
     round: battle?.round ?? 0,
     lastTriggered: null,
-    movedFirst: turn?.movedFirst ?? false,
+    movedFirst: turn && 'movedFirst' in turn ? turn.movedFirst : false,
+    hasFirstPriority: turn && 'hasFirstPriority' in turn ? turn.hasFirstPriority : (turn?.movedFirst === true),
     move: turn?.move ?? null,
   };
   let found = null;
@@ -523,7 +524,7 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     strikeDamage: extra.strikeDamage ?? 0,
     move: extra.move ?? null,
     power: extra.power ?? extra.move?.Power ?? 0,
-    movedFirst: extra.movedFirst ?? false,
+    movedFirst: 'movedFirst' in extra ? extra.movedFirst : false,
     outgoingMul: 1,
     incomingMul: 1,
     priorityAdd: 0,

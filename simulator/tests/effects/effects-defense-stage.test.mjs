@@ -200,7 +200,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-11-13 (#41 unified pipeline): 53/54 move after crit into AMP/REDUCE_PCT; 44/50/41 move into REDUCE_PCT before FLOOR/CAP/BLOCK.
   // Updated 2026-12-09 (P0 KO round-end deduction): surviving winner's round effects/guards now tick down on KO rounds (0 RNG/HP/result changes).
   // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'c1d5d2ded3ce694d080e9d87fb80e534ed2cc32f86ed900f02498c935d734e1f');
+  // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '31ce19c6d0a5d539e1f8c562b73abfb29b0ea4a2a7615178bfc69ac99c69d119');
 });
 });
 

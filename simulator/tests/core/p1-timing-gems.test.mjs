@@ -410,7 +410,7 @@ test('4. 失力宝石Ⅴ (2516): 后手使用不空转并在下回合减伤；�
   const r2Gem = stepBattle(r1Gem, [1, 1], d, undefined, {meanRoll: true});
   const dmgR2No = hpBeforeR2No - r2No.fighters[0].hp;
   const dmgR2Gem = hpBeforeR2Gem - r2Gem.fighters[0].hp;
-  assert.equal(dmgR2Gem, Math.floor(dmgR2No * 0.76), '第 2 回合 B 攻击伤害应精确减少 24%');
+  assert.equal(dmgR2Gem, Math.ceil(Math.round(dmgR2No * 0.76 * 1e9) / 1e9), '第 2 回合 B 攻击伤害应精确减少 24%');
   assert.equal(r2Gem.fighters[0].effects.some(e => e.id === 2516), false, '第 2 回合末失力光环应自然结束');
 
   // 反例：先手方使用失力宝石只在当回合生效，第 1 回合末结束

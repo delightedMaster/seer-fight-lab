@@ -103,8 +103,8 @@ export function onStatusChanceXuanwu(state, attacker, victim, chancePct, log) {
 function triggerXuanwuActBranch(ctx, actorMovedFirst) {
   const self = ctx.self;
   const foe = ctx.foe;
-  if (!self || self.hp <= 0 || !foe) return false;
-  if (actorMovedFirst) {
+  if (!self || self.hp <= 0 || !foe || actorMovedFirst == null) return false;
+  if (actorMovedFirst === true) {
     // 双方先出手时：令对手 PP 值最低的首位技能 PP 值 -1，若为 0 则自身恢复所有 PP 并获 2 回合八方真武帝
     const moves = foe.moves || [];
     let low = null;
@@ -707,7 +707,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
 
     xuanwuAfterSkill(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      return triggerXuanwuActBranch(ctx, Boolean(ctx.movedFirst));
+      return triggerXuanwuActBranch(ctx, ctx.movedFirst ?? null);
     },
 
     xuanwuAfterAttack(node, ctx) {

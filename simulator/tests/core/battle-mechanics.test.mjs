@@ -1148,4 +1148,296 @@ test('battle: petrify inflict 94 and weakness stack 103', () => {
   // 一层衰弱在当回合生效，整回合结束时回合数 -1 后结束；以事件确认已施加。
   assert.ok(s.events.some((e) => e.text.includes('衰弱')));
 });
+
+test('时点一览校准: 异常真伤/百分比粉通道、宙变冻结跳过沉默粉、神游控场转失神', () => {
+  const data = mockData();
+  data.moves.push(
+    {ID: 110, Name: 'IdleA', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+    {ID: 210, Name: 'IdleB', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+  );
+  data.monsters[0].regularMoveIds = [100, 101, 102, 110];
+  data.monsters[1].regularMoveIds = [200, 201, 202, 210];
+
+  // 1) 中毒走真实伤害通道：穿透护罩并触发砥砺 (id 31) 回血（+80% maxHp，抵消 1/8 掉血后回到满血）
+  let sTrue = createBattle({
+    seed: 1,
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 200}, moveIds: [100, 101, 102, 110]},
+      {monsterId: 2, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [200, 201, 202, 210]},
+    ],
+  }, data);
+  sTrue.fighters[1].hp = 400;
+  sTrue.fighters[1].barrier = 200;
+  sTrue.fighters[1].statuses.push({id: 1, turns: 2}, {id: 31, turns: 2});
+  sTrue = stepBattle(sTrue, [110, 210], data);
+  assert.equal(sTrue.fighters[1].barrier, 200, '中毒真伤必须穿透护罩');
+  assert.equal(sTrue.fighters[1].hp, 380, '中毒真伤(100)触发砥砺回复此伤害值 80%（+80 -> 400-100+80=380）');
+
+  // 2) 沉默 / 烈焰诅咒 / 束缚结束走百分比粉伤通道（可被护罩吸收），且宙变冻结异常回合时跳过沉默粉
+  let sPct = createBattle({
+    seed: 2,
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 200}, moveIds: [100, 101, 102, 110]},
+      {monsterId: 2, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [200, 201, 202, 210]},
+    ],
+  }, data);
+  sPct.fighters[0].barrier = 250;
+  sPct.fighters[0].statuses.push({id: 25, turns: 2}, {id: 14, turns: 1}); // 沉默 + 束缚(1回合结束)
+  sPct.fighters[1].statuses.push({id: 25, turns: 2});
+  sPct.fighters[1].traitState = {leoZhoubian: 1}; // 冻结异常回合 -> 跳过沉默粉
+  sPct = stepBattle(sPct, [110, 210], data);
+  assert.equal(sPct.fighters[0].hp, 800, '沉默与束缚结束百分比粉伤应优先被护罩吸收');
+  assert.equal(sPct.fighters[0].barrier, 50, '护罩吸收 100(沉默) + 100(束缚结束) = 200');
+  assert.equal(sPct.fighters[1].hp, 800, '宙变冻结异常回合时不触发沉默粉');
+
+  // 3) 神游 (id 34)：控制类无法出手，结束后转化为 2~3 回合失神 (id 15)
+  let sSy = createBattle({
+    seed: 3,
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 200}, moveIds: [100, 101, 102, 110]},
+      {monsterId: 2, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [200, 201, 202, 210]},
+    ],
+  }, data);
+  sSy.fighters[0].statuses.push({id: 34, turns: 1});
+  sSy = stepBattle(sSy, [100, 210], data);
+  assert.equal(sSy.fighters[1].hp, 800, '神游属于控制类异常，阻止出手');
+  const shishen = sSy.fighters[0].statuses.find(x => x.id === 15);
+  assert.ok(shishen && (shishen.turns === 2 || shishen.turns === 3), '神游结束应转化为 2~3 回合失神');
+});
+
+test('时点一览校准: end 通用时点按房主优先 (startOrder) 结算，不受出手速度影响', () => {
+  const data = mockData();
+  data.moves.push(
+    {ID: 110, Name: 'IdleA', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+    {ID: 210, Name: 'IdleB', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+  );
+  data.monsters[0].regularMoveIds = [100, 101, 102, 110];
+  data.monsters[1].regularMoveIds = [200, 201, 202, 210];
+
+  // challenger = 0 -> 房主(被挑战方)为 side 1；即便 side 0 速度更快先出手，end 通用时点仍由 side 1 先结算烈焰诅咒
+  let s = createBattle({
+    seed: 5, challenger: 0,
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 300}, moveIds: [100, 101, 102, 110]},
+      {monsterId: 2, stats: {hp: 800, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [200, 201, 202, 210]},
+    ],
+  }, data);
+  s.fighters[0].statuses.push({id: 22, turns: 2});
+  s.fighters[1].statuses.push({id: 22, turns: 2});
+  s = stepBattle(s, [110, 210], data);
+  const flameLogs = s.events.map(e => e.text).filter(t => t.includes('因烈焰诅咒在回合结束时失去'));
+  assert.equal(flameLogs.length, 2);
+  assert.ok(flameLogs[0].startsWith('P2 '), `房主 side 1 (P2) 应先结算 end 通用时点，实际顺序: ${flameLogs.join(' -> ')}`);
+  assert.ok(flameLogs[1].startsWith('P1 '));
+});
+
+test('时点一览校准: 506/1068 技能残留体力保住红伤+粉伤致死、无视封回血，但可被 180 提前断回合且不挡 end 粉', () => {
+  const data = mockData();
+  data.moves.push(
+    {ID: 111, Name: 'RedAndFix', Category: 1, Type: 1, Power: 120, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [29], SideEffectArg: [500]},
+    {ID: 112, Name: 'ClearAndKill', Category: 1, Type: 1, Power: 120, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [180, 29], SideEffectArg: [500]},
+    {ID: 211, Name: 'Endure506', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 4, SideEffect: [506], SideEffectArg: [1]},
+    {ID: 212, Name: 'WaitB', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+  );
+  data.monsters[0].regularMoveIds = [111, 112, 101, 102];
+  data.monsters[1].regularMoveIds = [211, 212, 201, 202];
+
+  // 1) B 第 1 回合开 506（下回合生效）；第 2 回合被封回血 (679) 且吃 A 的红伤 + 500 固伤致死后，仍余下 1 点体力
+  let s1 = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 300, def: 100, spAtk: 100, spDef: 100, spd: 200}, moveIds: [111, 112, 101, 102]},
+      {monsterId: 2, stats: {hp: 100, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [211, 212, 201, 202]},
+    ],
+  }, data);
+  s1 = stepBattle(s1, [101, 211], data);
+  s1.fighters[1].effects.push({id: 679, kind: 'turn', turns: 2, spec: {op: 'healBlock'}});
+  s1 = stepBattle(s1, [111, 212], data);
+  assert.equal(s1.fighters[1].hp, 1, '506 须保住对手出手流程内的红+固伤致死且不受封回血影响');
+  assert.equal(s1.result, null);
+
+  // 2) 不保护行动流程外的 end 通用时点烈焰诅咒粉伤
+  let s2 = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 300, def: 100, spAtk: 100, spDef: 100, spd: 200}, moveIds: [111, 112, 101, 102]},
+      {monsterId: 2, stats: {hp: 100, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [211, 212, 201, 202]},
+    ],
+  }, data);
+  s2 = stepBattle(s2, [101, 211], data);
+  s2.fighters[1].statuses.push({id: 22, turns: 2}); // 回合末 1/8 maxHp 烈焰诅咒
+  s2 = stepBattle(s2, [111, 212], data);
+  assert.equal(s2.fighters[1].hp, 0, '506 仅保对手出手流程，回合末烈焰诅咒仍可击杀余下的 1 血');
+
+  // 3) 180 断回合先于伤害清除 506 -> 致死直接击杀
+  let s3 = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 300, def: 100, spAtk: 100, spDef: 100, spd: 200}, moveIds: [111, 112, 101, 102]},
+      {monsterId: 2, stats: {hp: 100, atk: 50, def: 50, spAtk: 50, spDef: 50, spd: 100}, moveIds: [211, 212, 201, 202]},
+    ],
+  }, data);
+  s3 = stepBattle(s3, [101, 211], data);
+  s3 = stepBattle(s3, [112, 212], data);
+  assert.equal(s3.fighters[1].hp, 0, '180 在伤害前断掉 506，致死伤害直接击杀');
+});
+
+test('时点一览 §4: 先手权与实际先/后出手分离（先手被控不触发后手效果；放弃出手跳过先制判定归零）', () => {
+  const data = mockData();
+  data.moves.push(
+    {ID: 120, Name: 'FastIdle', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+    {ID: 121, Name: 'PrioMulti1930', Category: 1, Type: 1, Power: 50, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 3, CritRate: 0, SideEffect: [1930], SideEffectArg: [1, 1, 5]},
+    {ID: 220, Name: 'SecondCrit1527', Category: 1, Type: 1, Power: 80, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [1527], SideEffectArg: []},
+    {ID: 221, Name: 'FirstCrit1395', Category: 1, Type: 1, Power: 80, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [1395], SideEffectArg: []},
+  );
+  data.monsters[0].regularMoveIds = [120, 121, 101, 102];
+  data.monsters[1].regularMoveIds = [220, 221, 202, 203];
+
+  // 1) A 高速拿到先手权但处于麻痹无法行动 -> B 后手出招：既不触发 1527(后出手必暴) 也不触发 1395(先出手必暴)
+  let sCtrlSecond = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [120, 121, 101, 102]},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [220, 221, 202, 203]},
+    ],
+  }, data);
+  sCtrlSecond.fighters[0].statuses.push({id: 5, turns: 2}); // 麻痹
+  const rCtrl1527 = stepBattle(sCtrlSecond, [120, 220], data, undefined, {meanRoll: true});
+  assert.equal(rCtrl1527.events.some(e => e.crit), false, '先手方被控未实际出手，后手方不应触发 1527(后出手必暴)');
+
+  let sCtrlFirst = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [120, 121, 101, 102]},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [220, 221, 202, 203]},
+    ],
+  }, data);
+  sCtrlFirst.fighters[0].statuses.push({id: 5, turns: 2});
+  const rCtrl1395 = stepBattle(sCtrlFirst, [120, 221], data, undefined, {meanRoll: true});
+  assert.equal(rCtrl1395.events.some(e => e.crit), false, '后手方未获得先手权，即便先手方被控也不应触发 1395(先出手必暴)');
+
+  // 对照组：A 正常出手 -> B 后出手正常触发 1527(后出手必暴)
+  let sNormal = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [120, 121, 101, 102]},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [220, 221, 202, 203]},
+    ],
+  }, data);
+  const rNorm1527 = stepBattle(sNormal, [120, 220], data, undefined, {meanRoll: true});
+  assert.equal(rNorm1527.events.some(e => e.crit), true, '先手方正常出手后，后手方应触发 1527(后出手必暴)');
+
+  // 2) 单方放弃出手（嗑药）：另一方获先手权并跳过先制等级判断（双方 _roundPriority=0，1930 连击数=1；1395 先出手必暴生效）
+  let sGiveUp = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [120, 121, 101, 102]},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [220, 221, 202, 203]},
+    ],
+  }, data);
+  const rGiveUp = stepBattle(sGiveUp, [121, {type: 'item', item: 'hp'}], data, undefined, {meanRoll: true});
+  assert.equal(rGiveUp.fighters[0]._roundPriority, 0, '对手放弃出手时跳过先制判定，双方先制归 0');
+  assert.equal(rGiveUp.fighters[1]._roundPriority, 0);
+  const hitEv = rGiveUp.events.find(e => typeof e.hits === 'number');
+  assert.equal(hitEv?.hits, 1, '对手放弃出手时先制归 0，1930 连击数应为 1');
+
+  let sGiveUpFirstCrit = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [120, 121, 101, 102]},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [220, 221, 202, 203]},
+    ],
+  }, data);
+  const rGiveUp1395 = stepBattle(sGiveUpFirstCrit, [{type: 'item', item: 'hp'}, 221], data, undefined, {meanRoll: true});
+  assert.equal(rGiveUp1395.events.some(e => e.crit), true, '对手嗑药放弃出手，另一方拿先手权并实际出手 -> 触发 1395(先出手必暴)');
+
+  // 对照组：双方都选技能时，Priority=3 正常计算 -> 1930 连击数为 1 + 3 = 4
+  let sBothMove = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100}, moveIds: [120, 121, 101, 102]},
+      {monsterId: 2, stats: {hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [220, 221, 202, 203]},
+    ],
+  }, data);
+  const rBothMove = stepBattle(sBothMove, [121, 203], data, undefined, {meanRoll: true});
+  assert.equal(rBothMove.fighters[0]._roundPriority, 3);
+  assert.equal(rBothMove.events.find(e => typeof e.hits === 'number')?.hits, 4);
+});
+
+test('时点一览 §5.1/§9 (#6): 死亡结算统一延后至死亡检查点（遗言晚于行动后、同归不误耗复活、即时复活阻断击杀补偿、回合末反同归）', () => {
+  const data = mockData();
+  data.moves.push(
+    {ID: 130, Name: 'KillWithRecoil', Category: 1, Type: 1, Power: 150, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [6], SideEffectArg: [1]},
+    {ID: 131, Name: 'Kill1286', Category: 1, Type: 1, Power: 150, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, CritRate: 0, SideEffect: [1286], SideEffectArg: []},
+    {ID: 230, Name: 'Idle230', Category: 4, Type: 1, Power: 0, MaxPP: 10, Accuracy: 100, MustHit: 1, Priority: 0, SideEffect: [], SideEffectArg: []},
+  );
+  data.monsters[0].regularMoveIds = [130, 131, 101, 102];
+  data.monsters[1].regularMoveIds = [230, 201, 202, 203];
+
+  // 1) 行动方红伤击杀对手并因反噬(6)同归于尽：
+  //    - 死亡结算延后至 resolveDeathCheckpoint：行动方触发反同归于尽保留 1 HP，不误消耗自身复活，也不触发自身死亡遗言；
+  //    - 仅真正阵亡的对手结算其 onKo 遗言（例如 capFoeHp / reflectOwnStatus / inflict）！
+  let sMutual = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {
+        monsterId: 1,
+        stats: {hp: 200, atk: 500, def: 100, spAtk: 100, spDef: 100, spd: 300},
+        moveIds: [130, 131, 101, 102],
+        traits: [{hook: 'onKo', duration: 'nTimes', n: 1, actions: [{op: 'rebirth', chancePercent: 100}]}],
+      },
+      {
+        monsterId: 2,
+        stats: {hp: 200, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100},
+        moveIds: [230, 201, 202, 203],
+        traits: [{hook: 'onKo', op: 'inflict', target: 'foe', status: '烧伤', chance: 100}],
+      },
+    ],
+  }, data);
+  sMutual = stepBattle(sMutual, [130, 230], data, undefined, {meanRoll: true});
+  assert.equal(sMutual.fighters[0].hp, 1, '反同归于尽保留行动方 1 点体力');
+  assert.equal(sMutual.fighters[1].hp, 0, '对手阵亡');
+  assert.equal(sMutual.events.some(e => e.text.includes('复活')), false, '行动方靠反同归于尽存活，不得误消耗自身复活');
+  assert.ok(sMutual.fighters[0].statuses.some(x => x.id === 3), '阵亡对手的 onKo 遗言在死亡结算时点正常触发（附加烧伤）');
+
+  // 2) 即时复活仍在 0 血当下生效：对手 100% 复活回满后，攻击方 1286(击败对手回满PP) 不会误触发
+  let sRebirth = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 1000, atk: 500, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [130, 131, 101, 102]},
+      {
+        monsterId: 2,
+        stats: {hp: 100, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100},
+        moveIds: [230, 201, 202, 203],
+        traits: [{hook: 'onKo', duration: 'nTimes', n: 1, actions: [{op: 'rebirth', chancePercent: 100}]}],
+      },
+    ],
+  }, data);
+  sRebirth.fighters[0].moves[0].pp = 2;
+  sRebirth = stepBattle(sRebirth, [131, 230], data, undefined, {meanRoll: true});
+  assert.ok(sRebirth.fighters[1].hp > 0, '对手应触发即时复活');
+  assert.equal(sRebirth.fighters[0].moves[0].pp, 2, '对手复活未算击败，1286 不应误恢复其他技能 PP');
+
+  // 3) 回合末死亡时点③ (§9)：双方均被烈焰诅咒烧至 0 血时，先手方靠反同归于尽留 1 血存活且触发落败方死亡遗言
+  let sEndMutual = createBattle({
+    seed: 1, mode: 'experimental',
+    fighters: [
+      {monsterId: 1, stats: {hp: 800, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300}, moveIds: [130, 131, 101, 102]},
+      {
+        monsterId: 2,
+        stats: {hp: 800, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100},
+        moveIds: [230, 201, 202, 203],
+        traits: [{hook: 'onKo', op: 'inflict', target: 'foe', status: '中毒', chance: 100}],
+      },
+    ],
+  }, data);
+  sEndMutual.fighters[0].hp = 50;
+  sEndMutual.fighters[1].hp = 50;
+  sEndMutual.fighters[0].statuses.push({id: 22, turns: 2});
+  sEndMutual.fighters[1].statuses.push({id: 22, turns: 2});
+  sEndMutual = stepBattle(sEndMutual, [101, 230], data, undefined, {meanRoll: true});
+  assert.equal(sEndMutual.fighters[0].hp, 1, '回合末双方同归，先手方保留 1 点体力存活');
+  assert.equal(sEndMutual.fighters[1].hp, 0);
+  assert.ok(sEndMutual.fighters[0].statuses.some(x => x.id === 1), '回合末死亡时点仅对真正阵亡方结算遗言（中毒）');
+});
 });

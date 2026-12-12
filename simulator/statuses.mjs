@@ -37,7 +37,7 @@ export const STATUS_DEFS = {
   31: {id:31, name:'砥砺', tab:3, control:false},
   32: {id:32, name:'雷解', tab:3, control:false},
   33: {id:33, name:'星哲', tab:3, control:false},
-  34: {id:34, name:'神游', tab:2, control:false},
+  34: {id:34, name:'神游', tab:1, control:true, onEnd:'shenyou'},
   35: {id:35, name:'渐冻', tab:2, control:false},
   36: {id:36, name:'狂暴', tab:3, control:false},
   37: {id:37, name:'星赎', tab:3, control:false},
@@ -465,13 +465,25 @@ export function modifyOutgoingPowerForStatus(fighter, move, power) {
   return value;
 }
 
+export function incomingWeaknessMultiplier(fighter, moveCategory) {
+  if (![1, 2].includes(moveCategory)) return 1;
+  const weakness = (fighter.statuses || []).find((s) => s.id === 11);
+  return weakness ? weaknessTakenMultiplier(weakness.turns) : 1;
+}
+
+export function incomingExtraStatusAmpMultipliers(fighter, moveCategory) {
+  if (![1, 2].includes(moveCategory)) return [];
+  const muls = [];
+  if ((fighter.statuses || []).some((s) => s.id === 23)) muls.push(1.5);
+  return muls;
+}
+
 export function incomingStatusAmpMultipliers(fighter, moveCategory) {
   if (![1, 2].includes(moveCategory)) return [];
   const muls = [];
-  const weakness = (fighter.statuses || []).find((s) => s.id === 11);
-  if (weakness) muls.push(weaknessTakenMultiplier(weakness.turns));
-  if ((fighter.statuses || []).some((s) => s.id === 23)) muls.push(1.5);
-  return muls;
+  const weakMul = incomingWeaknessMultiplier(fighter, moveCategory);
+  if (weakMul !== 1) muls.push(weakMul);
+  return muls.concat(incomingExtraStatusAmpMultipliers(fighter, moveCategory));
 }
 
 export function modifyIncomingAttackForStatus(fighter, amount, moveCategory) {
@@ -505,25 +517,25 @@ export function tickStatusesOnOpponentActionStart(holder, opponent, {damage, hea
   for (const status of [...holder.statuses]) {
     const name = STATUS_DEFS[status.id]?.name || `异常${status.id}`;
     if ([1, 2, 3].includes(status.id)) {
-      const lost = damage(holder, holder.maxHp / 8);
+      const lost = damage(holder, holder.maxHp / 8, {channel: 'trueDamage'});
       log(`${holder.name} 因${name}失去 ${lost} 点体力`);
     } else if (status.id === 4) {
-      const lost = damage(holder, 80);
+      const lost = damage(holder, 80, {channel: 'trueDamage'});
       log(`${holder.name} 因流血失去 ${lost} 点体力`);
     } else if (status.id === 10) {
       if (random() * 100 < 5) {
-        const lost = damage(holder, 50);
+        const lost = damage(holder, 50, {channel: 'trueDamage'});
         log(`${holder.name} 因混乱失去 ${lost} 点体力`);
       }
     } else if (status.id === 12) {
-      const lost = damage(holder, holder.maxHp / 8);
+      const lost = damage(holder, holder.maxHp / 8, {channel: 'trueDamage'});
       const gained = heal(opponent, lost);
       log(`${holder.name} 因寄生失去 ${lost} 点体力，${opponent.name} 恢复 ${gained} 点`);
     }
   }
 }
 
-export function tickStatusesOnRoundEnd(fighters, {damage, heal, log}) {
+export function tickStatusesOnRoundEnd(fighters, {damage, heal, applyPink, log}) {
   for (const fighter of fighters) {
     if (!fighter.statuses?.length || fighter.hp <= 0) continue;
     for (const status of [...fighter.statuses]) {
@@ -552,10 +564,14 @@ export function tickStatusesOnRoundEnd(fighters, {damage, heal, log}) {
         continue;
       }
       if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
+      // 沉默粉 / 烈焰诅咒粉（术语一览·十）：end 通用节点若回合数减少则触发 1/8 百分比伤害；宙变之殢冻结异常回合时不触发
+      if ((fighter.traitState?.leoZhoubian ?? 0) > 0) continue;
       // 沉默粉（id 25）：对手 0 血时不触发（时点一览 §7.③）
       if (status.id === 25 && fighters.length > 1 && fighters.some(other => other !== fighter && other.hp != null && other.hp <= 0)) continue;
       const name = STATUS_DEFS[status.id].name;
-      const lost = damage(fighter, fighter.maxHp / 8);
+      const raw = fighter.maxHp / 8;
+      const amt = applyPink ? applyPink(fighter, raw) : raw;
+      const lost = amt > 0 ? damage(fighter, amt, {channel: 'percent'}) : 0;
       log(`${fighter.name} 因${name}在回合结束时失去 ${lost} 点体力`);
     }
   }
@@ -578,11 +594,8 @@ export function maybeConvertFlammable(target, move, data, log, {random} = {}) {
   applyStatus(target, 3, flammable.turns, log, undefined, false, random, {convert: true});
 }
 
-function dropStage(fighter, key, log, ctx) {
-  if (ctx.canStage && !ctx.canStage(fighter, -1)) {
-    log(`${fighter.name} 免疫能力下降，变化未生效`);
-    return;
-  }
+// 衍化类异常结束转化的弱化（冰封→速-1、焚烬→命中-1、感染→双攻-1）：可叠加且无视对手免弱（术语一览·十）
+function dropStage(fighter, key, log) {
   fighter.stages[key] = Math.max(-6, Math.min(6, (fighter.stages[key] || 0) - 1));
   const names = {atk:'攻击', spAtk:'特攻', spd:'速度', accuracy:'命中'};
   log(`${fighter.name} ${names[key] || key}等级变为 ${fighter.stages[key]}`);
@@ -605,7 +618,9 @@ function resolveStatusEnd(fighter, status, ctx) {
     dropStage(fighter, 'atk', log, ctx);
     dropStage(fighter, 'spAtk', log, ctx);
   } else if (kind === 'bind') {
-    const lost = damage(fighter, fighter.maxHp / 8);
+    const raw = fighter.maxHp / 8;
+    const amt = ctx.applyPink ? ctx.applyPink(fighter, raw) : raw;
+    const lost = amt > 0 ? damage(fighter, amt, {channel: 'percent'}) : 0;
     log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
   } else if (kind === 'ice') {
     log(`${fighter.name} 的冰封结束，转化为冻伤`);
@@ -626,6 +641,10 @@ function resolveStatusEnd(fighter, status, ctx) {
   } else if (kind === 'kongding') {
     log(`${fighter.name} 的空定结束，转化为 2 回合沉默`);
     applyStatus(fighter, 25, 2, log, undefined, false, ctx.random, {convert: true});
+  } else if (kind === 'shenyou') {
+    const turns = random() < 0.5 ? 2 : 3;
+    log(`${fighter.name} 的神游结束，转化为 ${turns} 回合失神`);
+    applyStatus(fighter, 15, turns, log, undefined, false, ctx.random, {convert: true});
   }
   // Effect 2577: when the watched status ends on the fighter, drop HP to targetHp (0).
   const killAura = (fighter.effects || []).find(

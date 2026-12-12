@@ -1342,14 +1342,16 @@ test('4468 始皇帝·嬴政: 第五技能 36392 八方无人来朝（1906 限1�
   assert.equal(st.fighters[1].shield, 0, '1906 must clear foe shield');
   assert.equal(st.fighters[1].barrier, 0, '1906 must clear foe barrier');
   assert.equal(st.fighters[0].hp, 1500, '1906 must restore full HP');
+  // 自然扣 PP 位于行动结束时：1906 先回满全部技能 PP，行动结束再扣本次使用技能 36392 的 1 点 PP
   for (const m of st.fighters[0].moves) {
-    assert.equal(m.pp, m.maxPp, `1906 must restore move ${m.id} to full PP`);
+    assert.equal(m.pp, m.id === 36392 ? m.maxPp - 1 : m.maxPp, `1906 must restore move ${m.id} to full PP (used move pays -1 at action end)`);
   }
   assert.equal(yingzhengSeals(st.fighters[0]), 6, '1906 must set seals to 6 and lock against foe skill drop');
   assert.equal(st.fighters[0].traitState.yingzheng1906Used, true);
   assert.equal(st.fighters[0].traitState.yingzhengLockTurns, 6, '7-turn lock ticks once at battlePhaseEnd -> 6 left');
 
-  // Second cast in same battle must NOT re-trigger 1906!
+  // Second cast in same battle (after refilling 36392 PP) must NOT re-trigger 1906!
+  st.fighters[0].moves.find(m => m.id === 36392).pp = 1;
   st.fighters[0].hp = 500;
   st.fighters[1].shield = 300;
   st = stepBattle(st, [36392, WAIT], data);

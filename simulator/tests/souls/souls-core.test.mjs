@@ -488,10 +488,10 @@ test('塔西姆 reduces attack damage only, before shield absorption, with no pi
   const baseline=stepBattle(createBattle(plain,x.data),[1,3],x.data);
   const red=1000-baseline.fighters[1].hp;
   const reduced=stepBattle(x.state,[1,3],x.data);
-  assert.equal(1000-reduced.fighters[1].hp,Math.floor(red*0.9));
+  assert.equal(1000-reduced.fighters[1].hp,Math.ceil(Math.round(red*0.9*1e9)/1e9));
   x.state.fighters[1].shield=20;
   const shielded=stepBattle(x.state,[1,3],x.data);
-  assert.equal(1000-shielded.fighters[1].hp,Math.max(0,Math.floor(red*0.9)-20));
+  assert.equal(1000-shielded.fighters[1].hp,Math.max(0,Math.ceil(Math.round(red*0.9*1e9)/1e9)-20));
   x.data.moves[2].SideEffect=[29];x.data.moves[2].SideEffectArg=[100];
   x.state.fighters[1].shield=0;
   assert.equal(stepBattle(x.state,[3,3],x.data).fighters[1].hp,900);
@@ -511,14 +511,15 @@ test('阿谜 fires each rule once, including item turns, and start-of-turn speed
   assert.equal(last.result,'draw');assert.equal(last.fighters[0].stages.atk,3);
 });
 
-test('天狐 immunity blocks skill, soul and status-expiry stage drops, and survives round-effect removal',()=>{
+test('天狐 immunity blocks skill and soul stage drops (while derivative status-expiry drops bypass stat-down immunity), and survives round-effect removal',()=>{
   const {state,data}=fixture();
   const first=stepBattle(state,[2,4],data);
   assert.ok(Object.values(first.fighters[1].stages).every(v=>v===0));
   const x=fixture(2766,2419);x.state.fighters[0].statuses=[{id:13,turns:1}];
   assert.equal(clearRoundEffects(x.state.fighters[0]).cleared,0);
+  // 术语一览·十：衍化类异常（感染/冰封/焚烬）结束转化的弱化无视免疫能力下降（免弱）
   const expired=stepBattle(x.state,[3,3],x.data);
-  assert.equal(expired.fighters[0].stages.atk,0);assert.equal(expired.fighters[0].stages.spAtk,0);
+  assert.equal(expired.fighters[0].stages.atk,-1);assert.equal(expired.fighters[0].stages.spAtk,-1);
   const boss=structuredClone(x.initial);boss.boss=1;
   assert.equal(stepBattle(createBattle(boss,x.data),[3,2],x.data).fighters[0].stages.atk,-1);
 });
@@ -690,11 +691,11 @@ test('gender-dependent variants are exclusive and evaluate the attacker gender; 
   const male=fixture(entry(23),{gender:'male'}),female=fixture(entry(23),{gender:'female'}),unknown=fixture(entry(23));
   const m=stepBattle(male.state,[3,1],male.data),f=stepBattle(female.state,[3,1],female.data);
   const base=1000-f.fighters[0].hp;
-  assert.equal(1000-m.fighters[0].hp,Math.floor(base*0.8));
+  assert.equal(1000-m.fighters[0].hp,Math.ceil(Math.round(base*0.8*1e9)/1e9));
   assert.equal(stepBattle(unknown.state,[3,1],unknown.data).fighters[0].hp,f.fighters[0].hp);
   assert.ok(unknown.state.limitations.some(l=>l.kind==='soul-input'&&l.warnings[0].includes('性别')));
   const upgraded=fixture(entry(24),{gender:'male'});
-  assert.equal(1000-stepBattle(upgraded.state,[3,1],upgraded.data).fighters[0].hp,Math.floor(base*0.75));
+  assert.equal(1000-stepBattle(upgraded.state,[3,1],upgraded.data).fighters[0].hp,Math.ceil(Math.round(base*0.75*1e9)/1e9));
   assert.equal(upgraded.state.fighters[0].traits.length,1);
   assert.equal(makeBattleRecord(male.initial,[],male.state,male.data).initial.fighters[1].gender,'male');
 });

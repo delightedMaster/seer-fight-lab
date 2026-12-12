@@ -598,6 +598,7 @@ test('17. onKoFullRestore restores full HP and all PP when holder KOs foe and co
   const b1 = stepBattle(b0, [DUMMY_ATK, DUMMY_STATUS], data);
   assert.equal(b1.fighters[1].hp, 0);
   assert.equal(b1.fighters[0].hp, 1000, 'holder restored to full HP on KO');
+  // 死亡结算延后至行动结束之后（时点一览 §5.1 死亡结算时点）：自然扣 PP 先执行，随后 onKoFullRestore 将全部技能回满至 maxPp
   assert.ok(b1.fighters[0].moves.every(m => m.pp === m.maxPp), 'holder all moves restored to maxPp on KO');
   assert.equal(b1.fighters[0].effects.some(e => e.spec?.op === 'onKoFullRestore'), false, 'charge consumed');
 });

@@ -1,11 +1,12 @@
-// 统一攻击红伤结算管线（Issue #41）：
-//   受高伤检测（GUARD_DETECT）→ 通用增伤（AMP）→ 额外增伤（AMP_EXTRA）→ 通用特性坚硬（REDUCE_TRAIT）
-//   → 点数减伤（REDUCE_FLAT）→ 百分比减伤（REDUCE_PCT）→ 保底（FLOOR）→ 锁伤（CAP）
-//   → 挡伤/免伤（BLOCK）→ 受击检测/反伤（DETECT）→ 最终修正与护盾（FINAL_CORRECT）。
+// 统一攻击红伤结算管线（Issue #41 & 时点一览 §5.1）：
+//   早期衰弱与通用特性坚硬（REDUCE_TRAIT）→ 受高伤检测（GUARD_DETECT）→ 强袭/精神与通用增伤（AMP）
+//   → 额外增伤与新保底（AMP_EXTRA）→ 点数减伤（REDUCE_FLAT）→ 百分比减伤与魂印点数减伤（REDUCE_PCT）
+//   → 保底（FLOOR）→ 锁伤（CAP）→ 挡伤/免伤/伤转体（BLOCK）→ 受击检测/反伤（DETECT）
+//   → 最终修正与护盾（FINAL_CORRECT）。
 //
 // 被 beforeFoeSkill / 打盔等判定整段技能无效（skillNegated）或未命中时，调用方早退，本管线完全不执行，
 // 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
-import {incomingStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
+import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
@@ -40,10 +41,10 @@ import {
 } from './effects/spec-op-handlers.mjs';
 
 export const DAMAGE_PHASES = Object.freeze([
+  'REDUCE_TRAIT',
   'GUARD_DETECT',
   'AMP',
   'AMP_EXTRA',
-  'REDUCE_TRAIT',
   'REDUCE_FLAT',
   'REDUCE_PCT',
   'FLOOR',
@@ -55,10 +56,10 @@ export const DAMAGE_PHASES = Object.freeze([
 
 /** Semantic category per phase; 「使对手挡伤失效」仅打断 BLOCK 与 DETECT，不打断 AMP / MITIGATE。 */
 export const DAMAGE_CATEGORIES = Object.freeze({
+  REDUCE_TRAIT: 'MITIGATE',
   GUARD_DETECT: 'DETECT',
   AMP: 'AMP',
   AMP_EXTRA: 'AMP',
-  REDUCE_TRAIT: 'MITIGATE',
   REDUCE_FLAT: 'MITIGATE',
   REDUCE_PCT: 'MITIGATE',
   FLOOR: 'AMP',
@@ -70,15 +71,17 @@ export const DAMAGE_CATEGORIES = Object.freeze({
 
 /** Phase attribution inventory for all damage-modifying sources. */
 export const PIPELINE_SOURCE_PHASES = Object.freeze({
+  statusWeakness: 'REDUCE_TRAIT',        // 11 衰弱（时点一览 §5.1 第 4 步，早于坚硬与犀牛判红伤）
+  traitHardness: 'REDUCE_TRAIT',         // 通用特性·坚硬（时点一览 §5.1 第 5 步，早于犀牛判红伤与增伤）
   soulModifyIncomingThreshold: 'GUARD_DETECT',
+  traitOffense: 'AMP',                   // 通用特性·强袭/精神（时点一览 §5.1 第 9 步，紧接通用增伤前）
   skillGenericOutgoing: 'AMP',           // 488, 567, 999, 1021, 1086, 1152, 1198, 1357, 1360, 1439, 1472, 2003, 2183
   turnGenericAmpAura: 'AMP',             // 53, 42, 776, 827, 920, 1010, 1044 (变威力无效)
   soulAndSuitOutgoing: 'AMP',            // 魂印 / 皇御战甲 modifyOutgoing (变威力无效)
   turnExtraAmpAura: 'AMP_EXTRA',         // 693, 913, 1111, 1124 (变威力仍有效)
   skillExtraOutgoing: 'AMP_EXTRA',       // 769, 842, 986, 1048, 1103
   skillIncomingChanceMul: 'AMP_EXTRA',   // 88 概率 N 倍伤害
-  statusVulnerability: 'AMP_EXTRA',      // 11 衰弱, 23 致命诅咒 (变威力仍有效)
-  traitHardness: 'REDUCE_TRAIT',         // 通用特性·坚硬（预留乘算减伤槽位）
+  statusVulnerability: 'AMP_EXTRA',      // 23 致命诅咒 (变威力仍有效)
   skillFlatIncoming: 'REDUCE_FLAT',      // 408, 463, 624, 665, 969, 1153, 1171, 811, 1202
   soulFlatIncoming: 'REDUCE_FLAT',       // 魂印 flatIncoming
   skillPctIncomingAdd: 'REDUCE_PCT',     // 加算槽求和限 ±100: 127, 491, 599, 1265, 1548, 1584
@@ -175,6 +178,8 @@ export function runAttackDamagePipeline({
   side,
   order,
   firstSide,
+  foeTurnIndex,
+  foeMovedFirst,
   random,
   log,
   strike,
@@ -191,32 +196,46 @@ export function runAttackDamagePipeline({
     return {amount: 0, preShieldAmount: 0, blocked: false, blockedAmount: 0, convertedToHeal: 0, canReflect: false, critReflected: 0, capPinkReflected: 0, phases: traces};
   }
 
-  // 1. GUARD_DETECT (犀牛类受高伤检测，读取增伤前红伤)
+  let amount = baseAmount;
+
+  // 1. REDUCE_TRAIT (时点一览 §5.1 第 4-5 步：衰弱增伤 → 通用特性·坚硬；早于犀牛判红伤与增伤区；灵巢 2108 变威力穿坚硬)
+  const weakMul = incomingWeaknessMultiplier(target, move.Category);
+  if (weakMul !== 1) amount = Math.max(0, Math.floor(amount * weakMul));
+  const hardMul = (strike.traitHardMul ?? 1) * (strike._ignoreJianying ? 1 : characteristicHardnessMul(target));
+  if (hardMul !== 1) amount = Math.max(0, Math.floor(amount * hardMul));
+  traces.REDUCE_TRAIT = amount;
+
+  // 2. GUARD_DETECT (时点一览 §5.1 第 8 步：犀牛类受高伤检测，读取衰弱/坚硬后、通用/额外增伤前红伤)
   let traitMul = 1;
   let traitAddReducePct = 0;
   let traitFlat = 0;
   let traitCap = null;
   const firstMover = firstSide ?? order[0];
+  const defTurnIndex = foeTurnIndex !== undefined ? foeTurnIndex : (firstMover === 1 - side ? 0 : 1);
+  const defMovedFirst = foeMovedFirst !== undefined ? foeMovedFirst : (firstMover === 1 - side);
   if (target.traits?.length) {
     const guardCtx = effectContext(state, log, damage, target, self, {
-      turnIndex: firstMover === 1 - side ? 0 : 1,
+      turnIndex: defTurnIndex,
       move,
       side: 1 - side,
-      movedFirst: firstMover === 1 - side,
+      movedFirst: defMovedFirst,
+      hasFirstPriority: firstMover === 1 - side,
       crit: Boolean(strike.critHit),
       ignoreAttackImmune: Boolean(strike.ignoreAttackImmune),
       damageSuppress: Boolean(strike.damageSuppress),
     });
-    guardCtx.incoming = baseAmount;
+    guardCtx.incoming = amount;
     emit('modifyIncoming', guardCtx, target.traits);
     traitMul = guardCtx.incomingMul;
     traitAddReducePct = guardCtx.reduceAddPct ?? 0;
     traitFlat = guardCtx.incomingFlat ?? 0;
     traitCap = guardCtx.damageCap ?? null;
   }
-  traces.GUARD_DETECT = baseAmount;
+  traces.GUARD_DETECT = amount;
 
-  // 2. AMP (通用增伤：加算求和；星赐 id 29 附加 +30% 通用增伤；1558 暴击增伤光环)
+  // 3. AMP (时点一览 §5.1 第 9 步：精神/强袭特性独立乘算舍算 → 通用增伤加算求和；星赐 id 29 附加 +30% 通用增伤；1558 暴击增伤光环)
+  const offCharMul = characteristicOffenseMul(self, move.Category);
+  if (offCharMul !== 1) amount = Math.max(0, Math.floor(amount * offCharMul));
   const auraEntries = auraOutgoingEntries(self, move, target);
   const xingciAddPct = (self.statuses || []).some(s => s.id === 29) ? 30 : 0;
   let critAmpAddPct = strike.critHit ? (strike.critAmpAddPct ?? 0) : 0;
@@ -227,7 +246,7 @@ export function runAttackDamagePipeline({
       }
     }
   }
-  let amount = computeAmpPhase(baseAmount, {
+  amount = computeAmpPhase(amount, {
     ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct + critAmpAddPct,
     variablePower: Boolean(strike.variablePower),
     auraEntries,
@@ -236,11 +255,11 @@ export function runAttackDamagePipeline({
   }).amount;
   traces.AMP = amount;
 
-  // 3. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 异常 11 & 23 / 武诛高半血 +50%，对变威力保持有效)
+  // 4. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 致命诅咒 id 23 / 武诛高半血 +50%，对变威力保持有效)
   const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side});
   incomingCtx.incoming = amount;
   applySkillHook('incoming', effects, incomingCtx);
-  const statusMuls = incomingStatusAmpMultipliers(target, move.Category);
+  const statusMuls = incomingExtraStatusAmpMultipliers(target, move.Category);
   const extraMuls = [...(strike.ampExtraMuls ?? [])];
   // 武诛：自身体力高于 1/2 时受到的攻击伤害额外提升 50%（非通用乘算）
   const targetHasWuzhu = (target.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu');
@@ -267,14 +286,6 @@ export function runAttackDamagePipeline({
     amount = Math.max(amount, strike.preReduceFloor);
   }
   traces.AMP_EXTRA = amount;
-
-  // 4. REDUCE_TRAIT (通用特性·坚硬：独立乘算减伤槽位，早于强袭/精神、减伤区与保底；灵巢 2108 变威力穿坚硬)
-  const hardMul = (strike.traitHardMul ?? 1) * (strike._ignoreJianying ? 1 : characteristicHardnessMul(target));
-  if (hardMul !== 1) amount = Math.max(0, Math.floor(amount * hardMul));
-  // 特性·强袭/精神：晚于坚硬，对物攻/特攻（含变威力）独立乘算 +8%
-  const offCharMul = characteristicOffenseMul(self, move.Category);
-  if (offCharMul !== 1) amount = Math.max(0, Math.floor(amount * offCharMul));
-  traces.REDUCE_TRAIT = amount;
 
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
   const specs = collectIncomingDefenseSpecs(target, 'attack', move);
@@ -479,10 +490,11 @@ export function runAttackDamagePipeline({
       // 4808 步夜之靴 1011：免疫攻击红伤并直接扣除对手等量体力（遇带消回合的攻击技当回合直接失效）
       if (amount > 0 && !strike.ignoreAttackImmune) {
         const refCtx = effectContext(state, log, damage, target, self, {
-          turnIndex: firstMover === 1 - side ? 0 : 1,
+          turnIndex: defTurnIndex,
           move,
           side: 1 - side,
-          movedFirst: firstMover === 1 - side,
+          movedFirst: defMovedFirst,
+          hasFirstPriority: firstMover === 1 - side,
         });
         const ref1011 = tryHandle1011ReflectAtkDamage(target, self, move, amount, refCtx);
         if (ref1011.immune) {
@@ -507,10 +519,11 @@ export function runAttackDamagePipeline({
       }
       if (amount > 0) {
         const gaiaCtx = effectContext(state, log, damage, target, self, {
-          turnIndex: firstMover === 1 - side ? 0 : 1,
+          turnIndex: defTurnIndex,
           move,
           side: 1 - side,
-          movedFirst: firstMover === 1 - side,
+          movedFirst: defMovedFirst,
+          hasFirstPriority: firstMover === 1 - side,
         });
         const gaiaRes = resolveGaiaWudaoBlock(target, self, amount, {
           state, crit: Boolean(strike.critHit), canReflect: !suppressed, log, ctx: gaiaCtx,

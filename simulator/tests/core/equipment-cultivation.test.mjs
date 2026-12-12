@@ -1231,7 +1231,7 @@ test('致命一击 (543), 爆伤 (2216), 追命 (1706), 强能 (2183), 秘咒 (2
   shiliGem.state.fighters[1].stages.def = -3;
   const dNoSl = 1000 - stepBattle(shiliBase.state, [3, 1], shiliBase.data).fighters[0].hp;
   const dWithSl = 1000 - stepBattle(shiliGem.state, [3, 1], shiliGem.data).fighters[0].hp;
-  assert.equal(dWithSl, Math.floor(dNoSl * 0.76));
+  assert.equal(dWithSl, Math.ceil(Math.round(dNoSl * 0.76 * 1e9) / 1e9));
 
   // 护盾回溯Ⅴ (1800310) & 护罩回溯Ⅴ (1800315): 25% of previous round lost shield/barrier, max 120
   const backtrack = makePair({seed: 5, equipment: [{gems: {3: 1800310, 4: 1800315}}, null]});
@@ -1603,7 +1603,7 @@ test('chenxi_zhixing: incoming -10%/-20% additive reduction and foe-attack +100/
   sHighDef.fighters[0].hp = 1800;
   const highDefRes = stepBattle(sHighDef, [3, 1], data);
   const highTaken = highDefRes.events.find((e) => e.damage != null).damage;
-  assert.equal(highTaken, Math.floor(baseDmg * 0.9), 'HP >= 1/2 reduces incoming attack damage by 10%');
+  assert.equal(highTaken, Math.ceil(Math.round(baseDmg * 0.9 * 1e9) / 1e9), 'HP >= 1/2 reduces incoming attack damage by 10%');
   assert.equal(highDefRes.fighters[0].hp, 1800 - highTaken + 100, 'HP >= 1/2 after hit heals 100 HP');
 
   // 2) 恰好 1/2 体力 (1000/2000): 受击判定时不是严格低于 1/2 -> 减伤 10%；但扣血后低于 1/2 -> 即时回血 200！
@@ -1611,7 +1611,7 @@ test('chenxi_zhixing: incoming -10%/-20% additive reduction and foe-attack +100/
   sExactHalfDef.fighters[0].hp = 1000;
   const halfDefRes = stepBattle(sExactHalfDef, [3, 1], data);
   const halfTaken = halfDefRes.events.find((e) => e.damage != null).damage;
-  assert.equal(halfTaken, Math.floor(baseDmg * 0.9), 'HP === 1/2 uses base 10% incoming reduction');
+  assert.equal(halfTaken, Math.ceil(Math.round(baseDmg * 0.9 * 1e9) / 1e9), 'HP === 1/2 uses base 10% incoming reduction');
   assert.equal(halfDefRes.fighters[0].hp, 1000 - halfTaken + 200, 'dropping strictly below 1/2 triggers doubled 200 heal');
 
   // 3) 低于 1/2 体力 (999/2000): 减伤 20% 且受击后回血 200；并且验证通用加算减伤（与 50% 通用减伤效果叠加为 70%）
@@ -1619,14 +1619,14 @@ test('chenxi_zhixing: incoming -10%/-20% additive reduction and foe-attack +100/
   sLowDef.fighters[0].hp = 999;
   const lowDefRes = stepBattle(sLowDef, [3, 1], data);
   const lowTaken = lowDefRes.events.find((e) => e.damage != null).damage;
-  assert.equal(lowTaken, Math.floor(baseDmg * 0.8), 'HP < 1/2 reduces incoming attack damage by 20%');
+  assert.equal(lowTaken, Math.ceil(Math.round(baseDmg * 0.8 * 1e9) / 1e9), 'HP < 1/2 reduces incoming attack damage by 20%');
   assert.equal(lowDefRes.fighters[0].hp, 999 - lowTaken + 200, 'HP < 1/2 heals 200 HP after foe attack');
 
   const {state: sAddStack} = makeBattle({seed: 9, panel, equipment: [chenxiEquip, null]});
   sAddStack.fighters[0].hp = 999;
   sAddStack.fighters[0].effects.push({id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct: 50}});
   const stackTaken = stepBattle(sAddStack, [3, 1], data).events.find((e) => e.damage != null).damage;
-  assert.equal(stackTaken, Math.floor(baseDmg * 0.3), 'chenxi -20% stacks additively with 50% generic reduction -> 70% total');
+  assert.equal(stackTaken, Math.ceil(Math.round(baseDmg * 0.3 * 1e9) / 1e9), 'chenxi -20% stacks additively with 50% generic reduction -> 70% total');
 
   // 4) 单回合动态跨血线联动：
   // 晨曦方先处于 1050/2000，对手先手微攻打到 960 (<1/2) -> 晨曦即时回血 200 回到 1160 (>1/2) -> 晨曦方同回合后手攻击享 +20% 增伤与 200 固伤！

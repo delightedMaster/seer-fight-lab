@@ -62,7 +62,12 @@ export function applyDefensePct(specs, amount, extraMul = 1, extraAddPct = 0) {
   for (const e of specs) if (e.spec.pct != null) addPct += e.spec.pct;
   const clampedPct = Math.max(-100, Math.min(100, addPct));
   const addFactor = 1 - clampedPct / 100;
-  return Math.max(0, Math.floor(amount * addFactor * extraMul));
+  const totalFactor = addFactor * extraMul;
+  if (totalFactor === 1) return amount;
+  if (totalFactor <= 0) return 0;
+  // 减伤结果入算（舍算减少量，时点一览 §5.1 第 12 步 & 术语一览·九），增伤/易伤仍舍算；先归一化消除 IEEE-754 浮点漂移。
+  const raw = Math.round(amount * totalFactor * 1e9) / 1e9;
+  return Math.max(0, totalFactor < 1 ? Math.ceil(raw) : Math.floor(raw));
 }
 
 export function applyDefenseCap(specs, amount, ignoreCap = false) {
