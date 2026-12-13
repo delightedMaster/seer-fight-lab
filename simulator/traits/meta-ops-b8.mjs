@@ -1,6 +1,11 @@
 // Meta Batch 8 soul primitives:
 // 不灭战魂·盖亚 (4947 / effectIcon:2147), 无为觉者 (4661 / effectIcon:1862).
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, hasStatUp} from '../effects/ops.mjs';
+import {registerStayStateKeys} from './spirit-helpers.mjs';
+
+registerStayStateKeys([
+  'gaia4947:shengzhidao', 'gaia4947:dmgRed', 'gaia4947:bpeHeal', 'gaia4947:dmgRec', 'gaia4947:nextAtkPrio',
+]);
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
 import {getWudao} from '../effects/meta-batch2a.mjs';
 import {isOffFieldTargetBlocked} from '../effects/meta-batch3b.mjs';

@@ -196,7 +196,7 @@ export function runAttackDamagePipeline({
 }) {
   const traces = {};
   if (!(baseAmount > 0) && !(strike.counterRewriteAmount > 0)) {
-    return {amount: 0, preShieldAmount: 0, blocked: false, blockedAmount: 0, convertedToHeal: 0, canReflect: false, critReflected: 0, capPinkReflected: 0, phases: traces};
+    return {amount: 0, rawDamage: 0, preShieldAmount: 0, shieldAbsorbed: 0, blocked: false, blockedAmount: 0, convertedToHeal: 0, canReflect: false, critReflected: 0, capPinkReflected: 0, phases: traces};
   }
 
   let amount = baseAmount;
@@ -620,5 +620,6 @@ export function runAttackDamagePipeline({
   amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});
   traces.FINAL_CORRECT = amount;
 
-  return {amount, preShieldAmount, blocked, blockedAmount, convertedToHeal, canReflect, critReflected, capPinkReflected, phases: traces};
+  const shieldAbsorbed = Math.max(0, preShieldAmount - amount);
+  return {amount, rawDamage: baseAmount, preShieldAmount, shieldAbsorbed, blocked, blockedAmount, convertedToHeal, canReflect, critReflected, capPinkReflected, phases: traces};
 }

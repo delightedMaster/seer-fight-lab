@@ -1,4 +1,10 @@
 // Meta Batch 10A Core-4 soul primitives & helpers:
+import {registerStayStateKeys} from './spirit-helpers.mjs';
+
+registerStayStateKeys([
+  'puniElemNullFoe', 'puniXuwu', 'puniAlwaysFirstRound', 'puniSamsaraArmedRound', 'puni1240Charges', 'puni1240Denom',
+  'gtBlessAtkHits', 'gtFoeStatusBlockRound', 'gtNextCritRound', 'gtBlessArmedRound',
+]);
 // #5000 圣灵谱尼 (effectIcon:753)
 // #3577 光之惩戒·英卡洛斯 (effectIcon:881)
 // #3986 启灵元神 (effectIcon:1246)

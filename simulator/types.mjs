@@ -159,15 +159,21 @@
 
 /**
  * @typedef {Object} DamageResult
- * @property {DamageChannel} channel
+ * @property {DamageChannel | 'attribute'} channel
  * @property {number} rawDamage
+ * @property {number} preShieldAmount
  * @property {number} dealtDamage
  * @property {number} hpLoss
  * @property {number} shieldAbsorbed
  * @property {number} barrierAbsorbed
+ * @property {boolean} resisted
  * @property {boolean} prevented
+ * @property {number} blockedAmount
+ * @property {number} convertedToHeal
  * @property {boolean} survivedLethal
  * @property {boolean} crit
+ * @property {boolean} isHpAdjustment
+ * @property {string} reason
  */
 
 /**

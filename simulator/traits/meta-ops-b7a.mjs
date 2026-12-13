@@ -1,6 +1,18 @@
 // Meta Batch 7A soul primitives:
 // 萨瑞卡 (3637 / 928,1474), 怒涛·沧岚 (3740 / 1014,1932), 乌拉诺斯 (4126 / 1357), 龙琰 (4712 / 1914), 上古魔尊·库贝萨 (3741 / 1016).
 import {addStage, STAT_KEYS, typeComponents, clearStageSign} from '../effects/ops.mjs';
+import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
+
+registerStayStateKeys([
+  'uranus:bloodPact', 'uranus:bloodShield', 'uranus:paralyzeRound',
+  'longyan:statusUsed', 'longyan:prevHp', 'longyan:healEnd', 'longyan:cureWatch',
+  'canglan:shiyanTear',
+]);
+registerOnLeaveHandler('b7a:canglanEternalWater', (f) => {
+  if (f?.traitState && (f.traitState['canglan:eternalWater']?.n ?? 0) < 8) {
+    delete f.traitState['canglan:eternalWater'];
+  }
+});
 import {STATUS_DEFS} from '../statuses.mjs';
 
 function ensureTs(f) {

@@ -31,9 +31,11 @@ import {
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
+import {createDamageResult} from './damage-result.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
-import {runRegisteredOnLeave} from './traits/spirit-helpers.mjs';
+import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredTurnState, clearRegisteredSkillState} from './traits/spirit-helpers.mjs';
+registerStayStatePrefixes(['se906:']);
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentuDivine, shentuSwitchLock, hasQiaoCritGuard, consumeQiaoCritGuard} from './traits/meta-ops.mjs';
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
@@ -61,24 +63,24 @@ import {
   isLowestPpAttackMove, isHighestPpAttackMove, isStabMoveType,
 } from './traits/meta-ops-b7b.mjs';
 import {
-  gaia4947ObserveLowProbResist, gaia4947ObserveLowProbChar, resolveBuwuTurnEnd, clearGaia4947StayState,
+  gaia4947ObserveLowProbResist, gaia4947ObserveLowProbChar, resolveBuwuTurnEnd,
   isWuweiSoul, resolveWuweiFifthMove, onWuweiKill,
 } from './traits/meta-ops-b8.mjs';
 import {
   recordLeftStatusesForSide, tickSuojieEntryImm, suojieCheckIncomingPowerThreshold, suojieOnKoTransfer,
-  applySuojieEntryHandoffs, consumeSuojie2108Buff, sorenClampFoeStages, clearSorenStayState,
+  applySuojieEntryHandoffs, consumeSuojie2108Buff, sorenClampFoeStages,
   moruierOnDefeated, applyMoruierEntryBlessing, tickMoruierBlessingTurnEnd,
 } from './traits/meta-ops-b9a.mjs';
 import {
   zhaoyunHasWushuang, zhaoyunBlocksStatus, zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, zhaoyunTickTurnEnd, zhaoyunOnDefeated,
-  sateOnUseAttack, sateConsumeDustOnHit, sateObserveFoeSkill, sateDamageCapAndHeal, clearSateStayState,
+  sateOnUseAttack, sateConsumeDustOnHit, sateObserveFoeSkill, sateDamageCapAndHeal,
   xieyanBlocksPink, xieyanOnSelfAttackHit, xieyanBlocksClearOnFoeNoSkill, procXieyanMarksAfterDamage, flushXieyanAnnihilateEnd,
 } from './traits/meta-ops-b9b.mjs';
 import {
-  puniHasSoulAlwaysFirst, puniConsumeElemNullFoe, puniClearOnLeave,
+  puniHasSoulAlwaysFirst, puniConsumeElemNullFoe,
   puniCaptureActionSnapshot, puniTrySamsaraSurvive, puniResolveSamsaraTurnEnd,
   guangtangMinTypeMultiplier, guangtangTryHolyBlessingSurvive, guangtangFoeStatusBlocked,
-  guangtangHasNextCrit, guangtangClearOnLeave,
+  guangtangHasNextCrit,
   isQilingFighter, qilingApplyInitialShields, qilingOnFoeVoluntarySwitch,
   qilingTriggerSacredMarkBattleEnd, qilingIsBanished, qilingClearBanishOnLeave,
   isMaluodisiFighter, effectiveMaxHpOf, maluodisiHasNextCrit, maluodisiTryRebirth,
@@ -87,8 +89,8 @@ import {
 } from './traits/meta-ops-b10a.mjs';
 import {
   mixiuliApplyCharm, mixiuliTryConsumeCharmForMove, mixiuliHasMustHit,
-  leonidaClearZhoubianOnLeave, leonidaTrySundialNullify,
-  gelaoruiTryBreakAttackImmunity, gelaoruiClearOnLeave, gelaoruiRecordParalysisEvent,
+  leonidaTrySundialNullify,
+  gelaoruiTryBreakAttackImmunity, gelaoruiRecordParalysisEvent,
   gelaoruiOnFoeSkillTrigger, gelaoruiBlocksFoeStatusHitEffects, gelaoruiFoeAtkPriCappedZero,
 } from './traits/meta-ops-b10b.mjs';
 import {
@@ -101,16 +103,16 @@ import {
   consumeGelaorui2553NullNextSkill, tryTriggerGelaorui2552OnStatusMove,
 } from './effects/meta-batch10b.mjs';
 import {
-  bailuoBlocksFoeKoEffects, bailuoPercentDamageScale, bailuoClearOnLeave,
+  bailuoBlocksFoeKoEffects, bailuoPercentDamageScale,
   isSishaGuilingActive, tickSishaGuilingTurnEnd,
   huanyuanHasMustHit, huanyuanStatBonus, huanyuanOnDeath,
   huanyuanRunTransferredTurnStart, huanyuanRunTransferredTurnEnd,
-  keleifudeActionPhaseEnd, keleifudeClearOnLeave,
-  tiantangOnStatusApplied, tiantangOptimalOffenseMult, tiantangOptimalDefenseMult, tiantangClearOnLeave,
+  keleifudeActionPhaseEnd,
+  tiantangOnStatusApplied, tiantangOptimalOffenseMult, tiantangOptimalDefenseMult,
 } from './traits/meta-ops-b11a.mjs';
 import {
   isYingzhengFighter, yingzhengCapsFoePriority, yingzhengHasJunlinMustHitCrit,
-  yingzhengRecordFoeVoluntarySwitch, yingzhengIsSelfSwitchBlocked, yingzhengOnLeave, yingzhengOnKo,
+  yingzhengRecordFoeVoluntarySwitch, yingzhengIsSelfSwitchBlocked, yingzhengOnKo,
   younasiOnSkillDamaged,
 } from './traits/meta-ops-b11b.mjs';
 import {
@@ -121,8 +123,8 @@ import {
   runMetaBatch11BSpecOp, applyHealReduce,
 } from './effects/meta-batch11b.mjs';
 import {
-  isKenzhateFighter, onKenzhateFoeUseSkill, kenzhateShouldEvade, kenzhateClearOnLeave,
-  isXinghuangFighter, applyXinghuangBlessingHeal, clearXinghuangProtectionOnSwitch,
+  isKenzhateFighter, onKenzhateFoeUseSkill, kenzhateShouldEvade,
+  isXinghuangFighter, applyXinghuangBlessingHeal,
   xinghuangTickProtectionTurnEnd, xinghuangImmuneFixedPercent,
   consumeXinghuang1098AtkPrioHit, triggerXinghuangFury,
   runPishenBenchFeatherRescue,
@@ -147,7 +149,7 @@ import {
   keerdePriorityIgnoreCap, isCangyueying1718, cangyueyingPreSkill,
 } from './traits/meta-ops-b13.mjs';
 import {
-  weiyueOnFoeBeforeSkill, weiyueClearOnLeave, weiyueHealFactor, weiyuePinkDamageMul,
+  weiyueOnFoeBeforeSkill, weiyueHealFactor, weiyuePinkDamageMul,
   xingliOnBeforeAttack,
   isMhwt2038, mhwtHasBao, mhwtObserveFoeStatusChance, mhwtOnAfterSkill, mhwtOnAttackDamaged,
   mhwtOnSelfRoundCleared, mhwtTryPoAnChuanQiong, mhwtOnLeave,
@@ -1324,23 +1326,7 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
     f.type = f.baseType;
     delete f._tempDragonType;
   }
-  clearGaia4947StayState(f);
-  clearSorenStayState(f);
-  clearSateStayState(f);
-  puniClearOnLeave(f);
-  guangtangClearOnLeave(f);
-  gelaoruiClearOnLeave(f);
-  leonidaClearZhoubianOnLeave(f);
-  bailuoClearOnLeave(f);
-  keleifudeClearOnLeave(f);
-  tiantangClearOnLeave(f);
-  yingzhengOnLeave(f);
-  weiyueClearOnLeave(f);
   if (switchCtx?.state) mhwtOnLeave(switchCtx.state, switchCtx.side ?? -1, f, switchCtx.foe, 'switch', switchCtx.log);
-  if (f.traitState) {
-    delete f.traitState['lusiwang:starSea'];
-    delete f.traitState['archangel:zeroAtk'];
-  }
   runRegisteredOnLeave(f, switchCtx);
   if (switchCtx?.foe?.effects?.length) {
     switchCtx.foe.effects = switchCtx.foe.effects.filter(e => !e.spec?.boundToCaster);
@@ -1351,39 +1337,8 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
   }
   delete f._shenhunIgnoreStatus;
   if (f.traitState) {
-    for (const k of Object.keys(f.traitState)) {
-      if (k.startsWith('se906:')) delete f.traitState[k];
-    }
-    delete f.traitState['qiao:clearRoundAtk'];
-    delete f.traitState['qiao:lastCat'];
-    delete f.traitState['mark:qiaoFirst'];
-    delete f.traitState['mark:qiaoSamePrio'];
-    delete f.traitState['star:dialGuard'];
-    delete f.traitState['star:nextStarQiRound'];
-    delete f.traitState['shenhun:activeFreeSlots'];
-    delete f.traitState['shenhun:nextFreeSlots'];
-    delete f.traitState['uranus:bloodPact'];
-    delete f.traitState['uranus:bloodShield'];
-    delete f.traitState['uranus:paralyzeRound'];
-    delete f.traitState['longyan:statusUsed'];
-    delete f.traitState['longyan:prevHp'];
-    delete f.traitState['longyan:healEnd'];
-    delete f.traitState['longyan:cureWatch'];
-    delete f.traitState['yueying:dongtianji'];
-    delete f.traitState['yueying:biantianji'];
-    delete f.traitState['yueying:xuntianji'];
-    delete f.traitState['canglan:shiyanTear'];
-    if ((f.traitState['canglan:eternalWater']?.n ?? 0) < 8) {
-      delete f.traitState['canglan:eternalWater'];
-    }
-    // 圣光莫妮卡：宁界之律 < 5 道下场消失，达到 5 道后层数不再变化（下场保留）
-    if ((f.traitState['counter:ningjie']?.n ?? 0) < 5) {
-      delete f.traitState['counter:ningjie'];
-    }
     // 武心婵：三色龙鳞下场保留，白色龙鳞(bit 8)下场不保留且消失时消除对手回合/强化/护盾护罩
     clearWuxinWhiteScaleOnSwitchOut(f, switchCtx?.foe, switchCtx ?? {});
-    kenzhateClearOnLeave(f);
-    clearXinghuangProtectionOnSwitch(f);
     if (f.traits?.length && switchCtx?.state) {
       emit('onSwitchOut', {
         self: f,
@@ -1972,7 +1927,10 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
     lastTriggered:null, approx:false,
     channel:extra.channel??null, source:extra.source??null, damageAmount:extra.damageAmount??0, reflected:extra.reflected??false,
-    random:()=>battleRandom(state), heal:restore, damage, log,
+    damageResult:extra.damageResult??null,
+    random:()=>battleRandom(state), heal:restore, damage,
+    damageDetailed: typeof damage?.detailed === 'function' ? damage.detailed : undefined,
+    log,
     onStatusChance:(attacker, victim, chancePct)=>{
       onStatusChanceXuanwu(state, attacker, victim, chancePct, log);
       mhwtObserveFoeStatusChance(state, attacker, chancePct, log);
@@ -2349,21 +2307,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         delete f._shentu2610NotedThisZero;
         if (koSide >= 0) {
           if (isQilingFighter(f)) qilingClearBanishOnLeave(state, koSide);
-          puniClearOnLeave(f);
-          guangtangClearOnLeave(f);
-          gelaoruiClearOnLeave(f);
           if (f.traitState?.leoZhoubian > 0) {
             f.traitState._leoZhoubianOnKo = f.traitState.leoZhoubian;
           }
-          leonidaClearZhoubianOnLeave(f);
-          bailuoClearOnLeave(f);
-          keleifudeClearOnLeave(f);
-          tiantangClearOnLeave(f);
-          yingzhengOnLeave(f);
-          kenzhateClearOnLeave(f);
-          clearXinghuangProtectionOnSwitch(f);
+          runRegisteredOnLeave(f, { state, side: koSide, reason: 'ko', log });
           keerdeClearSushuang(f, log);
-          weiyueClearOnLeave(f);
           if (mhwtHasBao(f)) {
             f.vanished = true;
             log(`${f.name} 因「曝」被击败并消逝`);
@@ -2471,57 +2419,71 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     return false;
   }
   // Every other HP loss (fixed, percent, status ticks, recoil) passes the holder's modifyDamage hook first.
-  function damage(f,n,meta){
-    let amount=n;
-    if (isBlockedOffFieldToOnField(state, meta?.source, f)) return 0;
+  function damageDetailed(f,n,meta){
+    const channel = meta?.channel ?? 'direct';
+    const rawDamage = Math.max(0, Math.floor(n ?? 0));
+    let amount = n;
+    let preShieldAmount = rawDamage;
+    let barrierAbsorbed = 0;
+    if (isBlockedOffFieldToOnField(state, meta?.source, f)) {
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'off_field_blocked'});
+    }
     const fSide = fs.indexOf(f);
-    const isPink = meta?.channel === 'fixed' || meta?.channel === 'percent';
-    if (isPink && fSide >= 0 && !meta.ignoreImmunity && state.sideState?.[fSide]?.armorPinkUntil >= state.round) return 0;
+    const isPink = channel === 'fixed' || channel === 'percent';
+    if (isPink && fSide >= 0 && !meta.ignoreImmunity && state.sideState?.[fSide]?.armorPinkUntil >= state.round) {
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'armor_pink'});
+    }
     const srcSide = meta?.source ? fs.indexOf(meta.source) : (fSide >= 0 ? 1 - fSide : -1);
     const shenhunBypass = isPink && Boolean(meta?.source) && meta.source !== f
-      && srcSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, srcSide, meta.channel);
+      && srcSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, srcSide, channel);
     const benchBypass = isPink && Boolean(meta?.source) && meta.source !== f
       && (Boolean(meta?.ignoreImmunity) || shenhunBypass);
     if (fSide >= 0 && (state.sideState?.[fSide]?.foeNoDmgStatusTurns ?? 0) > 0 && meta?.source === fs[1 - fSide]) {
-      return 0;
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'foe_no_dmg'});
     }
     if (isPink) {
       amount = Math.max(0, Math.floor(amount));
-      if (amount <= 0) return 0;
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage: 0, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'zero'});
+      }
       // ── 粉伤独立管线（官方顺序）：抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 ──
       // 1. 抗性免减 (RESIST)
       if (!shenhunBypass && !meta?.ignoreResistance) {
         if (!meta?._xinghuangFuryBypass && xinghuangImmuneFixedPercent(f, state)) {
           log(`${f.name} 免疫固定与百分比伤害（抗性视为 100%）`);
-          return 0;
+          return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
         }
         if (hasHunyuanFullPinkResist(f, state, fSide)) {
           log(`${f.name} 固定/百分比伤害抗性视为 100%，本次伤害归零`);
-          return 0;
+          return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
         }
-        amount = applyDamageResistance(f, amount, meta.channel);
+        amount = applyDamageResistance(f, amount, channel);
       }
-      if (amount <= 0) return 0;
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
+      }
       // 2. 免疫粉伤 / 免疫并反弹 (IMMUNE)
       if (!benchBypass && fSide >= 0 && (state.sideState?.[fSide]?.xinMarkTurns ?? 0) > 0) {
         log(`${f.name} 因辛之印记免疫固定与百分比伤害`);
-        return 0;
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
       }
-      if (!benchBypass && xieyanBlocksPink(f, state, meta.channel)) {
-        log(`${f.name} 形态免疫了本次${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
-        return 0;
+      if (!benchBypass && xieyanBlocksPink(f, state, channel)) {
+        log(`${f.name} 形态免疫了本次${channel === 'percent' ? '百分比' : '固定'}伤害`);
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
       }
       if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, null, log)) {
-        return 0;
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
       }
-      if (!benchBypass && !meta?._shenhunRecoil && shenhunChannelImmune(f, state, meta.channel)) {
-        log(`${f.name} 处于神灵系，神魂之器免疫了${meta.channel === 'percent' ? '百分比' : '固定'}伤害`);
+      if (!benchBypass && !meta?._shenhunRecoil && shenhunChannelImmune(f, state, channel)) {
+        log(`${f.name} 处于神灵系，神魂之器免疫了${channel === 'percent' ? '百分比' : '固定'}伤害`);
         shenhunApplyRecoil(state, f, amount, damage, log);
-        return 0;
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
       }
       // 3. 百分比免减 (REDUCE_EXTRA：技能/状态/装备/魂印乘算连乘)
       amount = incomingAdjust(f, {kind: 'pink', amount, log, ignoreImmunity: benchBypass});
-      if (amount <= 0) return 0;
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'reduced_to_zero'});
+      }
       if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
         amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
       }
@@ -2543,9 +2505,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         amount = Math.floor(amount * 0.01); // 天启星魂星盘转动：固/粉伤额外减少 99%
       }
       if (!benchBypass && amount > 0) {
-        const xtScale = xituoPinkDamageScale(f, meta.channel, state);
+        const xtScale = xituoPinkDamageScale(f, channel, state);
         if (xtScale !== 1) amount = Math.floor(amount * xtScale);
-        if (meta.channel === 'fixed') {
+        if (channel === 'fixed') {
           const akeScale = akeFixedDamageScale(f, state);
           if (akeScale !== 1) amount = Math.floor(amount * akeScale);
         }
@@ -2553,7 +2515,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           amount = Math.floor(amount * 0.75);
         }
       }
-      if (amount > 0 && meta.channel === 'percent' && meta?.source) {
+      if (amount > 0 && channel === 'percent' && meta?.source) {
         const wangScale = bailuoPercentDamageScale(f, meta.source, state);
         if (wangScale !== 1) amount = Math.floor(amount * wangScale);
       }
@@ -2561,7 +2523,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (f.traits?.length && amount > 0) {
         const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
         const mod = effectContext(state, log, damage, f, foeF, {
-          channel: meta.channel,
+          channel,
           source: meta?.source ?? null,
           damageAmount: n,
           reflected: Boolean(meta?.reflected),
@@ -2571,7 +2533,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         if (mod.incomingMul !== 1) amount = Math.max(0, Math.floor(amount * mod.incomingMul));
         if (mod.damageCap != null) modDamageCap = Math.max(0, Math.floor(mod.damageCap));
       }
-      if (amount <= 0) return 0;
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'reduced_to_zero'});
+      }
       // 4. 粉伤提升 (AMP：排在所有免减之后、锁粉与护罩之前)
       if (!meta?._pinkAmped) amount = applyPinkOutgoingAmp(meta?.source, amount);
       const wyPinkMul = weiyuePinkDamageMul(meta?.source, state);
@@ -2586,18 +2550,26 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (modDamageCap != null && amount > modDamageCap) {
         amount = modDamageCap;
       }
-      // 6. 护罩吸收 (HOOD：最后消费护罩，全额吸收则不落到本体)
+      preShieldAmount = amount;
+      // 6. 护罩吸收 (HOOD：最后消费护罩，全额吸收则不落到本体；护罩吸收 ≠ 免疫粉伤)
       if (amount > 0 && !meta?.ignoreBarrier) {
         ensureGuardFields(f);
         const beforeB = f.barrier ?? 0;
+        const beforeBarrierAmt = amount;
         amount = absorbResource(f, 'barrier', amount, '护罩', log);
+        barrierAbsorbed = Math.max(0, beforeBarrierAmt - amount);
         if (beforeB > 0 && f.barrier === 0 && fSide >= 0) {
           procBarrierBreakAuras(f, fs[1 - fSide], log);
         }
       }
-      if (amount <= 0) return 0;
+      if (amount <= 0) {
+        return createDamageResult({
+          channel, rawDamage, preShieldAmount, dealtDamage: 0, hpLoss: 0, barrierAbsorbed,
+          prevented: false, resisted: false, reason: barrierAbsorbed > 0 ? 'barrier_absorbed' : 'zero',
+        });
+      }
     }
-    if (meta?.channel === 'attribute' && amount > 0 && meta?.source) {
+    if (channel === 'attribute' && amount > 0 && meta?.source) {
       const attrEff = state.data && meta.moveType != null ? effectiveness(meta.moveType, f.type, state.data) : 1;
       amount = sateDamageCapAndHeal(f, meta.source, null, amount, attrEff, {
         state, data: state.data, ignoreDamageCap: false,
@@ -2618,6 +2590,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
       if(mod.damageCap!=null && amount>mod.damageCap) amount=Math.max(0,Math.floor(mod.damageCap));
     }
+    if (!isPink) preShieldAmount = Math.max(0, Math.floor(amount));
     if (amount > 0 && activeActor >= 0 && f === fs[1 - activeActor] && meta?.source === fs[activeActor]) {
       const prevSkill = f.roundSkillDmg?.r === state.round ? f.roundSkillDmg.n : 0;
       f.roundSkillDmg = {r: state.round, n: prevSkill + Math.floor(amount)};
@@ -2633,11 +2606,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const finalAmt = needsSurvive
       ? soulSurvive(f, meta?.source ?? fs[1 - Math.max(0, fSide)], amount, 0, null, Math.max(0, 1 - fSide), amount)
       : amount;
+    const survivedLethal = Boolean(needsSurvive && finalAmt < amount);
     const dealt = loseHp(f, finalAmt);
     if (dealt > 0 && meta?.source && meta.source !== f) {
       younasiOnSkillDamaged(f, dealt, state, log);
     }
-    if (dealt > 0 && meta?.channel === 'trueDamage') {
+    if (dealt > 0 && channel === 'trueDamage') {
       state.roundTrueDmg = (state.roundTrueDmg ?? 0) + dealt;
       if (keerdeOnTrueDamageTaken(f, dealt, state, log)) {
         meta._keerdeCounted = true;
@@ -2653,15 +2627,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       grantAttackImmune(meta.source, {hits: 1}, log);
     }
     // 砥砺 (id 31)：受到真实伤害后若本回合未执行过附加异常状态的效果则增加此伤害值 80% 的体力（不受减疗/封回血）
-    if (dealt > 0 && f.hp > 0 && meta?.channel === 'trueDamage' && hasDili(f) && !(f.roundInflictIds?.length)) {
+    if (dealt > 0 && f.hp > 0 && channel === 'trueDamage' && hasDili(f) && !(f.roundInflictIds?.length)) {
       const addHp = Math.floor(dealt * 0.8);
       if (addHp > 0) {
         const g = restore(f, addHp);
         if (g > 0) log(`${f.name} 触发砥砺，增加 ${g} 点体力`);
       }
     }
-    return dealt;
+    return createDamageResult({
+      channel, rawDamage, preShieldAmount, dealtDamage: amount, hpLoss: dealt,
+      barrierAbsorbed, survivedLethal,
+      reason: dealt > 0 ? 'ok' : (survivedLethal ? 'survived_lethal' : 'zero'),
+    });
   }
+  function damage(f,n,meta){
+    return damageDetailed(f,n,meta).hpLoss;
+  }
+  damage.detailed = damageDetailed;
   // 镇世·乔特鲁德 玄源之㡣：造成任意非致死伤害后，若自身最大体力 20% > 对手当前体力，
   // 牺牲玄源以体力消耗方式将对手体力归 0（可穿常规免死），并仅提升自身 20% 体力上限（不回血）
   function tryQiaoXuanyuanExecute(attacker, victim, dealtAmt) {
@@ -3656,6 +3638,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log(`${target.name} 受镇世神岳·玄武庇护，系别无法被对手剥离`);
       }
     }
+    let attackResult = null;
     if(striking) {
       const shieldBeforePipe = target.shield ?? 0;
       const targetSide = 1 - i;
@@ -3702,6 +3685,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (pipe.convertedToHeal > 0) {
         const healedHp = heal(target, pipe.convertedToHeal, {allowZeroHp: true});
         log(`${target.name} 将受到的 ${pipe.convertedToHeal} 点攻击伤害转化为自身体力，恢复 ${healedHp} 点体力`);
+        attackResult = createDamageResult({
+          channel: 'red', rawDamage: incoming, preShieldAmount: pipe.preShieldAmount, dealtDamage: 0, hpLoss: 0,
+          shieldAbsorbed: pipe.shieldAbsorbed, prevented: true, convertedToHeal: pipe.convertedToHeal,
+          crit: critHit, reason: 'converted_to_heal',
+        });
       } else {
         // 特性·瞬杀：攻击命中且未被狮盔拦截时判定，改血节点早于红伤落实（可被对手保命/留1血响应）
         let effectivePipeAmt = pipe.amount;
@@ -3729,6 +3717,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         const piped = soulSurvive(target, self, enduresLethal(target, effectivePipeAmt, {attackerEndure: strike.enduresFoe === true, treatAsLethal: spTreatAsLethal, log}), turn, move, i, totalHitAmount);
         strikeDamage += effectivePipeAmt;
         dealt = loseHp(target, piped);
+        const survivedRedLethal = effectivePipeAmt > 0 && piped < effectivePipeAmt;
+        attackResult = createDamageResult({
+          channel: 'red', rawDamage: incoming, preShieldAmount: pipe.preShieldAmount,
+          dealtDamage: effectivePipeAmt, hpLoss: dealt, shieldAbsorbed: pipe.shieldAbsorbed,
+          prevented: Boolean(pipe.blocked), blockedAmount: pipe.blockedAmount,
+          survivedLethal: survivedRedLethal, crit: critHit,
+          reason: pipe.blocked ? 'blocked' : (dealt > 0 ? 'ok' : (pipe.shieldAbsorbed > 0 ? 'shield_absorbed' : 'zero')),
+        });
         if (effectivePipeAmt > 0 || dealt > 0) {
           target._roundRedDmgTaken = (target._roundRedDmgTaken ?? 0) + Math.max(dealt, effectivePipeAmt);
         }
@@ -3808,13 +3804,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       applySkillHook('afterAttackDamage', effects, effectContext(state, log, damage, self, target, {
         turnIndex: moveTurnIndex, move, side: i, dealt, strikeDamage, strike, hit: true,
         crit: critHit, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio, targetHpBefore: hpBeforeHit,
+        damageResult: attackResult,
       }, data));
     }
     // Damage-based recovery uses actual attack HP loss.
     // No shield absorption/overkill/pink/true/DoT amounts enter this event.
     // A multi-hit move emits once, with the sum of HP removed by every hit that landed.
     if(dealt>0 && self.hp>0 && self.traits?.length)
-      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:moveTurnIndex,move,side:i,dealt,crit:critHit,hit:true,movedFirst:actorMovedFirst,hasFirstPriority:hasFirstPrio,targetHpBefore:hpBeforeHit}),self.traits);
+      emit('afterAttackDamage',effectContext(state,log,damage,self,target,{turnIndex:moveTurnIndex,move,side:i,dealt,crit:critHit,hit:true,movedFirst:actorMovedFirst,hasFirstPriority:hasFirstPrio,targetHpBefore:hpBeforeHit,damageResult:attackResult}),self.traits);
     if (attackResolved && [1, 2].includes(move.Category) && hasOnHitAura(target))
       procOnHit(target, effectContext(state, log, damage, target, self, {turnIndex:foeTurnIndex, move, side:1-i, movedFirst:foeMovedFirst, hasFirstPriority:!hasFirstPrio}));
     if (attackResolved) {
@@ -3883,6 +3880,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       _convertedAttackResolved: Boolean(strike._convertedAttackResolved),
       damageCapped: strike.damageCapped,
       actionPriority: priority[i],
+      damageResult: attackResult,
     }, data);
     // 技能命中时（晚于初伤、早于技效）：4421 赵云吸3/6项能力+3分支状态结算（含属性技能）；4554 圣谕邪魇按形态附加圣诰/邪诲
     if (self.hp > 0 && target.hp > 0) {
@@ -4066,6 +4064,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       delete slot._wasHighestPpAtk;
       delete slot._wasLowestPpAtk;
       delete slot._pp2569Handled;
+      clearRegisteredSkillState(self);
+      clearRegisteredSkillState(target);
       if (self.hp > 0) {
         applyXinghuangBlessingHeal(self, state, effectContext(state, log, damage, self, target, {side: i}, data), log);
       }
@@ -4170,6 +4170,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (foeTe && foeTe._statUpClearedCount > 0) flushSpecStatUpCleared(foeTe, f, effectContext(state, log, damage, foeTe, f, {}));
   }
   endTraitTurn(endOrder.filter(f => f.hp > 0), state.round);
+  for (const f of endOrder) clearRegisteredTurnState(f);
   benchSnap = syncBenchGuard(state, benchSnap, log);
   // 辰律（雷伊 568）：己方获得辰律的当回合结束后消除对手回合类效果、能力提升并令其麻痹
   resolveChenlvTurnEnd(state, (f, foe) => effectContext(state, log, damage, f, foe, {}));
@@ -4944,6 +4945,7 @@ export function replayObservedTurn(state, observedTurn, data) {
 
   // 7) Simulator's exact round-end trait/sideState/effect & guard timers tick
   endTraitTurn(fs.filter(f => f && f.hp > 0), state.round);
+  for (const f of fs) clearRegisteredTurnState(f);
   for (let s = 0; s < 2; s++) {
     const ss = state.sideState?.[s];
     if (ss?.xinMarkTurns > 0 && ss.xinMarkTurns <= xinPreRound[s]) ss.xinMarkTurns -= 1;

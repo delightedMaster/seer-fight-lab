@@ -1,4 +1,10 @@
 // Meta Batch 12A Soul Primitives & Helpers:
+import { registerStayStateKeys } from './spirit-helpers.mjs';
+
+registerStayStateKeys([
+  'kenzhateImmRound', 'kenzhateEvadeRound', 'kenzhateClearRoundAtEnd', 'kenzhateBoostRound', 'kenzhateTurnEndRunRound',
+  'xinghuangProtectActive', 'xinghuangProtectTurns',
+]);
 // 1. #4749 对神兵器肯扎特 (effectIcon:1953)
 // 2. #3291 瀚宇星皇 (effectIcon:622)
 // 3. #4732 闪光皮神 (effectIcon:1930)

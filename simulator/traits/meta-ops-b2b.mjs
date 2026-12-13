@@ -1,5 +1,13 @@
 // Meta Top 20 Batch 2B soul primitives: 神觉·米斯蒂克 (1878), 极渊DS-001 (1987), 圣光莫妮卡 (2072), 蓓丽安特 (1844).
 import {applyChanneledDamage, addStage, STAT_KEYS, typeComponents} from '../effects/ops.mjs';
+import {registerOnLeaveHandler} from './spirit-helpers.mjs';
+
+// 圣光莫妮卡：宁界之律 < 5 道下场消失，达到 5 道后层数不再变化（下场保留）
+registerOnLeaveHandler('b2b:ningjie', (f) => {
+  if (f?.traitState && (f.traitState['counter:ningjie']?.n ?? 0) < 5) {
+    delete f.traitState['counter:ningjie'];
+  }
+});
 import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
 import {addChiyongLock, chiyongLayers, ningjieLayers, qionghuaLayers} from '../effects/meta-batch2b.mjs';
 import {hasDs001ResonanceMatch, hasDs001Turbulence} from '../equipment/characteristics.mjs';

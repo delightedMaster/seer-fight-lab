@@ -5,6 +5,10 @@
 // #4355 终末大天使 (effectIcon:1579)
 // #4648 星光·鲁斯王 (effectIcon:1848)
 import {STAT_KEYS, addStage, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage} from '../effects/ops.mjs';
+import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
+
+registerStayStateKeys(['lusiwang:starSea', 'archangel:zeroAtk']);
+registerOnLeaveHandler('b14:weiyue', f => weiyueClearOnLeave(f));
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
 import {typeComponents} from '../effects/ops.mjs';
 import {applyTypedSoulDamage} from './meta-ops-b7a.mjs';

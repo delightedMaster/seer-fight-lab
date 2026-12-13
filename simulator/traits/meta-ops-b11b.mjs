@@ -1,6 +1,9 @@
 import {
   STAT_KEYS, addStage, applyChanneledDamage, hasStatUp,
 } from '../effects/ops.mjs';
+import { registerStayStateKeys } from './spirit-helpers.mjs';
+
+registerStayStateKeys(['yingzhengJunlinUsedThisEntry', 'yingzhengLockTurns']);
 import {
   STATUS_DEFS, applyStatusResult, engineStatusFromClient,
 } from '../statuses.mjs';

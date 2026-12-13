@@ -2,6 +2,7 @@
 // Logging stays with the caller so skill text can stay byte-for-byte.
 import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
+import {createDamageResult} from '../damage-result.mjs';
 import {findFighterSide, hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
 import {
   applyPinkOutgoingAmp,
@@ -108,6 +109,52 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
 }
 
 // Drain removes HP directly and heals the attacker by the HP actually removed.
+/**
+ * Same channel/rules as `applyChanneledDamage`, returning a read-only `DamageResult`
+ * so callers can distinguish immunity/resistance (`prevented`/`resisted`) from barrier absorption (`barrierAbsorbed`).
+ */
+export function applyChanneledDamageResult(ctx, target, amount, channel, extraMeta = null) {
+  let effectiveChannel = channel;
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
+    ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
+    return createDamageResult({channel: effectiveChannel, rawDamage: amount, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'subjugated'});
+  }
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223 && (ctx.self?.traitState?.['counter:shentu']?.n ?? 0) > 0) {
+    effectiveChannel = 'trueDamage';
+  }
+  const attSide = ctx.side ?? findFighterSide(ctx.state, ctx.self);
+  const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
+    && attSide >= 0
+    && !isOffFieldTargetBlocked(ctx.state)
+    && hasAliveBenchShenhun(ctx.state, attSide, effectiveChannel);
+  let effectiveAmount = amount;
+  let pinkAmped = false;
+  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && !ctx.state) {
+    effectiveAmount = applyPinkOutgoingAmp(ctx.self, effectiveAmount);
+    pinkAmped = true;
+  }
+  const meta = {
+    channel: effectiveChannel,
+    source: ctx.self,
+    ...(pinkAmped ? {_pinkAmped: true} : {}),
+    ...(benchBypass ? {ignoreImmunity: true, ignoreResistance: true} : {}),
+    ...(extraMeta || {}),
+  };
+  const runDetailed = (tgt, amt) => {
+    if (typeof ctx.damageDetailed === 'function') return ctx.damageDetailed(tgt, amt, meta);
+    const hpLoss = ctx.damage(tgt, amt, meta);
+    return createDamageResult({channel: effectiveChannel, rawDamage: amt, preShieldAmount: amt, dealtDamage: hpLoss, hpLoss, reason: hpLoss > 0 ? 'ok' : 'zero'});
+  };
+  if (effectiveChannel === 'trueDamage') return runDetailed(target, ctx.applyTrue(target, effectiveAmount));
+  if (effectiveChannel === 'direct') return runDetailed(target, effectiveAmount);
+  const rawPink = typeof ctx.applyPink === 'function' ? ctx.applyPink(target, effectiveAmount) : Math.max(0, Math.floor(effectiveAmount));
+  const res = runDetailed(target, rawPink);
+  if (effectiveChannel === 'fixed' && res.hpLoss > 0 && ctx.state) {
+    ctx.state.roundFixedDmg = (ctx.state.roundFixedDmg ?? 0) + res.hpLoss;
+  }
+  return res;
+}
+
 export function drainFrom(ctx, target, amount) {
   const removed = applyChanneledDamage(ctx, target, amount, 'direct');
   const gained = ctx.heal(ctx.self, removed);
