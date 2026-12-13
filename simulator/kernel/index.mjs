@@ -1,0 +1,65 @@
+/**
+ * Public Spirit Authoring Kernel API (`simulator/kernel/index.mjs`).
+ *
+ * New spirit batches (Batch 15+) can import all extensible engine registries from this single entry:
+ *   - Scoped State Lifecycle: `registerStayStateKeys`, `registerTurnStateKeys`, `registerSkillStateKeys`, `registerOnLeaveHandler`
+ *   - Cross-Spirit Rules: `RULE_CHANNELS`, `registerRule`, `queryRuleAny`, `applyRuleMultipliers`
+ *   - Pure-Enqueue Events: `BATTLE_EVENTS`, `registerEventWatcher`, `emitBattleEvent`, `drainBattleEvents`
+ *   - Read-Only Damage Results: `createDamageResult`, `wasDamagePreventedOrResisted`, `wasDamageFullyAbsorbed`
+ */
+export {
+  RULE_CHANNELS,
+  registerRule,
+  unregisterRule,
+  queryRuleAny,
+  applyRuleMultipliers,
+  listRules,
+} from './rule-center.mjs';
+
+export {
+  BATTLE_EVENTS,
+  registerEventWatcher,
+  unregisterEventWatcher,
+  watchBattleEvent,
+  hasEventWatchers,
+  emitBattleEvent,
+  drainBattleEvents,
+  listEventWatchers,
+} from './event-center.mjs';
+
+export {
+  registerSoulCompiler,
+  unregisterSoulCompiler,
+  listSoulCompilers,
+} from '../souls/compiler-registry.mjs';
+
+export {
+  createDamageResult,
+  wasDamagePreventedOrResisted,
+  wasDamageFullyAbsorbed,
+} from '../damage-result.mjs';
+
+export {
+  STAY_STATE_KEYS,
+  STAY_STATE_PREFIXES,
+  TURN_STATE_KEYS,
+  SKILL_STATE_KEYS,
+  registerStayStateKeys,
+  registerStayStatePrefixes,
+  registerTurnStateKeys,
+  registerSkillStateKeys,
+  registerOnLeaveHandler,
+  listOnLeaveHandlers,
+  clearRegisteredSkillState,
+  clearRegisteredTurnState,
+  runRegisteredOnLeave,
+  ensureTraitState,
+  fighterSide,
+  ensureSideStateObj,
+  isPvpBattle,
+  currentRound,
+  emitBattleLog,
+  hasTraitOp,
+  restoreAllMovePp,
+  adjustAllMovePp,
+} from '../traits/spirit-helpers.mjs';
