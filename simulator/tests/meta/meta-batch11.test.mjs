@@ -154,8 +154,8 @@ function grantDamageReduce(fighter, pct = 50, turns = 3) {
 // 0. Batch 11 Global Readiness & Fixed Sparring Build / Resistance Validation
 // ============================================================================
 
-test('Batch 11: 67/67 READY 校验（7 只精灵魂印 model、核心 5 技全 support.ok、36391 夷灭参数完整解析）', () => {
-  assert.equal(roster.length, 67, `expected 67 READY monsters in meta-top20, got ${roster.length}`);
+test('Batch 11: 70/70 READY 校验（7 只精灵魂印 model、核心 5 技全 support.ok、36391 夷灭参数完整解析）', () => {
+  assert.equal(roster.length, 70, `expected 70 READY monsters in meta-top20, got ${roster.length}`);
 
   const expected = [
     [4444, 'effectIcon:2085', [38382, 29345, 29346, 38383, 38384], '限2', 'sparring', 0],
@@ -993,10 +993,11 @@ test('4644 克雷弗德: 核心技能 1876(反馈弱化封任意技) / 1747(消�
   let st1876 = createBattle({seed: 1341, mode: 'experimental', fighters: [klf, foe1]}, data);
   st1876.fighters[0].stages.atk = -2;
   grantPlainStatusImmune(st1876.fighters[1], 4); // prevent 1398 paralysis so foe attempts skill
-  st1876 = stepBattle(st1876, [37354, DUMMY_STATUS], data);
+  st1876 = stepBattle(st1876, [37354, DUMMY_HIGH_ATK], data);
   assert.equal(st1876.fighters[0].stages.atk, 0, '1876 must clear self statDown');
   assert.equal(st1876.fighters[1].stages.atk, -2, '1876 must transfer statDown to foe');
-  assert.equal(st1876.fighters[1].stages.spAtk, 0, '1876 blockAnySkill must nullify foe DUMMY_STATUS');
+  assert.equal(st1876.fighters[0].hp, st1876.fighters[0].maxHp, '1876 blockAnySkill must nullify foe DUMMY_HIGH_ATK');
+  assert.ok(st1876.events.some(e => e.text?.includes('协议I·激')), '1876 blockAnySkill log must fire');
 
   // 2. 1747 + 1600 (37357): clear foe turn effect -> 1 charge immune status; 1600 paralyzes & watches voluntary switch!
   let st1600 = createBattle({seed: 1342, mode: 'experimental', teams: [[klf], [foe1, foe2]]}, data);
@@ -1181,9 +1182,9 @@ test('4921 天堂极龙兽: 核心技能 2226 / 1688 / 2144 / 2524 / 1294 / 1799
   );
   assert.equal(st38451Up.fighters[1].stages.spAtk, 0, '1294 must clear foe statUp');
   assert.equal(st38451Up.fighters[1].statuses.length, 2, '1294 on clear must inflict 2 distinct random statuses');
-  // 3b. Without clear (st38451NoUp) -> 1294 arms endTurnDrainThird and drains 1/3 foe maxHp (1000) at turnEnd!
+  // 3b. Without a successful clear, the nested fallback cannot trigger.
   const noUpRed = st38451NoUp.fighters[0]._thisRoundAttackDmgDealt;
-  assert.equal(3000 - st38451NoUp.fighters[1].hp, noUpRed + 1000, '1294 fallback must drain 1/3 foe maxHp (1000) at turnEnd');
+  assert.equal(3000 - st38451NoUp.fighters[1].hp, noUpRed, '1294 without a clear must not drain');
 
   // 4. 1799 (38452 八荒极龙赦): moving last -> 100% Confusion(10); moving first -> blockAttack 1 hit on foe!
   const slowTt = cleanCfg(4921, {stats: {hp: 1500, atk: 400, def: 400, spAtk: 400, spDef: 400, spd: 100}});
@@ -1466,6 +1467,8 @@ test('4717 原始黑洞·尤纳斯: 6v6未破功免疫常规攻技+每回合+1%�
   // Round 4: broken Younasi loses 10% maxHp at turnStart AND takes normal attack damage!
   const maxBeforeBreakTurn = st.fighters[0].maxHp;
   const expectedLoss = Math.floor(maxBeforeBreakTurn * 0.1);
+  // 1303 now drains before the strike. Keep the target alive to isolate attack immunity.
+  st.fighters[0].hp = maxBeforeBreakTurn;
   st = stepBattle(st, [WAIT, 38484], data);
   assert.equal(st.fighters[0].maxHp, maxBeforeBreakTurn - expectedLoss, 'broken Younasi must lose 10% maxHp at turnStart');
   assert.ok(st.fighters[1]._thisRoundAttackDmgDealt > 0, 'broken Younasi must no longer be immune to attacks');
@@ -1506,11 +1509,13 @@ test('4717 原始黑洞·尤纳斯: 核心技能 1209/2253(虚空系体力差固
   assert.equal(2500 - st28941.fighters[1].hp, 210 + 968 + 312,
     `1209 (210) + 2253 Void 1.25x (968) + 1139 Silence DoT (312) must total 1490, got ${2500 - st28941.fighters[1].hp}`);
 
-  // 2. 37751 瞬影绝冥: 2240 (clear status +50% power) + 2034 (no turn effect -> 2 turns -50% incoming, NOT double-reduced to 0.25!)
+  // 2. 37751 瞬影绝冥: 2034 消除成功、追控被免才减伤
   const foePlain = dummyCfg(4995, {stats: {hp: 4000, atk: 600, def: 400, spAtk: 200, spDef: 400, spd: 100}});
   let st2034 = createBattle({seed: 1622, mode: 'experimental', fighters: [yn, foePlain]}, data); // 1v1 -> broken so takes attack dmg
   let stNo2034 = createBattle({seed: 1622, mode: 'experimental', fighters: [yn, foePlain]}, data);
   st2034.fighters[0].statuses.push({id: 1, turns: 3}); // 中毒 -> cleared by 2240
+  st2034.fighters[1].effects.push({id: 9999, kind: 'turn', turns: 2, spec: {op: 'noop'}},
+    {id: 2098, kind: 'turn', turns: null, countBased: true, spec: {op: 'immuneStatusCharges', left: 1}});
   st2034 = stepBattle(st2034, [37751, DUMMY_HIGH_ATK], data);
   stNo2034 = stepBattle(stNo2034, [WAIT, DUMMY_HIGH_ATK], data);
   assert.equal(st2034.fighters[0].statuses.length, 0, '2240 must clear self status');
@@ -1581,7 +1586,9 @@ test('4163 逆魂·佩特菲德 觉醒: 能力提升被消除/吸取→100%石�
   stB = stepBattle(stB, [WAIT, 38383], data);
   assert.equal(stB.fighters[1].statuses.some(s => s.id === 9), false, 'immune foe must not be Petrified');
   assert.equal(stB.fighters[1].effects.some(e => e.id === 47), false, 'fallback must clear foe turn effect');
-  assert.equal(stB.fighters[0].shield, 500, 'fallback must grant 1/3 maxHp (500) shield');
+  assert.ok(stB.events.some(e => e.text.includes('获得 500 点护盾')));
+  assert.equal(stB.fighters[0].shield + stB.fighters[0].shieldLostThisRound, 500,
+    'the shield granted at skillEffect absorbs the triggering hit');
 });
 
 test('4163 逆魂·佩特菲德 觉醒: 攻技后有护盾先吸盾值70%+70%石化（未石化全属性+1），再附最新能力提升总段数×30固伤', () => {

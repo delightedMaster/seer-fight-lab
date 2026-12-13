@@ -186,14 +186,12 @@ export function buildMetaBatch7A(h) {
     // 1399: 消除对手回合类效果，消除成功则对手{0}，未触发则自身免疫下{1}次受到的异常状态
     1399: skillFx((c, a) => {
       const {cleared} = c.clearRound(c.target);
-      if (cleared > 0) {
-        c.log(`${c.target.name} 回合类效果被消除`);
-        const sid = eng(a[0]);
-        if (sid) putStatus(c, 'foe', sid, null);
-        return true;
-      }
+      if (!cleared) return false;
+      c.log(`${c.target.name} 回合类效果被消除`);
+      const sid = eng(a[0]);
+      if (sid && putStatus(c, 'foe', sid, null)) return true;
       h.grantTurn(c.self, 1399, null, {hits: a[1], kind: 'round', spec: {op: 'blockStatusHits'}});
-      c.log(`${c.self.name} 消回合未触发，免疫下 ${a[1]} 次受到的异常状态`);
+      c.log(`${c.self.name} 追加异常未触发，免疫下 ${a[1]} 次受到的异常状态`);
       return true;
     }),
 
@@ -411,15 +409,13 @@ export function buildMetaBatch7A(h) {
     2395: after(() => true),
 
     // 1978: 消除对手能力提升状态，消除成功则{0}%令对手{1}，未触发则附加自身最大体力1/{2}的百分比伤害
-    1978: after((c, a) => {
-      if (clearStageSign(c.target, 'up')) {
-        c.log(`${c.target.name} 的能力提升被消除`);
-        const sid = eng(a[1]);
-        if (sid && rollStatusChance(c, a[0])) putStatus(c, 'foe', sid, null);
-        return true;
-      }
+    1978: skillFx((c, a) => {
+      if (!clearStageSign(c.target, 'up')) return false;
+      c.log(`${c.target.name} 的能力提升被消除`);
+      const sid = eng(a[1]);
+      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return true;
       const n = h.hurt(c, c.target, {fixed: Math.floor(c.self.maxHp / a[2])}, 'percent');
-      c.log(`${c.self.name} 消强未触发，附加 ${n} 点百分比伤害`);
+      c.log(`${c.self.name} 追加异常未触发，附加 ${n} 点百分比伤害`);
       return n > 0;
     }),
 
@@ -446,7 +442,7 @@ export function buildMetaBatch7A(h) {
       const raw = Math.floor((c.self.maxHp * a[1]) / 100);
       const mult = c.effectiveness ? c.effectiveness(a[2], c.target.type) : 1;
       const amt = Math.floor(raw * mult);
-      const n = h.hurt(c, c.target, {fixed: amt}, 'percent');
+      const n = h.hurt(c, c.target, {fixed: amt}, 'attribute');
       c.log(`${c.target.name} 受到 ${n} 点系别属性伤害（×${mult}）`);
       return n > 0;
     }),
@@ -465,7 +461,7 @@ export function buildMetaBatch7A(h) {
 
     // 1393: {0}回合内每回合使用技能则令对手防御-{1}、速度-{2}，未触发则附加对手最大体力1/{3}的百分比伤害
     1393: after((c, a) => {
-      h.turnAura(c, 1393, a[0], {op: 'roundStatDownOrPercent', def: a[1], spd: a[2], frac: a[3]});
+      h.skillGate(c, 1393, a[0], {op: 'roundStatDownOrPercent', def: a[1], spd: a[2], frac: a[3]});
       return true;
     }),
   };

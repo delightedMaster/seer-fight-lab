@@ -56,5 +56,15 @@ test('Batch 4B smoke: 天启帝君(3550) 帝君之罚/赐 & 免疫固粉伤, 咤
 
   // 镇世神岳·玄武 / 星光·艾欧丽娅 / 星辰万象·天启星魂 / 帝皇铠甲 / 魂帝 / 奥斯卡 clean step
   const b1 = stepBattle(b0, [25899, 37914], data);
-  assert.ok(devilCurseLayers(b1.fighters[1]) >= 1 || b1.result != null, '咤克斯 37914 应转化 PP 为魔王咒怨');
+  assert.equal(devilCurseLayers(b1.fighters[1]), 5, '咤克斯首回合满 5 PP 37914 应恰好获得 5 层魔王咒怨，不误触 >5 秒杀');
+  assert.ok(b1.fighters[0].hp > 0, '5 层魔王咒怨（未超过 5）不应直接秒杀对手');
+});
+
+test('魂帝·天循道 (3847) 29011 天道宁论: 属性技正确按属性克制判定天敌翻倍 (+2 全属性)', () => {
+  const hundi = fullCfg(3847, 'effectIcon:1620', [33205, 29011, 26687, 33207, 38455]);
+  const monica = fullCfg(3711, 'effectIcon:2072', [38317, 29299, 26358, 38318, 38319]);
+  const b0 = createBattle({seed: 17, mode: 'experimental', fighters: [hundi, monica]}, data);
+  const b1 = stepBattle(b0, [29011, {type: 'item', item: 'pp'}], data);
+  assert.equal(b1.fighters[0].stages.atk, 2, '3847 克制 3711 (1.125x) 时，29011 应触发天敌翻倍使全属性 +2');
+  assert.equal(b1.fighters[0].stages.spd, 2, '3847 克制 3711 时速度也应 +2');
 });

@@ -1,5 +1,5 @@
 // Meta Top 20 Batch 2B skill SideEffects: 神觉·米斯蒂克 (4676), 极渊DS-001 (4797), 圣光莫妮卡 (3711), 蓓丽安特 (4643).
-import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, replenishGuards} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
@@ -61,7 +61,7 @@ export const META_BATCH2B_SHAPES = {
 const roll = (c, p) => c.random() * 100 < p;
 const eng = idx => engineStatusFromClient(idx);
 const ALL_RANDOM_IDS = STATUS_LISTS[176].names.map(name => eng(CLIENT_STATUS_NAMES.indexOf(name))).filter(Boolean);
-const WEAK_RANDOM_IDS = ALL_RANDOM_IDS.filter(id => STATUS_DEFS[id]?.tab === 2);
+const WEAK_RANDOM_IDS = [...new Set([...ALL_RANDOM_IDS.filter(id => STATUS_DEFS[id]?.tab === 2), 38])];
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -126,8 +126,8 @@ export function buildMetaBatch2B(h) {
       if (!reverseSelfStatDown(c)) return;
       const avail = (c.target.moves || []).filter(m => m.pp > 0);
       const picked = h.pickSome(avail, a[0], c.random);
-      const n = clearMoveSlotsPp(c.target, picked, c);
-      if (n > 0) c.log(`${c.self.name} 反转成功，令 ${c.target.name} 随机 ${n} 个技能 PP 归零`);
+      const changed = clearMoveSlotsPp(c.target, picked, c);
+      if (changed) c.log(`${c.self.name} 反转成功，令 ${c.target.name} 随机 ${picked.length} 个技能 PP 归零`);
     }),
     1428: after((c, a) => {
       if (roll(c, a[0])) h.buffAll(c, -1, c.target);
@@ -201,8 +201,8 @@ export function buildMetaBatch2B(h) {
           }
         } else if (c.hook === 'afterAttack') {
           const picked = h.pickSome(atkWithPp, layers, c.random);
-          const n = clearMoveSlotsPp(c.target, picked, c);
-          if (n > 0) c.log(`蚩庸之锁触发，令 ${c.target.name} ${n} 个攻击技能 PP 归零`);
+          const changed = clearMoveSlotsPp(c.target, picked, c);
+          if (changed) c.log(`蚩庸之锁触发，令 ${c.target.name} ${picked.length} 个攻击技能 PP 归零`);
         }
       },
     },
@@ -242,8 +242,7 @@ export function buildMetaBatch2B(h) {
     2245: after((c, a) => {
       const dead = c.self.teamDead ?? 0;
       if (dead > 0) {
-        c.addShield(c.self, dead * a[0]);
-        c.addBarrier(c.self, dead * a[1]);
+        replenishGuards(c, 2245, dead * a[0], dead * a[1]);
       }
     }),
     2303: after((c, a) => {
@@ -261,10 +260,19 @@ export function buildMetaBatch2B(h) {
     }),
     2320: after((c, a) => {
       const vec = a.slice(1, 7);
+      const round = c.state?.round ?? 0;
       h.grantTurn(c.self, 2320, a[0], {
         spec: {op: 'customSkillAura', kind: 'dropOrBlockAtk', vec, blockTurns: a[7]},
       });
       c.log(`${c.self.name} ${a[0]} 回合内使用技能令对手能力下降，未触发则令其下 ${a[7]} 回合攻击技能无效`);
+      if (c.target.hp > 0 && c.self._fired2320Round !== round) {
+        c.self._fired2320Round = round;
+        const ok = h.applyStageVector(c, c.target, vec);
+        if (!ok) {
+          h.delayedAura(c, 2320, a[7], {op: 'blockAttack'}, c.target);
+          c.log(`${c.target.name} 能力下降未触发，下 ${a[7]} 回合攻击技能无效`);
+        }
+      }
     }),
     2321: after((c, a) => {
       if (c.dealt < a[0] && c.target.hp > 0) {
@@ -318,8 +326,8 @@ export function buildMetaBatch2B(h) {
       rec.n = 0;
       const avail = (c.target.moves || []).filter(m => m.pp > 0);
       const picked = h.pickSome(avail, n, c.random);
-      const z = clearMoveSlotsPp(c.target, picked, c);
-      c.log(`${c.self.name} 消耗 ${n} 层自然祝福，令 ${c.target.name} ${z} 个技能 PP 归零`);
+      const changed = clearMoveSlotsPp(c.target, picked, c);
+      c.log(`${c.self.name} 消耗 ${n} 层自然祝福，令 ${c.target.name} ${changed ? picked.length : 0} 个技能 PP 归零`);
     }),
     1386: after((c, a) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
@@ -494,7 +502,7 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   }
   if (s.kind === 'selfHpPink') {
     if (ctx.target.hp > 0 && self.hp > 1) {
-      const cost = Math.min(self.hp - 1, Math.floor(self.maxHp / Math.max(1, s.frac)));
+      const cost = Math.min(self.hp - 1, Math.floor(self.hp / Math.max(1, s.frac)));
       if (cost > 0) {
         self.hp -= cost;
         h.applyPink(ctx, ctx.target, cost);
@@ -571,6 +579,9 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     return true;
   }
   if (s.kind === 'dropOrBlockAtk') {
+    const round = ctx.state?.round ?? 0;
+    if (self._fired2320Round === round) return true;
+    self._fired2320Round = round;
     const ok = h.applyStageVector(ctx, ctx.target, s.vec);
     if (!ok) {
       h.delayedAura(ctx, 2320, s.blockTurns, {op: 'blockAttack'}, ctx.target);

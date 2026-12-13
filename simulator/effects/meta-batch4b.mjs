@@ -361,11 +361,14 @@ export function buildMetaBatch4B(h) {
     165: after((c, a) => {
       h.grantTurn(c.self, 165, a[0], {spec: {op: 'turnEndDefBuff', delta: a[1]}});
     }),
-    1119: after((c, a) => {
-      const c1 = clearStageSign(c.self, 'up');
-      const c2 = clearStageSign(c.target, 'up');
-      if (c1 || c2) h.delayedAura(c, 1119, a[0], {op: 'priority', a: a[1]});
-    }),
+    1119: {
+      hooks: ['skillEffect'],
+      apply(c, a) {
+        const c1 = clearStageSign(c.self, 'up');
+        const c2 = clearStageSign(c.target, 'up');
+        if (c1 || c2) h.delayedAura(c, 1119, a[0], {op: 'priority', a: a[1]});
+      },
+    },
     1447: after((c, a) => {
       if (c.self.hp * a[0] > c.self.maxHp && rollStatusChance(c, a[1])) {
         const sid = eng(a[2]);
@@ -470,18 +473,26 @@ export function buildMetaBatch4B(h) {
       h.skillHeal(c, c.self, Math.floor(c.self.maxHp / Math.max(1, a[2])));
       h.grantTurn(c.self, 803, a[3], {spec: {op: 'incoming', kind: 'attack', cap: a[4]}});
     }),
-    2295: after((c) => {
+    2295: {hooks: ['skillEffect'], apply(c) {
       // 绝灭·万物哀鸣: 废除此技能、回满对手血、耗尽全部PP转为魔王咒怨；层数>5直接秒杀对手!
-      const pp = (c.slot?.pp ?? 0) + 1; // include the 1 PP just spent
-      if (c.slot) { c.slot.pp = 0; c.slot.maxPp = 0; }
+      // engine.mjs 在 finally 中才扣除本次技能的 1 PP，此处 c.slot.pp 仍包含本次未扣的 PP，不再 +1
+      const pp = Math.max(0, c.slot?.pp ?? 0);
+      if (c.slot) { c.slot.pp = 0; c.slot.maxPp = 0; c.slot.locked = true; }
+      if (c.self) {
+        c.self.traitState ??= {};
+        c.self.traitState['zax:fifthLocked'] = {k: 'mark', a: 1, p: 0, l: 1, b: c.state?.round ?? 0, e: 0};
+      }
       if (c.target.hp > 0) c.target.hp = c.target.maxHp;
-      const layers = addDevilCurse(c.self, pp, c.log);
+      const layers = pp ? addDevilCurse(c.self, pp, c.log) : devilCurseLayers(c.self);
       if (layers > 5 && c.target.hp > 0) {
         c.log(`${c.self.name} 魔王咒怨（${layers} 层 > 5）触发绝灭秒杀！`);
-        if (c.instantKill) c.instantKill(c.target);
-        else c.damage(c.target, c.target.hp, {channel: 'trueDamage', source: c.self});
+        const killed = c.instantKill?.(c.target);
+        if (!killed && c.target.hp > 0 && c.strike) {
+          const team = c.state.teams?.[1 - c.side] ?? [c.target];
+          c.strike.fallbackFloor = team.reduce((sum, m) => sum + (m.vanished ? 0 : m.maxHp), 0);
+        }
       }
-    }),
+    }},
     2296: after((c) => {
       if (!c.state?.teams) return;
       const foeSide = c.state.fighters.indexOf(c.target);

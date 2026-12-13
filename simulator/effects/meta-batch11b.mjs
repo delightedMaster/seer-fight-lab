@@ -592,8 +592,8 @@ function createMetaBatch11BEffects(h = null) {
       const mult = calcTypeEffectiveness(typeId, foeType, c.data ?? c.state?.data, c);
       const dmg = Math.floor(diff * (pct / 100) * mult);
       if (dmg <= 0) return false;
-      const dealt = applyChanneledDamageSafe(c, c.target, dmg, 'fixed');
-      c.log?.(`${c.self.name} 附加双方体力差 ${diff} × ${pct}% × 克制 ${mult} = ${dealt} 点固定伤害`);
+      const dealt = applyChanneledDamageSafe(c, c.target, dmg, 'attribute');
+      c.log?.(`${c.self.name} 附加双方体力差 ${diff} × ${pct}% × 克制 ${mult} = ${dealt} 点属性伤害`);
       return true;
     }, '双方体力差系别固伤'),
 
@@ -601,6 +601,7 @@ function createMetaBatch11BEffects(h = null) {
     2034: skillFx((c, a) => {
       const [chance, st, turns, reducePct] = a;
       const {cleared} = clearFoeRoundEffects(c);
+      if (!cleared) return false;
       let inflicted = false;
       if (cleared && c.target && c.target.hp > 0) {
         const sid = eng(st);

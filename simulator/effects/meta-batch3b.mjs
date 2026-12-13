@@ -430,9 +430,15 @@ export function buildMetaBatch3B(h) {
       if (c.target.hp > 0) h.delayedAura(c, 2075, a[0], {op: 'lockStatDown'}, c.target);
     }),
     2351: after((c, a) => {
-      if (c.target.hp > 0) {
-        const ok = h.buffAll(c, -a[0], c.target);
-        if (!ok) h.grantTurn(c.target, 2351, a[1], {spec: {op: 'switchBlock'}});
+      if (c.state) {
+        c.self.effects.push({
+          id: 2351, kind: 'pending', turns: 1, hits: null, shield: null, bind: 'self',
+          spec: {op: 'notKoStatDownOrSwitchBlock', delta: -a[0], switchBlockTurns: a[1], target: c.target},
+        });
+      } else if (c.target.hp > 0) {
+        h.buffAll(c, -a[0], c.target, () => {
+          h.grantTurn(c.target, 2351, a[1] + 1, {bind: 'foe', spec: {op: 'switchBlock'}});
+        });
       }
     }),
     2489: {
@@ -471,28 +477,32 @@ export function buildMetaBatch3B(h) {
         restored += add;
       }
       if (restored > 0 && c.target.hp > 0) {
-        const prioLvl = Math.max(0, Math.min(5, Math.floor((c.move?.Priority ?? 0) + (c.priorityAdd ?? 0))));
-        const dmg = Math.min(1200, Math.floor(restored / Math.max(1, a[1])) * a[2] * (2 ** Math.min(3, prioLvl)));
+        const prioLvl = Math.max(0, Math.floor(c.actionPriority ?? c.move?.Priority ?? 0));
+        const dmg = Math.floor(restored / Math.max(1, a[1])) * a[2] * (2 ** prioLvl);
         const td = c.damage(c.target, dmg, {channel: 'trueDamage', source: c.self});
+        if (td > 0) c.heal(c.self, td);
         c.log(`${c.self.name} 恢复 ${restored} 点 PP，附加 ${td} 点真实伤害`);
       }
     }),
     2494: after((c, a) => {
-      if ((c.self.lastAttackTaken ?? 0) > 0 && c.target.hp > 0) {
+      const round = c.state.round;
+      const attack = c.self.lastAttackTakenRound === round ? c.self.previousAttackStat
+        : c.self.lastAttackTakenRound === round - 1 ? c.self.lastAttackStat : null;
+      if (attack != null && c.target.hp > 0) {
         const typeId = (c.move?.SideEffect?.includes(2489) && (c.target.statuses?.length ?? 0) > 0)
           ? 223
           : (a[1] || 9);
         const eff = c.effectiveness ? c.effectiveness(typeId, c.target.type) : 1;
-        const doublings = Math.floor((c.self.stats.spAtk ?? 300) / Math.max(1, a[2])) * Math.max(1, a[3] || 1);
-        const mult = 2 ** Math.min(6, doublings);
+        const doublings = Math.floor(attack / Math.max(1, a[2])) * Math.max(1, a[3] || 1);
+        const mult = 2 ** doublings;
         const dmg = Math.floor(a[0] * mult * eff);
-        const fd = dmg > 0 ? h.hurt(c, c.target, {fixed: dmg}, 'direct') : 0;
+        const fd = dmg > 0 ? h.hurt(c, c.target, {fixed: dmg}, 'attribute') : 0;
         const typeLabel = typeId === 223 ? '神灵' : (typeId === 9 ? '冰' : `系别${typeId}`);
         c.log(`${c.self.name} 附加 ${fd} 点${typeLabel}系伤害（克制 ×${eff}）`);
       }
     }),
     2495: after((c, a) => {
-      if (!(c.self.lastAttackTaken > 0)) {
+      if (c.self.lastAttackTakenRound !== (c.state?.round ?? 0) - 1) {
         const amt = Math.floor((c.self.maxHp * a[0]) / 100);
         c.addShield(c.self, amt);
         c.addBarrier(c.self, amt);
@@ -500,6 +510,13 @@ export function buildMetaBatch3B(h) {
     }),
     2497: after((c) => {
       if (c.self.statuses?.length) {
+        const id = c.self.traitState?.['wei:previousImmune']?.n;
+        if (id && c.self.statuses.some(s => s.id === id)) {
+          for (const m of c.state.teams?.[c.side] ?? [c.self]) {
+            m.traitState ??= {};
+            m.traitState[`wei:immune:${id}`] = {k: 'mark', a: 1, l: 1, p: 0, b: 0, e: 0};
+          }
+        }
         c.self.statuses = [];
         c.log(`${c.self.name} 解除了自身全部异常状态`);
       }
@@ -509,13 +526,10 @@ export function buildMetaBatch3B(h) {
       c.bestMoveTypes = [20, 12, 9, 10, 223];
     }),
     2501: {
-      hooks: ['voided'],
+      hooks: ['voided', 'miss'],
       apply(c) {
-        if (c.target.hp > 0) {
-          const mult = Math.min(4, 2 ** Math.floor((c.self.stats.spAtk ?? 300) / 260));
-          const td = c.damage(c.target, 150 * mult, {channel: 'fixed', source: c.self});
-          c.log(`${c.self.name} 乐园之初诞失效反制，重新造成 ${td} 点伤害`);
-        }
+        c.retryPower = 50 * 2 ** Math.floor(c.self.stats.spAtk / 260);
+        c.log(`${c.self.name} 乐园之初诞以 ${c.retryPower} 威力重新结算`);
       },
     },
 

@@ -244,41 +244,140 @@ def adapt_raw_obs_list(
     )
 
 
+def adapt_obs_batch(batch: ObsBatch, cfg: dict[str, Any]) -> ObsBatch:
+    """Fast zero-copy (when dims match) or vectorized-numpy adapter for binary `ObsBatch`."""
+    B = batch.global_feat.shape[0]
+    g_dim = int(cfg["global_dim"])
+    f_dim = int(cfg["fighter_dim"])
+    a_dim = int(cfg["action_dim"])
+    use_hist = bool(cfg.get("use_history", False))
+    hl = int(cfg.get("history_len", 6))
+    hd = int(cfg.get("history_dim", 20))
+
+    hist_ok = (
+        (not use_hist)
+        or (
+            batch.history is not None
+            and batch.history_ids is not None
+            and batch.history.shape[1] == hl
+            and batch.history.shape[2] == hd
+        )
+    )
+    if (
+        batch.global_feat.shape[1] == g_dim
+        and batch.fighters.shape[2] == f_dim
+        and batch.actions.shape[2] == a_dim
+        and hist_ok
+    ):
+        return batch
+
+    def _pad_or_slice_2d(arr: np.ndarray, dim: int) -> np.ndarray:
+        if arr.shape[1] == dim:
+            return arr
+        if arr.shape[1] > dim:
+            return np.ascontiguousarray(arr[:, :dim])
+        out = np.zeros((B, dim), dtype=arr.dtype)
+        out[:, : arr.shape[1]] = arr
+        return out
+
+    def _pad_or_slice_3d(arr: np.ndarray, dim: int) -> np.ndarray:
+        if arr.shape[2] == dim:
+            return arr
+        if arr.shape[2] > dim:
+            return np.ascontiguousarray(arr[:, :, :dim])
+        out = np.zeros((B, arr.shape[1], dim), dtype=arr.dtype)
+        out[:, :, : arr.shape[2]] = arr
+        return out
+
+    h_arr = None
+    hid_arr = None
+    if use_hist:
+        h_arr = np.zeros((B, hl, hd), dtype=np.float32)
+        hid_arr = np.zeros((B, hl, 4), dtype=np.int64)
+        if batch.history is not None and batch.history_ids is not None:
+            hl_c = min(batch.history.shape[1], hl)
+            hd_c = min(batch.history.shape[2], hd)
+            hid_c = min(batch.history_ids.shape[2], 4)
+            h_arr[:, :hl_c, :hd_c] = batch.history[:, :hl_c, :hd_c]
+            hid_arr[:, :hl_c, :hid_c] = batch.history_ids[:, :hl_c, :hid_c]
+
+    return ObsBatch(
+        global_feat=_pad_or_slice_2d(batch.global_feat, g_dim),
+        fighters=_pad_or_slice_3d(batch.fighters, f_dim),
+        fighter_ids=batch.fighter_ids,
+        actions=_pad_or_slice_3d(batch.actions, a_dim),
+        move_ids=batch.move_ids,
+        mask=batch.mask,
+        need_action=batch.need_action,
+        history=h_arr,
+        history_ids=hid_arr,
+    )
+
+
 @torch.no_grad()
 def evaluate_obs_with_model(
     model: SeerEntityTransformer,
-    obs_list: list[dict[str, Any]],
+    obs_list: ObsBatch | list[dict[str, Any]],
     device: torch.device,
     max_batch_size: int = 64,
+    *,
+    use_bf16: bool = False,
 ) -> tuple[list[list[float]], list[float]]:
-    """Run batched Policy-Value forward pass over raw JS observations (chunked for CPU cache locality)."""
+    """Run batched Policy-Value forward pass over binary `ObsBatch` or raw JS obs dicts."""
+    if isinstance(obs_list, ObsBatch):
+        n = int(obs_list.need_action.shape[0])
+        if n == 0:
+            return [], []
+        adapted = adapt_obs_batch(obs_list, model.config)
+        probs_out: list[list[float]] = []
+        vals_out: list[float] = []
+        for start in range(0, n, max_batch_size):
+            sub = adapted if (start == 0 and n <= max_batch_size) else adapted.slice(start, min(n, start + max_batch_size))
+            tensors = model.obs_to_tensors(sub, device)
+            if use_bf16 and device.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    logits, values = model(*tensors)
+            else:
+                logits, values = model(*tensors)
+            probs_out.extend(torch.softmax(logits.float(), dim=-1).cpu().numpy().tolist())
+            vals_out.extend(float(v) for v in values.float().cpu().numpy())
+        return probs_out, vals_out
+
     if not obs_list:
         return [], []
     n = len(obs_list)
     if n <= max_batch_size:
         batch = adapt_raw_obs_list(obs_list, model.config)
         tensors = model.obs_to_tensors(batch, device)
-        logits, values = model(*tensors)
-        probs = torch.softmax(logits, dim=-1).cpu().numpy()
-        vals = values.cpu().numpy()
+        if use_bf16 and device.type == "cuda":
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                logits, values = model(*tensors)
+        else:
+            logits, values = model(*tensors)
+        probs = torch.softmax(logits.float(), dim=-1).cpu().numpy()
+        vals = values.float().cpu().numpy()
         return probs.tolist(), [float(v) for v in vals]
 
-    probs_out: list[list[float]] = []
-    vals_out: list[float] = []
+    probs_out = []
+    vals_out = []
     for start in range(0, n, max_batch_size):
         sub = obs_list[start : start + max_batch_size]
         batch = adapt_raw_obs_list(sub, model.config)
         tensors = model.obs_to_tensors(batch, device)
-        logits, values = model(*tensors)
-        probs_out.extend(torch.softmax(logits, dim=-1).cpu().numpy().tolist())
-        vals_out.extend(float(v) for v in values.cpu().numpy())
+        if use_bf16 and device.type == "cuda":
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                logits, values = model(*tensors)
+        else:
+            logits, values = model(*tensors)
+        probs_out.extend(torch.softmax(logits.float(), dim=-1).cpu().numpy().tolist())
+        vals_out.extend(float(v) for v in values.float().cpu().numpy())
     return probs_out, vals_out
 
 
 def run_single_search(
     start_fn: Callable[[], dict[str, Any]],
     step_fn: Callable[[int, list[list[float]], list[float]], dict[str, Any]],
-    eval_fn: Callable[[list[dict[str, Any]]], tuple[list[list[float]], list[float]]],
+    eval_fn: Callable[[ObsBatch | list[dict[str, Any]]], tuple[list[list[float]], list[float]]],
     *,
     cancel_fn: Callable[[int], None] | None = None,
     time_budget_ms: float | None = None,
@@ -294,9 +393,11 @@ def run_single_search(
     sid = resp.get("session_id")
 
     while not resp.get("done"):
-        obs_list = resp.get("obs") or []
+        obs_payload = resp.get("obs")
+        if obs_payload is None:
+            obs_payload = []
         t_nn0 = time.perf_counter()
-        probs_list, values_list = eval_fn(obs_list)
+        probs_list, values_list = eval_fn(obs_payload)
         nn_ms += (time.perf_counter() - t_nn0) * 1000.0
 
         t_ipc0 = time.perf_counter()

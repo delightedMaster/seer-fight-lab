@@ -431,10 +431,10 @@ def main() -> None:
                 ba = ba + torch.randn_like(ba) * args.obs_noise
 
             target_p = btp
-            if args.target_temp > 1.0 + 1e-6:
-                # Temperature-soften positive teacher probs over legal actions to preserve healthy entropy
-                soft = torch.where(bm, target_p.clamp(min=0.0).pow(1.0 / args.target_temp), torch.zeros_like(target_p))
-                target_p = soft / soft.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+            if abs(args.target_temp - 1.0) > 1e-6 and args.target_temp > 0.0:
+                # Temperature-scale positive teacher probs over legal actions (>1 softens, <1 sharpens)
+                scaled = torch.where(bm, target_p.clamp(min=0.0).pow(1.0 / args.target_temp), torch.zeros_like(target_p))
+                target_p = scaled / scaled.sum(dim=-1, keepdim=True).clamp(min=1e-8)
 
             if args.label_smoothing > 0.0:
                 legal_f = bm.float()

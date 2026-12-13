@@ -1,6 +1,6 @@
 // Meta Top 30 Batch 4B soul primitives:
 // 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973).
-import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
 import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
 import {starDialTicks, isStarDialReturning, addDevilCurse, devilCurseLayers} from '../effects/meta-batch4b.mjs';
 import {liumengHasHope, liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
@@ -115,11 +115,10 @@ function triggerXuanwuActBranch(ctx, actorMovedFirst) {
       if (low.pp > 0) {
         low.pp = Math.max(0, low.pp - 1);
         ctx.log?.(`${self.name} 触发先手分支：令 ${foe.name} PP 最低的首位技能 PP-1（剩余 ${low.pp}）`);
-      }
-      if (low.pp === 0) {
+      } else {
         for (const sl of self.moves || []) if (sl.maxPp != null) sl.pp = sl.maxPp;
         ctx.log?.(`${self.name} 触发先手分支：对手最低 PP 技能为 0，恢复自身所有 PP`);
-        grantBafangTurns(self, 2, ctx.log);
+        if (!ctx.observed) grantBafangTurns(self, 2, ctx.log);
       }
     }
   } else {
@@ -133,8 +132,8 @@ function triggerXuanwuActBranch(ctx, actorMovedFirst) {
       const hpBefore = foe.hp;
       const barrierBefore = foe.barrier ?? 0;
       const dealt = applyChanneledDamage(ctx, foe, pinkAmt, 'percent');
-      // 仅当对手未掉血且护罩未承伤（非臣服导致）时，才判定为免疫百分比伤害
-      if (dealt === 0 && foe.hp === hpBefore && (foe.barrier ?? 0) === barrierBefore && !hasSubjugated(self)) {
+      // 仅当对手未掉血且护罩未承伤（非臣服导致、非观测回放 no-op damage）时，才判定为免疫百分比伤害
+      if (!ctx.observed && dealt === 0 && foe.hp === hpBefore && (foe.barrier ?? 0) === barrierBefore && !hasSubjugated(self)) {
         if (!ctx.blocksStatus?.(foe, 9)) {
           applyStatusResult(foe, 9, null, ctx.log, self, ctx.random);
         }
@@ -675,10 +674,15 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const hasUp = STAT_KEYS.some(k => (ctx.self.stages?.[k] ?? 0) > 0);
       if (!hasUp) {
-        ctx.self.effects.push({
-          id: 2144, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul',
-          spec: {op: 'immuneStatusCharges', left: 1},
-        });
+        const existing = (ctx.self.effects || []).find(e => e.id === 2144 && e.spec?.op === 'immuneStatusCharges');
+        if (existing) {
+          existing.spec.left = Math.max(existing.spec.left ?? 0, 1);
+        } else {
+          ctx.self.effects.push({
+            id: 2144, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul',
+            spec: {op: 'immuneStatusCharges', left: 1},
+          });
+        }
         const st = ensureTs(ctx.self);
         st['xuanwu:immuneKill'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
       }
@@ -750,7 +754,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     zhakesiIncoming(_node, ctx) {
       const layers = devilCurseLayers(ctx.self);
       if (layers <= 0) return false;
-      ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + Math.min(80, layers * 5);
+      ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + layers * 5;
       return true;
     },
 
@@ -762,8 +766,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       } else {
         const half = Math.floor((ctx.self.maxHp - ctx.self.hp) * 0.5);
         if (half > 0) {
-          ctx.addShield(ctx.self, half);
-          ctx.addBarrier(ctx.self, half);
+          replenishGuards(ctx, 1973, half, half);
         }
       }
       return true;
@@ -783,6 +786,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
 
     zhakesiTurnEnd(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
+      if (ctx.foe?._usedSkillRound !== ctx.state.round) return false;
       const tot = (ctx.self.shield ?? 0) + (ctx.self.barrier ?? 0);
       if (tot > 0 && ctx.self.hp < ctx.self.maxHp) {
         ctx.heal(ctx.self, tot);

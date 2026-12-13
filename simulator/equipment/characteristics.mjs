@@ -155,6 +155,9 @@ export const FIXED_CHARACTERISTICS_36P = Object.freeze({
   3407: 'jianying',  // 格劳恩斯觉醒（压体攻盾坚硬）
   4622: 'jianying',  // 希拓（站场叠战意坚硬）
   4761: 'jianying',  // 琉梦（盾体坚硬）
+  4358: 'jingshen',  // 杰特洛（特攻精神）
+  3886: 'jianying',  // 冰魄·柯尔德（坚硬）
+  3507: 'qiangxi',   // 冥王·苍月影（强袭）
 });
 
 export function characteristicById(id) {

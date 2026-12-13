@@ -24,8 +24,8 @@ import {STAT_KEYS} from '../simulator/effects/ops.mjs';
 import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 
 export {HISTORY_LEN};
-export const GLOBAL_DIM = 34;
-export const FIGHTER_DIM = 122;
+export const GLOBAL_DIM = 42;
+export const FIGHTER_DIM = 156;
 export const ACTION_DIM = 34;
 export const HISTORY_DIM = 20;
 export const HISTORY_ID_DIM = 4;
@@ -195,10 +195,13 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
         if (remT > immStatusTurns) immStatusTurns = remT;
       }
     }
-    if (liveMode) continue;
+    // Server-visible signs: 60/100/179 (immuneStatusCharges) & 217 (没夜之月 moonNight)
     if (!e.delay) {
       if (op === 'immuneStatusCharges') chargeImm += (e.spec.left ?? 0);
       if (e.turns > 0 && op === 'moonNight' && moonTurns === 0) moonTurns = e.turns;
+    }
+    if (liveMode) continue;
+    if (!e.delay) {
       if (turnsOk) {
         if (e.reflectStatus) {
           hasReflectStatus = 1;
@@ -397,6 +400,49 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     vec[p++] = (kitBits & (1 << b)) ? 1 : 0;                                                          // 112..120: 9 move semantic tags
   }
   vec[p++] = clamp((opts?.castCount ?? 0) / 20, 0, 1);                                                // 121: observed skill cast count (~PP spent)
+
+  // Server-visible soul forms, marks & counters across all batches (34) -> total 156
+  // Bench-persistent buffs are exposed for self and revealed opponent bench slots;
+  // switch-cleared / active-only buffs are gated by `activeOrSelf`.
+  const ts = f.traitState || null;
+  const xyFormVal = ts?.['xy:form']?.v;
+  vec[p++] = xyFormVal === 'shengyu' ? 1 : (xyFormVal === 'xieyan' ? -1 : 0);                         // 122: 圣谕邪魇形态 (+1圣谕 / -1邪魇)
+  vec[p++] = activeOrSelf ? clamp((ts?.['xy:marks']?.shenggao ?? 0) / 3, 0, 1) : 0;                   // 123: 圣告层数
+  vec[p++] = activeOrSelf ? clamp((ts?.['xy:marks']?.xiehui ?? 0) / 3, 0, 1) : 0;                     // 124: 邪诲层数
+  vec[p++] = activeOrSelf ? clamp((ts?.iceCurseTurns ?? 0) / 4, 0, 1) : 0;                            // 125: 极度冰凌 冰呪剩余回合
+  vec[p++] = activeOrSelf && ts?.xinghuangProtectActive
+    ? clamp((ts?.xinghuangProtectTurns ?? 1) / 3, 0, 1) : 0;                                          // 126: 星皇之佑剩余回合
+  vec[p++] = clamp((ts?.['suojie:mh']?.mq ?? 0) / 3, 0, 1);                                           // 127: 索杰德尔 命起(下场保留)
+  vec[p++] = clamp((ts?.['suojie:mh']?.hl ?? 0) / 3, 0, 1);                                           // 128: 索杰德尔 魂落(下场保留)
+  vec[p++] = activeOrSelf && (ts?.['sate:dust']?.a ?? 0) > 0 ? 1 : 0;                                 // 129: 萨特 黯穹之尘
+  vec[p++] = clamp((ts?.['ds:compute']?.n ?? 0) / 10, 0, 1);                                          // 130: 极渊 算力(下场保留)
+  vec[p++] = clamp((ts?.kongyuanPoems ?? 0) / 12, 0, 1);                                              // 131: 空元行者 空妄诗章(下场保留)
+  vec[p++] = clamp((ts?.xituoWill ?? 0) / 20, 0, 1);                                                  // 132: 希拓 战意(下场保留)
+  vec[p++] = (ts?.xituoDestinyShelter || ts?.['xituo:destinyShelter']?.a === 1) ? 1 : 0;              // 133: 希拓 命运庇护(下场保留)
+  vec[p++] = clamp((ts?.['counter:chiyong']?.n ?? 0) / 5, 0, 1);                                      // 134: 米斯蒂克 蚩庸之锁(下场保留)
+  vec[p++] = clamp((ts?.['counter:leichen']?.n ?? 0) / 4, 0, 1);                                      // 135: 万霆雷伊 雷辰(下场保留)
+  vec[p++] = clamp((ts?.['counter:chenlv']?.n ?? 0) / 4, 0, 1);                                       // 136: 万霆雷伊 辰律(下场保留)
+  vec[p++] = clamp((ts?.['counter:qionghua']?.n ?? 0) / 4, 0, 1);                                     // 137: 圣光莫妮卡 琼华之庇(下场保留)
+  vec[p++] = clamp((ts?.['counter:yanjiu']?.n ?? 0) / 6, 0, 1);                                       // 138: 魂帝 咽咎尸骸(下场保留)
+  vec[p++] = clamp((ts?.['counter:qitun']?.n ?? 0) / 5, 0, 1);                                        // 139: 玄武 气吞山河(下场保留)
+  const bafangFx = activeOrSelf ? fx.find(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'bafangZhenwudi') : null;
+  vec[p++] = ts?.['xuanwu:bafangPerm']?.a === 1 ? 1
+    : (bafangFx ? clamp((bafangFx.turns ?? 2) / 4, 0.25, 1) : 0);                                     // 140: 玄武 八方真武帝(永久/回合)
+  vec[p++] = activeOrSelf && hasActiveSpec(f, 'dihuangTao') ? 1 : 0;                                  // 141: 帝皇之戎 「讨」标记
+  vec[p++] = activeOrSelf && ts?.['aiou:duel']?.a === 1 ? 1 : 0;                                      // 142: 艾欧丽娅 骑士决斗
+  vec[p++] = activeOrSelf && ts?.['aiou:duelDefeat']?.a === 1 ? 1 : 0;                                // 143: 艾欧丽娅 骑士决斗·落败
+  vec[p++] = clamp((ts?.yingzhengSeals ?? 0) / 6, 0, 1);                                              // 144: 嬴政 永昌玺(下场保留)
+  vec[p++] = activeOrSelf ? clamp((ts?.yingzhengJunlinTurns ?? 0) / 3, 0, 1) : 0;                     // 145: 嬴政 君临天下剩余回合
+  vec[p++] = clamp((ts?.['zy:ld']?.n ?? 0) / 7, 0, 1);                                                // 146: 赵云 龙胆(下场保留)
+  vec[p++] = clamp((ts?.['moruier:cores']?.n ?? 0) / 3, 0, 1);                                        // 147: 茉蕊儿 灵茉之芯(下场保留)
+  vec[p++] = activeOrSelf ? clamp((ts?.['moruier:blessing']?.l ?? 0) / 4, 0, 1) : 0;                  // 148: 茉蕊儿 芳馨祝福剩余回合
+  vec[p++] = clamp((ts?.leoSundial ?? 0) / 5, 0, 1);                                                  // 149: 莱奥 旧日之晷(下场保留)
+  vec[p++] = clamp((ts?.leoZhoubian ?? 0) / 5, 0, 1);                                                 // 150: 莱奥 宙变之殢(下场保留)
+  vec[p++] = activeOrSelf ? clamp((ts?.glThunder ?? 0) / 5, 0, 1) : 0;                                // 151: 圣光格劳瑞 神圣之霆
+  vec[p++] = clamp((ts?.glRongguang ?? 0) / 3, 0, 1);                                                 // 152: 圣光格劳瑞 荣光之裁(下场保留)
+  vec[p++] = clamp((ts?.glBailian ?? 0) / 3, 0, 1);                                                   // 153: 格劳恩斯觉醒 百炼之炎(下场保留)
+  vec[p++] = clamp((ts?.['yueying:dongtianji']?.n ?? 0) / 5, 0, 1);                                   // 154: 月影 天机(下场保留)
+  vec[p++] = ts?.['zax:fifthLocked']?.a === 1 ? 1 : 0;                                                // 155: 咤克斯 第五废除(下场保留)
 }
 
 function encodeFighter(f, isSelf, isActive, activeFoe = null) {
@@ -686,6 +732,22 @@ export function encodeObservationInto(
     : (foeTeam.some((m, k) => (k === foeAct || liveView?.revealed?.[k]) && m?.monsterId === 4800)
       || (self.statuses || []).some(s => s.id === 31));
   gOut[gBase + 33] = foeWujiKnown ? 1 : 0;
+
+  // Additional team-level server-visible sideState buffs [34..41] (8) -> total 42
+  const countTruthyVals = (obj) => {
+    if (!obj || typeof obj !== 'object') return 0;
+    let c = 0;
+    for (const v of Object.values(obj)) if (v) c++;
+    return c;
+  };
+  gOut[gBase + 34] = clamp((selfSs?.pishenFeathers ?? 0) / 7, 0, 1);                                  // 34: 己方闪光皮神 神羽
+  gOut[gBase + 35] = clamp((foeSs?.pishenFeathers ?? 0) / 7, 0, 1);                                   // 35: 敌方闪光皮神 神羽
+  gOut[gBase + 36] = clamp(countTruthyVals(selfSs?.wuxing) / 4, 0, 1);                                // 36: 己方帝皇铠甲 五行印记数
+  gOut[gBase + 37] = clamp(countTruthyVals(foeSs?.wuxing) / 4, 0, 1);                                 // 37: 敌方帝皇铠甲 五行印记数
+  gOut[gBase + 38] = clamp(countTruthyVals(selfSs?.oscarBlessings) / 3, 0, 1);                        // 38: 己方奥斯卡 熔/霜/灿加护数
+  gOut[gBase + 39] = clamp(countTruthyVals(foeSs?.oscarBlessings) / 3, 0, 1);                         // 39: 敌方奥斯卡 熔/霜/灿加护数
+  gOut[gBase + 40] = clamp((selfSs?.shenhun?.items?.length ?? 0) / 4, 0, 1);                          // 40: 己方神魂之器数量
+  gOut[gBase + 41] = clamp((foeSs?.shenhun?.items?.length ?? 0) / 4, 0, 1);                           // 41: 敌方神魂之器数量
 
   // 2. Fighter tokens [2*K, FIGHTER_DIM] + fighter_ids [2*K]
   const fOut = views.fighters;

@@ -58,6 +58,40 @@ test('萨瑞卡 (3637 / 默认弱版 928 & 强化 1474): 回合初双防速+1/-1
   assert.equal(bLow.fighters[1].stages.def, -1);
   assert.ok(bLow.fighters[1].hp < foeHpBeforeLow, '低伤(<350)应触发 50% 固定伤害反伤');
 
+  // 时点一览 §5.1 第 8 步 GUARD_DETECT：基础红伤 <350 但经增伤抬高终伤 >350 时，不回满且触发 <350 反伤（「增伤穿犀牛」）
+  const cPierce = cloneBattleState(b0);
+  cPierce.fighters[0].stats.def = 200;
+  cPierce.fighters[1].stats.atk = 700; // pre-AMP base dmg ~220-260 (<350), ×3 AMP_EXTRA -> ~660-780 (>350)
+  cPierce.fighters[1].effects.push({id: 693, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', spec: {op: 'outgoingMul', a: 3, attacksOnly: true, extra: true}});
+  const foeHpBeforePierce = cPierce.fighters[1].hp;
+  const bPierce = stepBattle(cPierce, [{type: 'item', item: 'pp'}, 19368], data);
+  assert.ok(bPierce.fighters[0].hp > 0 && bPierce.fighters[0].hp < bPierce.fighters[0].maxHp - 350, `增伤穿犀牛：基础红伤<350 但终伤>350 应扣血且不回满（余血 ${bPierce.fighters[0].hp}）`);
+  assert.ok(bPierce.fighters[1].hp < foeHpBeforePierce, '增伤穿犀牛仍按基础红伤 <350 触发 50% 反伤');
+
+  // 基础红伤 >350 且未致死时应恢复全部体力
+  const cHeal = cloneBattleState(b0);
+  cHeal.fighters[0].stats.def = 100;
+  cHeal.fighters[1].stats.atk = 700; // pre-AMP base dmg ~450-550 (>350, <1000)
+  const bHeal = stepBattle(cHeal, [{type: 'item', item: 'pp'}, 19368], data);
+  assert.equal(bHeal.fighters[0].hp, bHeal.fighters[0].maxHp, '基础红伤 >350 且存活应回满全部体力');
+  assert.ok(bHeal.events.some(e => e.text.includes('恢复全部体力')), '应记录高伤回满日志');
+
+  // 单发终伤直接致死时阵亡不复活
+  const cLethal = cloneBattleState(b0);
+  cLethal.fighters[0].stats.def = 100;
+  cLethal.fighters[1].stats.atk = 700;
+  cLethal.fighters[1].effects.push({id: 693, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', spec: {op: 'outgoingMul', a: 4, attacksOnly: true, extra: true}});
+  const bLethal = stepBattle(cLethal, [{type: 'item', item: 'pp'}, 19368], data);
+  assert.equal(bLethal.fighters[0].hp, 0, '单发红伤直接打穿满血致死时不应复活回满');
+
+  // 水王四泪（蚀砚之泪 >=4）穿挡伤跳过萨瑞卡魂印判定
+  const cShiyan = cloneBattleState(b0);
+  cShiyan.fighters[0].stats.def = 100;
+  cShiyan.fighters[1].stats.atk = 700;
+  cShiyan.fighters[0].traitState = {...(cShiyan.fighters[0].traitState || {}), 'canglan:shiyanTear': {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 4}};
+  const bShiyan = stepBattle(cShiyan, [{type: 'item', item: 'pp'}, 19368], data);
+  assert.ok(bShiyan.fighters[0].hp > 0 && bShiyan.fighters[0].hp < bShiyan.fighters[0].maxHp, `水王四泪穿挡伤应跳过萨瑞卡高伤回满（余血 ${bShiyan.fighters[0].hp}）`);
+
   // 26195 斗志激昂: 1351 获350护罩，护罩被击破后对手下1次攻击技能无效
   const c2 = cloneBattleState(b0);
   const bBar = stepBattle(c2, [26195, {type: 'item', item: 'pp'}], data);

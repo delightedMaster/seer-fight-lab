@@ -35,8 +35,8 @@ def _read_exact(stream: Any, n: int) -> bytearray:
 
 @dataclass
 class ObsBatch:
-    global_feat: np.ndarray  # [B, 34] float32
-    fighters: np.ndarray     # [B, F, 122] float32
+    global_feat: np.ndarray  # [B, 42] float32
+    fighters: np.ndarray     # [B, F, 156] float32
     fighter_ids: np.ndarray  # [B, F] int64
     actions: np.ndarray      # [B, A, 34] float32
     move_ids: np.ndarray     # [B, A] int64
@@ -109,6 +109,29 @@ class ObsBatch:
             history_ids=self.history_ids[idx] if self.history_ids is not None else None,
         )
 
+    @classmethod
+    def concat(cls, batches: list["ObsBatch"]) -> "ObsBatch":
+        if len(batches) == 1:
+            return batches[0]
+        has_hist = batches[0].history is not None and batches[0].history_ids is not None
+        return cls(
+            global_feat=np.concatenate([b.global_feat for b in batches], axis=0),
+            fighters=np.concatenate([b.fighters for b in batches], axis=0),
+            fighter_ids=np.concatenate([b.fighter_ids for b in batches], axis=0),
+            actions=np.concatenate([b.actions for b in batches], axis=0),
+            move_ids=np.concatenate([b.move_ids for b in batches], axis=0),
+            mask=np.concatenate([b.mask for b in batches], axis=0),
+            need_action=np.concatenate([b.need_action for b in batches], axis=0),
+            history=np.concatenate([b.history for b in batches if b.history is not None], axis=0) if has_hist else None,
+            history_ids=np.concatenate([b.history_ids for b in batches if b.history_ids is not None], axis=0) if has_hist else None,
+        )
+
+
+def _unpack_obs_block(buf: memoryview, n: int, dims: dict[str, int]) -> ObsBatch:
+    dst = ObsBatch.empty(n, dims)
+    _unpack_obs_block_into(buf, 0, n, dims, dst, 0)
+    return dst
+
 
 def _unpack_obs_block_into(
     buf: memoryview,
@@ -177,6 +200,8 @@ class _NodeWorker:
         pool_file: str | None = None,
         sparring_rate: float = 0.0,
         sparring_max: int = 2,
+        real_teams_file: str | None = None,
+        real_teams_rate: float = 0.0,
         node_bin: str = "node",
         binary: bool = True,
         privileged_obs: bool = False,
@@ -210,6 +235,8 @@ class _NodeWorker:
             cmd.extend(["--build-profile", str(build_profile)])
         if pool_file:
             cmd.extend(["--pool-file", str(pool_file)])
+        if real_teams_file and real_teams_rate > 0.0:
+            cmd.extend(["--real-teams-file", str(real_teams_file), "--real-teams-rate", str(float(real_teams_rate))])
         if binary:
             self.proc = subprocess.Popen(
                 cmd,
@@ -294,6 +321,8 @@ class SeerVecEnv:
         pool_file: str | None = None,
         sparring_rate: float = 0.0,
         sparring_max: int = 2,
+        real_teams_file: str | None = None,
+        real_teams_rate: float = 0.0,
         node_bin: str = "node",
         binary: bool = True,
         privileged_obs: bool = False,
@@ -308,6 +337,8 @@ class SeerVecEnv:
         self.pool_file = pool_file
         self.sparring_rate = float(sparring_rate)
         self.sparring_max = int(sparring_max)
+        self.real_teams_file = real_teams_file
+        self.real_teams_rate = float(real_teams_rate)
         self.binary = binary
         self.privileged_obs = bool(privileged_obs)
         self.num_envs = num_workers * envs_per_worker
@@ -323,6 +354,8 @@ class SeerVecEnv:
                 pool_file=pool_file,
                 sparring_rate=sparring_rate,
                 sparring_max=sparring_max,
+                real_teams_file=real_teams_file,
+                real_teams_rate=real_teams_rate,
                 node_bin=node_bin,
                 binary=binary,
                 privileged_obs=privileged_obs,
@@ -427,6 +460,55 @@ class SeerVecEnv:
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1
 
+    def reset_hydrated(
+        self,
+        snapshots: list[dict[str, Any]],
+        seeds: list[int] | None = None,
+        side: str = "player",
+    ) -> tuple[ObsBatch, ObsBatch]:
+        """Reset all envs from truncated real-battle capture snapshots via `translate.mjs` + `hydrateSimState`."""
+        assert len(snapshots) == self.num_envs, f"Expected {self.num_envs} snapshots, got {len(snapshots)}"
+        if not self.binary:
+            def _run_json(w_idx: int) -> dict[str, Any]:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                payload: dict[str, Any] = {
+                    "cmd": "reset_hydrated",
+                    "snapshots": snapshots[s:e],
+                    "side": side,
+                }
+                if seeds is not None:
+                    payload["seeds"] = seeds[s:e]
+                return self.workers[w_idx].call(payload)
+
+            results = list(self.pool.map(_run_json, range(self.num_workers)))
+            obs0 = [o for r in results for o in r["obs0"]]
+            obs1 = [o for r in results for o in r["obs1"]]
+            return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+
+        def _run_bin(w_idx: int) -> None:
+            s = w_idx * self.envs_per_worker
+            e = s + self.envs_per_worker
+            payload: dict[str, Any] = {
+                "cmd": "reset_hydrated",
+                "snapshots": snapshots[s:e],
+                "side": side,
+            }
+            if seeds is not None:
+                payload["seeds"] = seeds[s:e]
+            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+
+        list(self.pool.map(_run_bin, range(self.num_workers)))
+        return obs0, obs1
+
     def reset_privileged(
         self,
         pairs: list[list[int]] | None = None,
@@ -486,6 +568,55 @@ class SeerVecEnv:
 
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1, orc0, orc1
+
+    def reset_hydrated(
+        self,
+        snapshots: list[dict[str, Any]],
+        seeds: list[int] | None = None,
+        side: str = "player",
+    ) -> tuple[ObsBatch, ObsBatch]:
+        """Reset all envs from truncated real-battle capture snapshots via `translate.mjs` + `hydrateSimState`."""
+        assert len(snapshots) == self.num_envs, f"Expected {self.num_envs} snapshots, got {len(snapshots)}"
+        if not self.binary:
+            def _run_json(w_idx: int) -> dict[str, Any]:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                payload: dict[str, Any] = {
+                    "cmd": "reset_hydrated",
+                    "snapshots": snapshots[s:e],
+                    "side": side,
+                }
+                if seeds is not None:
+                    payload["seeds"] = seeds[s:e]
+                return self.workers[w_idx].call(payload)
+
+            results = list(self.pool.map(_run_json, range(self.num_workers)))
+            obs0 = [o for r in results for o in r["obs0"]]
+            obs1 = [o for r in results for o in r["obs1"]]
+            return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
+
+        obs0 = ObsBatch.empty(self.num_envs, self.dims)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+
+        def _run_bin(w_idx: int) -> None:
+            s = w_idx * self.envs_per_worker
+            e = s + self.envs_per_worker
+            payload: dict[str, Any] = {
+                "cmd": "reset_hydrated",
+                "snapshots": snapshots[s:e],
+                "side": side,
+            }
+            if seeds is not None:
+                payload["seeds"] = seeds[s:e]
+            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
+            assert bin_buf is not None
+            n = int(hdr["n"])
+            mv = memoryview(bin_buf)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
+            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+
+        list(self.pool.map(_run_bin, range(self.num_workers)))
+        return obs0, obs1
 
     def step_async(
         self,
@@ -839,6 +970,11 @@ class SeerVecEnv:
             payload["root_probs_self"] = root_probs_self
         if root_val is not None:
             payload["root_val"] = float(root_val)
+        if self.binary:
+            hdr, bin_buf = self.workers[worker_idx].call_bin(payload)
+            if hdr.get("obs_bin") and bin_buf is not None:
+                hdr["obs"] = _unpack_obs_block(memoryview(bin_buf), int(hdr["obs_n"]), self.dims)
+            return hdr
         return self.workers[worker_idx].call(payload)
 
     def search_step(
@@ -848,12 +984,18 @@ class SeerVecEnv:
         probs: list[list[float]],
         values: list[float],
     ) -> dict[str, Any]:
-        return self.workers[worker_idx].call({
+        payload = {
             "cmd": "search_step",
             "session_id": int(session_id),
             "probs": probs,
             "values": values,
-        })
+        }
+        if self.binary:
+            hdr, bin_buf = self.workers[worker_idx].call_bin(payload)
+            if hdr.get("obs_bin") and bin_buf is not None:
+                hdr["obs"] = _unpack_obs_block(memoryview(bin_buf), int(hdr["obs_n"]), self.dims)
+            return hdr
+        return self.workers[worker_idx].call(payload)
 
     def search_cancel(self, worker_idx: int, session_id: int | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {"cmd": "search_cancel"}

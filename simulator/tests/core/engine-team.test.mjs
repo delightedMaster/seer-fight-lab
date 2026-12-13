@@ -122,6 +122,37 @@ test('switchBlock prevents voluntary switching while allowing forced switch on K
   assert.equal(afterReplace.fighters[0].teamDead, 1);
 });
 
+test('瘫痪 (17) and 凝滞 (38) block voluntary switching while allowing forced switch on KO', async () => {
+  const {getLegalActionMask} = await import('../../../rl/encoder.mjs');
+  for (const [statusId, name] of [[17, '瘫痪'], [38, '凝滞']]) {
+    const teamA = [makeCfg(3788), makeCfg(4766)]; // 混元天尊 + 灭战神决·盖亚
+    const teamB = [makeCfg(4946), makeCfg(3740)]; // 万霆神律·雷伊 + 怒涛·沧岚
+    const state = createBattle({seed: 42, mode: 'experimental', teams: [teamA, teamB]}, data);
+
+    state.fighters[0].statuses = [{id: statusId, turns: 2}];
+    assert.equal(isSwitchBlocked(state.fighters[0], state), true, `${name} must block voluntary switch`);
+    assert.deepEqual(legalSwitchSlots(state, 0), [], `${name} must yield no voluntary switch slots`);
+    assert.deepEqual(legalSwitchSlots(state, 0, {forced: true}), [1], `${name} must still allow forced replacement`);
+
+    const mask = getLegalActionMask(state, 0, 2);
+    assert.equal(mask[7], false, `${name} must mask out slot 0 switch`);
+    assert.equal(mask[8], false, `${name} must mask out slot 1 voluntary switch`);
+
+    assert.throws(
+      () => stepBattle(state, [{type: 'switch', slot: 1}, {type: 'item', item: 'hp'}], data),
+      /无法主动切换/,
+      `${name} voluntary switch must throw`,
+    );
+
+    // Forced replacement on KO must still be legal and unmasked
+    state.fighters[0].hp = 0;
+    state.phase = 'switch';
+    state.pendingSwitch = [true, false];
+    const forcedMask = getLegalActionMask(state, 0, 2);
+    assert.equal(forcedMask[8], true, `${name} must unmask slot 1 on forced switch after KO`);
+  }
+});
+
 test('KO triggers forced replacement, rebirth prevents switch phase, and last-member KO ends battle with winner', () => {
   // 圣光灵神 (3311) has 1x rebirth; 艾夏拉 (3673) has death punish
   const teamA = [makeCfg(3311), makeCfg(3524)]; // Lead: 圣光灵神, Bench: 乔列尼德

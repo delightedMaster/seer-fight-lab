@@ -150,7 +150,7 @@ class TestSpecialBuildsPython(unittest.TestCase):
             self.assertEqual(by_id[3637]["archetypes"], ["press_def"])
             self.assertEqual(by_id[4677]["archetypes"], ["star_spec_bulk", "star_phys_bulk", "star_pure_bulk"])
             self.assertEqual(by_id[4800]["archetypes"], ["wuji_twocorner", "atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"])
-            self.assertEqual(by_id[4995]["archetypes"], ["xuanwu_def"])
+            self.assertEqual(by_id[4995]["archetypes"], ["bulk"])
             self.assertEqual(by_id[3986]["archetypes"], ["bulk", "hp_spd", "atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp"])
             self.assertEqual(by_id[4186]["archetypes"], ["atk_spd", "atk_spd_atk", "atk_hp", "atk_hp_hp", "bulk"])
 

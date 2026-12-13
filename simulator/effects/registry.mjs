@@ -125,7 +125,7 @@ reg(30, {hooks: ['power'], apply(ctx) {
   if (ctx.turnIndex === 1) {ctx.power *= 2; return true;} return false;
 }});
 
-reg(33, {hooks: ['afterAttack'], apply(ctx) {
+reg(33, {hooks: ['skillEffect'], apply(ctx) {
   const count = STAT_KEYS.filter(k => ctx.target.stages[k] > 0).length;
   const changed=clearStageSign(ctx.target, 'up');
   ctx.log(`${ctx.target.name} 的能力提升被清除`);
@@ -383,7 +383,7 @@ reg(1989, {hooks: ['afterAttack'], apply(ctx) {
 }});
 
 reg(2301, {hooks: ['afterAttack'], apply(ctx, args) {
-  ctx.grantAttackImmune(ctx.self, {turns: args[0]}); return true;
+  ctx.grantAttackImmune(ctx.self, {turns: ctx.movedFirst === false ? args[0] + 1 : args[0]}); return true;
 }});
 
 function logDrain(ctx, removed, gained) {
@@ -746,8 +746,16 @@ export function turnEffectLabel(id) {
 function replaceEffect(fighter, effect) {
   fighter.effects = (fighter.effects || []).filter(entry => {
     if (entry.id !== effect.id) return true;
-    if (Boolean(effect.delay) && !entry.delay) return true;
     if (effect.spec?.op && entry.spec?.op && (entry.spec.op !== effect.spec.op || entry.spec.kind !== effect.spec.kind)) return true;
+    if (Boolean(effect.delay) && !entry.delay) {
+      // Keep the active aura for the remainder of the delay window so it expires right as the new delayed aura activates,
+      // preventing the old and new copies from overlapping and double-stacking on the next round.
+      if (entry.turns != null) {
+        entry.turns = Math.min(entry.turns, Number(effect.delay) || 1);
+        return true;
+      }
+      return false;
+    }
     return false;
   });
   fighter.effects.push(effect);
@@ -864,6 +872,17 @@ function runSpec(spec, ctx) {
     runFixedAura(CONDITIONAL_HELPERS, spec, ctx);
   } else if (spec.op === 'stageOps') {
     runStageSpec(CONDITIONAL_HELPERS, spec, ctx);
+  } else if (spec.op === 'emperorDrain') {
+    const fighter = ctx.self;
+    const wasFull = fighter.hp >= fighter.maxHp;
+    const amount = Math.floor(ctx.target.maxHp * (fighter.hp * 2 < fighter.maxHp ? 2 : 1) / 3);
+    const {removed, gained} = skillDrain(ctx, ctx.target, amount, 'fixed');
+    ctx.log(`${fighter.name} 终焉时刻吸取对手 ${removed} 点体力并恢复 ${gained} 点体力`);
+    if (wasFull) {
+      for (const m of ctx.state?.teams?.[ctx.side] ?? []) {
+        if (m !== fighter && m.hp > 0 && !m.vanished) ctx.heal(m, 100);
+      }
+    }
   } else if (spec.op === 'roundStatDownOrPercent') {
     const dropped = ctx.target?.hp > 0 ? applyStageVector(ctx, ctx.target, [0, -spec.def, 0, 0, -spec.spd, 0]) : false;
     if (!dropped && ctx.target?.hp > 0) {
@@ -890,7 +909,10 @@ function runSpec(spec, ctx) {
 function skillGate(ctx, id, turns, spec) {
   const effect = grantTurn(ctx.self, id, turns, {gate: 'skill', born: ctx.round, spec});
   announceTurn(ctx, ctx.self, id, turns);
-  runSpec(effect.spec, ctx);
+  if (!ctx.self?._actionSkillGateIds?.has(id)) {
+    ctx.self?._actionSkillGateIds?.add(id);
+    runSpec(effect.spec, ctx);
+  }
   return true;
 }
 
@@ -915,7 +937,7 @@ function turnAura(ctx, id, turns, spec) {
   return true;
 }
 
-function buffAll(ctx, base, fighter = ctx.self) {
+function buffAll(ctx, base, fighter = ctx.self, onDownBlocked) {
   let delta = base;
   if (!Number.isInteger(delta) || delta === 0) {
     ctx.log(`${fighter.name} 全属性没有变化`);
@@ -923,6 +945,7 @@ function buffAll(ctx, base, fighter = ctx.self) {
   }
   if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
     ctx.log(`${fighter.name} 免疫能力下降，全属性变化未生效`);
+    onDownBlocked?.();
     return false;
   }
   if (delta > 0 && !ctx.canStage(fighter, delta)) {
@@ -1012,11 +1035,11 @@ reg(191, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(433, {hooks: ['afterAttack'], apply(ctx, args) {
-  return turnGate(ctx, 433, args[0], {op: 'stageVec', vec: args.slice(1, 7)});
+  return skillGate(ctx, 433, args[0], {op: 'stageVec', vec: args.slice(1, 7)});
 }});
 
 reg(448, {hooks: ['afterAttack'], apply(ctx, args) {
-  return turnGate(ctx, 448, args[0], {op: 'stageVec', foe: true, vec: args.slice(1, 7)});
+  return skillGate(ctx, 448, args[0], {op: 'stageVec', foe: true, vec: args.slice(1, 7)});
 }});
 
 reg(440, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -1238,7 +1261,7 @@ reg(1084, {hooks: ['afterAttack'], apply(ctx, args) {
   return n > 0;
 }});
 
-reg(1220, {hooks: ['afterAttack'], apply(ctx, args) {
+reg(1220, {hooks: ['skillEffect'], apply(ctx, args) {
   if (!clearStageSign(ctx.target, 'up')) {
     ctx.log(`${ctx.target.name} 没有可消除的能力提升`);
     return false;
@@ -1387,7 +1410,10 @@ export function procSkillAuras(fighter, ctx) {
     if (!activeTurn(effect)) continue;
     if (effect.spec?.attacksOnly && ![1, 2].includes(Number(ctx.move?.Category))) continue;
     if (effect.spec?.op === 'customSkillAura') runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
-    else if (effect.gate === 'skill') runSpec(effect.spec, ctx);
+    else if (effect.gate === 'skill') {
+      fighter._actionSkillGateIds?.add(effect.id);
+      runSpec(effect.spec, ctx);
+    }
   }
   // 帝皇之戎 (4950) 2584 瀚宇星皇支援：常驻星皇之佑（幂等补齐）；行动后星皇之赐（1/8×2=1/4）在 4950 拥有魂印时由 dihuangAfterSkill 统一结算，此处仅作无魂印兜底防双倍回血
   if (fighter.hp > 0 && fighter.traitState?.['dihuang:starEmperorJoined']?.a === 1) {
@@ -1579,29 +1605,6 @@ export function procTurnEndEffects(fighter, ctx) {
         ctx.log(`${fighter.name} 回合结束解除并反馈了自身能力下降状态`);
       }
     }
-    if (activeTurn(effect) && effect.spec?.op === 'turnEndEmperorDrain') {
-      const wasFull = fighter.hp >= fighter.maxHp;
-      const mult = fighter.hp * 2 < fighter.maxHp ? 2 : 1;
-      const amt = Math.floor((ctx.target.maxHp * mult) / 3);
-      // B站实测：终焉时刻(1303)每回合1/3吸血为固定伤害；吸取时自身满体力则为己方所有不在场精灵回100血
-      const {removed, gained} = skillDrain(ctx, ctx.target, amt, 'fixed');
-      ctx.log(`${fighter.name} 终焉时刻吸取对手 ${removed} 点体力并恢复 ${gained} 点体力`);
-      if (wasFull && ctx.state?.teams) {
-        const mySide = ctx.state.fighters.indexOf(fighter);
-        if (mySide >= 0) {
-          const myAct = ctx.state.active?.[mySide];
-          let healedCount = 0;
-          for (let k = 0; k < ctx.state.teams[mySide].length; k++) {
-            const m = ctx.state.teams[mySide][k];
-            if (k !== myAct && m.hp > 0) {
-              m.hp = Math.min(m.maxHp, m.hp + 100);
-              healedCount++;
-            }
-          }
-          if (healedCount > 0) ctx.log(`${fighter.name} 满体力触发终焉时刻，为己方 ${healedCount} 只不在场精灵恢复 100 点体力`);
-        }
-      }
-    }
   }
   const due = fighter.effects.filter(effect => effect.kind === 'pending' && effect.spec?.op === 'turnEndCut');
   if (!due.length) return;
@@ -1778,7 +1781,7 @@ export function procTriggers(holder, ctx, on) {
       } else {
         if ((ctx.dealt ?? 0) > 0 && holder.hp > 0) {
           holder.hp = Math.min(holder.maxHp, holder.hp + ctx.dealt);
-        } else {
+        } else if (!ctx.attackBlocked) {
           holder.attackImmuneHits = Math.max(holder.attackImmuneHits ?? 0, 1);
         }
         ctx.log(`${holder.name} 溃梦灵言未触发低威控场，抵挡了对手当次攻击`);
@@ -1891,7 +1894,8 @@ export function procTriggers(holder, ctx, on) {
       tryHandle1089OnFoeAttack(holder, ctx.target, ctx);
       continue;
     }
-    if (effect.spec?.on !== on || !effect.spec?.id) continue;
+    const matchesOn = effect.spec?.on === on || (on === 'attackMiss' && effect.spec?.triggerOnMiss === true);
+    if (!matchesOn || !effect.spec?.id) continue;
     const def = SKILL_EFFECTS.get(effect.spec.id);
     const prev = ctx.hook;
     ctx.hook = 'trigger';
@@ -1933,10 +1937,10 @@ export function effectsHaveHook(effects, hook) {
   ));
 }
 
-export function skillHitCount(move, effects, random, effectivePrio = 0) {
+export function skillHitCount(move, effects, random, effectivePrio = 0, self = null, target = null) {
   for (const effect of effects || []) {
     const read = SKILL_EFFECTS.get(effect.id)?.hitCount;
-    if (read) return Math.max(1, read(effect.args, random, effectivePrio));
+    if (read) return Math.max(1, read(effect.args, random, effectivePrio, self, target));
   }
   const n = move?.AtkNum;
   if (Number.isInteger(n) && n > 1) return n;

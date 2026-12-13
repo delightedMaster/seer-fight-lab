@@ -158,8 +158,8 @@ function grantDummyTurnEffect(fighter, turns = 3) {
 // 0. Batch 12 Global Readiness & Fixed Builds / Gems / Resistances
 // ============================================================================
 
-test('Batch 12: 67/67 READY 校验（8 只新陪练精灵魂印 model、核心 5 技全 support.ok、4586 精确槽位序）', () => {
-  assert.equal(roster.length, 67, `expected 67 READY monsters in meta-top20, got ${roster.length}`);
+test('Batch 12: 70/70 READY 校验（8 只新陪练精灵魂印 model、核心 5 技全 support.ok、4586 精确槽位序）', () => {
+  assert.equal(roster.length, 70, `expected 70 READY monsters in meta-top20, got ${roster.length}`);
 
   const expected = [
     [4749, 'effectIcon:1953', [37881, 29025, 29026, 37882, 37883], null,  'sparring', 0],
@@ -303,8 +303,8 @@ test('Batch 12: 固定培养流派 / 专属模板 / 特性 / 抗性 / 宝石全�
 // 1. #4749 对神兵器肯扎特 (effectIcon:1953)
 // ============================================================================
 
-test('4749 对神兵器肯扎特: 魂印系别分支（双向非1倍免控免弱 / 对手微弱增伤 / 自身克制回合末吸全技1PP+回1/3体）', () => {
-  // 4749 (103 steel/fight) vs 4000 (223 holy/spirit): 4749->4000 = 1.5x, 4000->4749 = 0.5x
+test('4749 对神兵器肯扎特: 魂印系别分支（互克/互微弱免控免弱 / 单向克制不免控 / 对手微弱增伤 / 自身克制回合末吸全技1PP+回1/3体）', () => {
+  // 4749 (103 steel/fight) vs 4000 (223 holy/spirit): 4749->4000 = 1.5x, 4000->4749 = 0.5x (one-way!)
   assert.equal(effectiveness(monById.get(4749).Type, monById.get(4000).Type, data), 1.5);
   assert.equal(effectiveness(monById.get(4000).Type, monById.get(4749).Type, data), 0.5);
 
@@ -325,11 +325,19 @@ test('4749 对神兵器肯扎特: 魂印系别分支（双向非1倍免控免弱
   bSoul = stepBattle(bSoul, [37881, WAIT], data);
   bNoSoul = stepBattle(bNoSoul, [37881, WAIT], data);
 
-  // Mutual non-1x => immune status & stat down on Round 1
-  assert.equal(kenzhateBlocksStatus(bSoul.fighters[0], bSoul), true);
-  assert.equal(kenzhateBlocksStatDown(bSoul.fighters[0], bSoul), true);
-  assert.equal(traitBlocks(bSoul.fighters[0], bSoul.fighters[1], bSoul, 'status', 8), true);
-  assert.equal(traitBlocks(bSoul.fighters[0], bSoul.fighters[1], bSoul, 'statDown'), true);
+  // One-way 1.5x / 0.5x is NOT mutual (>1&&>1 or <1&&<1) => must NOT grant status/statDown immunity
+  assert.equal(kenzhateBlocksStatus(bSoul.fighters[0], bSoul), false);
+  assert.equal(kenzhateBlocksStatDown(bSoul.fighters[0], bSoul), false);
+
+  // Mutual >1 / >1 (4749 vs 3056: 1.25x / 1.25x) => immune status & stat down on Round 1
+  assert.equal(effectiveness(monById.get(4749).Type, monById.get(3056).Type, data), 1.25);
+  assert.equal(effectiveness(monById.get(3056).Type, monById.get(4749).Type, data), 1.25);
+  let bMutual = makeBattle(cleanCfg(4749), dummyCfg(3056), {seed: 101, maxRounds: 10});
+  bMutual = stepBattle(bMutual, [WAIT, WAIT], data);
+  assert.equal(kenzhateBlocksStatus(bMutual.fighters[0], bMutual), true);
+  assert.equal(kenzhateBlocksStatDown(bMutual.fighters[0], bMutual), true);
+  assert.equal(traitBlocks(bMutual.fighters[0], bMutual.fighters[1], bMutual, 'status', 8), true);
+  assert.equal(traitBlocks(bMutual.fighters[0], bMutual.fighters[1], bMutual, 'statDown'), true);
 
   // Outgoing amp: foe->self is 0.5x => extra 1/0.5 = 2x damage
   const dmgSoul = 3000 - bSoul.fighters[1].hp;
@@ -1288,4 +1296,80 @@ test('Batch 12: 6v6 完整实测冒烟对局（8 只新精灵全出场 + 固定�
     }
   }
   assert.ok(battle.round >= 5, `smoke battle should progress smoothly (reached round ${battle.round})`);
+});
+
+test('SE 2532 offFieldDmgTaken: 阿克希亚(4942 冰凌·拥天) & 帝皇铠甲(4930 帝皇降魔歼灭斩) 场下受伤害累加与武心婵防护', () => {
+  // 1) 天启帝君(3550)切入触发「帝君之罚」扣敌方 5 只后场 1/3 体力 -> sideState[1].offFieldDmgTaken 累加
+  //    随后 4942 冰凌·拥天(29444 / SE 2532 [260,260,100]) 直接汲取 100% 血量秒杀满血天启帝君（穿透帝君之御与抗性）并回复己方场下
+  const tianqiEntry = rosterById.get(3550);
+  const tianqiCfg = buildPeakFighterConfig(tianqiEntry, tianqiEntry.monster);
+  tianqiCfg.stats = {...tianqiCfg.stats, hp: 1050, spd: 200};
+
+  const akeTeam = [
+    cleanCfg(4942, {soul: {mode: 'off'}, stats: {hp: 1000, atk: 250, def: 400, spAtk: 500, spDef: 400, spd: 600}}),
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+  ];
+
+  let bAke = makeBattle(
+    {team: [dummyCfg(4126, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}), tianqiCfg]},
+    {team: akeTeam},
+    {seed: 25321, maxRounds: 10},
+  );
+  assert.equal(bAke.sideState?.[1]?.offFieldDmgTaken ?? 0, 0, 'opening offFieldDmgTaken starts at 0');
+
+  // Side 0 voluntarily switches into 天启帝君 (slot 1); Side 1 waits
+  bAke = stepBattle(bAke, [{type: 'switch', slot: 1}, WAIT], data);
+  const expectedOffDmg = 5 * Math.floor(1000 / 3); // 5 * 333 = 1665
+  assert.equal(
+    bAke.sideState?.[1]?.offFieldDmgTaken,
+    expectedOffDmg,
+    `天启帝君登场帝君之罚应累加敌方 offFieldDmgTaken=${expectedOffDmg}`,
+  );
+  assert.equal(bAke.teams[1][1].hp, 1000 - 333, '敌方后场应真实掉血 333');
+
+  // Side 1 阿克希亚 uses 冰凌·拥天 (29444): floor(1665/260)*260 = 1560, capped at 100% of 1050 = 1050 -> OHKO 天启帝君!
+  bAke = stepBattle(bAke, [WAIT, 29444], data);
+  assert.equal(bAke.teams[0][1].hp, 0, '冰凌·拥天 SE 2532 应穿透帝君之御与抗性，100% 满额汲取秒杀天启帝君');
+  assert.equal(bAke.teams[1][1].hp, 1000, 'SE 2532 汲取体力应回复己方后场精灵至满血');
+
+  // 2) 帝皇铠甲 (4930) 帝皇降魔歼灭斩 (38485 / SE 2532 [100,100,50]): 上限 50% 目标最大体力
+  const empEntry = rosterById.get(4930);
+  const empCfg = buildPeakFighterConfig(empEntry, empEntry.monster);
+  empCfg.soul = {mode: 'off'};
+  empCfg.stats = {...empCfg.stats, hp: 1200, atk: 100, spAtk: 100, spd: 600};
+  const empTeam = [
+    empCfg,
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+    dummyCfg(4995, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}),
+  ];
+  const tianqiCfg2 = buildPeakFighterConfig(tianqiEntry, tianqiEntry.monster);
+  tianqiCfg2.stats = {...tianqiCfg2.stats, hp: 1200, def: 1000, spDef: 1000, spd: 100};
+
+  let bEmp = makeBattle(
+    {team: [dummyCfg(4126, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}), tianqiCfg2]},
+    {team: empTeam},
+    {seed: 25322, maxRounds: 10},
+  );
+  bEmp = stepBattle(bEmp, [{type: 'switch', slot: 1}, WAIT], data);
+  assert.equal(bEmp.sideState?.[1]?.offFieldDmgTaken, 2 * 333, '帝皇铠甲侧应累加 2 只后场受伤害 666');
+  const hpBeforeEmp = bEmp.fighters[0].hp;
+  bEmp = stepBattle(bEmp, [WAIT, 38485], data);
+  // floor(666/100)*100 = 600, cap = 50% of 1200 = 600 -> drains at least 600 (plus attack damage) and heals bench to full
+  assert.ok(bEmp.fighters[0].hp <= hpBeforeEmp - 600, `帝皇降魔歼灭斩 SE 2532 应至少汲取 600 体力 (after=${bEmp.fighters[0].hp})`);
+  assert.equal(bEmp.teams[1][1].hp, 1000, '帝皇降魔歼灭斩 SE 2532 应回复己方场下精灵体力');
+
+  // 3) 武心婵 (4500) 场下保护时，后场不掉血 -> offFieldDmgTaken 必须为 0
+  const wuxinEntry = rosterById.get(4500);
+  const wuxinCfg = buildPeakFighterConfig(wuxinEntry, wuxinEntry.monster);
+  let bProt = makeBattle(
+    {team: [dummyCfg(4126, {stats: {hp: 1000, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}}), tianqiCfg]},
+    {team: [cleanCfg(4942, {soul: {mode: 'off'}, stats: {hp: 1000, atk: 250, def: 400, spAtk: 500, spDef: 400, spd: 600}}), wuxinCfg]},
+    {seed: 25323, maxRounds: 10},
+  );
+  bProt = stepBattle(bProt, [{type: 'switch', slot: 1}, WAIT], data);
+  assert.equal(bProt.sideState?.[1]?.offFieldDmgTaken ?? 0, 0, '武心婵场下保护生效时，offFieldDmgTaken 应保持为 0');
 });

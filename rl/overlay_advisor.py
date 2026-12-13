@@ -1642,6 +1642,11 @@ class OverlayHUD:
 
         if phase == "switch":
             self.status_lbl.config(text=f"● R{self.current_round} · 请强制切宠!", fg="#fb923c")
+        elif phase == "ejection":
+            req_sw = adv.get("req_switch_pet") or {}
+            req_name = str(req_sw.get("name") or "").strip()
+            suffix = f" ({req_name})" if req_name else ""
+            self.status_lbl.config(text=f"● R{self.current_round} · 被驱逐，等待客户端切宠{suffix}", fg="#f59e0b")
         elif phase == "battle":
             self.status_lbl.config(text=f"● R{self.current_round} · 正常出招", fg="#4ade80")
         elif phase == "over":
@@ -1699,7 +1704,13 @@ class OverlayHUD:
         recs = adv.get("recommendations", [])
         kind_badge = {"skill": ("技", "#2563eb"), "switch": ("切", "#7c3aed"), "item": ("药", "#0d9488")}
         for idx, (tag, nl, pl) in enumerate(self.rec_rows):
-            if idx < len(recs):
+            if phase == "ejection" and idx == 0:
+                req_sw = adv.get("req_switch_pet") or {}
+                req_name = str(req_sw.get("name") or "指定精灵").strip()
+                tag.config(text="驱", bg="#d97706")
+                nl.config(text=f"强制切宠 → {req_name}（客户端自动发包）")
+                pl.config(text="等待")
+            elif idx < len(recs):
                 r = recs[idx]
                 kt, kc = kind_badge.get(r["kind"], ("·", "#475569"))
                 tag.config(text=kt, bg=kc)
@@ -1748,7 +1759,10 @@ class OverlayHUD:
         else:
             self.roster_lbl.config(text="")
 
-        if recs and wp is not None:
+        if phase == "ejection":
+            req_name = str((adv.get("req_switch_pet") or {}).get("name") or "").strip()
+            self.slim_lbl.config(text=f"R{self.current_round} | 被驱逐 → 等待客户端切宠{f'({req_name})' if req_name else ''}")
+        elif recs and wp is not None:
             self.slim_lbl.config(text=f"R{self.current_round} | 胜率{wp*100:.0f}% | ★ {recs[0]['label']} ({recs[0]['prob']*100:.0f}%)")
 
         self.footer_lbl.config(

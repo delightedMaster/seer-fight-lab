@@ -219,15 +219,26 @@ def _search_actions_batch(
     while pending:
         # Pack all pending wave obs across active games into ONE batched PyTorch forward pass
         ordered_keys = list(pending.keys())
-        flat_obs: list[dict[str, Any]] = []
         slices: dict[int, tuple[int, int]] = {}
-        for g_idx in ordered_keys:
-            o = pending[g_idx]["obs"]
-            st = len(flat_obs)
-            flat_obs.extend(o)
-            slices[g_idx] = (st, len(flat_obs))
-
-        probs_all, vals_all = evaluate_obs_with_model(model, flat_obs, device)
+        first_o = pending[ordered_keys[0]]["obs"]
+        if isinstance(first_o, ObsBatch):
+            batch_parts: list[ObsBatch] = []
+            cur = 0
+            for g_idx in ordered_keys:
+                ob = pending[g_idx]["obs"]
+                cnt = int(ob.need_action.shape[0])
+                batch_parts.append(ob)
+                slices[g_idx] = (cur, cur + cnt)
+                cur += cnt
+            probs_all, vals_all = evaluate_obs_with_model(model, ObsBatch.concat(batch_parts), device)
+        else:
+            flat_obs: list[dict[str, Any]] = []
+            for g_idx in ordered_keys:
+                o = pending[g_idx]["obs"]
+                st = len(flat_obs)
+                flat_obs.extend(o)
+                slices[g_idx] = (st, len(flat_obs))
+            probs_all, vals_all = evaluate_obs_with_model(model, flat_obs, device)
 
         # Group step RPCs by worker
         by_worker: dict[int, list[tuple[int, int, list[list[float]], list[float]]]] = {}

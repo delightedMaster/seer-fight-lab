@@ -349,12 +349,12 @@ test('skill aura: 611 never fires on the applying move, fires on the next attack
   assert.equal(status.fighters[1].hp, 300);
 });
 
-test('skill aura: 1004 (N回合内) fires on the applying move too, doubled when self HP is above the foe', () => {
+test('skill aura: 1004 (N回合内) fires on the applying move too, doubled when self HP is above the foe (no double-fire on refresh)', () => {
   const move = fx(1004, [2, 30]);
   const [applied, next] = rounds({move}, 2);
   assert.equal(applied.fighters[1].hp, 270);
-  // Round 2: the aura from round 1 fires before the move (self 300 > foe 270, doubled to 60), then the applying move re-grants and fires once more (60): 270 - 120 = 150.
-  assert.equal(next.fighters[1].hp, 150);
+  // Round 2: the aura from round 1 fires once (self 300 > foe 270, doubled to 60); refreshing 1004 on the same action must NOT double-fire: 270 - 60 = 210.
+  assert.equal(next.fighters[1].hp, 210);
   // Self HP 300 vs foe 200 is above, so the fixed damage doubles on the applying move.
   const [doubled] = rounds({move, hp: [300, 200]}, 1);
   assert.equal(doubled.fighters[1].hp, 140);
@@ -697,7 +697,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
   // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '878726d4c8ad690254768fcba03dcabcedad8615a1d7ec4ff1bf9dd86a9b7b96');
+  // 33 消强日志移至初伤后、受击前；1180/1220 吸强消强迁至 skillEffect。
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'af27c3fa211ab9548187c9adb6b4836e8f42ea9d0ccf6004d5314cdc7923c18b');
 });
 });
 
@@ -760,7 +761,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
   // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '29b377b7d04c39654d2557b30c0b416fe1ef25b883789635045bf1fce099361c');
+  // 33 消强日志移至初伤后、受击前。
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '903ce3e6e7360f1517bb7fed7f6f757576962a7003a707be29a267c92c0070cd');
 });
 
 test('秒杀: 36 kills on a landed hit at 100%, never at 0%', () => {

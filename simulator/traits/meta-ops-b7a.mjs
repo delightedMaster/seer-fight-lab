@@ -156,20 +156,49 @@ export function installMetaB7APrimitives(PRIMITIVES) {
       return true;
     },
 
+    // 时点一览 §5.1 第 8 步 GUARD_DETECT：读取衰弱/坚硬后、强袭/通用/额外增伤前的基础红伤判定阈值
+    // 会被水王四泪 / 穿挡伤 (damageSuppress) 跳过；恰好等于阈值两支均不触发。
+    saruikaDetect(node, ctx) {
+      if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) {
+        ctx.self._saruikaGuard = null;
+        return false;
+      }
+      const threshold = node.threshold ?? 350;
+      const raw = ctx.incoming ?? 0;
+      if (ctx.damageSuppress || hasShiyanNoImmune(ctx.self)) {
+        ctx.self._saruikaGuard = {suppressed: true, mode: 'none', raw, threshold};
+        return false;
+      }
+      const mode = raw > threshold ? 'heal' : (raw > 0 && raw < threshold ? 'reflect' : 'none');
+      ctx.self._saruikaGuard = {suppressed: false, mode, raw, threshold};
+      return mode !== 'none';
+    },
+
     // 原文：攻击伤害「大于」阈值回满、「小于」阈值附加伤害 50% 的百分比伤害；恰好等于阈值两支均不触发。
+    // 判定口径依 GUARD_DETECT 阶段增伤前基础红伤，结算于受攻存活后（致死不复活）。
     saruikaOnHit(node, ctx) {
+      const guard = ctx.self._saruikaGuard ?? null;
+      ctx.self._saruikaGuard = null;
       if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.channel != null || ctx.self.hp <= 0) return false;
+      const threshold = guard?.threshold ?? node.threshold ?? 350;
+      if (guard?.suppressed) {
+        ctx.log?.(`${ctx.self.name} 魂印红伤判定被穿挡伤/蚀砚之泪跳过`);
+        return false;
+      }
       const dmg = ctx.dealt ?? ctx.damageAmount ?? 0;
-      const threshold = node.threshold ?? 340;
-      if (dmg > threshold) {
+      const mode = guard
+        ? guard.mode
+        : (dmg > threshold ? 'heal' : (dmg > 0 && dmg < threshold ? 'reflect' : 'none'));
+      const judged = guard ? guard.raw : dmg;
+      if (mode === 'heal') {
         const gained = ctx.heal?.(ctx.self, ctx.self.maxHp - ctx.self.hp) ?? 0;
-        ctx.log?.(`${ctx.self.name} 受攻伤害 ${dmg} > ${threshold}，恢复全部体力（+${gained}）`);
+        ctx.log?.(`${ctx.self.name} 受攻基础红伤 ${judged} > ${threshold}（终伤 ${dmg}），恢复全部体力（+${gained}）`);
         return true;
       }
-      if (dmg > 0 && dmg < threshold && ctx.foe && ctx.foe.hp > 0) {
+      if (mode === 'reflect' && ctx.foe && ctx.foe.hp > 0) {
         const amt = Math.floor(dmg * 0.5);
         const dealt = ctx.damage(ctx.foe, amt, {channel: 'percent', source: ctx.self});
-        ctx.log?.(`${ctx.self.name} 受攻伤害 ${dmg} < ${threshold}，附加 ${dealt} 点百分比伤害`);
+        ctx.log?.(`${ctx.self.name} 受攻基础红伤 ${judged} < ${threshold}（终伤 ${dmg}），附加 ${dealt} 点百分比伤害`);
         return dealt > 0;
       }
       return false;

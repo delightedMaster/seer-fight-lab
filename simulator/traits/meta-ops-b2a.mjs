@@ -25,7 +25,8 @@ export function isHeroTempleMember(fighter) {
 /** 混元天尊 (effectDes 403 辛阵亡 / 75 辛之印记): 固定伤害与百分比伤害抗性始终视为 100%（穿透免疫但不穿透抗性时仍生效）。 */
 export function hasHunyuanFullPinkResist(fighter, state, side) {
   if (!fighter || (state?.boss ?? 0) !== 0) return false;
-  if (isXinDead(fighter)) return true;
+  const xinRec = fighter.traitState?.['xin:hp'];
+  if (isXinDead(fighter) && (xinRec?.deathRound == null || xinRec.deathRound < (state?.round ?? Infinity))) return true;
   return side >= 0 && (state?.sideState?.[side]?.xinMarkTurns ?? 0) > 0;
 }
 
@@ -41,9 +42,12 @@ function hasAnyBenchGuardCandidate(state) {
   return false;
 }
 
-/** Snapshot bench HP & move PP for global bench protection (武心婵 1724 / 圣光莫妮卡 宁界之律 5 层). */
+/** Snapshot bench HP (all team battles, for SE 2532 offFieldDmgTaken) & move PP (when bench guard candidates exist). */
 export function snapshotBenchResources(state) {
-  if (!hasAnyBenchGuardCandidate(state)) return null;
+  if (!Array.isArray(state?.teams)) return null;
+  const hasBench = (state.teams[0]?.length ?? 0) > 1 || (state.teams[1]?.length ?? 0) > 1;
+  if (!hasBench) return null;
+  const trackPp = hasAnyBenchGuardCandidate(state);
   const sides = [[], []];
   for (let s = 0; s < 2; s++) {
     const act = state.active?.[s];
@@ -55,38 +59,50 @@ export function snapshotBenchResources(state) {
         slot: k,
         fighter: m,
         hp: m.hp,
-        pps: (m.moves || []).map(sl => sl.pp),
+        pps: trackPp ? (m.moves || []).map(sl => sl.pp) : null,
       });
     }
   }
-  return {sides};
+  return {sides, trackPp};
 }
 
-/** Restore any decreased HP or PP on protected bench slots and return a refreshed snapshot. */
+/** Restore any decreased HP or PP on protected bench slots, accumulate actual off-field HP loss into sideState[s].offFieldDmgTaken (SE 2532), and return a refreshed snapshot. */
 export function syncBenchGuard(state, snap, log) {
   if (snap && Array.isArray(state?.teams)) {
     for (let s = 0; s < 2; s++) {
-      if (!isBenchProtected(state, s)) continue;
+      const protectedSide = snap.trackPp && isBenchProtected(state, s);
       const curAct = state.active?.[s];
+      let sideOffDmg = 0;
       for (const entry of snap.sides[s]) {
         if (entry.slot === curAct) continue;
         const m = entry.fighter;
         let hpBlocked = false;
         let ppBlocked = false;
         if (m.hp < entry.hp) {
-          m.hp = entry.hp;
-          hpBlocked = true;
+          if (protectedSide) {
+            m.hp = entry.hp;
+            hpBlocked = true;
+          } else {
+            sideOffDmg += entry.hp - m.hp;
+          }
         }
-        for (let j = 0; j < entry.pps.length; j++) {
-          if (m.moves?.[j] && m.moves[j].pp < entry.pps[j]) {
-            m.moves[j].pp = entry.pps[j];
-            ppBlocked = true;
+        if (protectedSide && entry.pps) {
+          for (let j = 0; j < entry.pps.length; j++) {
+            if (m.moves?.[j] && m.moves[j].pp < entry.pps[j]) {
+              m.moves[j].pp = entry.pps[j];
+              ppBlocked = true;
+            }
           }
         }
         if (hpBlocked || ppBlocked) {
           const what = hpBlocked && ppBlocked ? '体力与 PP' : (hpBlocked ? '体力' : 'PP');
           log?.(`场下保护生效，阻止了 ${m.name} 场下${what}减少`);
         }
+      }
+      if (sideOffDmg > 0) {
+        if (!Array.isArray(state.sideState)) state.sideState = [{}, {}];
+        if (!state.sideState[s] || typeof state.sideState[s] !== 'object') state.sideState[s] = {};
+        state.sideState[s].offFieldDmgTaken = (state.sideState[s].offFieldDmgTaken ?? 0) + sideOffDmg;
       }
     }
   }
@@ -282,6 +298,16 @@ export function installMetaB2APrimitives(PRIMITIVES) {
     hunyuanTurnStart(_node, ctx) {
       if (ctx.approx) return false;
       const st = ensureTs(ctx.self);
+      const round = ctx.state?.round ?? 0;
+      const pendExpel = st['xin:pendingExpel'];
+      if (pendExpel?.a === 1 && (pendExpel.b == null || pendExpel.b <= round)) {
+        delete st['xin:pendingExpel'];
+        const foeSide = ctx.state?.fighters?.indexOf(ctx.foe);
+        if (ctx.self.hp > 0 && ctx.foe?.hp > 0 && foeSide >= 0 && ctx.state?.teams) {
+          ctx.log(`${ctx.self.name} 荒神融合触发，驱逐对手 ${ctx.foe.name}`);
+          ctx.forceExpel?.(foeSide);
+        }
+      }
       if (!isXinAlive(ctx.self)) return false;
       // 异常状态 -> 对手随机1技能PP归0
       if ((ctx.self.statuses?.length ?? 0) > 0 && ctx.foe?.moves?.length) {
@@ -315,27 +341,38 @@ export function installMetaB2APrimitives(PRIMITIVES) {
 
     hunyuanShareDamage(_node, ctx) {
       if (ctx.approx) return false;
-      // 荒神融合：辛死亡后免疫固定伤害与百分比伤害（若对手穿透免疫则由 engine 100% 固/粉伤抗性兜底）
-      if (isXinDead(ctx.self) && ['fixed', 'percent'].includes(ctx.channel)) {
+      const round = ctx.state?.round ?? 0;
+      const rec = ctx.self.traitState?.['xin:hp'];
+      const sameDeathRound = rec && rec.n <= 0 && rec.deathRound != null && rec.deathRound === round;
+      // 荒神融合：辛死亡后自当回合结束后起免疫固定伤害与百分比伤害（若对手穿透免疫则由 engine 100% 固/粉伤抗性兜底）
+      if (isXinDead(ctx.self) && !sameDeathRound && ['fixed', 'percent'].includes(ctx.channel)) {
         if (ctx.ignoreImmunity) return false;
         ctx.incomingMul = 0;
         ctx.log(`${ctx.self.name} 荒神融合免疫固定与百分比伤害`);
+        return true;
+      }
+      // 辛死亡当回合内仍保持 60% 承伤减免直至回合结束（回合开始时才解除承伤）
+      if (sameDeathRound) {
+        const amount = ctx.incoming ?? ctx.damageAmount ?? 0;
+        if (!(amount > 0)) return false;
+        if (ctx.channel && !['attack', 'fixed', 'percent', null].includes(ctx.channel)) return false;
+        ctx.incomingMul *= 0.4;
         return true;
       }
       if (!isXinAlive(ctx.self)) return false;
       const amount = ctx.incoming ?? ctx.damageAmount ?? 0;
       if (!(amount > 0)) return false;
       if (ctx.channel && !['attack', 'fixed', 'percent', null].includes(ctx.channel)) return false;
-      const rec = ctx.self.traitState['xin:hp'];
       const shared = Math.min(rec.n, Math.floor(amount * 0.6));
       if (shared <= 0) return false;
       rec.n -= shared;
       ctx.incomingMul *= Math.max(0, (amount - shared) / amount);
       ctx.log(`「辛」替 ${ctx.self.name} 承受 ${shared} 点伤害（辛剩余体力 ${rec.n}）`);
       if (rec.n <= 0) {
-        ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（即时驱逐对手，本场免疫固/粉伤与能力下降且固/粉伤抗性视为 100%）`);
-        const foeSide = ctx.state?.fighters?.indexOf(ctx.foe);
-        if (foeSide >= 0 && ctx.state?.teams) ctx.forceExpel?.(foeSide);
+        rec.deathRound = round;
+        const st = ensureTs(ctx.self);
+        st['xin:pendingExpel'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
+        ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（当回合结束后起免疫固/粉伤与能力下降且固/粉伤抗性视为 100%，下回合 100% 驱逐对手）`);
       }
       return true;
     },

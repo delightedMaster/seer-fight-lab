@@ -9,9 +9,10 @@ function compileSaruika(text) {
   return {
     supported: true,
     families: ['meta-saruika'],
-    assumptions: [`萨瑞卡（${threshold}）：回合开始双防/速度各+1且对手各-1；存活受攻>${threshold}全回复，<${threshold}附加伤害50%的百分比伤害（恰好等于${threshold}两支均不触发）`],
+    assumptions: [`萨瑞卡（${threshold}）：回合开始双防/速度各+1且对手各-1；按时点一览 §5.1 第 8 步 GUARD_DETECT（衰弱/坚硬后、强袭/魂印/套装/693 等增伤前基础红伤，可被穿挡伤/水王四泪跳过）判定阈值：存活受攻基础红伤>${threshold}全回复，<${threshold}附加伤害50%的百分比伤害（恰好等于${threshold}两支均不触发）`],
     rules: [
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaTurnStart'}]},
+      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaDetect', threshold}]},
       {hook: 'onDamaged', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaOnHit', threshold}]},
     ],
   };

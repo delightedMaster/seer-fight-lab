@@ -57,12 +57,12 @@ function compileGamma1959(text) {
       {if: [{op: 'hpCompare', rel: 'lt'}], then: [
         {duration: 'thisTurn', actions: [
           {hook: 'priority', if: [{op: 'attackMove'}], then: [{op: 'addPriority', n: 1}]},
-          {hook: 'afterAttack', if: [{op: 'attackMove'}], then: [{op: 'gammaHpDiffTrue', pct: 70}]},
+          {hook: 'beforeSkill', if: [{op: 'attackMove'}], then: [{op: 'gammaHpDiffTrue', pct: 70}]},
         ]},
       ]},
       {if: [{op: 'hpCompare', rel: 'gt'}], then: [
         {duration: 'thisTurn', actions: [
-          {hook: 'afterAttack', if: [{op: 'attackMove'}], then: [
+          {hook: 'afterAttackAttempt', if: [{op: 'attackMove'}], then: [
             {op: 'inflict', target: 'foe', status: '害怕', chance: 100},
             {if: [{op: 'untriggered'}], then: [{op: 'clearEffect', target: 'foe', what: 'turnEffect'}]},
           ]},
@@ -127,9 +127,9 @@ function compileQiaolienide2005(text) {
     {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideOutgoing'}]},
     {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideIncoming'}]},
     {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideModifyDamage'}]},
+    {hook: 'beforeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideBeforeSkill'}]},
     {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideAfterSelfSkill'}]},
-    {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideAfterFoeAction'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideAfterFoeAction'}]},
+    {hook: 'afterFoeAction', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'qiaolienideAfterFoeAction'}]},
   ];
   return {supported: true, rules, families: ['meta-qiaolienide-2005'], assumptions: [QIAOLIENIDE_2005_ASSUMPTION]};
 }

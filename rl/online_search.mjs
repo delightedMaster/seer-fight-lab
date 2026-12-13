@@ -380,6 +380,51 @@ const PERSISTENT_ONCE_TRAIT_KEYS = [
   'kongyuanBlasphemy',
 ];
 
+// Server-visible per-fighter traitState keys that persist when a revealed fighter switches to bench.
+const PERSISTENT_BENCH_TRAIT_KEYS = new Set([
+  'xy:form',
+  'counter:devilCurse',
+  'counter:fengxie',
+  'counter:liuhunGu',
+  'counter:starDial',
+  'star:dialReturn',
+  'counter:heroGlory',
+  'counter:ningjie',
+  'counter:qionghua',
+  'counter:chiyong',
+  'counter:leichen',
+  'counter:chenlv',
+  'counter:niming',
+  'counter:huanggu',
+  'counter:yanjiu',
+  'counter:qitun',
+  'xuanwu:bafangPerm',
+  'counter:mirror',
+  'wuxin:scales',
+  'wudao:state',
+  'qiao:jinzu',
+  'qiao:xuanyuan',
+  'xin:hp',
+  'xin:dead',
+  'zy:ld',
+  'yingzhengSeals',
+  'kongyuanPoems',
+  'suojie:mh',
+  'moruier:cores',
+  'xituoWill',
+  'xituoDestinyShelter',
+  'xituo:destinyShelter',
+  'ds:compute',
+  'leoSundial',
+  'leoZhoubian',
+  'glBailian',
+  'glRongguang',
+  'yueying:dongtianji',
+  'zax:fifthLocked',
+  'dilu:entries',
+  'emperor:role',
+]);
+
 function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx, keepFoeAuras = false) {
   const obsMaxHp = isActive
     ? Number(lf.maxHp || sf.maxHp)
@@ -390,11 +435,14 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
   sf.maxHp = Math.max(1, obsMaxHp);
   sf.hp = Math.max(0, Math.min(sf.maxHp, obsHp));
 
-  // Always preserve deterministic once-per-battle two-life / revive consumption flags even on bench!
+  // Preserve deterministic once-per-battle flags, plus bench-persistent visible traits for revealed foes!
+  const benchRevealed = !strictLiveFow || Boolean(liveView?.revealed?.[slotIdx]);
   if (lf.traitState && Object.keys(lf.traitState).length) {
     if (!isActive) {
       for (const [k, v] of Object.entries(lf.traitState)) {
-        if (v !== undefined && (PERSISTENT_ONCE_TRAIT_KEYS.includes(k) || k.startsWith('once:'))) {
+        const keepOnce = PERSISTENT_ONCE_TRAIT_KEYS.includes(k) || k.startsWith('once:');
+        const keepBench = benchRevealed && PERSISTENT_BENCH_TRAIT_KEYS.has(k);
+        if (v !== undefined && (keepOnce || keepBench)) {
           sf.traitState ??= {};
           sf.traitState[k] = structuredClone(v);
         }
@@ -443,8 +491,15 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
   const strictLiveFow = options.strictLiveFow !== false;
   const keepFoeAuras = Boolean(options.keepFoeAuras);
   const stateIsHydrated = Boolean(options.stateIsHydrated);
+  const challengerKnown = options.challengerKnown !== undefined
+    ? Boolean(options.challengerKnown)
+    : (state.challengerKnown !== undefined ? Boolean(state.challengerKnown) : !strictLiveFow);
   const bpOppPool = options.bpOppPool || null;
   const baseSeed = ((options.seed ?? ((state.round ?? 0) * 977 + 20261212)) >>> 0) || 1;
+  const baseChallengerParity = baseSeed & 1;
+  const pickWorldChallenger = w => (challengerKnown
+    ? (state.challenger === 1 ? 1 : 0)
+    : ((w + baseChallengerParity) & 1));
   const foeIdx = 1 - sideIdx;
   const hasTeams = isTeamBattle(state);
   const myTeam = hasTeams ? state.teams[sideIdx] : [state.fighters[sideIdx]];
@@ -482,11 +537,13 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
       }
     }
 
+    const worldChallenger = pickWorldChallenger(w);
     let sim;
     if (stateIsHydrated) {
       // Fast path for simulator-backed envs (`bridge.mjs`): clone full state, then replace opponent team
       // with FOW-determinized fighters so zero hidden opponent info can leak!
       sim = cloneBattleState(state);
+      sim.challenger = worldChallenger;
       sim.rng = ((baseSeed + w * 7919 + 17) >>> 0) || 1;
       if (strictLiveFow) {
         const foeSeedBattle = createBattle({
@@ -494,7 +551,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
           seed: sim.rng,
           mode: 'experimental',
           maxRounds: state.maxRounds || (K > 1 ? 50 : 10),
-          challenger: state.challenger ?? 0,
+          challenger: worldChallenger,
           skipLimitations: true,
         }, ctx.data);
         const detFoeTeam = foeSeedBattle.teams[0];
@@ -554,7 +611,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
         seed: ((baseSeed + w * 7919 + 17) >>> 0) || 1,
         mode: 'experimental',
         maxRounds: state.maxRounds || (K > 1 ? 50 : 10),
-        challenger: state.challenger ?? 0,
+        challenger: worldChallenger,
         skipLimitations: true,
       }, ctx.data);
 
@@ -1287,6 +1344,7 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
         strictLiveFow,
         keepFoeAuras: Boolean(options.keepFoeAuras),
         stateIsHydrated: Boolean(options.stateIsHydrated),
+        challengerKnown: options.challengerKnown,
         bpOppPool: options.bpOppPool || null,
         seed: baseSeed,
       });
@@ -1921,6 +1979,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         strictLiveFow,
         keepFoeAuras: Boolean(options.keepFoeAuras),
         stateIsHydrated: Boolean(options.stateIsHydrated),
+        challengerKnown: options.challengerKnown,
         bpOppPool: options.bpOppPool || null,
         seed: baseSeed,
       });

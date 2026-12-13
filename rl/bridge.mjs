@@ -64,6 +64,8 @@ const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; /
 const PRIVILEGED_OBS = args.includes('--privileged-obs');
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
 const POOL_FILE = getStrArg('--pool-file', '');
+const REAL_TEAMS_FILE = getStrArg('--real-teams-file', '');
+const REAL_TEAMS_RATE = Math.max(0, Math.min(1, getArg('--real-teams-rate', 0)));
 const PEAK_SCRIPT_DIR = getStrArg('--peak-script-dir', DEFAULT_OPEN_SOURCE_PEAK_DIR);
 const BUILD_PROFILE = BUILD_PROFILE_PATH && fs.existsSync(BUILD_PROFILE_PATH)
   ? JSON.parse(fs.readFileSync(BUILD_PROFILE_PATH, 'utf8'))
@@ -169,8 +171,105 @@ let activePoolMode = POOL_MODE;
 let activeSparringMax = SPARRING_MAX;
 const envSparringRates = new Float64Array(NUM_ENVS).fill(SPARRING_RATE);
 
+// Optional real-ladder opponent team pool (`--real-teams-file` + `--real-teams-rate`)
+const rosterIndexById = new Map(roster.map((r, i) => [Number(r.id), i]));
+let realTeamsPool = [];
+let realTeamsTotalWeight = 0;
+function loadRealTeamsPool(filePath) {
+  realTeamsPool = [];
+  realTeamsTotalWeight = 0;
+  if (!filePath || !fs.existsSync(filePath)) return;
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const entries = Array.isArray(raw) ? raw : (Array.isArray(raw?.teams) ? raw.teams : []);
+  for (const ent of entries) {
+    const ids = Array.isArray(ent) ? ent : (Array.isArray(ent?.pet_ids) ? ent.pet_ids : []);
+    const weight = Math.max(0.01, Number(ent?.weight ?? 1));
+    const idxs = [];
+    const seen = new Set();
+    let hasBanInSports = false;
+    for (const rawId of ids) {
+      const idx = rosterIndexById.get(Number(rawId));
+      if (idx == null || seen.has(idx)) continue;
+      if (RULE_MODE === 'sports' && roster[idx]?.limit === 'ban') {
+        hasBanInSports = true;
+        continue;
+      }
+      seen.add(idx);
+      idxs.push(idx);
+    }
+    if (!hasBanInSports && idxs.length >= 3) {
+      realTeamsPool.push({idxs, weight});
+      realTeamsTotalWeight += weight;
+    }
+  }
+}
+loadRealTeamsPool(REAL_TEAMS_FILE);
+
+function sampleRealTeamIndices(k) {
+  if (!realTeamsPool.length || realTeamsTotalWeight <= 0) return null;
+  let r = nextRand() * realTeamsTotalWeight;
+  let chosen = realTeamsPool[realTeamsPool.length - 1];
+  for (const item of realTeamsPool) {
+    r -= item.weight;
+    if (r <= 0) {
+      chosen = item;
+      break;
+    }
+  }
+  // Preserve exact slot-0 lead and real comp order; pad to k legal pets if partial (4-5 READY pets)
+  const out = chosen.idxs.slice(0, k);
+  if (out.length < k) {
+    const used = new Set(out);
+    const exclBlocked = new Set();
+    for (const grp of exclusiveGroups || []) {
+      const grpSet = new Set(grp.map(Number));
+      if (out.some(i => grpSet.has(Number(roster[i].id)))) {
+        for (const id of grpSet) exclBlocked.add(id);
+      }
+    }
+    let lim2 = out.filter(i => roster[i]?.limit === '限2').length;
+    let lim3 = out.filter(i => roster[i]?.limit === '限3').length;
+    const pool = coreIndices.length ? coreIndices : roster.map((_, i) => i);
+    for (let tries = 0; tries < 200 && out.length < k; tries++) {
+      const cand = pool[Math.floor(nextRand() * pool.length)];
+      if (used.has(cand)) continue;
+      const mon = roster[cand];
+      if (!mon) continue;
+      if (RULE_MODE === 'sports' && mon.limit === 'ban') continue;
+      if (exclBlocked.has(Number(mon.id))) continue;
+      if (RULE_MODE === 'sports') {
+        if (mon.limit === '限2' && lim2 >= 2) continue;
+        if (mon.limit === '限3' && lim3 >= 3) continue;
+      }
+      used.add(cand);
+      out.push(cand);
+      if (mon.limit === '限2') lim2++;
+      if (mon.limit === '限3') lim3++;
+      for (const grp of exclusiveGroups || []) {
+        if (grp.includes(Number(mon.id))) {
+          for (const id of grp) exclBlocked.add(Number(id));
+        }
+      }
+    }
+  }
+  return out.length === k ? out : null;
+}
+
+let lazyTranslateMod = null;
+let lazyTranslateCtx = null;
+async function ensureTranslatorCtx() {
+  if (!lazyTranslateMod) {
+    lazyTranslateMod = await import('./translate.mjs');
+    lazyTranslateCtx = lazyTranslateMod.createTranslatorContext({
+      monsterVocabOverride: monsterVocab,
+      moveVocabOverride: moveVocab,
+    });
+  }
+  return {mod: lazyTranslateMod, ctx: lazyTranslateCtx};
+}
+
 function samplePairTeamsForEnv(envIdx, k) {
-  return sampleMatchupTeams(roster, k, {
+  const [teamA, teamB] = sampleMatchupTeams(roster, k, {
     coreIndices,
     sparringIndices,
     poolMode: activePoolMode,
@@ -180,6 +279,11 @@ function samplePairTeamsForEnv(envIdx, k) {
     rand: nextRand,
     exclusiveGroups,
   });
+  if (k > 1 && realTeamsPool.length > 0 && REAL_TEAMS_RATE > 0 && nextRand() < REAL_TEAMS_RATE) {
+    const realB = sampleRealTeamIndices(k);
+    if (realB) return [teamA, realB];
+  }
+  return [teamA, teamB];
 }
 
 function teamHpSum(state, side) {
@@ -563,6 +667,85 @@ function getStepBinBuf(n, returnPolicies) {
   return rec;
 }
 
+let cachedSearchAb = null;
+function packObsListBinary(obsList) {
+  const n = obsList.length;
+  const byteLen = obsBlockByteSize(n);
+  if (!cachedSearchAb || cachedSearchAb.byteLength < byteLen) {
+    const allocBytes = Math.max(byteLen, cachedSearchAb ? cachedSearchAb.byteLength * 2 : byteLen);
+    cachedSearchAb = new ArrayBuffer(allocBytes);
+  }
+  const {views} = bindObsBlock(cachedSearchAb, 0, n);
+  for (let i = 0; i < n; i++) {
+    const o = obsList[i];
+    const gBase = i * GLOBAL_DIM;
+    const gSrc = o.global;
+    for (let k = 0; k < GLOBAL_DIM; k++) views.global[gBase + k] = gSrc[k] ?? 0;
+
+    const fIdBase = i * NUM_FIGHTERS;
+    const fArr = o.fighters;
+    const fIds = o.fighter_ids;
+    for (let f = 0; f < NUM_FIGHTERS; f++) {
+      views.fighterIds[fIdBase + f] = fIds[f] | 0;
+      const fRow = fArr[f];
+      const fBase = (fIdBase + f) * FIGHTER_DIM;
+      for (let k = 0; k < FIGHTER_DIM; k++) views.fighters[fBase + k] = fRow[k] ?? 0;
+    }
+
+    const aIdBase = i * NUM_ACTIONS;
+    const aArr = o.actions;
+    const mIds = o.move_ids;
+    const msk = o.mask;
+    for (let a = 0; a < NUM_ACTIONS; a++) {
+      views.moveIds[aIdBase + a] = mIds[a] | 0;
+      views.mask[aIdBase + a] = msk[a] ? 1 : 0;
+      const aRow = aArr[a];
+      const aBase = (aIdBase + a) * ACTION_DIM;
+      for (let k = 0; k < ACTION_DIM; k++) views.actions[aBase + k] = aRow[k] ?? 0;
+    }
+
+    views.needAction[i] = o.need_action ? 1 : 0;
+
+    const hRows = o.history;
+    const hIdRows = o.history_ids;
+    const hSlotBase = i * HISTORY_LEN;
+    if (hRows && hIdRows) {
+      for (let h = 0; h < HISTORY_LEN; h++) {
+        const hRow = hRows[h];
+        const hBase = (hSlotBase + h) * HISTORY_DIM;
+        if (hRow) {
+          for (let k = 0; k < HISTORY_DIM; k++) views.history[hBase + k] = hRow[k] ?? 0;
+        } else {
+          views.history.fill(0, hBase, hBase + HISTORY_DIM);
+        }
+        const hiRow = hIdRows[h];
+        const hiBase = (hSlotBase + h) * HISTORY_ID_DIM;
+        if (hiRow) {
+          for (let k = 0; k < HISTORY_ID_DIM; k++) views.historyIds[hiBase + k] = hiRow[k] | 0;
+        } else {
+          views.historyIds.fill(0, hiBase, hiBase + HISTORY_ID_DIM);
+        }
+      }
+    } else {
+      views.history.fill(0, hSlotBase * HISTORY_DIM, (hSlotBase + HISTORY_LEN) * HISTORY_DIM);
+      views.historyIds.fill(0, hSlotBase * HISTORY_ID_DIM, (hSlotBase + HISTORY_LEN) * HISTORY_ID_DIM);
+    }
+  }
+  return Buffer.from(cachedSearchAb, 0, byteLen);
+}
+
+function sendSearchOut(sid, out, req) {
+  if (BINARY_MODE && req.binary_obs !== false && !out.done && Array.isArray(out.obs) && out.obs.length > 0) {
+    const binBuf = packObsListBinary(out.obs);
+    sendResponse(
+      {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obs.length},
+      binBuf,
+    );
+    return;
+  }
+  sendResponse({ok: true, session_id: out.done ? null : sid, ...out});
+}
+
 function encodeOutcomeCode(outcome) {
   if (outcome === 'A') return 1;
   if (outcome === 'B') return 2;
@@ -716,6 +899,52 @@ rl.on('line', async (line) => {
         resetResp.oracle_obs1 = oracleObs1;
       }
       sendResponse(resetResp);
+      return;
+    }
+
+    if (req.cmd === 'reset_hydrated') {
+      const snapshots = Array.isArray(req.snapshots) ? req.snapshots : [];
+      const seeds = Array.isArray(req.seeds) ? req.seeds : [];
+      const side = req.side === 'enemy' ? 'enemy' : 'player';
+      const n = Math.min(NUM_ENVS, snapshots.length);
+      const {mod: tMod, ctx: tCtx} = await ensureTranslatorCtx();
+      const hydrateOne = (idx, snap, seedVal) => {
+        peakMemories[idx] = createPeakScriptMemory();
+        const s = seedVal != null ? (Number(seedVal) >>> 0) : (Math.floor(nextRand() * 0x7fffffff) + 1);
+        tMod.translateLiveSnapshot(snap, tCtx, {side, obsMode: OBS_MODE});
+        const live = tCtx._lastLive;
+        if (!live?.state) throw new Error(`reset_hydrated failed to build live state for env ${idx}`);
+        const sim = tMod.hydrateSimState(live, tCtx, s);
+        const baseMem = createLiveMemory(sim);
+        const lvClone = tMod.cloneLiveView(live.liveView);
+        liveMemories[idx] = side === 'enemy' ? [baseMem[0], lvClone] : [lvClone, baseMem[1]];
+        envs[idx] = sim;
+        envMeta[idx] = {seed: s, hydrated: true};
+        return sim;
+      };
+      if (BINARY_MODE) {
+        const bin = getResetBinBuf(n);
+        for (let k = 0; k < n; k++) {
+          const st = hydrateOne(k, snapshots[k], seeds[k] ?? null);
+          encodeObservationInto(st, 0, encCtx, bin.obs0, k, liveMemories[k]?.[0] ?? null);
+          encodeObservationInto(st, 1, encCtx, bin.obs1, k, liveMemories[k]?.[1] ?? null);
+          if (PRIVILEGED_OBS) {
+            encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, liveMemories[k]?.[0] ?? null);
+            encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, liveMemories[k]?.[1] ?? null);
+          }
+        }
+        sendResponse({ok: true, n, has_oracle: PRIVILEGED_OBS}, bin.buf);
+        return;
+      }
+      const obs0 = [];
+      const obs1 = [];
+      for (let k = 0; k < n; k++) {
+        const st = hydrateOne(k, snapshots[k], seeds[k] ?? null);
+        const [o0, o1] = packObs(st, k);
+        obs0.push(o0);
+        obs1.push(o1);
+      }
+      sendResponse({ok: true, obs0, obs1});
       return;
     }
 
@@ -1055,7 +1284,7 @@ rl.on('line', async (line) => {
       });
       const out = session.start();
       if (!out.done) activeSearchSessions.set(sid, session);
-      sendResponse({ok: true, session_id: out.done ? null : sid, ...out});
+      sendSearchOut(sid, out, req);
       return;
     }
 
@@ -1068,7 +1297,7 @@ rl.on('line', async (line) => {
       }
       const out = session.advance({probs: req.probs || [], values: req.values || []});
       if (out.done) activeSearchSessions.delete(sid);
-      sendResponse({ok: true, session_id: out.done ? null : sid, ...out});
+      sendSearchOut(sid, out, req);
       return;
     }
 

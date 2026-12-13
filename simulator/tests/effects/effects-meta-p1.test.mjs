@@ -516,22 +516,24 @@ test('14b. onFoeAttackDefPink (944) deals pct% of holder staged (def + spDef) as
   assert.equal(bAtk.fighters[0].hp, 720, '944 deals 40% of (300+400)=280 percent damage to attacker');
 });
 
-test('14c. turnEndStatusOrFlatGuard (1162) inflicts status at turn end, or grants flat attack guard when blocked', () => {
+test('14c. hitStatusOrFlatGuard (1162) requires a skill hit and compensates blocked status', () => {
   // Positive: inflicts 害怕 (id 7)
   const b0 = makeBattle(dummyCfg(), dummyCfg());
   b0.fighters[0].effects.push({
     id: 1162, kind: 'turn', turns: 2,
-    spec: {op: 'turnEndStatusOrFlatGuard', chance: 100, statusId: 7, hits: 1, reduce: 300},
+    spec: {op: 'hitStatusOrFlatGuard', chance: 100, statusId: 7, hits: 1, reduce: 300},
   });
+  const idle = stepBattle(b0, [{type: 'item', item: 'hp'}, DUMMY_STATUS], data);
+  assert.equal(idle.fighters[1].statuses.some(s => s.id === 7), false);
   const b1 = stepBattle(b0, [DUMMY_STATUS, DUMMY_STATUS], data);
-  assert.ok(b1.fighters[1].statuses.some(s => s.id === 7), '1162 inflicts 害怕 at turn end');
+  assert.ok(b1.fighters[1].statuses.some(s => s.id === 7), '1162 inflicts 害怕 on hit');
   assert.equal(b1.fighters[0].effects.some(e => e.spec?.op === 'incoming' && e.spec?.flat === 300), false);
 
   // Fallback: foe has status immunity (48) -> grants flat 300 incoming reduction for 1 hit
   const bImm0 = makeBattle(dummyCfg(), dummyCfg());
   bImm0.fighters[0].effects.push({
     id: 1162, kind: 'turn', turns: 2,
-    spec: {op: 'turnEndStatusOrFlatGuard', chance: 100, statusId: 7, hits: 1, reduce: 300},
+    spec: {op: 'hitStatusOrFlatGuard', chance: 100, statusId: 7, hits: 1, reduce: 300},
   });
   bImm0.fighters[1].effects.push({id: 48, kind: 'round', turns: 2});
   const bImm1 = stepBattle(bImm0, [DUMMY_STATUS, DUMMY_STATUS], data);
@@ -1222,35 +1224,32 @@ test('1a. 帝录天锋 1655 敕赦千铭: 发射 amount 与 foeDrain（含 a[1]=
   assert.deepEqual(fx2.spec, {op: 'turnEndRestoreAllPp', amount: 2, foeDrain: 0});
 });
 
-test('1b. 帝录天锋 2231 锋毫浸血雨: 仅攻击技能触发，属性技不触发', () => {
-  const self = makeMockFighter({monsterId: 4903, name: '帝录天锋', hp: 1000, maxHp: 1000});
+test('1b. 帝录天锋 2231 锋毫浸血雨: 挂载攻击命中时光环，仅攻击命中时消耗 1/2 当前体力', () => {
+  const self = makeMockFighter({monsterId: 4903, name: '帝录天锋', hp: 520, maxHp: 1000});
   const target = makeMockFighter({name: '对手', hp: 1000, maxHp: 1000});
   SKILL_EFFECTS.get(2231).apply(makeCtx(self, target), [1, 2]);
 
   const fx = self.effects.find(e => e.id === 2231);
   assert.ok(fx, '应挂载 2231 延迟光环');
   assert.ok(fx.delay, '2231 应为延迟 1 回合的延迟光环');
+  assert.equal(fx.spec.op, 'onHitSelfHpPink', '2231 应为攻击命中时触发的 onHitSelfHpPink');
+  assert.equal(fx.spec.frac, 2, '2231 应记录消耗比例分母 2');
   assert.equal(fx.spec.attacksOnly, true, '2231 必须标记 attacksOnly: true');
 
-  // 模拟进入下回合（delay 清除）
+  // 模拟进入下回合（delay 清除）：命中前 procSkillAuras 不应提前扣血
   fx.delay = 0;
-
-  // 使用属性技能 (Category 4) -> 不应扣血也不应打粉伤
   procSkillAuras(self, makeCtx(self, target, {move: {ID: 29351, Name: '艳罗剑典', Category: 4}}));
-  assert.equal(self.hp, 1000, '属性技能不应消耗自身体力');
+  assert.equal(self.hp, 520, '属性技能不应消耗自身体力');
   assert.equal(target.hp, 1000, '属性技能不应造成百分比伤害');
-
-  // 使用攻击技能 (Category 2) -> 应消耗 1/2 最大体力并造成等量粉伤
   procSkillAuras(self, makeCtx(self, target, {move: {ID: 38391, Name: '敕赦千铭', Category: 2}}));
-  assert.equal(self.hp, 500, '攻击技能应消耗自身 1/2 最大体力');
-  assert.equal(target.hp, 500, '攻击技能应造成等量百分比伤害');
+  assert.equal(self.hp, 520, '2231 在攻击命中时（engine 命中后）触发，而非命中前 procSkillAuras');
 });
 
-test('1c. 帝录天锋 2476 艳罗剑典: 按第五技能 PP 差计算异常数量与回合数，差值为 0 走消回合', () => {
+test('1c. 帝录天锋 2476 艳罗剑典: PP 正差决定异常种数与持续时间，仅追控失败断回合', () => {
   const args = [1, 2, 5, 1, 0, 6, 8, 1, 1]; // 艳罗剑典实机参数
   const def2476 = SKILL_EFFECTS.get(2476);
 
-  // Case 1: 第五 PP 差为 0 -> 先制 +0，不附异常，触发消回合
+  // Case 1: 第五 PP 差为 0，整条不执行
   const s0 = makeMockFighter({moves: [{id: 38393, fifth: true, pp: 3, maxPp: 5}]});
   const t0 = makeMockFighter({
     moves: [{id: 99999, fifth: true, pp: 3, maxPp: 5}],
@@ -1259,26 +1258,26 @@ test('1c. 帝录天锋 2476 艳罗剑典: 按第五技能 PP 差计算异常数�
   const pCtx0 = makeCtx(s0, t0, {hook: 'priority'});
   def2476.apply(pCtx0, args);
   assert.equal(pCtx0.priorityAdd, 0);
-  def2476.apply(makeCtx(s0, t0, {hook: 'afterAttack'}), args);
+  def2476.apply(makeCtx(s0, t0, {hook: 'skillEffect'}), args);
   assert.equal(t0.statuses.length, 0, 'PP 差为 0 时不应附加任何异常');
-  assert.equal(t0.effects.length, 0, '未触发时应消除对手回合类效果');
+  assert.equal(t0.effects.length, 1, '条件不满足时不应消除回合类效果');
 
-  // Case 2: 第五 PP 差为 3 (5 vs 2) -> 先制 +3，附加 3 种不同异常各 1 回合（共 3 回合）
+  // Case 2: PP 差为 3，附加 3 种不同异常各 3 回合
   const s3 = makeMockFighter({moves: [{id: 38393, fifth: true, pp: 5, maxPp: 5}]});
   const t3 = makeMockFighter({moves: [{id: 99999, fifth: true, pp: 2, maxPp: 5}]});
   const pCtx3 = makeCtx(s3, t3, {hook: 'priority'});
   def2476.apply(pCtx3, args);
   assert.equal(pCtx3.priorityAdd, 3, 'PP 多 3 点应先制 +3');
-  def2476.apply(makeCtx(s3, t3, {hook: 'afterAttack'}), args);
+  def2476.apply(makeCtx(s3, t3, {hook: 'skillEffect'}), args);
   assert.equal(t3.statuses.length, 3, 'PP 多 3 点应附加 3 种异常状态');
-  assert.equal(t3.statuses.reduce((acc, st) => acc + st.turns, 0), 3, '总异常回合数应为 3');
+  assert.deepEqual(t3.statuses.map(st => st.turns), [3, 3, 3]);
 
-  // Case 3: 第五 PP 差超过异常池 6 种 (8 vs 0) -> 6 种不同异常 + 溢出 2 回合累加，总回合 = 8
+  // Case 3: PP 差超过异常池大小，种数封顶，持续时间仍为 8
   const s8 = makeMockFighter({moves: [{id: 38393, fifth: true, pp: 8, maxPp: 8}]});
   const t8 = makeMockFighter({moves: [{id: 99999, fifth: true, pp: 0, maxPp: 5}]});
-  def2476.apply(makeCtx(s8, t8, {hook: 'afterAttack'}), args);
+  def2476.apply(makeCtx(s8, t8, {hook: 'skillEffect'}), args);
   assert.equal(t8.statuses.length, 6, '最多 6 种不同异常');
-  assert.equal(t8.statuses.reduce((acc, st) => acc + st.turns, 0), 8, '溢出步数应累加至异常回合数');
+  assert.ok(t8.statuses.every(st => st.turns === 8));
 
   // Case 4: PP 差 > 0 但对手免控 -> 所有异常均未命中，触发消回合
   const sImm = makeMockFighter({moves: [{id: 38393, fifth: true, pp: 5, maxPp: 5}]});
@@ -1286,7 +1285,7 @@ test('1c. 帝录天锋 2476 艳罗剑典: 按第五技能 PP 差计算异常数�
     moves: [{id: 99999, fifth: true, pp: 1, maxPp: 5}],
     effects: [{id: 48, kind: 'round', turns: 3, spec: {op: 'noop'}}],
   });
-  def2476.apply(makeCtx(sImm, tImm, {hook: 'afterAttack', blocksStatus: () => true}), args);
+  def2476.apply(makeCtx(sImm, tImm, {hook: 'skillEffect', blocksStatus: () => true}), args);
   assert.equal(tImm.statuses.length, 0);
   assert.equal(tImm.effects.length, 0, '异常全被免疫时视为未触发，应消回合');
 });
@@ -1318,12 +1317,19 @@ test('2. 魂帝·天循道 2526 咽咎尸骸: 开战召唤/登场消逝/剥系+5
   assert.equal(def2526.apply(makeCtx(hundi, foe, {hook: 'onEntry', state})), false);
   assert.equal(yanjiuCount(hundi), 2);
 
-  // (3) 剥离双系对手系别 -> 每种单系别 +50（双系共 +100），咒骸魂契固伤 250 -> 350
+  // (3) 剥离双系对手系别 -> 每种单系别 +50（双系共 +100），2 种异常未触发 -> 蓄能 2*2=4 次 actionEnd 额外行动，每次 350 点咒骸魂契伤害
   const hpBefore = foe.hp;
   def2284.apply(makeCtx(hundi, foe, {hook: 'afterAttack', state, blocksStatus: () => true}), [2, 250]);
   assert.equal(foe.type, 8, '对手应被剥离为普通系(8)');
   assert.equal(yanjiuBonusDamage(hundi), 100, '剥离双系应累计 +100 咒骸魂契伤害');
-  assert.equal(hpBefore - foe.hp, 700, '2 次异常未触发应触发 2 次 350 点咒骸魂契伤害（共 700）');
+  assert.equal(foe.hp, hpBefore, '2284 释放时点只蓄能，不应立即在同一 afterAttack 内一次性扣除 700');
+  assert.equal(hundi.traitState['hundi:zhouhai']?.n, 4, '2 种异常未触发且 a[0]=2 应蓄能 4 次额外行动');
+  def2284.apply(makeCtx(hundi, foe, {hook: 'actionEnd', state}), [2, 250]);
+  assert.equal(hpBefore - foe.hp, 350, '第 1 次行动结束后应触发 1 次 350 点咒骸魂契伤害');
+  assert.equal(hundi.traitState['hundi:zhouhai']?.n, 3, '剩余应递减至 3 次');
+  def2284.apply(makeCtx(hundi, foe, {hook: 'actionEnd', state}), [2, 250]);
+  assert.equal(hpBefore - foe.hp, 700, '第 2 次行动结束后应累计触发 700 点咒骸魂契伤害');
+  assert.equal(hundi.traitState['hundi:zhouhai']?.n, 2, '剩余应递减至 2 次');
 
   // (4) 每回合首次造成致死伤害 -> 所有能力值 +50（同回合不重复，下回合可再触发）
   const atk0 = hundi.stats.atk;
@@ -1580,10 +1586,10 @@ test('8. 参数契合度核查: 1226/2527/803/571/2528/1926/1399/2039/2271/165/2
   assert.ok(self.effects.some(e => e.id === 1226 && e.spec.op === 'incoming' && e.spec.kind === 'attack' && e.spec.flat === 300));
   assert.ok(self.effects.some(e => e.id === 1226 && e.spec.op === 'turnEndNoHitDrain' && e.spec.amount === 300));
 
-  // 2527: immunePink 已修正为标准 incoming pink 100%
+  // 2527: 己方场地免粉，换人保留
   const stWx = {round: 1, fighters: [self, target], sideState: [{wuxing: {金之肃革: 5}}, {}], data};
   SKILL_EFFECTS.get(2527).apply(makeCtx(self, target, {state: stWx}), [5, 1]);
-  assert.ok(self.effects.some(e => e.id === 2527 && e.spec.op === 'incoming' && e.spec.kind === 'pink' && e.spec.pct === 100));
+  assert.equal(stWx.sideState[0].armorPinkUntil, 1);
 
   // 803: damageCap 已修正为标准 incoming attack cap
   const self803 = makeMockFighter();

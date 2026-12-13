@@ -165,7 +165,7 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
   });
   // 1180: the steal resolves before damage (#34: 先吸取强化，再结算伤害); the 必定致命 grant stays after the attack
   // so this hit does not consume it. The success flag lives only within this action.
-  def(1180, '吸取能力提升后必定致命', ['power', 'afterAttack'], (c, a) => {
+  def(1180, '吸取能力提升后必定致命', ['power', 'skillEffect'], (c, a) => {
     if (c.hook === 'power') {
       c.self.stole1180 = count(takeFoeUp({...c, h})) > 0;
       return c.self.stole1180;

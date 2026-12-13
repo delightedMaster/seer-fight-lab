@@ -509,9 +509,14 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
     const effTemp = temp / Math.max(0.15, simTrust);
     const effPriorW = priorWeight + (1 - simTrust) * 1.2;
+    // When both active fighters are fully implemented in simulator (simTrust >= 0.9),
+    // floor neural prior at 0.02 so spiky 99.5% vs 0.01% priors cap at ~5.2pp penalty
+    // instead of ~12.1pp, letting strong MCTS Q advantages flip NN.
+    // Under OOV (simTrust < 0.9), keep strict 1e-4 floor so NN guards against unimplemented pets.
+    const priorFloor = simTrust >= 0.9 ? 0.02 : 1e-4;
     const rawLogScores = rootCandA.map(a => {
       const q = qByAction[a] ?? baseWp;
-      const p = Math.max(1e-4, rootProbsSelf[a] ?? 1e-4);
+      const p = Math.max(priorFloor, rootProbsSelf[a] ?? priorFloor);
       return (q / effTemp) + effPriorW * Math.log(p);
     });
     const maxS = Math.max(...rawLogScores);

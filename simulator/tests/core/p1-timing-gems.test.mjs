@@ -275,7 +275,7 @@ test('3a. 秘咒Ⅴ 全路径消费：runHitSpec / randomList(176) / meta-batch 
     {label: '2530 (meta-batch4a)', sideEffect: [2530], arg: [80, 8], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},
     {label: '2176 (meta-batch4b)', sideEffect: [2176], arg: [80, 8], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},
     {label: '803 (meta-batch4b)', sideEffect: [803], arg: [80, 8, 3, 2, 250], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},
-    {label: '1485 (meta-batch6)', sideEffect: [1485], arg: [80, 8, 80, 8], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},
+    {label: '1485 (meta-batch6)', sideEffect: [1485], arg: [80, 8, 80, 8], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18, setup: b => { b.fighters[1].stages.atk = 1; }},
   ];
   for (const tc of cases) {
     const d = makeSynthWorld({1: {SideEffect: tc.sideEffect, SideEffectArg: tc.arg}});
@@ -288,6 +288,7 @@ test('3a. 秘咒Ⅴ 全路径消费：runHitSpec / randomList(176) / meta-batch 
           {monsterId: 2, moveIds: [1, 2, 3, 4], stats: {...SYNTH_STATS, spd: 100}, resistance: tc.res},
         ],
       }, d);
+      tc.setup?.(b0);
       const b1 = stepBattle(b0, [1, 2], d);
       if (tc.check(b1.fighters[1])) hitsWithMz++;
       assert.equal(b1.fighters[0].nextStatusBoost, null, `${tc.label} 应消费秘咒Ⅴ`);

@@ -204,7 +204,7 @@ test('Fix #4: 13311 圣光灵神 SP 场下穿透不被 primitives.inflict 短路
   void rNoSp; void rWithSp;
 });
 
-test('Fix #5: 4995 玄武后手粉伤被护罩全额吸收时不误判免疫；先手扣 PP 1->0 触发回满 PP 与八方真武帝', () => {
+test('Fix #5: 4995 玄武后手粉伤被护罩全额吸收时不误判免疫；先手仅对手最低 PP 已为 0 时触发回满 PP 与八方真武帝（1->0 不触发）', () => {
   // 5a. 后手分支：对手无免粉，但带 1000 护罩吸收全部百分比伤害 -> 不应石化、不应获得八方真武帝
   const b = createBattle({seed: 109, mode: 'experimental', fighters: [xuanwu(), plain()]}, data);
   const xw = b.fighters[0];
@@ -235,7 +235,7 @@ test('Fix #5: 4995 玄武后手粉伤被护罩全额吸收时不误判免疫；�
   assert.equal(foe.statuses.some(s => s.id === 9), false, '护罩承伤不是免疫百分比伤害，不应石化对手');
   assert.equal(hasBafangZhenwudi(xw), false, '护罩承伤不应误触 2 回合八方真武帝');
 
-  // 5b. 先手分支：对手最低 PP 技能为 1 -> 扣成 0 后当即回满玄武 PP 并获 2 回合八方真武帝
+  // 5b. 先手分支：对手最低 PP 技能为 1 -> 仅扣至 0，不触发回满 PP 与八方真武帝（M21 T11 / 133614_11 T23/T31 实证）
   const b2 = createBattle({seed: 110, mode: 'experimental', fighters: [xuanwu(), plain()]}, data);
   b2.fighters[1].moves[0].pp = 1;
   b2.fighters[0].moves[0].pp = 1;
@@ -244,22 +244,29 @@ test('Fix #5: 4995 玄武后手粉伤被护罩全额吸收时不误判免疫；�
     log: () => {}, random: () => 0.1, blocksStatus: () => false,
   }, true);
   assert.equal(b2.fighters[1].moves[0].pp, 0, '对手最低 PP 技能应被扣至 0');
-  assert.equal(b2.fighters[0].moves[0].pp, b2.fighters[0].moves[0].maxPp, '扣至 0 时玄武应回满全部 PP');
-  assert.equal(hasBafangZhenwudi(b2.fighters[0]), true, '扣至 0 时玄武应获得 2 回合八方真武帝');
+  assert.equal(b2.fighters[0].moves[0].pp, 1, '1->0 时玄武不应触发回满 PP');
+  assert.equal(hasBafangZhenwudi(b2.fighters[0]), false, '1->0 时玄武不应获得八方真武帝');
+
+  // 5c. 再次触发（对手最低 PP 技能原本已为 0）-> 回满玄武全部 PP 并获 2 回合八方真武帝（133614_11 T20/T24 实证）
+  onFoeSkillCompleteB4B({
+    approx: false, state: b2, self: b2.fighters[0], foe: b2.fighters[1], side: 0,
+    log: () => {}, random: () => 0.1, blocksStatus: () => false,
+  }, true);
+  assert.equal(b2.fighters[0].moves[0].pp, b2.fighters[0].moves[0].maxPp, '原本已为 0 时玄武应回满全部 PP');
+  assert.equal(hasBafangZhenwudi(b2.fighters[0]), true, '原本已为 0 时玄武应获得 2 回合八方真武帝');
 });
 
-test('Fix #6: 4903 帝录天锋低血 0 攻伤反吸应以对手最大体力 100% 计算（而非当前体力）', () => {
+test('Fix #6: 4903 帝录天锋低血 0 攻伤反吸以对手当前体力 100% 实时判定结算（帝录天锋.md L31/L159）', () => {
   const dilu = cfg(4903, 'effectIcon:2090', [38391, 29351, 29352, 38392, 38393], {
     stats: {hp: 1000, atk: 200, def: 300, spAtk: 450, spDef: 300, spd: 300},
   });
   const b = createBattle({seed: 111, mode: 'experimental', fighters: [dilu, plain()]}, data);
   const self = b.fighters[0];
   const foe = b.fighters[1];
-  self.hp = 300;
-  self.traitState['dilu:lowHp'] = {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0};
+  self.hp = 300; // 实时低于 1/2（无需 turnStart 缓存）
   b.round = 1;
   foe.maxHp = 1000;
-  foe.hp = 400; // 残血 400，带 35% 百分比抗性：maxHp*65%=650 必斩，而 hp*65%=260 斩不掉
+  foe.hp = 400; // 残血 400，带 35% 百分比抗性：按当前体力 100% 结算，400*65%=260，对手残 140
   let rawReq = 0;
   PRIMITIVES.diluAfterAttack({}, {
     approx: false, state: b, self, foe, side: 0, dealt: 0,
@@ -268,8 +275,8 @@ test('Fix #6: 4903 帝录天锋低血 0 攻伤反吸应以对手最大体力 100
     damage: (t, n) => { const d = Math.min(t.hp, Math.floor(n)); t.hp -= d; return d; },
     heal: (t, n) => { const g = Math.min(t.maxHp - t.hp, Math.floor(n)); t.hp += g; return g; },
   });
-  assert.equal(rawReq, 1000, '反吸基础量应为对手最大体力 1000，而非当前体力 400');
-  assert.equal(foe.hp, 0, '按最大体力 100% 扣 650 应直接击杀 400 血对手');
+  assert.equal(rawReq, 400, '反吸基础量应为对手当前体力 400（帝录天锋.md L31/L159）');
+  assert.equal(foe.hp, 140, '按当前体力 100% × 65% 扣 260 后对手应剩余 140');
 });
 
 test('Fix #7: 4000 薇尔诗末位存活对手用属性技也回 PP，且在场期间队友阵亡状态实时更新', () => {

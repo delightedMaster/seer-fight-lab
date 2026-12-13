@@ -20,7 +20,7 @@ export const STATUS_DEFS = {
   14: {id:14, name:'束缚', tab:2, control:false, onEnd:'bind', blocksPriority:true},
   15: {id:15, name:'失神', tab:2, control:false},
   16: {id:16, name:'冰封', tab:1, control:true, onEnd:'ice'},
-  17: {id:17, name:'瘫痪', tab:1, control:true},
+  17: {id:17, name:'瘫痪', tab:1, control:true, blocksSwitch:true},
   18: {id:18, name:'失明', tab:2, control:false},
   19: {id:19, name:'易燃', tab:2, control:false},
   20: {id:20, name:'焚烬', tab:1, control:true, onEnd:'ash'},
@@ -41,6 +41,7 @@ export const STATUS_DEFS = {
   35: {id:35, name:'渐冻', tab:3, control:false},
   36: {id:36, name:'狂暴', tab:3, control:false},
   37: {id:37, name:'星赎', tab:3, control:false},
+  38: {id:38, name:'凝滞', tab:3, control:false, blocksSwitch:true},
 };
 
 export const STAR_AFFILIATED_STATUS_IDS = Object.freeze([29, 33, 37]);
@@ -99,7 +100,8 @@ export function hasStatusImmunity(fighter) {
 }
 
 export function hasControlImmunity(fighter) {
-  return (fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'immuneControl');
+  return (fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'immuneControl')
+    || (fighter.statuses || []).some((s) => s.id === 38); // 凝滞：免疫控制类异常
 }
 
 export function hasKuangbao(fighter) {
@@ -134,7 +136,7 @@ export function hasLeijie(fighter) {
   return (fighter.statuses || []).some((s) => s.id === 32);
 }
 
-function consumeStatusImmunityCharge(fighter, log, statusName, source = null) {
+function consumeStatusImmunityCharge(fighter, log, statusName, source = null, statusId = null) {
   // 2059 (净世新生): 免疫下 N 次受到的异常状态，每次免疫成功吸取对手 200 点固定体力
   const fx2059 = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'immuneStatusDrain' && (e.hits == null || e.hits > 0));
   if (fx2059) {
@@ -166,6 +168,10 @@ function consumeStatusImmunityCharge(fighter, log, statusName, source = null) {
   }
   const fx = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0);
   if (fx) {
+    if (fx.id === 2098 && fighter.monsterId === 4000 && statusId != null) {
+      fighter.traitState ??= {};
+      fighter.traitState['wei:entryImmune'] = {k: 'counter', a: 1, l: 1, p: 0, b: 0, e: 0, n: statusId};
+    }
     fx.spec.left -= 1;
     if (fx.spec.left <= 0) fighter.effects = fighter.effects.filter((e) => e !== fx);
     log?.(`${fighter.name} 免疫了本次异常状态，${statusName}未生效`);
@@ -225,6 +231,10 @@ export function blocksFifthSkill(fighter) {
   return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksFifth);
 }
 
+export function hasSwitchBlockStatus(fighter) {
+  return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksSwitch || s.id === 216);
+}
+
 export function describeStatus(status) {
   const name = STATUS_DEFS[status.id]?.name || `异常${status.id}`;
   return status.turns == null ? name : `${name}（剩余 ${status.turns} 回合）`;
@@ -260,7 +270,7 @@ function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0)
   return Math.max(0, Math.min(100, base - ignore));
 }
 
-export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false, ignoreImmunity = false, activeToxic = false} = {}) {
+export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false, ignoreImmunity = false, activeToxic = false, skipTickRound = null} = {}) {
   const def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
@@ -294,7 +304,7 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   if (!convert && !bypassImmunity && !activeToxic && def.control && (fighter.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'immuneReflectControl')) {
     if (!reflected && source && source !== fighter) {
       log(`${fighter.name} 免疫并反弹控制类异常${def.name}`);
-      applyStatus(source, statusId, turns, log, fighter, true, random);
+      applyStatus(source, statusId, turns, log, fighter, true, random, skipTickRound != null ? {skipTickRound} : {});
     } else {
       log(`${fighter.name} 免疫控制类异常，${def.name}未生效`);
     }
@@ -303,13 +313,14 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   if (!convert && !bypassImmunity && !activeToxic && hasExceptStatusImmunity(fighter, statusId)) {
     if (!reflected && source && source !== fighter) {
       log(`${fighter.name} 免疫并反弹${def.name}`);
-      applyStatus(source, statusId, turns, log, fighter, true, random);
+      applyStatus(source, statusId, turns, log, fighter, true, random, skipTickRound != null ? {skipTickRound} : {});
     } else {
       log(`${fighter.name} 免疫异常，${def.name}未生效`);
     }
     return false;
   }
-  if (!convert && !bypassImmunity && !activeToxic && consumeStatusImmunityCharge(fighter, log, def.name, source)) {
+  if (!bypassImmunity && fighter.traitState?.[`wei:immune:${statusId}`]?.a === 1) return false;
+  if (!convert && !bypassImmunity && !activeToxic && consumeStatusImmunityCharge(fighter, log, def.name, source, statusId)) {
     return false;
   }
   if (!convert && !bypassImmunity && !activeToxic && fighter.resistance) {
@@ -331,7 +342,7 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   }
   if (!convert && !bypassImmunity && !activeToxic && !reflected && source && source !== fighter && reflectsIncomingStatus(fighter, statusId)) {
     log(`${fighter.name} 免疫并反弹${def.name}`);
-    applyStatus(source, statusId, turns, log, fighter, true, random);
+    applyStatus(source, statusId, turns, log, fighter, true, random, skipTickRound != null ? {skipTickRound} : {});
     return false;
   }
   // 蓓丽安特 星执/星执者: convert matching (or any) incoming status into 3-turn 星赐 (id 29); 主动毒穿透星执转化
@@ -339,14 +350,15 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     const conv = fighter._starConvertStatus;
     if (conv === 'all' || conv === statusId) {
       log(`${fighter.name} 触发星执转化，将${def.name}转化为 3 回合星赐`);
-      return applyStatus(fighter, 29, 3, log, undefined, false, random, {convert: true});
+      applyStatus(fighter, 29, 3, log, undefined, false, random, {convert: true});
+      return false;
     }
   }
   // Batch 29 r2 (group B): a holder with the 'cap:status' trait mark gets one-round statuses and draws no default roll.
   let duration = !convert && isStatusCapped(fighter) ? 1 : (turns ?? rollDefaultStatusTurns(battleRandomOrThrow(random)));
   if (def.maxTurns != null && duration != null) duration = Math.min(def.maxTurns, duration);
   fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
-  const entry = {id: statusId, turns: duration};
+  const entry = skipTickRound != null ? {id: statusId, turns: duration, _skipTickRound: skipTickRound} : {id: statusId, turns: duration};
   fighter.statuses.push(entry);
   log(`${fighter.name} 陷入${describeStatus(entry)}`);
   // 乔列尼德 (2005)：每满足2项，下1次进入衍化类异常状态（冰封/焚烬/诅咒/感染/空定）后结束之（结束照常衍化转化）
@@ -550,6 +562,7 @@ export function tickStatusesOnOpponentActionStart(holder, opponent, {damage, hea
 }
 
 export function tickStatusesOnRoundEnd(fighters, {damage, heal, applyPink, log}) {
+  const anyDeadBeforeEnd = fighters.length > 1 && fighters.some(f => f.hp != null && f.hp <= 0);
   for (const fighter of fighters) {
     if (!fighter.statuses?.length || fighter.hp <= 0) continue;
     for (const status of [...fighter.statuses]) {
@@ -580,7 +593,8 @@ export function tickStatusesOnRoundEnd(fighters, {damage, heal, applyPink, log})
       if (!STATUS_DEFS[status.id]?.roundEndDot) continue;
       // 沉默粉 / 烈焰诅咒粉（术语一览·十）：end 通用节点若回合数减少则触发 1/8 百分比伤害；宙变之殢冻结异常回合时不触发
       if ((fighter.traitState?.leoZhoubian ?? 0) > 0) continue;
-      // 沉默粉（id 25）：对手 0 血时不触发（时点一览 §7.③）
+      // 沉默粉（id 25）与烈焰诅咒粉（id 22）：对手在进入回合结束前已 0 血时不触发（时点一览 §7.③ / 实测验证）
+      if (anyDeadBeforeEnd && (status.id === 25 || status.id === 22)) continue;
       if (status.id === 25 && fighters.length > 1 && fighters.some(other => other !== fighter && other.hp != null && other.hp <= 0)) continue;
       const name = STATUS_DEFS[status.id].name;
       const raw = fighter.maxHp / 8;
@@ -632,10 +646,14 @@ function resolveStatusEnd(fighter, status, ctx) {
     dropStage(fighter, 'atk', log, ctx);
     dropStage(fighter, 'spAtk', log, ctx);
   } else if (kind === 'bind') {
-    const raw = fighter.maxHp / 8;
-    const amt = ctx.applyPink ? ctx.applyPink(fighter, raw) : raw;
-    const lost = amt > 0 ? damage(fighter, amt, {channel: 'percent'}) : 0;
-    log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
+    if (ctx.skipBindDmg) {
+      log(`${fighter.name} 的束缚结束`);
+    } else {
+      const raw = fighter.maxHp / 8;
+      const amt = ctx.applyPink ? ctx.applyPink(fighter, raw) : raw;
+      const lost = amt > 0 ? damage(fighter, amt, {channel: 'percent'}) : 0;
+      log(`${fighter.name} 的束缚结束，受到 ${lost} 点伤害`);
+    }
   } else if (kind === 'ice') {
     log(`${fighter.name} 的冰封结束，转化为冻伤`);
     applyStatus(fighter, 2, null, log, undefined, false, ctx.random, {convert: true});
@@ -691,6 +709,8 @@ export function reduceStatusTurns(fighter, amount, ctx) {
 }
 
 export function tickStatusDurations(fighters, ctx) {
+  const anyDeadBeforeTick = fighters.length > 1 && fighters.some(f => f.hp != null && f.hp <= 0);
+  const endCtx = anyDeadBeforeTick ? {...ctx, skipBindDmg: true} : ctx;
   for (const fighter of fighters) {
     if ((fighter.hp != null && fighter.hp <= 0) || !fighter.statuses?.length) continue;
     if ((fighter.traitState?.leoZhoubian ?? 0) > 0) continue;
@@ -699,12 +719,17 @@ export function tickStatusDurations(fighters, ctx) {
     const ended = [];
     for (const status of pending) {
       if (status.turns == null) { remain.push(status); continue; }
+      if (status._skipTickRound != null && status._skipTickRound === ctx?.round) {
+        const {_skipTickRound, ...rest} = status;
+        remain.push(rest);
+        continue;
+      }
       const turns = status.turns - 1;
       if (turns <= 0) ended.push(status);
       else remain.push({...status, turns});
     }
     fighter.statuses = remain;
-    for (const status of ended) resolveStatusEnd(fighter, status, ctx);
+    for (const status of ended) resolveStatusEnd(fighter, status, endCtx);
   }
 }
 

@@ -239,7 +239,6 @@ export function installMetaB3APrimitives(PRIMITIVES) {
 
     wujiOutgoing(_node, ctx) {
       // 攻击无视能力提升、护盾、攻击免疫
-      ctx.ignoreFoeUp = true;
       ctx.ignoreShield = true;
       ctx.ignoreAttackImmune = true;
       const wz = wuzhuTurns(ctx.foe);
@@ -335,9 +334,8 @@ export function installMetaB3APrimitives(PRIMITIVES) {
         st['lai:noUpEndDrain'].b = -1;
         const amt = Math.floor(ctx.foe.maxHp / 3);
         const dealt = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
-        const g = ctx.heal(ctx.self, dealt);
-        const addSh = Math.min(400, Math.max(0, 400 - (ctx.self.shield ?? 0)));
-        if (addSh > 0 && g > 0) ctx.addShield(ctx.self, Math.min(g, addSh));
+        ctx.heal(ctx.self, dealt);
+        if (dealt > 0) ctx.addShield(ctx.self, Math.min(400, dealt));
         ctx.log(`${ctx.self.name} 无强化回合末吸取 ${dealt} 点体力并获得护盾`);
       }
       // 护盾值为 400 正整数倍 -> 种下 1 只留魂之蛊 (上限 4)；实际汲取在 engine.mjs restoreWithTraits 中对手回血时触发

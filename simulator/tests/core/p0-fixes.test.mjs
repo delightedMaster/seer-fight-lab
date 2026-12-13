@@ -904,6 +904,8 @@ test('P0-7: 4000 薇尔诗 2500 含超能(10)不含圣灵(16)，2494 结算冰�
   const bGrass = createBattle({seed: 108, mode: 'experimental', fighters: [wei, grassFoe]}, data);
   bGrass.fighters[1].type = 1; // 草系：冰(9)克制 2x
   bGrass.fighters[0].lastAttackTaken = 100;
+  bGrass.fighters[0].lastAttackTakenRound = bGrass.round;
+  bGrass.fighters[0].lastAttackStat = 520;
   const bGrassAfter = stepBattle(bGrass, [29371, wait], data);
   const dmgGrass = 5000 - bGrassAfter.fighters[1].hp;
 
@@ -911,6 +913,8 @@ test('P0-7: 4000 薇尔诗 2500 含超能(10)不含圣灵(16)，2494 结算冰�
   const bWater = createBattle({seed: 108, mode: 'experimental', fighters: [wei, waterFoe]}, data);
   bWater.fighters[1].type = 2; // 水系：冰(9)微弱 0.5x
   bWater.fighters[0].lastAttackTaken = 100;
+  bWater.fighters[0].lastAttackTakenRound = bWater.round;
+  bWater.fighters[0].lastAttackStat = 520;
   const bWaterAfter = stepBattle(bWater, [29371, wait], data);
   const dmgWater = 5000 - bWaterAfter.fighters[1].hp;
 
