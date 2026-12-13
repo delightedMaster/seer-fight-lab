@@ -120,7 +120,8 @@ export function statusResistancePct(fighter, statusId, ignorePct = 0) {
       const vals = Object.values(res.byStatusId).map(Number);
       if (vals.length && base >= Math.max(...vals) && base > 0) base = 100;
     }
-    return Math.max(0, Math.min(100, base - (ignorePct || 0)));
+    if (fighter?.traitState?.['mhwt:bao']?.a === 1 && base <= 50) base = Math.max(0, base - 20);
+  return Math.max(0, Math.min(100, base - (ignorePct || 0)));
   }
   const priPct = res.primary != null ? (res.primaryPct ?? 55) : -1;
   const secPct = res.secondary != null ? (res.secondaryPct ?? 18) : -1;
@@ -132,6 +133,7 @@ export function statusResistancePct(fighter, statusId, ignorePct = 0) {
   } else if (res.tertiary != null && statusId === res.tertiary && res.tertiaryPct != null) {
     base = (destinyShelter && terPct > 0) || (heroPrecept && terPct > priPct && terPct > secPct) ? 100 : terPct;
   }
+  if (fighter?.traitState?.['mhwt:bao']?.a === 1 && base <= 50) base = Math.max(0, base - 20);
   return Math.max(0, Math.min(100, base - (ignorePct || 0)));
 }
 

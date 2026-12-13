@@ -231,6 +231,17 @@ export const BUILD_ARCHETYPES = {
       };
     },
   },
+  weiyue_dual_atk: {
+    id: 'weiyue_dual_atk',
+    name: '卫岳双攻均衡三无限流',
+    resolve() {
+      return {
+        evs: {atk: 200, spAtk: 254, hp: 56},
+        natureId: 'lonely',
+        mintmarkIds: ['wuxian_alpha', 'wuxian_alpha', 'wuxian_alpha'],
+      };
+    },
+  },
   suojie_atk_bulk: {
     id: 'suojie_atk_bulk',
     name: '灵巢保守三鸿盾体',
@@ -491,6 +502,12 @@ export const SPARRING_ARCHETYPE_BY_ID = Object.freeze({
   4358: 'bulk',        // 杰特洛（实机 3/3 场均刷盾体：高双防稳定保双防面板和触发回血）
   3886: 'atk_spd_atk', // 冰魄·柯尔德（实机 2/2 场均刷攻速：抢先手王·苍银之棺凝滞+挂200肃霜）
   3507: 'atk_spd',     // 冥王·苍月影（开朗攻速三影α）
+  // Batch 14 陪练池（5 只，结合实战抓包校准）
+  4510: 'weiyue_dual_atk', // 卫岳（孤独双攻均衡三无限α：最大化 min(atk,spAtk) 转双防）
+  4840: 'atk_spd',         // 霞冠·星礼（胆小攻速三绝α）
+  4853: 'atk_spd',         // 梅赫维特（胆小攻速三绝α，1号位灼目天星中切控场）
+  4355: 'atk_hp_hp',       // 终末大天使（保守攻体三鸿α，最大化吃月亮/弹伤/宽恕容错）
+  4648: 'atk_hp_hp',       // 星光·鲁斯王（固执攻体三元α，最大化100级复活双100%盾罩与克制反杀）
 });
 
 /**
@@ -610,6 +627,11 @@ export const FIXED_RESISTANCE_BY_ID = Object.freeze({
   4358: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}),
   3886: Object.freeze({primary: '睡眠', secondary: '麻痹', fixedPct: 35, percentPct: 35, critPct: 35}),
   3507: Object.freeze({primary: '睡眠', secondary: '麻痹', fixedPct: 35, percentPct: 35, critPct: 35}),
+  4510: Object.freeze({primary: '害怕', secondary: '睡眠', fixedPct: 35, percentPct: 35, critPct: 35}),
+  4840: Object.freeze({primary: '害怕', secondary: '睡眠', fixedPct: 35, percentPct: 35, critPct: 35}),
+  4853: Object.freeze({primary: '害怕', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}),
+  4355: Object.freeze({primary: '麻痹', secondary: '睡眠', fixedPct: 35, percentPct: 35, critPct: 35}),
+  4648: Object.freeze({primary: '害怕', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}),
 });
 
 /**
@@ -728,6 +750,12 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   4358: 'bulk',        // 杰特洛（实机 3/3 场均刷盾体：高双防稳定保双防面板和触发回血）
   3886: 'atk_spd_atk', // 冰魄·柯尔德（实机 2/2 场均刷攻速：抢先手王·苍银之棺凝滞+挂200肃霜）
   3507: 'atk_spd',     // 冥王·苍月影（开朗攻速三影α）
+  // Batch 14 陪练池（5 只，结合实战抓包校准）
+  4510: 'weiyue_dual_atk', // 卫岳（孤独双攻均衡三无限α：最大化 min(atk,spAtk) 转双防）
+  4840: 'atk_spd',         // 霞冠·星礼（胆小攻速三绝α）
+  4853: 'atk_spd',         // 梅赫维特（胆小攻速三绝α，1号位灼目天星中切控场）
+  4355: 'atk_hp_hp',       // 终末大天使（保守攻体三鸿α，最大化吃月亮/弹伤/宽恕容错）
+  4648: 'atk_hp_hp',       // 星光·鲁斯王（固执攻体三元α，最大化100级复活双100%盾罩与克制反杀）
 };
 
 export function isPhysicalMonster(monster) {

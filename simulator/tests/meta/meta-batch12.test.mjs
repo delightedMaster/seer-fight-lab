@@ -158,8 +158,8 @@ function grantDummyTurnEffect(fighter, turns = 3) {
 // 0. Batch 12 Global Readiness & Fixed Builds / Gems / Resistances
 // ============================================================================
 
-test('Batch 12: 70/70 READY 校验（8 只新陪练精灵魂印 model、核心 5 技全 support.ok、4586 精确槽位序）', () => {
-  assert.equal(roster.length, 70, `expected 70 READY monsters in meta-top20, got ${roster.length}`);
+test('Batch 12: 75/75 READY 校验（8 只新陪练精灵魂印 model、核心 5 技全 support.ok、4586 精确槽位序）', () => {
+  assert.equal(roster.length, 75, `expected 75 READY monsters in meta-top20, got ${roster.length}`);
 
   const expected = [
     [4749, 'effectIcon:1953', [37881, 29025, 29026, 37882, 37883], null,  'sparring', 0],

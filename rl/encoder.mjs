@@ -25,7 +25,7 @@ import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 
 export {HISTORY_LEN};
 export const GLOBAL_DIM = 42;
-export const FIGHTER_DIM = 156;
+export const FIGHTER_DIM = 163;
 export const ACTION_DIM = 34;
 export const HISTORY_DIM = 20;
 export const HISTORY_ID_DIM = 4;
@@ -45,15 +45,15 @@ export function numActionsForTeamSize(teamSize = 1) {
 }
 
 // Semantic tag sets for move SideEffect IDs (helps generalization across unseen monsters/skills).
-const TAG_CLEAR_ROUND = new Set([33, 679, 781, 879, 901, 913, 928, 942, 945, 959, 1114, 1124, 1179, 1224, 1234, 1237, 1297, 1370, 1423, 1523, 1738, 1756, 1850, 1877, 2001, 2331, 2336, 2369, 2433]);
-const TAG_CLEAR_OR_STEAL_UP = new Set([33, 143, 485, 548, 805, 859, 872, 905, 970, 985, 995, 1061, 1232, 1361, 1471, 1974, 2612]);
-const TAG_INFLICT_CONTROL = new Set([10, 15, 16, 22, 94, 163, 176, 470, 603, 936, 1040, 1106, 1231, 1322, 1337, 1365, 1756, 1837, 2001, 2337, 2533, 2579, 2615, 2616]);
-const TAG_STATUS_IMMUNE = new Set([48, 191, 928, 1440, 1700]);
-const TAG_HEAL = new Set([1, 43, 57, 77, 89, 153, 417, 450, 505, 532, 597, 615, 651, 707, 717, 762, 791, 796, 801, 837, 894, 923, 971, 1039, 1065, 1067, 1239, 1290, 1396, 1842, 1875, 1924, 1927, 1983, 2171, 2327, 2333, 2590, 2613]);
-const TAG_BUFF = new Set([4, 433, 523, 585, 626, 749, 806, 843, 885, 946, 959, 1001, 1283, 2621]);
+const TAG_CLEAR_ROUND = new Set([33, 679, 781, 879, 901, 913, 928, 942, 945, 959, 1114, 1124, 1179, 1224, 1234, 1237, 1297, 1370, 1372, 1423, 1523, 1738, 1756, 1850, 1877, 1979, 2001, 2331, 2336, 2369, 2433]);
+const TAG_CLEAR_OR_STEAL_UP = new Set([33, 143, 485, 548, 805, 859, 872, 905, 970, 985, 995, 1061, 1232, 1361, 1471, 1897, 1974, 1979, 2612]);
+const TAG_INFLICT_CONTROL = new Set([10, 15, 16, 22, 94, 163, 176, 470, 603, 936, 1040, 1106, 1231, 1322, 1337, 1365, 1372, 1756, 1837, 2001, 2096, 2337, 2533, 2579, 2615, 2616]);
+const TAG_STATUS_IMMUNE = new Set([48, 191, 928, 1440, 1700, 1935]);
+const TAG_HEAL = new Set([1, 43, 57, 77, 89, 153, 417, 450, 505, 532, 597, 615, 651, 707, 717, 762, 791, 796, 801, 837, 894, 923, 929, 955, 971, 1039, 1065, 1067, 1239, 1290, 1396, 1793, 1842, 1875, 1924, 1927, 1983, 2171, 2327, 2333, 2590, 2613]);
+const TAG_BUFF = new Set([4, 433, 523, 585, 626, 749, 806, 843, 885, 946, 959, 1001, 1166, 1172, 1283, 2376, 2621]);
 const TAG_BLOCK_STATUS = new Set([478, 695, 781, 872, 936, 980, 985, 1019, 1756, 2369, 2433, 2616]);
-const TAG_DEFENSE_OR_SHIELD = new Set([44, 46, 49, 50, 52, 58, 77, 78, 125, 128, 408, 426, 432, 463, 491, 693, 811, 871, 1235, 1751, 2334, 2615]);
-const TAG_FIXED_OR_PINK = new Set([29, 60, 456, 683, 793, 859, 1017, 1214, 1231, 1336, 1474, 1751, 2330, 2590, 2612]);
+const TAG_DEFENSE_OR_SHIELD = new Set([44, 46, 49, 50, 52, 58, 77, 78, 125, 128, 408, 426, 432, 463, 491, 693, 811, 871, 1235, 1751, 1792, 1973, 1975, 2096, 2334, 2615]);
+const TAG_FIXED_OR_PINK = new Set([29, 60, 456, 683, 793, 859, 1017, 1206, 1214, 1231, 1336, 1474, 1751, 1791, 1792, 1977, 2330, 2590, 2612]);
 
 // Precomputed bitmask flags for move SideEffect semantic tags (eliminates 9x .some() per move per step)
 const TAG_BITS = [
@@ -86,6 +86,23 @@ export function getMoveTagBits(move) {
 }
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
+
+function fighterHasLowPp(f) {
+  return Array.isArray(f?.moves) && f.moves.some(m => m && typeof m.pp === 'number' && m.pp <= 1);
+}
+
+/**
+ * FOW-safe check for #4840 霞冠·星礼's PP<=1 doubled + full-status-immunity mode.
+ * In live FOW mode, only the observing player's own fighter PP is legally observable
+ * (never leaks opponent hidden move PP).
+ */
+function visibleXingliLowPp(f, activeOpp, isSelf, isActive, liveMode) {
+  if (!f || f.monsterId !== 4840) return false;
+  if (!isActive) return isSelf ? fighterHasLowPp(f) : false;
+  if (!liveMode) return fighterHasLowPp(f) || fighterHasLowPp(activeOpp);
+  const ownActive = isSelf ? f : activeOpp;
+  return fighterHasLowPp(ownActive);
+}
 
 const TURN_HEAL_OPS = new Set(['heal', 'drain', 'healFrac', 'healFlat', 'healFracPink', 'drainFrac', 'healFracLow']);
 
@@ -203,11 +220,11 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     if (liveMode) continue;
     if (!e.delay) {
       if (turnsOk) {
-        if (e.reflectStatus) {
+        if (e.reflectStatus || (op === 'reflectStatusCharges' && (e.spec.left ?? 0) > 0)) {
           hasReflectStatus = 1;
           if (remT > reflectStatusTurns) reflectStatusTurns = remT;
         }
-        if (op === 'evade') hasEvade = 1;
+        if (op === 'evade' || op === 'evadeOrCounterStatus') hasEvade = 1;
         else if (op === 'blockStatus') {
           hasBlockStatus = 1;
           if (remT > blockStatusTurns) blockStatusTurns = remT;
@@ -251,7 +268,8 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   vec[p++] = (!liveMode && (isSelf || isActive) && (f.attackDamageImmuneHits > 0 || f.attackDamageImmuneTurns > 0)) ? 1 : 0;
   vec[p++] = (!liveMode && (isSelf || isActive) && (f.mustCritHits > 0 || f.mustCritTurns > 0)) ? 1 : 0;
   vec[p++] = has821;
-  vec[p++] = (isSelf || isActive) && hasStatusImmunity(f) ? 1 : 0;
+  const xingliLowPp = visibleXingliLowPp(f, activeFoe, isSelf, isActive, liveMode);
+  vec[p++] = (isSelf || isActive) && (hasStatusImmunity(f) || (isActive && xingliLowPp)) ? 1 : 0;
   vec[p++] = clamp(chargeImm / 3, 0, 1);
   vec[p++] = hasReflectStatus;
   vec[p++] = hasEvade;
@@ -443,6 +461,16 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   vec[p++] = clamp((ts?.glBailian ?? 0) / 3, 0, 1);                                                   // 153: 格劳恩斯觉醒 百炼之炎(下场保留)
   vec[p++] = clamp((ts?.['yueying:dongtianji']?.n ?? 0) / 5, 0, 1);                                   // 154: 月影 天机(下场保留)
   vec[p++] = ts?.['zax:fifthLocked']?.a === 1 ? 1 : 0;                                                // 155: 咤克斯 第五废除(下场保留)
+
+  // Batch 14 server-visible soul buffs & marks (7) -> total 163
+  vec[p++] = activeOrSelf && ts?.['weiyue:yongjun']?.a === 1 ? 1 : 0;                                 // 156: 卫岳 拥君之盾(Sign 45)
+  vec[p++] = activeOrSelf && ts?.['weiyue:jueyuan']?.a === 1 ? 1 : 0;                                 // 157: 卫岳 绝缘之罩(Sign 46)
+  vec[p++] = activeOrSelf && xingliLowPp ? 1 : 0;                                                     // 158: 霞冠·星礼 PP<=1 翻倍免控态(FOW-safe)
+  vec[p++] = activeOrSelf && ts?.['mhwt:bao']?.a === 1 ? 1 : 0;                                       // 159: 梅赫维特 「曝」(Sign 141)
+  vec[p++] = activeOrSelf ? clamp((Array.isArray(ts?.mhwtLyrics) ? ts.mhwtLyrics.length : 0) / 4, 0, 1) : 0; // 160: 梅赫维特 唱词句数(Sign 142, 0..4)
+  vec[p++] = activeOrSelf && ts?.['lusiwang:starSea']?.a === 1
+    ? clamp((ts['lusiwang:starSea'].l ?? 1) / 3, 0.25, 1) : 0;                                        // 161: 星光·鲁斯王 星海之浸(Sign 97)
+  vec[p++] = f.monsterId === 4648 && ts?.lusiwangReviveUsed ? 1 : 0;                                  // 162: 星光·鲁斯王 100级复活已消耗(下场保留)
 }
 
 function encodeFighter(f, isSelf, isActive, activeFoe = null) {
@@ -481,6 +509,18 @@ export function previewAttackDamage(self, target, move, data, slot = null) {
   if (wuzhuTurns(self) > 0 && self.hp * 2 < self.maxHp) mult *= 0.5; // 武诛低半血 -50%
   if (wuzhuTurns(target) > 0 && target.hp * 2 > target.maxHp) mult *= 1.5; // 武诛高半血 +50%
   if ((target.traitState?.['star:dialGuard']?.l ?? 0) > 0 && !move.SideEffect?.includes(2503)) mult *= 0.01; // 天启星魂99%减伤
+  if (self.monsterId === 4510 && self.traitState?.['weiyue:yongjun']?.a === 1) {
+    mult *= 1.5; // 卫岳 拥君之盾 +50%
+    if (move.SideEffect?.includes(1976)) mult *= 2; // 36613 潇·吾主沉浮 翻倍
+  }
+  if (self.monsterId === 4840) {
+    mult *= 1.15; // 霞冠·星礼 基础+15%
+    if (move.SideEffect?.includes(2100) && (self.shield ?? 0) > 0) mult *= 2; // 38162 护盾翻倍
+  }
+  if (target.monsterId === 4840) mult *= 0.85; // 霞冠·星礼 基础-15%
+  if (target.monsterId === 4853 && Array.isArray(target.traitState?.mhwtLyrics) && target.traitState.mhwtLyrics.length > 0) {
+    mult *= Math.max(0.25, 1 - 0.15 * Math.min(4, target.traitState.mhwtLyrics.length)); // 梅赫维特 唱词减伤
+  }
   if (gemEffects?.length) {
     for (const ge of gemEffects) {
       if (ge.id === 1707 && factor > 1) mult *= 1 + (ge.args?.[0] ?? 0) / 100; // 绝命宝石
@@ -805,7 +845,7 @@ export function encodeObservationInto(
     else if (regCount < 4) regSlots[regCount++] = m;
   }
 
-  const foeStatusImm = hasStatusImmunity(foe);
+  const foeStatusImm = hasStatusImmunity(foe) || visibleXingliLowPp(foe, self, false, true, isLive);
   const foeHasEffects = isLive ? foeStatusImm : (foe.effects?.length ?? 0) > 0;
   let foeHasPosStage = false;
   if (foe.stages) {
@@ -843,7 +883,12 @@ export function encodeObservationInto(
             else if (ge.id === 2516 || ge.id === 2522 || ge.id === 2523) gemTagBits |= 128;
           }
         }
-        const effPrio = (move.Priority ?? 0) + (selfOverclock ? 1 : 0) + gemPrio;
+        let b14Prio = 0;
+        if (move.SideEffect?.includes(1976) && self.traitState?.['weiyue:yongjun']?.a === 1) b14Prio += 1;
+        if (move.SideEffect?.includes(1977) && self.traitState?.['weiyue:jueyuan']?.a === 1) b14Prio += 1;
+        if (move.SideEffect?.includes(2382) && foe.traitState?.['mhwt:bao']?.a === 1) b14Prio += 1;
+        if (self.monsterId === 4355 && self.hp * 2 < Math.max(1, self.maxHp ?? 1)) b14Prio += 1;
+        const effPrio = (move.Priority ?? 0) + (selfOverclock ? 1 : 0) + gemPrio + b14Prio;
         aOut[aBase + 1] = cat === 1 ? 1 : 0;
         aOut[aBase + 2] = cat === 2 ? 1 : 0;
         aOut[aBase + 3] = cat === 4 ? 1 : 0;

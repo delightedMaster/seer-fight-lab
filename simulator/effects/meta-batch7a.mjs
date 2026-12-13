@@ -365,7 +365,7 @@ export function buildMetaBatch7A(h) {
     }),
 
     // 34: 将所受的伤害{0}倍反馈给对手 (若库贝萨携荒予咒缚则升级为符文咒印)
-    34: after((c, a) => installRuneChainOrCurse({
+    34: after((c, a) => c.strike?.counterRewriteAmount > 0 ? true : installRuneChainOrCurse({
       self: c.self,
       grantTurn: (f, id, turns, opts) => h.grantTurn(f, id, turns, opts),
       log: c.log,

@@ -429,7 +429,9 @@ export function projectedScore(state,data,actionA,actionB){
   const actions=[actionA,actionB];
   const priority=actions.map((action,i)=>actionPriorityValue(state, action, i, data, {foeAction: actions[1-i]}));
   const bothItems=actions.every(action=>action?.item);
-  const spd0=actingSpeed(state.fighters[0],state.fighters[1],state), spd1=actingSpeed(state.fighters[1],state.fighters[0],state);
+  const move0=actionA && !actionA.item && actionA.switch==null ? moveById(data,actionA) : null;
+  const move1=actionB && !actionB.item && actionB.switch==null ? moveById(data,actionB) : null;
+  const spd0=actingSpeed(state.fighters[0],state.fighters[1],state,move1), spd1=actingSpeed(state.fighters[1],state.fighters[0],state,move0);
   const tied=!bothItems && priority[0]===priority[1] && spd0===spd1 && !bothForcedFirst(priority[0],priority[1]);
   const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1, challengerOf(state));
   const opening=roundStartExpectation(state.fighters, actions, data);

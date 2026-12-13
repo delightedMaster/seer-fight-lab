@@ -136,16 +136,17 @@ function Run-R3Branch(
             "--warmup-epochs", "2",
             "--early-stop-patience", "6",
             "--batch-size", "512",
-            "--lr", "1.0e-4",
+            "--lr", "1.5e-4",
             "--weight-decay", "1e-2",
             "--dropout", "0.10",
             "--save-dropout", "0.0",
             "--label-smoothing", "0.0",
-            "--target-temp", "0.85",
+            "--target-temp", "0.90",
             "--ent-bonus", "0.0",
             "--obs-noise", "0.015",
-            "--vf-coef", "0.5",
-            "--value-blend", "0.60"
+            "--vf-coef", "0.8",
+            "--value-blend", "0.80",
+            "--symmetric-value-only"
         )
         Run-Step "$ModeTag / Step 2: R3 Sharpened Sliding-Window Distillation (temp=0.85, Real-Ladder + Blunder Mix)" $bcArgs
     } else {

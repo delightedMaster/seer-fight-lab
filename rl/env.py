@@ -36,7 +36,7 @@ def _read_exact(stream: Any, n: int) -> bytearray:
 @dataclass
 class ObsBatch:
     global_feat: np.ndarray  # [B, 42] float32
-    fighters: np.ndarray     # [B, F, 156] float32
+    fighters: np.ndarray     # [B, F, 163] float32
     fighter_ids: np.ndarray  # [B, F] int64
     actions: np.ndarray      # [B, A, 34] float32
     move_ids: np.ndarray     # [B, A] int64

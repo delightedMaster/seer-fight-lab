@@ -148,8 +148,8 @@ function regularIdsFor(entry) {
 }
 
 // ================= 1. Roster / soul model / support =================
-test('Batch 13: 70/70 READY 校验（4358/3886/3507 魂印 model、核心 5 技全 support.ok、不误匹配旧魂印 1583/1155/817）', () => {
-  assert.equal(roster.length, 70);
+test('Batch 13: 75/75 READY 校验（4358/3886/3507 魂印 model、核心 5 技全 support.ok、不误匹配旧魂印 1583/1155/817）', () => {
+  assert.equal(roster.length, 75);
   const expected = [
     {rank: 68, id: 4358, soulId: 'effectIcon:1905', oldSoulId: 'effectIcon:1583', isAdv: 0, core: [35809, 27933, 27934, 35813, 38358]},
     {rank: 69, id: 3886, soulId: 'effectIcon:1971', oldSoulId: 'effectIcon:1155', isAdv: 1, core: [37809, 28973, 37810, 26781, 37811]},

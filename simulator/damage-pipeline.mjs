@@ -26,6 +26,8 @@ import {younasi2254OutgoingMul, incomingMulFromSpecs} from './effects/meta-batch
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
 import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
 import {keerdeApplyIncomingSkillCap, keerdeOnSkillDamageReduced} from './traits/meta-ops-b13.mjs';
+import {weiyueTeamAtkAmpPct} from './traits/meta-ops-b14.mjs';
+import {foeAtkTurnCap, consume2383NextAtkAmpPct} from './effects/meta-batch14.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
 import {
   collectIncomingDefenseSpecs,
@@ -193,7 +195,7 @@ export function runAttackDamagePipeline({
   damage,
 }) {
   const traces = {};
-  if (!(baseAmount > 0)) {
+  if (!(baseAmount > 0) && !(strike.counterRewriteAmount > 0)) {
     return {amount: 0, preShieldAmount: 0, blocked: false, blockedAmount: 0, convertedToHeal: 0, canReflect: false, critReflected: 0, capPinkReflected: 0, phases: traces};
   }
 
@@ -250,7 +252,7 @@ export function runAttackDamagePipeline({
     }
   }
   amount = computeAmpPhase(amount, {
-    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct + critAmpAddPct,
+    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct + critAmpAddPct + weiyueTeamAtkAmpPct(state, side) + consume2383NextAtkAmpPct(self),
     variablePower: Boolean(strike.variablePower),
     auraEntries,
     traitOutgoingMul: strike.traitOutgoingMul ?? 1,
@@ -443,6 +445,12 @@ export function runAttackDamagePipeline({
   if (sushuangCap.capped) {
     amount = sushuangCap.amount;
   }
+  // 4648 星光·闪击 1897：回合型攻击伤害上限（可被无视伤害限制穿透）
+  const turnCap1897 = foeAtkTurnCap(self);
+  if (!effectiveIgnoreCap && turnCap1897 != null && amount > turnCap1897) {
+    amount = turnCap1897;
+    log(`${self.name} 受「星光·闪击」限伤，本次攻击伤害不超过 ${turnCap1897} 点`);
+  }
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
   if (effectiveIgnoreCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
     log(`${self.name} 无视了伤害上限限制`);
@@ -452,6 +460,12 @@ export function runAttackDamagePipeline({
 
   // Consume REDUCE_FLAT / REDUCE_PCT charges for hits reaching mitigation.
   if (specs.length) consumeIncomingDefenseCharges(target, specs);
+
+  // 8b. COUNTER_REWRITE (时点一览 §5.1 第 19 步：克制/星光·克制重写红伤，穿增减伤、锁伤与无法造成伤害，保留挡伤与护盾)
+  if ((strike.counterRewriteAmount ?? 0) > 0) {
+    amount = strike.counterRewriteAmount;
+    traces.COUNTER_REWRITE = amount;
+  }
 
   // 9. BLOCK (挡伤 / 免伤 / 伤转体：可被 damageSuppress「使对手挡伤失效」跳过；MITIGATE/FLOOR/CAP 不受影响；蚀砚之泪>=4不可免疫；早于护盾结算)
   let blocked = false;
@@ -594,6 +608,15 @@ export function runAttackDamagePipeline({
     amount = Math.max(0, Math.floor(strike.finalCorrect(amount)));
   }
   const preShieldAmount = amount;
+  if (strike.ignoreShield && strike._ignoreShield2383 && (target.shield ?? 0) > 0 && preShieldAmount > 0) {
+    const ign = strike._ignoreShield2383;
+    const stacks = Math.floor((target.shield ?? 0) / ign.step);
+    if (stacks > 0) {
+      self.traitState ??= {};
+      self.traitState.mhwt2383NextAmpPct = (self.traitState.mhwt2383NextAmpPct ?? 0) + stacks * ign.pct;
+      log(`${self.name}「合奏·常昼大诰」无视 ${target.shield} 点护盾，下 1 次攻击伤害提升 ${stacks * ign.pct}%`);
+    }
+  }
   amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});
   traces.FINAL_CORRECT = amount;
 

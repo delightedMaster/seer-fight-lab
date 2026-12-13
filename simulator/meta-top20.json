@@ -77,6 +77,11 @@
     { "rank": 67, "id": 4761, "name": "琉梦",             "limit": null,  "bp": 14827,  "winRate": 42.60, "soulId": "effectIcon:1972", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 12, "coreMoveIds": [37928, 29055, 29056, 37929, 37930] },
     {"rank": 68, "id": 4358, "name": "杰特洛", "soulId": "effectIcon:1905", "isAdv": 0, "coreMoveIds": [35809, 27933, 27934, 35813, 38358], "limit": null, "batch": 13, "role": "sparring"},
     {"rank": 69, "id": 3886, "name": "冰魄·柯尔德", "soulId": "effectIcon:1971", "isAdv": 1, "coreMoveIds": [37809, 28973, 37810, 26781, 37811], "limit": null, "batch": 13, "role": "sparring"},
-    {"rank": 70, "id": 3507, "name": "冥王·苍月影", "soulId": "effectIcon:1718", "isAdv": 1, "coreMoveIds": [36573, 25848, 25849, 36574, 31481], "limit": null, "batch": 13, "role": "sparring"}
+    {"rank": 70, "id": 3507, "name": "冥王·苍月影", "soulId": "effectIcon:1718", "isAdv": 1, "coreMoveIds": [36573, 25848, 25849, 36574, 31481], "limit": null, "batch": 13, "role": "sparring"},
+    {"rank": 71, "id": 4510, "name": "卫岳", "soulId": "effectIcon:1723", "isAdv": 0, "coreMoveIds": [28316, 28317, 36613, 36614, 28318], "limit": null, "batch": 14, "role": "sparring"},
+    {"rank": 72, "id": 4840, "name": "霞冠·星礼", "soulId": "effectIcon:2033", "isAdv": 0, "coreMoveIds": [38161, 29197, 29198, 38162, 38163], "limit": null, "batch": 14, "role": "sparring"},
+    {"rank": 73, "id": 4853, "name": "梅赫维特", "soulId": "effectIcon:2038", "isAdv": 0, "coreMoveIds": [29215, 38171, 29216, 38172, 38173], "limit": null, "batch": 14, "role": "sparring"},
+    {"rank": 74, "id": 4355, "name": "终末大天使", "soulId": "effectIcon:1579", "isAdv": 0, "coreMoveIds": [35796, 27925, 27926, 35794, 35797], "limit": null, "batch": 14, "role": "sparring"},
+    {"rank": 75, "id": 4648, "name": "星光·鲁斯王", "soulId": "effectIcon:1848", "isAdv": 0, "coreMoveIds": [37383, 28738, 10020, 37387, 37381, 28737, 37385], "limit": null, "batch": 14, "role": "sparring"}
   ]
 }

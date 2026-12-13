@@ -42,7 +42,7 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.equal(info.obs_mode, 'live');
     assert.ok(info.roster.length >= 30, `expected >=30 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {
-      global: 42, fighter: 156, action: 34, num_fighters: 2, num_actions: 7,
+      global: 42, fighter: 163, action: 34, num_fighters: 2, num_actions: 7,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -51,7 +51,7 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.equal(reset.obs0.length, 16);
     assert.equal(reset.obs0[0].global.length, 42);
     assert.equal(reset.obs0[0].fighters.length, 2);
-    assert.equal(reset.obs0[0].fighters[0].length, 156);
+    assert.equal(reset.obs0[0].fighters[0].length, 163);
     assert.equal(reset.obs0[0].history.length, 6);
     assert.equal(reset.obs0[0].history[0].length, 20);
     assert.equal(reset.obs0[0].actions.length, 7);
@@ -91,7 +91,7 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 6);
     assert.deepEqual(info.dims, {
-      global: 42, fighter: 156, action: 34, num_fighters: 12, num_actions: 13,
+      global: 42, fighter: 163, action: 34, num_fighters: 12, num_actions: 13,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -463,7 +463,7 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   assert.ok(obsAfterRace.fighters[0][83] > 0, 'precise immStatusTurns encoded at fighter index 83');
 
   // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121) + visible buffs (122..155)
-  assert.equal(FIGHTER_DIM, 156, 'FIGHTER_DIM expanded to 156 (+34 server-visible soul form/buff features)');
+  assert.equal(FIGHTER_DIM, 163, 'FIGHTER_DIM expanded to 163 (+7 Batch 14 server-visible soul buffs)');
   assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
   assert.equal(obsAfterRace.history[0].length, 20, 'HISTORY_DIM = 20 (+mySkillFailed, +foeSkillFailed)');
   assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');
@@ -884,4 +884,90 @@ test('rl/bridge.mjs deterministic mirrored build sampling: same (teams, seed) yi
       bridge.close();
     }
   }
+});
+
+test('Batch 14 visible buffs expose cleanly to RL live FOW and MCTS determinization', async () => {
+  const {encodeObservation, FIGHTER_DIM} = await import('./encoder.mjs');
+  const {sampleDeterminizedWorlds} = await import('./online_search.mjs');
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+  const rosterById = new Map(roster.map(r => [r.id, r]));
+
+  const cfg4510 = structuredClone(rosterById.get(4510).config);
+  const cfg4840 = structuredClone(rosterById.get(4840).config);
+  const cfg4853 = structuredClone(rosterById.get(4853).config);
+  const cfg4648 = structuredClone(rosterById.get(4648).config);
+
+  const st = createBattle({
+    seed: 1414,
+    mode: 'experimental',
+    teams: [
+      [cfg4510, cfg4853],
+      [cfg4840, cfg4648],
+    ],
+  }, data);
+
+  // Set Batch 14 visible buffs:
+  // - Self active 4510: 拥君之盾 + 绝缘之罩
+  st.teams[0][0].traitState['weiyue:yongjun'] = {k: 'state', a: 1, p: 0, l: 1, b: 1, e: 0};
+  st.teams[0][0].traitState['weiyue:jueyuan'] = {k: 'state', a: 1, p: 0, l: 1, b: 1, e: 0};
+  st.teams[0][0].traitState['mhwt:bao'] = {k: 'state', a: 1, p: 0, l: 1, b: 1, e: 0};
+  st.teams[0][0].traitState.mhwtLyrics = [1, 2, 4];
+  st.teams[0][0].traitState['lusiwang:starSea'] = {k: 'turns', a: 1, p: 0, l: 2, b: 1, e: 0};
+  // - Foe active 4840 has hidden PP=1 while self active 4510 has PP>1 -> MUST NOT leak in live FOW!
+  for (const m of st.teams[0][0].moves) m.pp = 5;
+  st.teams[1][0].moves[0].pp = 1;
+  // - Foe benched 4648 already spent Lv100 revive
+  st.teams[1][1].traitState ??= {};
+  st.teams[1][1].traitState.lusiwangReviveUsed = true;
+
+  const liveViewRev = {
+    revealed: [true, true],
+    lastSeenHp: [st.teams[1][0].hp, st.teams[1][1].hp],
+    lastSeenMaxHp: [st.teams[1][0].maxHp, st.teams[1][1].maxHp],
+    revealedMoves: [new Set(), new Set()],
+    speedRel: new Map(),
+  };
+  const ctx = {data, roster, rosterById, monsterById, moveById, monsterVocab, moveVocab, teamSize: 2, obsMode: 'live'};
+  const obsLive = encodeObservation(st, 0, ctx, liveViewRev);
+  assert.equal(obsLive.fighters[0].length, FIGHTER_DIM);
+  assert.equal(obsLive.fighters[0][156], 1, '4510 拥君之盾 visible');
+  assert.equal(obsLive.fighters[0][157], 1, '4510 绝缘之罩 visible');
+  assert.equal(obsLive.fighters[0][159], 1, '4853 曝 visible');
+  assert.ok(Math.abs(obsLive.fighters[0][160] - 0.75) < 1e-6, '4853 唱词 3/4 visible');
+  assert.ok(Math.abs(obsLive.fighters[0][161] - (2 / 3)) < 1e-6, '4648 星海之浸 2/3 visible');
+  assert.equal(obsLive.fighters[2][158], 0, 'live FOW MUST NOT leak enemy 4840 hidden PP<=1');
+  assert.equal(obsLive.fighters[2][22], 0, 'live FOW MUST NOT leak enemy 4840 hidden PP<=1 status immunity');
+  assert.equal(obsLive.fighters[3][162], 1, 'revealed benched 4648 keeps lusiwangReviveUsed = 1');
+
+  // When own active fighter has PP<=1, enemy 4840's doubled + full-status-immunity mode IS legally visible!
+  st.teams[0][0].moves[0].pp = 1;
+  const obsLowPp = encodeObservation(st, 0, ctx, liveViewRev);
+  assert.equal(obsLowPp.fighters[2][158], 1, 'live FOW exposes enemy 4840 low-PP mode when own PP<=1');
+  assert.equal(obsLowPp.fighters[2][22], 1, 'live FOW exposes enemy 4840 status immunity when own PP<=1');
+
+  // Unrevealed benched 4648 must NOT leak lusiwangReviveUsed
+  const liveViewUnrev = {...liveViewRev, revealed: [true, false]};
+  const obsUnrev = encodeObservation(st, 0, ctx, liveViewUnrev);
+  assert.equal(obsUnrev.fighters[3][162], 0, 'unseen bench 4648 must not leak lusiwangReviveUsed');
+
+  // MCTS determinization must preserve benched 4648 lusiwangReviveUsed AND active 4510 def override!
+  const worlds = sampleDeterminizedWorlds(st, liveViewRev, 0, ctx, {
+    numWorlds: 1,
+    strictLiveFow: true,
+    stateIsHydrated: false,
+    seed: 99,
+  });
+  assert.equal(worlds.length, 1);
+  const wSim = worlds[0].sim;
+  assert.equal(wSim.teams[1][1].traitState?.lusiwangReviveUsed, true, 'MCTS preserves benched 4648 lusiwangReviveUsed');
+  assert.equal(
+    wSim.fighters[0].stats.def,
+    Math.min(wSim.fighters[0].stats.atk, wSim.fighters[0].stats.spAtk),
+    'MCTS applies 4510 def=spDef=min(atk,spAtk) override immediately on root hydration',
+  );
+  assert.equal(wSim.fighters[0].traitState?.['weiyue:yongjun']?.a, 1, 'MCTS preserves 4510 拥君之盾');
+  assert.equal(wSim.fighters[0].traitState?.['weiyue:jueyuan']?.a, 1, 'MCTS preserves 4510 绝缘之罩');
 });

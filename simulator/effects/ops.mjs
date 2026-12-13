@@ -132,7 +132,7 @@ export function hasStatDown(fighter) {
 
 export function clearStageSign(fighter, direction) {
   if (direction === 'down' && hasLockStatDown(fighter)) return false;
-  if (direction === 'up' && hasLockStatUp(fighter)) return false;
+  if (direction === 'up' && (hasLockStatUp(fighter) || (fighter?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'lockStatUpClearOnly'))) return false;
   let changed = false;
   let clearedCount = 0;
   for (const key of STAT_KEYS) {

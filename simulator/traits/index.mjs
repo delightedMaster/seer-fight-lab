@@ -31,6 +31,7 @@ import {
   xinghuangBlocksStatDown,
 } from './meta-ops-b12a.mjs';
 import {kongyuanBlocksStatus, gelaonsiImmuneStatus} from './meta-ops-b12b.mjs';
+import {metaBatch14Blocks} from './meta-ops-b14.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -433,6 +434,7 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
       if (yingzhengBlocksStatus(fighter, id, battle)) return true;
       if (kenzhateBlocksStatus(fighter, battle)) return true;
       if (kongyuanBlocksStatus(fighter, id, battle)) return true;
+      if (metaBatch14Blocks(fighter, foe, battle, kind, id)) return true;
     } else if (kind === 'statDown') {
       if (moruierBlocksStatDown(fighter, battle)) return true;
       if (xieyanBlocksStatDown(fighter, battle)) return true;

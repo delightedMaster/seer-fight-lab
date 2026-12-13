@@ -88,7 +88,95 @@ def _select_episode_subset(ep_arr: np.ndarray, max_samples: int, seed: int) -> n
     return np.sort(sel)
 
 
-def load_and_merge_datasets(paths: list[str], seed: int = 42) -> tuple[dict[str, np.ndarray], dict]:
+def _prepare_symmetric_value_targets(
+    ep_arr: np.ndarray,
+    rnd_arr: np.ndarray,
+    tv_arr: np.ndarray,
+    ov_arr: np.ndarray,
+    vw_in: np.ndarray | None,
+    mode: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build strictly zero-sum antisymmetric value targets and per-sample value weights.
+
+    - Blunder replay datasets (win-filtered) -> `vw = 0.0` (policy-only, zero value inflation).
+    - Flywheel datasets: for each `(episode_id, round)` pair where BOTH sides of a symmetric
+      self-play game are present (`ov > 0.5` and `ov < -0.5`, or paired draws `ov == 0`),
+      compute exact antisymmetric target `tv_anti = 0.5 * (tv_sideA - tv_sideB)` and balance
+      side weights (`1 / n_pos`, `1 / n_neg`) so EVERY round bucket (from Turn 1 to endgame)
+      has exact zero-sum mean `0.000` with low variance and zero inherited optimism drift!
+    """
+    n = len(ep_arr)
+    if n == 0:
+        return tv_arr.copy(), np.zeros((0,), dtype=np.float32)
+    if mode == "blunder_replay_flywheel":
+        return tv_arr.copy(), np.zeros((n,), dtype=np.float32)
+    if mode != "alpha_flywheel":
+        vw = vw_in.copy() if vw_in is not None else np.ones((n,), dtype=np.float32)
+        return tv_arr.copy(), vw
+
+    tv_out = tv_arr.copy()
+    vw_out = np.zeros((n,), dtype=np.float32)
+
+    # Group by (episode_id, round) in O(N log N)
+    keys = ep_arr.astype(np.int64) * 256 + np.clip(rnd_arr.astype(np.int64), 0, 255)
+    order = np.argsort(keys, kind="mergesort")
+    sorted_keys = keys[order]
+    boundaries = np.flatnonzero(np.diff(sorted_keys)) + 1
+    starts = np.concatenate(([0], boundaries))
+    ends = np.concatenate((boundaries, [n]))
+
+    for s, e in zip(starts, ends):
+        rows = order[s:e]
+        if vw_in is not None and float(vw_in[rows].max()) <= 0.0:
+            continue
+        ovs = ov_arr[rows]
+        pos = rows[ovs > 0.5]
+        neg = rows[ovs < -0.5]
+        if len(pos) > 0 and len(neg) > 0:
+            v_pos = float(tv_arr[pos].mean())
+            v_neg = float(tv_arr[neg].mean())
+            anti = float(np.clip(0.5 * (v_pos - v_neg), -1.0, 1.0))
+            tv_out[pos] = anti
+            tv_out[neg] = -anti
+            # Equalize side weight when one side had an extra forced-switch step in the same round
+            vw_out[pos] = 1.0 / float(len(pos))
+            vw_out[neg] = 1.0 / float(len(neg))
+        elif len(rows) >= 2 and bool((np.abs(ovs) < 1e-3).all()):
+            # Symmetric draw turn with both sides recorded: center around 0.0
+            mean_tv = float(tv_arr[rows].mean())
+            tv_out[rows] = np.clip(tv_arr[rows] - mean_tv, -1.0, 1.0)
+            vw_out[rows] = 2.0 / float(len(rows))
+
+    return tv_out, vw_out
+
+
+def _infer_symmetric_value_weight(ep_arr: np.ndarray, ov_arr: np.ndarray, mode: str) -> np.ndarray:
+    """Backward-compatible wrapper returning binary symmetric value weights."""
+    n = len(ep_arr)
+    if n == 0 or mode == "blunder_replay_flywheel":
+        return np.zeros((n,), dtype=np.float32)
+    if mode != "alpha_flywheel":
+        return np.ones((n,), dtype=np.float32)
+    vw = np.zeros((n,), dtype=np.float32)
+    order = np.argsort(ep_arr, kind="mergesort")
+    sorted_eps = ep_arr[order]
+    boundaries = np.flatnonzero(np.diff(sorted_eps)) + 1
+    starts = np.concatenate(([0], boundaries))
+    ends = np.concatenate((boundaries, [n]))
+    for s, e in zip(starts, ends):
+        rows = order[s:e]
+        ovs = ov_arr[rows]
+        if (bool((ovs > 0.5).any()) and bool((ovs < -0.5).any())) or bool((np.abs(ovs) < 1e-3).all()):
+            vw[rows] = 1.0
+    return vw
+
+
+def load_and_merge_datasets(
+    paths: list[str],
+    seed: int = 42,
+    *,
+    symmetric_value_only: bool = True,
+) -> tuple[dict[str, np.ndarray], dict]:
     """Load one or more `.npz` datasets (supporting `path@N` subsampling and auto vocab remapping)."""
     parsed = [_parse_data_spec(s) for s in paths]
     metas: list[dict] = []
@@ -116,6 +204,7 @@ def load_and_merge_datasets(paths: list[str], seed: int = 42) -> tuple[dict[str,
             "target_action",
             "teacher_value",
             "outcome_value",
+            "value_weight",
             "episode_id",
         ]
     }
@@ -155,7 +244,19 @@ def load_and_merge_datasets(paths: list[str], seed: int = 42) -> tuple[dict[str,
             fids = _apply_lut(_take("fighter_ids", np.int64), m_lut)
             mids = _apply_lut(_take("move_ids", np.int64), mv_lut)
 
-            arrays["global_feat"].append(_take("global_feat", np.float32))
+            g_cur = _take("global_feat", np.float32)
+            tv_cur = _take("teacher_value", np.float32)
+            ov_cur = _take("outcome_value", np.float32)
+            vw_raw = _take("value_weight", np.float32) if "value_weight" in raw.files else None
+            if symmetric_value_only:
+                rnd_cur = np.round(g_cur[:, 0] * 50.0).astype(np.int32) if g_cur.shape[1] > 0 else np.zeros(n_cur, dtype=np.int32)
+                tv_cur, vw_cur = _prepare_symmetric_value_targets(
+                    ep_cur, rnd_cur, tv_cur, ov_cur, vw_raw, str(meta.get("mode") or "")
+                )
+            else:
+                vw_cur = vw_raw if vw_raw is not None else np.ones((n_cur,), dtype=np.float32)
+
+            arrays["global_feat"].append(g_cur)
             arrays["fighters"].append(_take("fighters", np.float32))
             arrays["fighter_ids"].append(fids)
             arrays["actions"].append(_take("actions", np.float32))
@@ -163,8 +264,9 @@ def load_and_merge_datasets(paths: list[str], seed: int = 42) -> tuple[dict[str,
             arrays["mask"].append(_take("mask", np.bool_))
             arrays["target_probs"].append(_take("target_probs", np.float32))
             arrays["target_action"].append(_take("target_action", np.int64))
-            arrays["teacher_value"].append(_take("teacher_value", np.float32))
-            arrays["outcome_value"].append(_take("outcome_value", np.float32))
+            arrays["teacher_value"].append(tv_cur)
+            arrays["outcome_value"].append(ov_cur)
+            arrays["value_weight"].append(vw_cur)
             arrays["episode_id"].append(ep_shifted)
 
             if "history" in raw.files and "history_ids" in raw.files:
@@ -230,6 +332,12 @@ def main() -> None:
     p.add_argument("--obs-noise", type=float, default=0.02, help="Gaussian jitter std on continuous features during train")
     p.add_argument("--vf-coef", type=float, default=0.5)
     p.add_argument("--value-blend", type=float, default=0.5, help="Weight on dense teacher_value vs exact outcome_value")
+    p.add_argument(
+        "--symmetric-value-only",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Train value head only on symmetric 2-sided self-play samples (value_weight>0); prevents value optimism drift",
+    )
     p.add_argument("--val-frac", type=float, default=0.08)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--cpu", action="store_true")
@@ -240,7 +348,9 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
 
     t0 = time.perf_counter()
-    data, meta = load_and_merge_datasets(args.data, seed=args.seed)
+    data, meta = load_and_merge_datasets(
+        args.data, seed=args.seed, symmetric_value_only=bool(args.symmetric_value_only)
+    )
     dims = meta["dims"]
 
     g_all = data["global_feat"]
@@ -253,13 +363,20 @@ def main() -> None:
     ta_all = data["target_action"]
     tv_all = data["teacher_value"]
     ov_all = data["outcome_value"]
+    vw_all = data["value_weight"]
     ep_all = data["episode_id"]
     h_all = data.get("history")
     hid_all = data.get("history_ids")
     has_hist = (h_all is not None) and (hid_all is not None)
 
     N = g_all.shape[0]
+    vw_active = vw_all > 0.0
+    n_vw_active = int(vw_active.sum())
+    vw_sum_all = float(vw_all[vw_active].sum()) if n_vw_active > 0 else 1.0
     y_val_all = args.value_blend * tv_all + (1.0 - args.value_blend) * ov_all
+    mean_tv_act = float((tv_all[vw_active] * vw_all[vw_active]).sum() / vw_sum_all) if n_vw_active > 0 else 0.0
+    mean_ov_act = float((ov_all[vw_active] * vw_all[vw_active]).sum() / vw_sum_all) if n_vw_active > 0 else 0.0
+    mean_yv_act = float((y_val_all[vw_active] * vw_all[vw_active]).sum() / vw_sum_all) if n_vw_active > 0 else 0.0
 
     # Split cleanly by episode_id so no battle leaks across train & validation
     unique_eps = np.unique(ep_all)
@@ -276,7 +393,8 @@ def main() -> None:
         f"train={len(tr_idx):,} val={len(va_idx):,} | dims={dims} | device={device}\n"
         f"[bc] Regularization: dropout={args.dropout}, wd={args.weight_decay}, "
         f"ls={args.label_smoothing}, temp={args.target_temp}, ent_bonus={args.ent_bonus}, "
-        f"obs_noise={args.obs_noise}, warmup={args.warmup_epochs}",
+        f"obs_noise={args.obs_noise}, warmup={args.warmup_epochs} | "
+        f"vf_active={n_vw_active:,}/{N:,} (wmean_tv={mean_tv_act:+.4f}, wmean_ov={mean_ov_act:+.4f}, wmean_y={mean_yv_act:+.4f}, blend={args.value_blend}, vf_coef={args.vf_coef})",
         flush=True,
     )
 
@@ -322,6 +440,7 @@ def main() -> None:
     t_tp = torch.from_numpy(tp_all).to(store_dev)
     t_ta = torch.from_numpy(ta_all).to(store_dev)
     t_yv = torch.from_numpy(y_val_all).to(store_dev)
+    t_vw = torch.from_numpy(vw_all).to(store_dev)
     t_h = torch.from_numpy(h_all).to(store_dev) if has_hist else None
     t_hid = torch.from_numpy(hid_all).to(store_dev) if has_hist else None
 
@@ -361,7 +480,7 @@ def main() -> None:
                 t_g[b], t_f[b], t_fid[b], t_a[b], t_mid[b], t_m[b],
                 t_h[b] if t_h is not None else None,
                 t_hid[b] if t_hid is not None else None,
-                t_tp[b], t_ta[b], t_yv[b],
+                t_tp[b], t_ta[b], t_yv[b], t_vw[b],
             )
         return (
             t_g[b].to(device, non_blocking=True),
@@ -375,34 +494,43 @@ def main() -> None:
             t_tp[b].to(device, non_blocking=True),
             t_ta[b].to(device, non_blocking=True),
             t_yv[b].to(device, non_blocking=True),
+            t_vw[b].to(device, non_blocking=True),
         )
+
+    def _scale_target_probs(btp: torch.Tensor, bm: torch.Tensor) -> torch.Tensor:
+        if abs(args.target_temp - 1.0) > 1e-6 and args.target_temp > 0.0:
+            scaled = torch.where(bm, btp.clamp(min=0.0).pow(1.0 / args.target_temp), torch.zeros_like(btp))
+            return scaled / scaled.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+        return btp
 
     def eval_split(idx_t: torch.Tensor) -> dict[str, float]:
         model.eval()
-        tot_pol = tot_vf = tot_acc = tot_top2 = tot_ent = 0.0
+        tot_pol = tot_vf = tot_vw = tot_acc = tot_top2 = tot_ent = 0.0
         n_tot = idx_t.numel()
         with torch.no_grad():
             for s in range(0, n_tot, args.batch_size * 2):
                 b = idx_t[s : s + args.batch_size * 2]
-                bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv = fetch_batch(b)
+                bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bvw = fetch_batch(b)
                 logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
                 log_p = F.log_softmax(logits, dim=-1)
                 probs = log_p.exp()
+                target_p = _scale_target_probs(btp, bm)
                 ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).sum().item()
-                pol_loss = -(btp * log_p.clamp(min=-30.0)).sum(dim=-1).sum().item()
-                vf_loss = F.mse_loss(val, byv, reduction="sum").item()
+                pol_loss = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).sum().item()
+                vf_loss = ((val - byv).pow(2) * bvw).sum().item()
                 pred1 = logits.argmax(dim=-1)
                 acc = (pred1 == bta).float().sum().item()
                 top2 = logits.topk(min(2, logits.shape[-1]), dim=-1).indices
                 acc2 = (top2 == bta.unsqueeze(-1)).any(dim=-1).float().sum().item()
                 tot_pol += pol_loss
                 tot_vf += vf_loss
+                tot_vw += bvw.sum().item()
                 tot_acc += acc
                 tot_top2 += acc2
                 tot_ent += ent
         return {
             "pol_loss": tot_pol / n_tot,
-            "vf_loss": tot_vf / n_tot,
+            "vf_loss": tot_vf / max(1.0, tot_vw),
             "top1_acc": tot_acc / n_tot,
             "top2_acc": tot_top2 / n_tot,
             "entropy": tot_ent / n_tot,
@@ -423,18 +551,14 @@ def main() -> None:
 
         for s in range(0, n_tr, args.batch_size):
             b = perm[s : s + args.batch_size]
-            bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv = fetch_batch(b)
+            bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bvw = fetch_batch(b)
 
             if args.obs_noise > 0.0:
                 bg = bg + torch.randn_like(bg) * args.obs_noise
                 bf = bf + torch.randn_like(bf) * args.obs_noise
                 ba = ba + torch.randn_like(ba) * args.obs_noise
 
-            target_p = btp
-            if abs(args.target_temp - 1.0) > 1e-6 and args.target_temp > 0.0:
-                # Temperature-scale positive teacher probs over legal actions (>1 softens, <1 sharpens)
-                scaled = torch.where(bm, target_p.clamp(min=0.0).pow(1.0 / args.target_temp), torch.zeros_like(target_p))
-                target_p = scaled / scaled.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+            target_p = _scale_target_probs(btp, bm)
 
             if args.label_smoothing > 0.0:
                 legal_f = bm.float()
@@ -447,7 +571,11 @@ def main() -> None:
             probs = log_p.exp()
             pol_loss = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
             ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
-            vf_loss = F.mse_loss(val, byv)
+            vw_sum = bvw.sum()
+            if vw_sum.item() > 0.0:
+                vf_loss = ((val - byv).pow(2) * bvw).sum() / vw_sum
+            else:
+                vf_loss = torch.zeros((), device=device)
             loss = pol_loss + args.vf_coef * vf_loss - args.ent_bonus * ent
 
             optimizer.zero_grad(set_to_none=True)
