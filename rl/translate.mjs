@@ -141,11 +141,14 @@ const SWITCH_CLEARED_SERVER_TRAIT_KEYS = [
   'mhwt:bao',
   'mhwtLyrics',
   'mhwtReducePct',
+  'counter:sushuang',
 ];
 
 // Active-fighter transient traitState keys that are always emitted in `snap.signs` when active,
 // so absence from an authoritative `snap.signs` array means they expired / are 0.
 const ABSENCE_CLEARED_TRAIT_KEYS = [
+  'counter:jisha',
+  'counter:sushuang',
   'xinghuangProtectActive',
   'xinghuangProtectTurns',
   'moruier:blessing',
@@ -401,6 +404,14 @@ function translateStatusesAndEffects(statusList, signsList, maxHp, fighterMonste
         if (lv >= 0) {
           traitState['counter:shentu'] = makeCounter(clampInt(lv % 10, 0, 7));
         }
+        continue;
+
+      // ---- 110 寂杀之魄 / 111 肃霜之禁 (3886 冰魄·柯尔德) ----
+      case 110:
+        traitState['counter:jisha'] = makeCounter(clampInt(lv, 0, 3));
+        continue;
+      case 111:
+        traitState['counter:sushuang'] = makeCounter(clampInt(lv, 0, 300));
         continue;
 
       // ---- 120 武道 (4766 灭战神决·盖亚) ----
@@ -903,6 +914,9 @@ function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAllMoves =
     fighter._serverTs ??= {};
     fighter._serverClearedTraitKeys ??= new Set();
     fighter._teamTraitPatches = [];
+    if (fighter.monsterId === 4354 && !('sate:dust' in traitState)) {
+      delete fighter._serverTs['sate:dust'];
+    }
     if (hasAuthSigns) {
       for (const ck of ABSENCE_CLEARED_TRAIT_KEYS) {
         if (!(ck in traitState)) {
@@ -986,7 +1000,7 @@ function clearSwitchedOutState(f) {
 function isActionFailed(act) {
   return Boolean(
     act && (
-      (Array.isArray(act.skill_result) && act.skill_result.includes(1)) ||
+      (Array.isArray(act.skill_result) && act.skill_result.includes(1) && !act.skill_result.includes(2) && !(Number(act.damage ?? 0) > 0)) ||
       (Number(act.skill_id ?? 0) > 0 && act.atk_times === 0)
     ),
   );
@@ -1019,7 +1033,10 @@ function createObservedReplaySim(state, sideIdx, ctx) {
       if (!lf || !sf) continue;
       sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
       sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
-      if (lf.type) sf.type = Number(lf.type);
+      if (lf.type) {
+        if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
+        sf.type = Number(lf.type);
+      }
     }
   }
   markObservedInitialEffects(sim);
@@ -2400,8 +2417,19 @@ export function hydrateSimState(live, ctx, seed) {
       }
       sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
       sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
-      if (lf.type) sf.type = Number(lf.type);
-      sf.stages = {...sf.stages, ...(lf.stages || {})};
+      if (lf.type) {
+        if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
+        sf.type = Number(lf.type);
+      }
+      const lst = lf.stages || {};
+      sf.stages = {
+        atk: Number(lst.atk ?? sf.stages?.atk ?? 0),
+        def: Number(lst.def ?? sf.stages?.def ?? 0),
+        spAtk: Number(lst.spAtk ?? lst.sp_atk ?? sf.stages?.spAtk ?? 0),
+        spDef: Number(lst.spDef ?? lst.sp_def ?? sf.stages?.spDef ?? 0),
+        spd: Number(lst.spd ?? sf.stages?.spd ?? 0),
+        accuracy: Number(lst.accuracy ?? lst.acc ?? sf.stages?.accuracy ?? 0),
+      };
       sf.shield = Number(lf.shield ?? 0);
       sf.barrier = Number(lf.barrier ?? 0);
       sf.turnsOnField = Number(lf.turnsOnField ?? 0);

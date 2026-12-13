@@ -1,4 +1,5 @@
 // Meta Batch 13 soul compiler (Sparring +3):
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 杰特洛 (4358 / effectIcon:1905), 冰魄·柯尔德 (3886 / effectIcon:1971),
 // 冥王·苍月影 (3507 / effectIcon:1718).
 
@@ -63,3 +64,5 @@ export function compileMetaBatch13Soul(text) {
     ?? compileCangyueying3507(text)
   );
 }
+
+registerSoulCompiler('meta-batch13', compileMetaBatch13Soul, {priority: 130});

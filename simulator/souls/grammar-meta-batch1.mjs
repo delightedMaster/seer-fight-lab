@@ -1,4 +1,5 @@
 // Meta Top 20 Batch 1A full-build soul compilers (圣甲·盖亚 410, 艾夏拉 959, 伽玛星魂 1959, 柯尔霍德 2150).
+import {registerSoulCompiler} from './compiler-registry.mjs';
 
 export const GAIA_410_ASSUMPTION = '圣甲·盖亚（410）：仅战斗阶段内受致死伤害死亡时（100 级）立即附加等同当回合所受技能伤害（含致死一击、未截断溢出）的真实伤害，然后若对手体力为 0 则自身恢复 1 点体力（原文仅在死亡分支内，存活击杀不回血）；使用技能后每回合结束恢复 1/3。';
 export const AISHALA_959_ASSUMPTION = '艾夏拉（959）：常之惩在自身阵亡时结算，消除对手回合类效果与能力提升并令其睡眠（1v1 中对手存活即分出胜负，6v6 下衔接队友登场）。';
@@ -143,3 +144,5 @@ export function compileMetaBatch1Soul(text) {
     || compileLingshen638(text)
     || compileQiaolienide2005(text);
 }
+
+registerSoulCompiler('meta-batch1', compileMetaBatch1Soul, {priority: 20});

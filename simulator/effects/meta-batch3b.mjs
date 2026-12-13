@@ -1,5 +1,6 @@
 // Meta BP Batch 3B skill SideEffects: 帝皇之戎 (4950), 薇尔诗 (4000), 万霆神律·雷伊 (4946).
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp} from './ops.mjs';
+import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {STATUS_DEFS, engineStatusFromClient, applyStatus} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
@@ -551,10 +552,9 @@ export function buildMetaBatch3B(h) {
       h.grantTurn(c.self, 1834, null, {hits: a[0], spec: {op: 'capAndReflectPink', cap: a[1], pct: a[2]}});
     }),
     1885: after((c, a) => {
-      const hpBefore = c.target.hp;
-      const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
+      const {removed, gained, damageResult} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
       h.logDrain(c, removed, gained);
-      if (c.target.hp >= hpBefore && rollStatusChance(c, a[1])) {
+      if (wasDamagePreventedOrResisted(damageResult) && damageResult.reason !== 'subjugated' && rollStatusChance(c, a[1])) {
         const sid = eng(a[2]);
         if (sid) putStatus(c, 'foe', sid, null);
       }

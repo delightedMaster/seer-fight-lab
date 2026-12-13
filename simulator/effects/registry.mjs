@@ -1,7 +1,7 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
 import {
   STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount,
-  applyChanneledDamage, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
+  applyChanneledDamage, applyChanneledDamageResult, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
   clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
 } from './ops.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
@@ -18,11 +18,9 @@ import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
 import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from './meta-batch3b.mjs';
 import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
-import {runMetaBatch10ASpecOp} from './meta-batch10a.mjs';
-import {runMetaBatch11ASpecOp} from './meta-batch11a.mjs';
-import {runMetaBatch11BSpecOp, checkHealBlockPunish} from './meta-batch11b.mjs';
-import {runMetaBatch12ASpecOp} from './meta-batch12a.mjs';
-import {runMetaBatch12BSpecOp, tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
+import {checkHealBlockPunish} from './meta-batch11b.mjs';
+import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
+import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
 import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
 import {isSishaGuilingActive} from '../traits/meta-ops-b11a.mjs';
 
@@ -68,10 +66,11 @@ function healed(ctx, fighter, spec) {
 
 function skillDrain(ctx, target, amount, channel = 'percent') {
   const effectiveChannel = channel === 'fixed' || channel === 'percent' || channel === 'direct' ? channel : 'percent';
-  const removed = applyChanneledDamage(ctx, target, amount, effectiveChannel);
+  const damageResult = applyChanneledDamageResult(ctx, target, amount, effectiveChannel);
+  const removed = damageResult.hpLoss;
   // 《术语一览·一》吸血：恢复量与造成粉伤单独结算，不因对手免粉、护罩、减粉或抗性而削减恢复量
   const gained = skillHeal(ctx, ctx.self, Math.max(0, Math.floor(amount)));
-  return {removed, gained};
+  return {removed, gained, damageResult};
 }
 
 function hurt(ctx, target, spec, channel) {
@@ -901,16 +900,8 @@ function runSpec(spec, ctx) {
     }
   } else if (EXECUTE_SPEC_OPS.has(spec.op)) {
     runExecuteSpec(CONDITIONAL_HELPERS, spec, ctx);
-  } else if (spec.op === 'haoYuEatMoon') {
-    runMetaBatch10ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
-  } else if (spec.op === 'endTurnDrainThird') {
-    runMetaBatch11ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
-  } else if (spec.op === 'onHitStatusOrAllUp') {
-    runMetaBatch11BSpecOp(spec, ctx, CONDITIONAL_HELPERS);
-  } else if (spec.op === 'xinghuang1096SkillDrain' || spec.op === 'onUseSkillDrainOrHealBlock') {
-    runMetaBatch12ASpecOp(spec, ctx, CONDITIONAL_HELPERS);
-  } else if (spec.op === 'drainFracBenchHeal') {
-    runMetaBatch12BSpecOp(spec, ctx, CONDITIONAL_HELPERS);
+  } else if (hasSpecOp(spec.op, SPEC_OP_PHASES.RUN_SPEC)) {
+    runRegisteredSpecOp(spec, ctx, CONDITIONAL_HELPERS);
   } else {
     runHealSpec(CONDITIONAL_HELPERS, spec, ctx);
   }
@@ -1896,8 +1887,8 @@ export function procTriggers(holder, ctx, on) {
       }
       continue;
     }
-    if (on === 'foeAttack' && (effect.spec?.op === 'onFoeAtkRandomStatusOrClear' || effect.spec?.op === 'xinghuang1095FoeAtkPercent')) {
-      runMetaBatch12ASpecOp(effect.spec, ctx, CONDITIONAL_HELPERS);
+    if (on === 'foeAttack' && hasSpecOp(effect.spec?.op, SPEC_OP_PHASES.FOE_ATTACK_TRIGGER)) {
+      runRegisteredSpecOp(effect.spec, ctx, CONDITIONAL_HELPERS);
       continue;
     }
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackRandomStatus') {

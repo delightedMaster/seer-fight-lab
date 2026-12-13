@@ -1,4 +1,5 @@
 // Meta Batch 14 soul compiler (Sparring +5):
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 4510 卫岳 (effectIcon:1723), 4840 霞冠·星礼 (effectIcon:2033),
 // 4853 梅赫维特 (effectIcon:2038), 4355 终末大天使 (effectIcon:1579),
 // 4648 星光·鲁斯王 (effectIcon:1848).
@@ -99,3 +100,5 @@ export function compileMetaBatch14Soul(text) {
     ?? compileLusiwang4648(text)
   );
 }
+
+registerSoulCompiler('meta-batch14', compileMetaBatch14Soul, {priority: 140});

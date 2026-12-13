@@ -2,6 +2,7 @@
 // #4468 始皇帝·嬴政 (10): 1899, 1900, 761, 1058, 1901, 1902, 1903, 1904, 1905, 1906
 // #4717 原始黑洞·尤纳斯 (5; 2240 in 11A): 1209, 2253, 2034, 2254, 1960
 // #4163 逆魂·佩特菲德 (3): 1641, 1449, 1617
+import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -692,3 +693,10 @@ export function buildMetaBatch11B(h) {
 }
 
 export const META_BATCH11B_EFFECTS = createMetaBatch11BEffects(null);
+
+registerSpecOps([
+  'healReduce',
+  'incomingMul',
+  'healBlockPunish',
+  ['onHitStatusOrAllUp', [SPEC_OP_PHASES.HIT, SPEC_OP_PHASES.RUN_SPEC]],
+], runMetaBatch11BSpecOp);

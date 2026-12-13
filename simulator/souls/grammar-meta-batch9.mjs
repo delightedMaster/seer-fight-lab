@@ -1,4 +1,5 @@
 // Meta Batch 9 soul compiler (Sparring pool +6):
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 灵巢之主·索杰德尔 (4599 / effectIcon:1805), 混沌魔君索伦森 (3414 / effectIcon:728),
 // 芳馨·茉蕊儿觉醒 (3613 / effectIcon:1825), 赤胆游龙·赵云 (4421 / effectIcon:1638),
 // 狂沙之主·萨特进阶 (4354 / effectIcon:2079), 圣谕邪魇 (4554 / effectIcon:1764).
@@ -117,3 +118,5 @@ export function compileMetaBatch9Soul(text) {
     ?? compileXieyan4554(text)
   );
 }
+
+registerSoulCompiler('meta-batch9', compileMetaBatch9Soul, {priority: 90});

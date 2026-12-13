@@ -1,6 +1,8 @@
 // Meta Top 30 Batch 4B soul primitives:
 // 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973).
-import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
+import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['star:dialGuard', 'star:nextStarQiRound']);
@@ -132,11 +134,9 @@ function triggerXuanwuActBranch(ctx, actorMovedFirst) {
     const healBlocked = (self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healReduce' && e.spec.pct >= 100);
     const pinkAmt = g > 0 ? g : (wasFull && !healBlocked ? amt : 0);
     if (pinkAmt > 0 && foe.hp > 0) {
-      const hpBefore = foe.hp;
-      const barrierBefore = foe.barrier ?? 0;
-      const dealt = applyChanneledDamage(ctx, foe, pinkAmt, 'percent');
-      // 仅当对手未掉血且护罩未承伤（非臣服导致、非观测回放 no-op damage）时，才判定为免疫百分比伤害
-      if (!ctx.observed && dealt === 0 && foe.hp === hpBefore && (foe.barrier ?? 0) === barrierBefore && !hasSubjugated(self)) {
+      const res = applyChanneledDamageResult(ctx, foe, pinkAmt, 'percent');
+      // 使用 DamageResult 精确区分免疫/100%抗性与护罩吸收（排除臣服与观测回放）
+      if (!ctx.observed && wasDamagePreventedOrResisted(res) && res.reason !== 'subjugated') {
         if (!ctx.blocksStatus?.(foe, 9)) {
           applyStatusResult(foe, 9, null, ctx.log, self, ctx.random);
         }
@@ -808,3 +808,8 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     },
   });
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b4b:blocks',
+  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, 'status', id), { priority: 40 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b4b:blocks',
+  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, 'statDown', id), { priority: 50 });

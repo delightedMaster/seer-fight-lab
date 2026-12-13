@@ -1,4 +1,5 @@
 // Meta Top 20 Batch 1A skill SideEffects (圣甲·盖亚 3056, 艾夏拉 3673, 伽玛星魂 3896, 柯尔霍德 3432 + shared Top 20 primitives).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp,
 } from './ops.mjs';
@@ -325,3 +326,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   return defs;
 }
+
+registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b1:effect2504',
+  ({ self, move, foePriority }) => Boolean(move?.SideEffect?.includes(2504) && !self?.traitState?.['used:2504']?.a && foePriority > 0),
+  { priority: 10 });

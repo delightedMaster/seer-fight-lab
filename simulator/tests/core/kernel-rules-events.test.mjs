@@ -14,7 +14,10 @@ import {
   stepBattle,
   cloneBattleState,
   isSwitchBlocked,
+  previewTurnOrder,
 } from '../../engine.mjs';
+import { loadData, defaultDataRoot } from '../../data.mjs';
+import { setXieyanForm } from '../../traits/meta-ops-b9b.mjs';
 import { PRIMITIVES, traitBlocks } from '../../traits/index.mjs';
 import {
   RULE_CHANNELS,
@@ -30,6 +33,14 @@ import {
   emitBattleEvent,
   drainBattleEvents,
   listEventWatchers,
+  SPEC_OP_PHASES,
+  registerSpecOp,
+  unregisterSpecOp,
+  hasSpecOp,
+  runRegisteredSpecOp,
+  runRegisteredSpecOpsForPhase,
+  listSpecOps,
+  listOnLeaveHandlers,
 } from '../../kernel/index.mjs';
 import {
   compileSoulText,
@@ -112,7 +123,7 @@ test('RuleCenter: priority order, idempotent replace, short-circuit, and sequent
 });
 
 test('RuleCenter: Batch 1–14 rules are registered and Batch 15+ rules plug into engine without editing engine.mjs', () => {
-  // Confirm core channels are populated by meta-rules.mjs
+  // Confirm core channels are populated by self-registered Batch 1–14 modules
   assert.ok(listRules(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL).length >= 3);
   assert.ok(listRules(RULE_CHANNELS.BLOCKS_STATUS).length >= 5);
   assert.ok(listRules(RULE_CHANNELS.BLOCKS_SWITCH).length >= 2);
@@ -342,5 +353,342 @@ test('SoulCompilerRegistry: lists glory + meta-batch1..14 and supports dynamic B
     assert.deepEqual(out.families, ['meta-batch15-test']);
   } finally {
     assert.equal(unregisterSoulCompiler(testId), true);
+  }
+});
+
+test('Priority & RuleCenter regressions: IGNORE_FOE_PRIORITY (SE #2142), previewTurnOrder delayed auras, Wuwei fifth transform, Xieyan same-form', () => {
+  const realData = loadData({ dataRoot: defaultDataRoot() });
+
+  // 1. IGNORE_FOE_PRIORITY channel is populated and SE #2142 zeroes foe positive priority including soul +1
+  assert.ok(listRules(RULE_CHANNELS.IGNORE_FOE_PRIORITY).includes('b4b:effect2142'));
+  {
+    const guangtang = {
+      monsterId: 3577,
+      moveIds: [31844, 26031, 26032, 31846, 31847],
+      soul: { mode: 'model', id: 'effectIcon:881' },
+      stats: { hp: 900, atk: 500, def: 300, spAtk: 200, spDef: 300, spd: 400 },
+    };
+    const aiou = {
+      monsterId: 4911,
+      moveIds: [38417, 29369, 29370, 38418, 38419],
+      soul: { mode: 'model', id: 'effectIcon:2097' },
+      stats: { hp: 1000, atk: 500, def: 300, spAtk: 200, spDef: 300, spd: 520 },
+    };
+    const s = createBattle({ seed: 71, mode: 'experimental', fighters: [guangtang, aiou] }, realData);
+    // 31844 璨星断刃 (base +3 + soul +1 = +4) vs 38418 歼世灭尽的隆冬 (SE #2142 zeroes foe positive priority -> 0)
+    const ord = previewTurnOrder(s, [31844, 38418], realData);
+    assert.equal(ord.priorities[0], 0, 'SE #2142 must zero foe total positive priority (including soul +1)');
+    assert.equal(ord.first, 1, 'Faster 4911 using 38418 must act before 3577 using 31844');
+  }
+
+  // 2. previewTurnOrder activates delayed next-round auras (e.g. 843 +2 priority)
+  {
+    const data = makeMiniData();
+    const s = createBattle({
+      seed: 72,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 400, def: 200, spAtk: 200, spDef: 200, spd: 200 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 400, def: 200, spAtk: 200, spDef: 200, spd: 400 } }),
+      ],
+    }, data);
+    s.fighters[0].effects.push({ id: 843, kind: 'turn', turns: 2, delay: true, bind: 'self', spec: { op: 'priority', a: 2 } });
+    const ord = previewTurnOrder(s, [1001, 1001], data);
+    assert.equal(ord.priorities[0], 2, 'previewTurnOrder must activate delayed 843 priority aura');
+    assert.equal(ord.first, 0);
+  }
+
+  // 3. previewTurnOrder activates delayed 694 forceFirst aura
+  {
+    const data = makeMiniData();
+    const s = createBattle({
+      seed: 73,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 400, def: 200, spAtk: 200, spDef: 200, spd: 200 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 400, def: 200, spAtk: 200, spDef: 200, spd: 400 } }),
+      ],
+    }, data);
+    s.fighters[0].effects.push({ id: 694, kind: 'turn', turns: 2, delay: true, bind: 'self', spec: { op: 'forceFirst', tier: 4 } });
+    const ord = previewTurnOrder(s, [1001, 1002], data);
+    assert.ok(ord.priorities[0] >= 1000, 'previewTurnOrder must activate delayed 694 forceFirst aura');
+    assert.equal(ord.first, 0);
+  }
+
+  // 4. 4554 圣谕邪魇 setXieyanForm does NOT grant xy:nextAtk when already in the target form
+  {
+    const fake = { name: '圣谕邪魇', traitState: { 'xy:form': { k: 'state', a: 1, v: 'shengyu' } } };
+    assert.equal(setXieyanForm(fake, 'shengyu'), false);
+    assert.equal(fake.traitState['xy:nextAtk'], undefined);
+    assert.equal(setXieyanForm(fake, 'xieyan'), true);
+    assert.equal(fake.traitState['xy:nextAtk']?.a, 1);
+  }
+});
+
+test('T1 migration: SpecOpRegistry, self-registered compilers/rules/onLeave, and SE #1647/#1885 DamageResult barrier vs immunity', () => {
+  // 1. Self-registered soul compilers preserve exact Batch 1-14 deterministic priority order
+  assert.deepEqual(listSoulCompilers(), [
+    'glory', 'meta-batch1', 'meta-batch2', 'meta-batch3', 'meta-batch4', 'meta-batch5',
+    'meta-batch7', 'meta-batch8', 'meta-batch9', 'meta-batch10', 'meta-batch11',
+    'meta-batch12', 'meta-batch13', 'meta-batch14',
+  ]);
+
+  // 2. Self-registered onLeave handlers include migrated b2a:wuxinWhiteScale and b14:mhwtOnLeave
+  const leaveIds = listOnLeaveHandlers();
+  assert.ok(leaveIds.includes('b2a:wuxinWhiteScale'));
+  assert.ok(leaveIds.includes('b14:mhwtOnLeave'));
+
+  // 3. SpecOpRegistry populates built-in Batch 10A-13 ops & supports zero-engine-edit Batch 15+ phase hooks
+  assert.ok(hasSpecOp('puniFoeAtkPercent', SPEC_OP_PHASES.FOE_ATTACK_PRE));
+  assert.ok(hasSpecOp('endTurnDrainThird', SPEC_OP_PHASES.TURN_END));
+  assert.ok(hasSpecOp('onFoeAttackInflictStatus', SPEC_OP_PHASES.FOE_ATTACK));
+  assert.ok(hasSpecOp('haoYuEatMoon', SPEC_OP_PHASES.RUN_SPEC));
+  assert.equal(hasSpecOp('puniFoeAtkPercent', SPEC_OP_PHASES.RUN_SPEC), false);
+  assert.ok(listSpecOps().length >= 20);
+
+  const syntheticOp = '__test_t1_turnEndSpecOp';
+  let firedCount = 0;
+  registerSpecOp(syntheticOp, (spec, ctx) => {
+    firedCount += spec.inc ?? 1;
+    ctx?.log?.('synthetic specOp fired');
+  }, { phases: [SPEC_OP_PHASES.TURN_END] });
+  try {
+    const data = makeMiniData();
+    const s = createBattle({ seed: 81, mode: 'experimental', fighters: [makeFighter(1), makeFighter(2)] }, data);
+    s.fighters[0].effects.push({ id: 99001, kind: 'turn', turns: 2, bind: 'self', spec: { op: syntheticOp, inc: 3 } });
+    const next = stepBattle(s, [1003, 1003], data);
+    assert.equal(firedCount, 3, 'synthetic TURN_END spec.op must dispatch inside stepBattle');
+    assert.ok(next.events.some(e => e.text === 'synthetic specOp fired'));
+    assert.equal(runRegisteredSpecOpsForPhase(null, SPEC_OP_PHASES.TURN_END, {}), 0);
+    assert.equal(runRegisteredSpecOp({ op: '__nonexistent__' }, {}), false);
+  } finally {
+    unregisterSpecOp(syntheticOp);
+  }
+
+  // 4. SE #1647 (drainOrTrue) & SE #1885: barrier absorption must NOT trigger percent-damage immunity fallback,
+  //    while real percent-damage immunity (immunePink) MUST trigger it.
+  const realData = loadData({ dataRoot: defaultDataRoot() });
+  const se1647Move = realData.moves.find(m => m.ID === 29048); // 崩解·万念劫灰 (SE 1647)
+  const se1885Move = realData.moves.find(m => m.ID === 38538); // 雷·神天明闪 (SE 1885)
+  assert.ok(se1647Move && se1885Move);
+
+  const moves4762 = [37912, 29047, 29048, 37913, 37914];
+  const moves4648 = [37383, 28738, 10020, 37387, 37381];
+  const moves4946 = [38536, 29455, 29456, 38537, 38538];
+
+  // 4a. SE #1647 with opponent barrier=600 -> absorbed by barrier, NO extra 300 true damage
+  {
+    const f0 = {
+      monsterId: 4762, moveIds: moves4762, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 4648, moveIds: moves4648, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 200 },
+    };
+    let s = createBattle({ seed: 82, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[0].effects.push({
+      id: 1647, kind: 'turn', turns: 3, bind: 'self',
+      spec: { op: 'customSkillAura', kind: 'drainOrTrue', frac: 3, thresh: 2, trueDmg: 300 },
+    });
+    s.fighters[1].barrier = 600;
+    s = stepBattle(s, [29048, 28738], realData);
+    assert.equal(
+      s.events.some(e => /免疫百分比伤害，额外受到/.test(e.text)),
+      false,
+      'SE #1647 must NOT treat barrier absorption as percent-damage immunity',
+    );
+    assert.ok(s.fighters[1].barrier < 600, 'barrier should absorb the percent drain');
+  }
+
+  // 4b. SE #1647 with opponent immunePink -> truly immune, MUST trigger extra 300 true damage
+  {
+    const f0 = {
+      monsterId: 4762, moveIds: moves4762, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 4648, moveIds: moves4648, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 200 },
+    };
+    let s = createBattle({ seed: 83, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[0].effects.push({
+      id: 1647, kind: 'turn', turns: 3, bind: 'self',
+      spec: { op: 'customSkillAura', kind: 'drainOrTrue', frac: 3, thresh: 2, trueDmg: 300 },
+    });
+    s.fighters[1].effects.push({ id: 99002, kind: 'turn', turns: 2, bind: 'self', spec: { op: 'immunePink' } });
+    s = stepBattle(s, [29048, 28738], realData);
+    assert.equal(
+      s.events.some(e => /免疫百分比伤害，额外受到 300 点真实伤害/.test(e.text)),
+      true,
+      'SE #1647 MUST trigger extra true damage when opponent is truly immune to percent damage',
+    );
+  }
+
+  // 4c. SE #1885 (38538 雷·神天明闪) with barrier=600 -> absorbed, MUST NOT inflict fallback status
+  {
+    const f0 = {
+      monsterId: 4946, moveIds: moves4946, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 100, def: 300, spAtk: 100, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 4648, moveIds: moves4648, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 100, def: 500, spAtk: 100, spDef: 500, spd: 200 },
+    };
+    let s = createBattle({ seed: 84, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[1].barrier = 600;
+    s = stepBattle(s, [38538, 28738], realData);
+    assert.equal(
+      (s.fighters[1].statuses || []).length,
+      0,
+      'SE #1885 must NOT inflict fallback status when percent drain was absorbed by barrier',
+    );
+  }
+
+  // 4d. SE #1885 with opponent immunePink (origin: 'trait' so SE #760 turn-clear doesn't strip it) -> MUST inflict fallback 瘫痪 (id=17)
+  {
+    const f0 = {
+      monsterId: 4946, moveIds: moves4946, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 100, def: 300, spAtk: 100, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 4648, moveIds: moves4648, soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 100, def: 500, spAtk: 100, spDef: 500, spd: 200 },
+    };
+    let s = createBattle({ seed: 85, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[1].effects.push({ id: 99002, kind: 'turn', turns: 2, bind: 'self', origin: 'trait', spec: { op: 'immunePink' } });
+    s = stepBattle(s, [38538, 28738], realData);
+    assert.ok(
+      (s.fighters[1].statuses || []).some(st => st.id === 17),
+      'SE #1885 MUST inflict fallback 瘫痪 (id=17) when opponent is truly immune to percent damage',
+    );
+  }
+});
+
+test('Live-capture priority Round 2 regressions: 4500 1994/红鳞, 4358 免弱, 4599 离场清2108, 3311 神途还原', () => {
+  const realData = loadData(defaultDataRoot());
+
+  // 7a. 4500 SE #1994 (玲·沧吟星海) binds priorityBlock/switchBlock to caster (actsOn: 'foe'),
+  // so it blocks foe priority & switch while active, and clears when foe clears 4500's round effects.
+  {
+    const f0 = {
+      monsterId: 4500, moveIds: [28327, 36633, 36635, 28326, 28328], soul: { mode: 'model', id: 'effectIcon:1724' },
+      stats: { hp: 1100, atk: 200, def: 350, spAtk: 500, spDef: 350, spd: 300 },
+    };
+    const f1 = {
+      monsterId: 3711, moveIds: [38317, 26358, 29299, 38318, 32519], soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 200, def: 350, spAtk: 500, spDef: 350, spd: 500 },
+    };
+    let s = createBattle({ seed: 91, mode: 'experimental', teams: [[f0], [f1, { ...f1, monsterId: 3577, moveIds: [31844, 26032, 31845, 31846, 31847] }]] }, realData);
+    // Give 4500 white scale (n=8, l=3) and use 28327 玲·沧吟星海
+    s.fighters[0].traitState['wuxin:scales'] = { k: 'counter', a: 1, p: 0, l: 3, b: 0, e: 0, n: 8 };
+    s = stepBattle(s, [28327, 29299], realData);
+    assert.ok(
+      s.fighters[0].effects.some(e => e.id === 1994 && e.spec?.op === 'priorityBlock' && e.spec?.actsOn === 'foe'),
+      '1994 priorityBlock must be caster-bound on 4500 with actsOn: foe',
+    );
+    assert.equal(
+      s.fighters[1].effects.some(e => e.id === 1994 && e.spec?.op === 'priorityBlock'),
+      false,
+      '1994 priorityBlock must NOT be stored on target',
+    );
+    // Next turn preview: 3711's +3 move (38317 万籁悦性) is zeroed to 0 by 4500's 1994, so 4500's +3 (36633) wins!
+    const pre = previewTurnOrder(s, [36633, 38317], realData);
+    assert.equal(pre.first, 0, '4500 +3 must beat 3711 whose +3 is blocked by 1994 priorityBlock');
+    // Activate delayed 1994 and verify switchBlock also blocks 3711 voluntary switch
+    for (const e of s.fighters[0].effects) if (e.delay) delete e.delay;
+    assert.equal(isSwitchBlocked(s.fighters[1], s), true, '1994 caster-bound switchBlock must block foe switch');
+    // Clearing 4500's round effects removes 1994 so 3711 regains +3 priority
+    s.fighters[0].effects = s.fighters[0].effects.filter(e => e.id !== 1994);
+    const preAfter = previewTurnOrder(s, [36633, 38317], realData);
+    assert.equal(preAfter.first, 1, 'faster 3711 regains +3 priority once 4500 loses 1994');
+  }
+
+  // 7b. 4500 红色龙鳞 pops at turn end and clears 3586's 619 (-2 priority) added during that same turn
+  {
+    const f0 = {
+      monsterId: 4500, moveIds: [28327, 36633, 36635, 28326, 28328], soul: { mode: 'model', id: 'effectIcon:1724' },
+      stats: { hp: 1100, atk: 200, def: 350, spAtk: 500, spDef: 350, spd: 400 },
+    };
+    const f1 = {
+      monsterId: 3586, moveIds: [38119, 26056, 26057, 31894, 31897], soul: { mode: 'off' },
+      stats: { hp: 1100, atk: 500, def: 350, spAtk: 200, spDef: 350, spd: 500 },
+    };
+    let s = createBattle({ seed: 92, mode: 'experimental', fighters: [f0, f1] }, realData);
+    // 3586 acts first with 38119 虐饕伏苍斩 (grants 619 -2 priority) into 4500's red scale
+    s = stepBattle(s, [28327, 38119], realData);
+    assert.equal(
+      (s.fighters[0].traitState?.['wuxin:scales']?.n ?? 0) & 1,
+      0,
+      '4500 red scale must disappear at turn end after blocking damage',
+    );
+    assert.equal(
+      s.fighters[1].effects.some(e => e.id === 619),
+      false,
+      '4500 red scale turn-end pop must clear 3586 619 (-2 priority) from the same turn',
+    );
+  }
+
+  // 7c. 4358 杰特洛 (1905) vs passive stat-down-immune foe (5000 圣灵谱尼):
+  // when 4358 has lower HP+SPD and ATK+SpATK, passive 免弱 must NOT inflate failCount to 3 (no clearRound / no PP drain)
+  {
+    const f0 = {
+      monsterId: 4358, moveIds: [35809, 27933, 27934, 35813, 38358], soul: { mode: 'model', id: 'effectIcon:1905' },
+      stats: { hp: 976, atk: 240, def: 420, spAtk: 360, spDef: 420, spd: 370 },
+    };
+    const f1 = {
+      monsterId: 5000, moveIds: [31143, 17912, 25678, 25679, 31141], soul: { mode: 'model', id: 'effectIcon:753' },
+      stats: { hp: 1105, atk: 300, def: 280, spAtk: 580, spDef: 470, spd: 490 },
+    };
+    let s = createBattle({ seed: 93, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[1].effects.push({ id: 9992, kind: 'turn', turns: 3, bind: 'self', spec: {} });
+    const ppBefore = s.fighters[1].moves[1].pp;
+    s = stepBattle(s, [{ type: 'item', item: 'hp' }, { type: 'item', item: 'hp' }], realData);
+    assert.equal(s.fighters[0].traitState.jieteluoFailCount, 1, 'only def+spDef comparison failed -> failCount=1');
+    assert.ok(s.fighters[1].effects.some(e => e.id === 9992), 'foe round effect preserved when failCount < 3');
+    assert.equal(s.fighters[1].moves[1].pp, ppBefore, 'foe PP not drained when failCount < 3');
+  }
+
+  // 7d. 4599 灵巢之主·索杰德尔 suojie:2108 (+2 next-attack priority) clears on voluntary switch-out
+  {
+    const f0 = {
+      monsterId: 4599, moveIds: [28583, 37086, 28584, 37087, 37088], soul: { mode: 'model', id: 'effectIcon:1805' },
+      stats: { hp: 1050, atk: 200, def: 350, spAtk: 550, spDef: 350, spd: 400 },
+    };
+    const bench = {
+      monsterId: 3577, moveIds: [31844, 26032, 31845, 31846, 31847], soul: { mode: 'off' },
+      stats: { hp: 900, atk: 500, def: 300, spAtk: 200, spDef: 300, spd: 400 },
+    };
+    const foe = {
+      monsterId: 3788, moveIds: [26542, 32910, 26543, 32911, 32912], soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 400, def: 350, spAtk: 400, spDef: 350, spd: 300 },
+    };
+    let s = createBattle({ seed: 94, mode: 'experimental', teams: [[f0, bench], [foe]] }, realData);
+    s.fighters[0].traitState['suojie:2108'] = { k: 'times', a: 1, p: 0, l: 1, b: 0, e: 0, powerAdd: 80, prioAdd: 2 };
+    s = stepBattle(s, [{ type: 'switch', slot: 1 }, { type: 'item', item: 'hp' }], realData);
+    assert.equal(s.teams[0][0].traitState?.['suojie:2108'], undefined, 'suojie:2108 must clear on switch-out');
+  }
+
+  // 7e. 3311 圣光灵神 with type=223, counter:shentu=1, baseType unset: reverts to 65 at turnStart & previewTurnOrder
+  {
+    const f0 = {
+      monsterId: 3577, moveIds: [31844, 26032, 31845, 31846, 31847], soul: { mode: 'off' },
+      stats: { hp: 881, atk: 600, def: 300, spAtk: 200, spDef: 300, spd: 400 },
+    };
+    const f1 = {
+      monsterId: 3311, moveIds: [38634, 29507, 29506, 38633, 38635], soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 500, def: 350, spAtk: 200, spDef: 350, spd: 500 },
+    };
+    let s = createBattle({ seed: 95, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[1].type = 223;
+    delete s.fighters[1].baseType;
+    s.fighters[1].traitState ??= {};
+    s.fighters[1].traitState['counter:shentu'] = { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 1 };
+    // 3577 uses 31844 (+3), 3311 uses 38634 (+1 + SE 2603): since shentu halves 1->0, 3311 reverts to type 65 so 2603 does NOT zero 3577!
+    const pre = previewTurnOrder(s, [31844, 38634], realData);
+    assert.equal(pre.first, 0, 'previewTurnOrder must revert 3311 type 223->65 when shentu=1 halves to 0');
+    const next = stepBattle(s, [31844, 38634], realData);
+    assert.equal(next.fighters[1].type, 65, 'stepBattle must revert 3311 type to 65 when shentu halves to 0');
+    assert.equal(next.fighters[0]._roundPriority, 3, '3577 +3 priority must NOT be zeroed by 2603 after 3311 reverts');
   }
 });

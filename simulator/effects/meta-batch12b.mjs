@@ -3,6 +3,7 @@
 // #3407 格劳恩斯（觉醒） (11; 2093 in 12A): 1089, 1229, 2478, 2479, 2480, 2481, 2483, 2484, 2485, 2486, 2487
 // #4622 希拓 (2): 1287, 2126
 // #4761 琉梦 (8): 2200, 1687, 2173, 2158, 1785, 2302, 2304, 2305
+import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -978,3 +979,10 @@ export function buildMetaBatch12B(h) {
 }
 
 export const META_BATCH12B_EFFECTS = createMetaBatch12BEffects(null);
+
+registerSpecOps([
+  'onFoeAttackRandomStatus',
+  ['drainFracBenchHeal', [SPEC_OP_PHASES.RUN_SPEC]],
+  'foeLowHpPriorityBlock',
+  'immuneReflectControl',
+], runMetaBatch12BSpecOp);

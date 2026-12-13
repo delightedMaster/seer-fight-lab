@@ -3,6 +3,7 @@
 // #3577 光之惩戒·英卡洛斯: 1255, 1258
 // #3986 启灵元神: 1500, 1529, 1536, 1532, 1533, 1534
 // #3739 玛洛迪斯: 1296, 1695, 2355
+import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -483,3 +484,14 @@ export function buildMetaBatch10A(h = FALLBACK_HELPERS) {
 }
 
 export const META_BATCH10A_EFFECTS = buildMetaBatch10A(FALLBACK_HELPERS);
+
+registerSpecOps([
+  ['puniFoeAtkPercent', [SPEC_OP_PHASES.FOE_ATTACK_PRE]],
+  'puniAtkPercent',
+  ['gtEveryTurnStatusOrPct', [SPEC_OP_PHASES.MISS, SPEC_OP_PHASES.AFTER_ATTACK]],
+  'gtStatusEveryTurn',
+  ['ziranBiyou', [SPEC_OP_PHASES.HIT]],
+  ['haoYuEatMoon', [SPEC_OP_PHASES.RUN_SPEC]],
+  'onFoeTurnClearedInflict',
+  'haoYuClearConfuse',
+], runMetaBatch10ASpecOp);

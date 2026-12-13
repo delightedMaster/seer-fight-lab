@@ -1,4 +1,5 @@
 // Meta BP Batch 3 full-build soul compilers (4186, 4800, 3516, 4950, 4000, 4946).
+import {registerSoulCompiler} from './compiler-registry.mjs';
 
 export const QIAO_2028_ASSUMPTION = '镇世·乔特鲁德（2028 觉醒）：战斗开始金祖之龍与玄源之㡣入队（登场护盾按存活+龙系计数，攻伤按阵亡+龙系×10%）；有/无异常回合分别触发回合末回 20% 血或受击 20% 粉伤并吸全技能 1 PP（归零封攻）；金祖牺牲保 20% 血并减非真伤 20%，玄源牺牲斩杀残血并增 20% 血上限。';
 export const WUJI_2009_ASSUMPTION = '无极圣武（2009）：获得英雄之耀（叠加双攻差至防速，登场挂武诛）；登场附 1 回合砥砺（失败挂 3 回合威怯 -60% 非真伤）；攻击无视强化、护盾与免疫，重复命中引爆武诛（每回合 +20% 增伤 + 护盾增伤，破免挂 3 回合威怯）。';
@@ -96,3 +97,5 @@ export function compileMetaBatch3Soul(text) {
     || compileWeiershi2098(text)
     || compileLeiyi2146(text);
 }
+
+registerSoulCompiler('meta-batch3', compileMetaBatch3Soul, {priority: 40});

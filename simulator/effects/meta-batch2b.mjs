@@ -1,5 +1,6 @@
 // Meta Top 20 Batch 2B skill SideEffects: 神觉·米斯蒂克 (4676), 极渊DS-001 (4797), 圣光莫妮卡 (3711), 蓓丽安特 (4643).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, replenishGuards} from './ops.mjs';
+import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
@@ -511,11 +512,10 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     return true;
   }
   if (s.kind === 'drainOrTrue') {
-    const hpBefore = ctx.target.hp;
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
-    const {removed, gained} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac));
+    const {removed, gained, damageResult} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac));
     h.logDrain(ctx, removed, gained);
-    if (ctx.target.hp >= hpBefore && ctx.target.hp > 0) {
+    if (wasDamagePreventedOrResisted(damageResult) && damageResult.reason !== 'subjugated' && ctx.target.hp > 0) {
       const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});
       ctx.log(`${ctx.target.name} 免疫百分比伤害，额外受到 ${td} 点真实伤害`);
     }

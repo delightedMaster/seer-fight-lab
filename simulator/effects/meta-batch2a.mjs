@@ -331,8 +331,8 @@ export function buildMetaBatch2A(h) {
         h.delayedAura(c, 1994, a[0], {op: 'priority', a: sc.countTri * a[1]}, c.self);
       }
       if (sc.white) {
-        h.delayedAura(c, 1994, a[2], {op: 'switchBlock'}, c.target);
-        h.delayedAura(c, 1994, a[2], {op: 'priorityBlock'}, c.target);
+        h.delayedAura(c, 1994, a[2], {op: 'switchBlock', actsOn: 'foe'}, c.self);
+        h.delayedAura(c, 1994, a[2], {op: 'priorityBlock', actsOn: 'foe'}, c.self);
         c.log(`${c.self.name} 持有白色龙鳞，${c.target.name} 下 ${a[2]} 回合无法主动切换且先制失效`);
       }
     }),

@@ -1,4 +1,6 @@
 // Meta Top 20 Batch 2A soul primitives: 灭战神决·盖亚 (1967), 混元天尊 (1061), 武心婵 (1724).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {registerOnLeaveHandler} from './spirit-helpers.mjs';
 import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS, isBenchProtected} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
@@ -443,9 +445,8 @@ export function installMetaB2APrimitives(PRIMITIVES) {
         ensureTs(ctx.self)['wuxin:whiteProcs'] = wm;
         ctx.log(`${ctx.self.name} 白色龙鳞免疫本次伤害`);
       } else if (sc.red) {
-        ctx.self.traitState['wuxin:scales'].n &= ~1;
-        ctx.log(`${ctx.self.name} 红色龙鳞免疫本次伤害并消失`);
-        if (ctx.foe?.hp > 0) ctx.clearRound?.(ctx.foe);
+        ensureTs(ctx.self)['wuxin:redPop'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
+        ctx.log(`${ctx.self.name} 红色龙鳞免疫本次伤害（将于回合结束后消失并消除对手回合类效果）`);
       }
       return true;
     },
@@ -453,7 +454,13 @@ export function installMetaB2APrimitives(PRIMITIVES) {
     wuxinTurnEnd(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const st = ensureTs(ctx.self);
-      // Resolve deferred yellow/blue pop side effects on foe
+      // Resolve deferred red/yellow/blue pop side effects on foe at turn end
+      if (st['wuxin:redPop']?.a === 1) {
+        st['wuxin:redPop'].a = 0;
+        if (st['wuxin:scales']) st['wuxin:scales'].n &= ~1;
+        if (ctx.foe?.hp > 0) ctx.clearRound?.(ctx.foe);
+        ctx.log?.(`${ctx.self.name} 红色龙鳞消失，消除对手回合类效果`);
+      }
       if (st['wuxin:yellowPop']?.a === 1) {
         st['wuxin:yellowPop'].a = 0;
         if (ctx.foe?.hp > 0) clearStageSign(ctx.foe, 'up');
@@ -515,3 +522,12 @@ export function installMetaB2APrimitives(PRIMITIVES) {
     },
   });
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b2a:blocks',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, 'status'), { priority: 10 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b2a:blocks',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, 'statDown'), { priority: 20 });
+registerOnLeaveHandler('b2a:wuxinWhiteScale', (f, switchCtx) => {
+  if (switchCtx?.reason === 'ko') return;
+  if (f?.traitState) clearWuxinWhiteScaleOnSwitchOut(f, switchCtx?.foe, switchCtx ?? {});
+});

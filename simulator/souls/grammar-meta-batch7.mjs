@@ -1,4 +1,5 @@
 // Meta Batch 7 soul compiler:
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 萨瑞卡 (3637 / 928, 1474), 怒涛·沧岚 (3740 / 1014, 1932), 乌拉诺斯 (4126 / 1357),
 // 龙琰 (4712 / 1914), 上古魔尊·库贝萨 (3741 / 1016), 黄月英 (4971 / 2172).
 
@@ -123,3 +124,5 @@ export function compileMetaBatch7Soul(text) {
     ?? compileKubesa1016(text)
     ?? compileHuangyueying2172(text);
 }
+
+registerSoulCompiler('meta-batch7', compileMetaBatch7Soul, {priority: 70});

@@ -2,6 +2,7 @@
 // #4358 杰特洛 (6): 1140, 2349, 547, 1953, 1773, 1772
 // #3886 冰魄·柯尔德 (7): 2265, 2268, 1482, 2143, 2266, 914, 1478
 // #3507 冥王·苍月影 (1): 1980
+import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -385,3 +386,7 @@ export function buildMetaBatch13(h) {
 }
 
 export const META_BATCH13_EFFECTS = createMetaBatch13Effects(null);
+
+registerSpecOps([
+  ['onFoeAttackInflictStatus', [SPEC_OP_PHASES.FOE_ATTACK]],
+], runMetaBatch13SpecOp);

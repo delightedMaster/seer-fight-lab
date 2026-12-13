@@ -1,4 +1,5 @@
 // Meta Batch 12A Soul Primitives & Helpers:
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import { registerStayStateKeys } from './spirit-helpers.mjs';
 
 registerStayStateKeys([
@@ -1229,3 +1230,14 @@ export function installMetaB12APrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, META_B12A_PRIMITIVES);
   return PRIMITIVES;
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, 'b12a:xinghuangBlessing',
+  ({ fighter, battle }) => xinghuangBlocksStatus(fighter, battle), { priority: 30 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN_GLOBAL, 'b12a:xinghuangBlessing',
+  ({ fighter, battle }) => xinghuangBlocksStatDown(fighter, battle), { priority: 10 });
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b12a:kenzhate',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatus(fighter, battle), { priority: 110 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b12a:kenzhate',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatDown(fighter, battle), { priority: 100 });
+registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12a:akeFixed',
+  ({ fighter, channel, state, benchBypass }) => (!benchBypass && channel === 'fixed' ? akeFixedDamageScale(fighter, state) : 1), { priority: 20 });

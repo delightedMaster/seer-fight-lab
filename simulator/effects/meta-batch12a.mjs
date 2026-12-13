@@ -3,6 +3,7 @@
 // #3291 瀚宇星皇 (5): 1094, 1095, 1096, 1097, 1098
 // #4732 闪光皮神 (2): 1719, 1279
 // #4942 极度冰凌·阿克希亚 (8): 1055, 2568, 1023, 2093, 2567, 2569, 1101, 2280
+import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -784,3 +785,11 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
 }
 
 export const META_BATCH12A_EFFECTS = buildMetaBatch12A(FALLBACK_HELPERS);
+
+registerSpecOps([
+  ['onFoeAtkRandomStatusOrClear', [SPEC_OP_PHASES.FOE_ATTACK_TRIGGER]],
+  ['xinghuang1095FoeStatusDrainPp', [SPEC_OP_PHASES.FOE_STATUS_PRE]],
+  ['xinghuang1095FoeAtkPercent', [SPEC_OP_PHASES.FOE_ATTACK_TRIGGER]],
+  ['xinghuang1096SkillDrain', [SPEC_OP_PHASES.RUN_SPEC]],
+  ['onUseSkillDrainOrHealBlock', [SPEC_OP_PHASES.RUN_SPEC]],
+], runMetaBatch12ASpecOp);

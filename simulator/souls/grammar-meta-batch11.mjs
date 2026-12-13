@@ -1,4 +1,5 @@
 // Meta Batch 11 soul compiler (Sparring +7):
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 百罗鬼帝 (4444 / effectIcon:2085), 环·源觉醒/进阶 (4258 / effectIcon:2139),
 // 克雷弗德 (4644 / effectIcon:1845), 天堂极龙兽 (4921 / effectIcon:2117),
 // 始皇帝·嬴政 (4468 / effectIcon:1678), 原始黑洞·尤纳斯 (4717 / effectIcon:1919),
@@ -134,3 +135,5 @@ export function compileMetaBatch11Soul(text) {
     ?? compilePeite4163(text)
   );
 }
+
+registerSoulCompiler('meta-batch11', compileMetaBatch11Soul, {priority: 110});

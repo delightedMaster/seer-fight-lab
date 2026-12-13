@@ -17,39 +17,20 @@ import {damageR2Atom, scopeBossParts} from './grammar-damage-r2.mjs'; // batch 2
 import {statefulAtom} from './grammar-stateful.mjs'; // batch 29 round 2: counters and next-turn windows
 import {finalAtom, FULL_HP_TURN_ASSUMPTION} from './grammar-final.mjs'; // batch 29 round 2 closing forms (soul-rules-8)
 import {r3Atom} from './grammar-r3.mjs'; // issue #37 souls (soul-rules-10)
-import {compileGlorySoul, classicSoulAtom} from './grammar-glory.mjs'; // issue #38 souls
-import {compileMetaBatch1Soul} from './grammar-meta-batch1.mjs'; // meta top 20 batch 1 souls
-import {compileMetaBatch2Soul} from './grammar-meta-batch2.mjs'; // meta top 20 batch 2 souls
-import {compileMetaBatch3Soul} from './grammar-meta-batch3.mjs'; // meta BP batch 3 souls
-import {compileMetaBatch4Soul} from './grammar-meta-batch4.mjs'; // meta Top 30 batch 4 souls
-import {compileMetaBatch5Soul} from './grammar-meta-batch5.mjs'; // 圣光灵神SP (13311) soul
-import {compileMetaBatch7Soul} from './grammar-meta-batch7.mjs'; // meta batch 7 souls
-import {compileMetaBatch8Soul} from './grammar-meta-batch8.mjs'; // meta batch 8 souls (4947, 4661)
-import {compileMetaBatch9Soul} from './grammar-meta-batch9.mjs'; // meta batch 9 sparring souls (4599, 3414, 3613, 4421, 4354, 4554)
-import {compileMetaBatch10Soul} from './grammar-meta-batch10.mjs'; // meta batch 10 souls (5000, 3577, 3986, 3739, 4808, 4125, 4004)
-import {compileMetaBatch11Soul} from './grammar-meta-batch11.mjs'; // meta batch 11 sparring souls (4444, 4258, 4644, 4921, 4468, 4717, 4163)
-import {compileMetaBatch12Soul} from './grammar-meta-batch12.mjs'; // meta batch 12 sparring souls (4749, 3291, 4732, 4942, 4586, 3407, 4622, 4761)
-import {compileMetaBatch13Soul} from './grammar-meta-batch13.mjs'; // meta batch 13 sparring souls (4358, 3886, 3507)
-import {compileMetaBatch14Soul} from './grammar-meta-batch14.mjs'; // meta batch 14 sparring souls (4510, 4840, 4853, 4355, 4648)
-
-// Register built-in soul compilers in exact deterministic priority order.
-// Future batches (Batch 15+) may call registerSoulCompiler() directly without editing compile.mjs.
-[
-  ['glory', compileGlorySoul, 10],
-  ['meta-batch1', compileMetaBatch1Soul, 20],
-  ['meta-batch2', compileMetaBatch2Soul, 30],
-  ['meta-batch3', compileMetaBatch3Soul, 40],
-  ['meta-batch4', compileMetaBatch4Soul, 50],
-  ['meta-batch5', compileMetaBatch5Soul, 60],
-  ['meta-batch7', compileMetaBatch7Soul, 70],
-  ['meta-batch8', compileMetaBatch8Soul, 80],
-  ['meta-batch9', compileMetaBatch9Soul, 90],
-  ['meta-batch10', compileMetaBatch10Soul, 100],
-  ['meta-batch11', compileMetaBatch11Soul, 110],
-  ['meta-batch12', compileMetaBatch12Soul, 120],
-  ['meta-batch13', compileMetaBatch13Soul, 130],
-  ['meta-batch14', compileMetaBatch14Soul, 140],
-].forEach(([id, fn, priority]) => registerSoulCompiler(id, fn, {priority}));
+import {classicSoulAtom} from './grammar-glory.mjs'; // issue #38 souls (self-registers on SoulCompilerRegistry)
+import './grammar-meta-batch1.mjs';
+import './grammar-meta-batch2.mjs';
+import './grammar-meta-batch3.mjs';
+import './grammar-meta-batch4.mjs';
+import './grammar-meta-batch5.mjs';
+import './grammar-meta-batch7.mjs';
+import './grammar-meta-batch8.mjs';
+import './grammar-meta-batch9.mjs';
+import './grammar-meta-batch10.mjs';
+import './grammar-meta-batch11.mjs';
+import './grammar-meta-batch12.mjs';
+import './grammar-meta-batch13.mjs';
+import './grammar-meta-batch14.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';

@@ -1,5 +1,6 @@
 // Meta Top 30 Batch 4B skill SideEffects:
 // 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
@@ -221,9 +222,9 @@ export function buildMetaBatch4B(h) {
       });
     }),
     2142: prio((c) => {
-      // 无视对手正先制等级 -> 近似将自身先制按对手正先制补齐
-      const foePrio = Math.max(0, c.foeMove?.Priority ?? 0);
-      if (foePrio > 0) c.priorityAdd += foePrio;
+      // 2142: 无视对手正先制等级 — 统一由 RuleCenter (IGNORE_FOE_PRIORITY) 在 resolveRoundPriorities 中清零对手正先制
+      return false;
+
     }),
     2176: after((c, a) => {
       const sid = eng(a[1]);
@@ -511,3 +512,8 @@ export function buildMetaBatch4B(h) {
     }),
   };
 }
+
+// SE #2142 (4911 星光·艾欧丽娅 歼世灭尽的隆冬): 无视对手正先制等级（忽略常规正先制，不锁必先）
+registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b4b:effect2142',
+  ({ move, foePriority }) => Boolean(move?.SideEffect?.includes(2142) && foePriority > 0 && foePriority < 1000),
+  { priority: 40 });
