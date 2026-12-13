@@ -329,11 +329,21 @@ reg(847, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(906, {hooks: ['afterAttack'], apply(ctx, args) {
-  if (args[1] || args[2] !== args[0]) {
-    ctx.log('实验限制：效果 906 的连续提升未结算，仅用基础百分比', {kind: 'limitation', side: ctx.side, moveId: ctx.move?.ID});
+  const basePct = Number(args[0]) || 0;
+  const stepPct = Number(args[1]) || 0;
+  const maxPct = Number(args[2]) || basePct;
+  let pct = basePct;
+  if (stepPct > 0 && maxPct > basePct && ctx.self) {
+    const key = `se906:${ctx.move?.ID ?? 0}`;
+    const ts = ctx.self.traitState ??= {};
+    const used = Math.max(0, Number(ts[key]?.n ?? 0));
+    pct = Math.min(maxPct, basePct + used * stepPct);
+    if (!ctx.approx) {
+      ts[key] = {k: 'counter', a: 1, p: 0, l: 0, b: ctx.round ?? 0, e: 0, n: used + 1};
+    }
   }
-  const n = hurt(ctx, ctx.target, {percentMax: args[0], of: 'target'}, 'percent');
-  ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（最大体力）`); return n>0;
+  const n = hurt(ctx, ctx.target, {percentMax: pct, of: 'target'}, 'percent');
+  ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（最大体力 ${pct}%）`); return n>0;
 }});
 
 reg(972, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -1075,7 +1085,7 @@ reg(532, {hooks: ['afterAttack'], apply(ctx, args) {
   return skillGate(ctx, 532, args[0], {op: 'healFracPink', a: args[1]});
 }});
 
-reg(585, {hooks: ['afterAttack', 'miss', 'voided'], apply(ctx, args) {
+reg(585, {hooks: ['afterAttack'], apply(ctx, args) {
   return applyStageVector(ctx, ctx.self, args.slice(0, 6));
 }});
 

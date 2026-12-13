@@ -179,7 +179,7 @@ class TestPeakBPEngine(unittest.TestCase):
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 70)
+        self.assertEqual(len(roster), 75)
         by_id = {int(r["id"]): r for r in roster}
         for mid, expected_lim in [
             (4186, "ban"),
@@ -342,12 +342,12 @@ class TestPeakBPEngine(unittest.TestCase):
             self.assertFalse(legacy_net.use_slot_emb)
             self.assertFalse(legacy_net.use_history)
 
-        # End-to-end binary SeerVecEnv check: carries H=6 history & 156-dim fighter obs into new model
+        # End-to-end binary SeerVecEnv check: carries H=6 history & 163-dim fighter obs into new model
         from env import SeerVecEnv
         with SeerVecEnv(num_workers=1, envs_per_worker=2, team_size=6, obs_mode="live", binary=True) as env:
             obs0, _ = env.reset()
             self.assertEqual(obs0.global_feat.shape, (2, 42))
-            self.assertEqual(obs0.fighters.shape, (2, 12, 156))
+            self.assertEqual(obs0.fighters.shape, (2, 12, 163))
             self.assertIsNotNone(obs0.history)
             self.assertEqual(obs0.history.shape, (2, 6, 20))
             self.assertEqual(obs0.history_ids.shape, (2, 6, 4))

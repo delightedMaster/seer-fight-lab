@@ -34,6 +34,89 @@ class TestRealLadderFlywheel(unittest.TestCase):
         for tp in tps:
             self.assertEqual(tp["turn_prefix"], tp["round"] - 1)
 
+    def test_symmetric_value_weight_masking_eliminates_inflation(self) -> None:
+        from train_bc import _infer_symmetric_value_weight
+
+        # Ep 1: symmetric self-play (+1 and -1 present -> vw=1.0)
+        # Ep 2: asymmetric win-only vs PureNN (+1 only -> vw=0.0)
+        # Ep 3: symmetric draw (all 0.0 -> vw=1.0)
+        ep = np.array([1, 1, 1, 1, 2, 2, 2, 3, 3], dtype=np.int32)
+        ov = np.array([1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0, 0.0, 0.0], dtype=np.float32)
+        vw_fly = _infer_symmetric_value_weight(ep, ov, "alpha_flywheel")
+        self.assertEqual(vw_fly.tolist(), [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0])
+        self.assertAlmostEqual(float(ov[vw_fly > 0].mean()), 0.0, places=6)
+        # Blunder replay file must ALWAYS have vw=0.0 (policy-only)
+        vw_blunder = _infer_symmetric_value_weight(ep, ov, "blunder_replay_flywheel")
+        self.assertTrue(np.all(vw_blunder == 0.0))
+
+        # Pairwise antisymmetric debiasing removes per-round optimism drift identically to 0.000
+        from train_bc import _prepare_symmetric_value_targets
+
+        rnd = np.array([1, 1, 1, 2, 1, 1, 2, 3, 3], dtype=np.int32)
+        # Side A (+1) has +0.30, Side B (-1) has -0.10 -> common optimism bias = +0.10, true = ±0.20
+        tv = np.array([0.30, 0.30, -0.10, -0.10, 0.80, 0.70, 0.90, 0.15, 0.05], dtype=np.float32)
+        tv_out, vw_out = _prepare_symmetric_value_targets(ep, rnd, tv, ov, None, "alpha_flywheel")
+        # Ep 1 Round 1: pos=[0,1] (mean 0.30, vw=0.5 each), neg=[2] (mean -0.10, vw=1.0) -> anti = ±0.20
+        self.assertAlmostEqual(float(tv_out[0]), 0.20, places=5)
+        self.assertAlmostEqual(float(tv_out[2]), -0.20, places=5)
+        self.assertAlmostEqual(float(vw_out[0]), 0.5, places=5)
+        self.assertAlmostEqual(float(vw_out[2]), 1.0, places=5)
+        # Ep 2 (asymmetric win-only) gets vw=0.0
+        self.assertTrue(np.all(vw_out[4:7] == 0.0))
+        # Weighted mean of both tv_out and ov over active rows MUST be identically 0.0!
+        act = vw_out > 0
+        self.assertAlmostEqual(float((tv_out[act] * vw_out[act]).sum() / vw_out[act].sum()), 0.0, places=6)
+        self.assertAlmostEqual(float((ov[act] * vw_out[act]).sum() / vw_out[act].sum()), 0.0, places=6)
+
+    def test_script_opponent_detector_distinguishes_script_human_and_manual_play(self) -> None:
+        from extract_real_ladder_data import analyze_opponent_behavior_and_script
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Case 1: Fast script vs our offline bot (our_think ~2.7s, opponent replies before us -> wait 0.04s)
+            d1 = root / "m_script" / "battles"
+            d1.mkdir(parents=True)
+            b1 = d1 / "battle_1.json"
+            t0 = 1797000000.0
+            with (root / "m_script" / "packets.jsonl").open("w", encoding="utf-8") as fh:
+                cur = t0
+                for _ in range(12):
+                    cur += 2.65
+                    fh.write(json.dumps({"ts": cur, "direction": "c2s", "cmd": 2405}) + "\n")
+                    cur += 0.04
+                    fh.write(json.dumps({"ts": cur, "direction": "s2c", "cmd": 2505}) + "\n")
+            res1 = analyze_opponent_behavior_and_script({"turns": [{"turn": i + 1, "actions": []} for i in range(12)]}, b1)
+            self.assertTrue(res1["is_script"])
+            self.assertEqual(res1["script_reason"], "pkt_instant_script")
+
+            # Case 2: Real human vs our offline bot (our_think ~2.5s, opponent thinks another 5-9s)
+            d2 = root / "m_human" / "battles"
+            d2.mkdir(parents=True)
+            b2 = d2 / "battle_2.json"
+            with (root / "m_human" / "packets.jsonl").open("w", encoding="utf-8") as fh:
+                cur = t0
+                for i in range(12):
+                    cur += 2.5
+                    fh.write(json.dumps({"ts": cur, "direction": "c2s", "cmd": 2405}) + "\n")
+                    cur += 4.5 + (i % 4) * 1.8
+                    fh.write(json.dumps({"ts": cur, "direction": "s2c", "cmd": 2505}) + "\n")
+            res2 = analyze_opponent_behavior_and_script({"turns": [{"turn": i + 1, "actions": []} for i in range(12)]}, b2)
+            self.assertFalse(res2["is_script"])
+
+            # Case 3: Real human vs OUR manual slow player (our_think ~9s, wait ~0.04s -> must NOT false-positive!)
+            d3 = root / "m_manual" / "battles"
+            d3.mkdir(parents=True)
+            b3 = d3 / "battle_3.json"
+            with (root / "m_manual" / "packets.jsonl").open("w", encoding="utf-8") as fh:
+                cur = t0
+                for i in range(12):
+                    cur += 7.5 + (i % 5) * 1.6
+                    fh.write(json.dumps({"ts": cur, "direction": "c2s", "cmd": 2405}) + "\n")
+                    cur += 0.04
+                    fh.write(json.dumps({"ts": cur, "direction": "s2c", "cmd": 2505}) + "\n")
+            res3 = analyze_opponent_behavior_and_script({"turns": [{"turn": i + 1, "actions": []} for i in range(12)]}, b3)
+            self.assertFalse(res3["is_script"])
+
     def test_real_teams_pool_injection_and_lead_preservation(self) -> None:
         # 6 legal sports READY pets (no ban, valid 限2/限3):
         # 3673 艾夏拉, 3788 混元天尊, 3056 圣甲·盖亚, 4643 蓓丽安特, 3550 天启帝君, 4500 武心婵

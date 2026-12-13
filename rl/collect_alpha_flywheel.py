@@ -400,9 +400,12 @@ def main() -> None:
                     if r0.get("changed_top1"):
                         total_changed += 1
                     probs0 = np.asarray(r0["probs"], dtype=np.float32)
-                    wp0 = float(r0.get("search_win_prob", r0.get("win_prob", 0.5)))
+                    wp0 = float(r0.get("nash_win_prob", r0.get("search_win_prob", r0.get("win_prob", 0.5))))
                     val0 = max(-1.0, min(1.0, 2.0 * wp0 - 1.0))
-                    _append_step(ep_buf0[k], obs0, k, probs0, val0)
+                    # Only symmetric 2-sided MCTS self-play (k < n_sp) trains the value head;
+                    # asymmetric games vs PureNN/Bots train policy only (value_weight=0.0) to prevent value inflation!
+                    vw0 = 1.0 if k < n_sp else 0.0
+                    _append_step(ep_buf0[k], obs0, k, probs0, val0, value_weight=vw0)
 
                     if in_explore or (args.sample_prob > 0.0 and rng.random() < args.sample_prob):
                         act0[k] = _sample_action_from_probs(
@@ -418,9 +421,9 @@ def main() -> None:
                         if r1.get("changed_top1"):
                             total_changed += 1
                         probs1 = np.asarray(r1["probs"], dtype=np.float32)
-                        wp1 = float(r1.get("search_win_prob", r1.get("win_prob", 0.5)))
+                        wp1 = float(r1.get("nash_win_prob", r1.get("search_win_prob", r1.get("win_prob", 0.5))))
                         val1 = max(-1.0, min(1.0, 2.0 * wp1 - 1.0))
-                        _append_step(ep_buf1[k], obs1, k, probs1, val1)
+                        _append_step(ep_buf1[k], obs1, k, probs1, val1, value_weight=1.0)
 
                         if in_explore or (args.sample_prob > 0.0 and rng.random() < args.sample_prob):
                             act1_mixed[k] = _sample_action_from_probs(

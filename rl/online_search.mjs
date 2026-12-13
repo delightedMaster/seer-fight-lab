@@ -24,6 +24,7 @@ import {
   getMoveById,
 } from '../simulator/engine.mjs';
 import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
+import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {
   encodeObservation,
@@ -378,6 +379,7 @@ const PERSISTENT_ONCE_TRAIT_KEYS = [
   'once:inkalosBlessing',
   'maluoRebirthChecked',
   'kongyuanBlasphemy',
+  'lusiwangReviveUsed',
 ];
 
 // Server-visible per-fighter traitState keys that persist when a revealed fighter switches to bench.
@@ -573,6 +575,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
         } else {
           sim.fighters[foeIdx] = detFoeTeam[0];
         }
+        weiyueApplyDefOverride(sim.fighters[foeIdx]);
       }
     } else {
       // Live capture path (`translate.mjs`): hydrate BOTH sides cleanly via `createBattle`
@@ -673,6 +676,8 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
       }
       sim.active = [...state.active];
       sim.fighters = [sim.teams[0][sim.active[0]], sim.teams[1][sim.active[1]]];
+      weiyueApplyDefOverride(sim.fighters[0]);
+      weiyueApplyDefOverride(sim.fighters[1]);
       sim.phase = state.phase;
       sim.pendingSwitch = [...(state.pendingSwitch || [false, false])];
       if (Array.isArray(state.sideState)) {

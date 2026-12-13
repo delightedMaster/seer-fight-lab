@@ -135,6 +135,12 @@ const SWITCH_CLEARED_SERVER_TRAIT_KEYS = [
   'yingzhengJunlinTurns',
   'sate:dust',
   'glThunder',
+  'weiyue:yongjun',
+  'weiyue:jueyuan',
+  'lusiwang:starSea',
+  'mhwt:bao',
+  'mhwtLyrics',
+  'mhwtReducePct',
 ];
 
 // Active-fighter transient traitState keys that are always emitted in `snap.signs` when active,
@@ -152,6 +158,12 @@ const ABSENCE_CLEARED_TRAIT_KEYS = [
   'yingzhengJunlinTurns',
   'glRongguang',
   'glThunder',
+  'weiyue:yongjun',
+  'weiyue:jueyuan',
+  'lusiwang:starSea',
+  'mhwt:bao',
+  'mhwtLyrics',
+  'mhwtReducePct',
   'leoZhoubian',
   'leoSundial',
   'counter:liuhunGu',
@@ -264,6 +276,14 @@ function translateStatusesAndEffects(statusList, signsList, maxHp, fighterMonste
         }
         continue;
 
+      // ---- 45 拥君之盾 / 46 绝缘之罩 (4510 卫岳) ----
+      case 45:
+        traitState['weiyue:yongjun'] = {k: 'state', a: 1, p: 0, l: 1, b: 0, e: 0};
+        continue;
+      case 46:
+        traitState['weiyue:jueyuan'] = {k: 'state', a: 1, p: 0, l: 1, b: 0, e: 0};
+        continue;
+
       // ---- 48/49/50/51 红/黄/蓝/白龙鳞 (4500 武心婵) ----
       case 48:
         hasWuxinScaleSign = true;
@@ -337,6 +357,11 @@ function translateStatusesAndEffects(statusList, signsList, maxHp, fighterMonste
           traitState.xituoDestinyShelter = true;
           traitState['xituo:destinyShelter'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
         }
+        continue;
+
+      // ---- 97 星海之浸 (4648 星光·鲁斯王) ----
+      case 97:
+        traitState['lusiwang:starSea'] = {k: 'turns', a: 1, p: 0, l: Math.max(1, dur), b: 0, e: 0};
         continue;
 
       // ---- 101 蚩庸之锁 (4676 米斯蒂克) ----
@@ -452,6 +477,21 @@ function translateStatusesAndEffects(statusList, signsList, maxHp, fighterMonste
         sideStatePatch.xuanyuanVanished = lv === 2;
         sideStatePatch._qiaoXuanyuan = rec;
         if (fighterMonsterId === 4186) traitState['qiao:xuanyuan'] = rec;
+        continue;
+      }
+
+      // ---- 141 曝 / 142 唱词 (4853 梅赫维特) ----
+      case 141:
+        traitState['mhwt:bao'] = {k: 'state', a: 1, p: 0, l: 1, b: 0, e: 0};
+        continue;
+      case 142: {
+        const lyrics = sp > 0
+          ? String(Math.trunc(sp)).split('').map(Number).filter(d => d >= 1 && d <= 4)
+          : [];
+        if (lyrics.length > 0) {
+          traitState.mhwtLyrics = lyrics;
+          traitState.mhwtReducePct = lyrics.length * 15;
+        }
         continue;
       }
 

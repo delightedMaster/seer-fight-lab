@@ -24,6 +24,7 @@ import {installMetaB11BPrimitives} from './meta-ops-b11b.mjs';
 import {installMetaB12APrimitives} from './meta-ops-b12a.mjs';
 import {installMetaB12BPrimitives} from './meta-ops-b12b.mjs';
 import {installMetaB13Primitives} from './meta-ops-b13.mjs';
+import {installMetaB14Primitives} from './meta-ops-b14.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -429,6 +430,7 @@ installMetaB11BPrimitives(PRIMITIVES); // meta batch 11B sparring souls (4468, 4
 installMetaB12APrimitives(PRIMITIVES); // meta batch 12A sparring souls (4749, 3291, 4732, 4942)
 installMetaB12BPrimitives(PRIMITIVES); // meta batch 12B sparring souls (4586, 3407, 4622, 4761)
 installMetaB13Primitives(PRIMITIVES);
+installMetaB14Primitives(PRIMITIVES); // meta batch 14 sparring souls (4510, 4840, 4853, 4355, 4648)
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

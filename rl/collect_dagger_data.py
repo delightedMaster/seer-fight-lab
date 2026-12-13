@@ -34,6 +34,7 @@ def _append_step(
     k: int,
     pol: np.ndarray | list[float] | None,
     val: float,
+    value_weight: float = 1.0,
 ) -> None:
     if not obs.need_action[k] or pol is None:
         return
@@ -54,6 +55,7 @@ def _append_step(
         "target_probs": p_arr,
         "target_action": int(np.argmax(p_arr)),
         "teacher_value": float(val),
+        "value_weight": float(value_weight),
     }
     if obs.history is not None and obs.history_ids is not None:
         item_rec["history"] = obs.history[k].astype(np.float16)
@@ -75,6 +77,7 @@ def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float
         target_action=np.asarray([x["target_action"] for x in collected], dtype=np.int64),
         teacher_value=np.asarray([x["teacher_value"] for x in collected], dtype=np.float32),
         outcome_value=np.asarray([x["outcome_value"] for x in collected], dtype=np.float32),
+        value_weight=np.asarray([x.get("value_weight", 1.0) for x in collected], dtype=np.float32),
         episode_id=np.asarray([x["episode_id"] for x in collected], dtype=np.int32),
         meta_json=np.asarray(json.dumps(meta, ensure_ascii=False)),
     )

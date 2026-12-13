@@ -138,9 +138,9 @@ export function missAvoidance(defender, move) {
   if (!attackLike(move)) return 0;
   let dodge = 0;
   for (const e of defender.effects || []) {
-    if (!live(e) || e.spec?.op !== 'evade') continue;
+    if (!live(e) || (e.spec?.op !== 'evade' && e.spec?.op !== 'evadeOrCounterStatus')) continue;
     if (e.spec.category != null && e.spec.category !== move.Category) continue;
-    dodge = Math.max(dodge, e.spec.dodge ?? 0);
+    dodge = Math.max(dodge, e.spec.dodge ?? e.spec.dodgePct ?? 0);
   }
   return dodge;
 }

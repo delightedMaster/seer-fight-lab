@@ -154,8 +154,8 @@ function grantDamageReduce(fighter, pct = 50, turns = 3) {
 // 0. Batch 11 Global Readiness & Fixed Sparring Build / Resistance Validation
 // ============================================================================
 
-test('Batch 11: 70/70 READY 校验（7 只精灵魂印 model、核心 5 技全 support.ok、36391 夷灭参数完整解析）', () => {
-  assert.equal(roster.length, 70, `expected 70 READY monsters in meta-top20, got ${roster.length}`);
+test('Batch 11: 75/75 READY 校验（7 只精灵魂印 model、核心 5 技全 support.ok、36391 夷灭参数完整解析）', () => {
+  assert.equal(roster.length, 75, `expected 75 READY monsters in meta-top20, got ${roster.length}`);
 
   const expected = [
     [4444, 'effectIcon:2085', [38382, 29345, 29346, 38383, 38384], '限2', 'sparring', 0],

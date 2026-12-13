@@ -266,6 +266,8 @@ function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0)
   }
   // 秘咒宝石：若对手对此异常状态的抗性不高于 boostPct（5%~25%），则额外忽略 boostPct
   if (miZhouCap > 0 && base <= miZhouCap) base = 0;
+  // 4853 梅赫维特 曝：所有不高于 50% 的异常状态抗性减少 20%
+  if (fighter?.traitState?.['mhwt:bao']?.a === 1 && base <= 50) base = Math.max(0, base - 20);
   const ignore = source?._activeIgnoreStatusResist ?? 0;
   return Math.max(0, Math.min(100, base - ignore));
 }
@@ -320,6 +322,20 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     return false;
   }
   if (!bypassImmunity && fighter.traitState?.[`wei:immune:${statusId}`]?.a === 1) return false;
+  if (!convert && !bypassImmunity && !activeToxic) {
+    const reflCharge = (fighter.effects || []).find((e) => !e.delay && e.spec?.op === 'reflectStatusCharges' && e.spec.left > 0);
+    if (reflCharge) {
+      reflCharge.spec.left -= 1;
+      if (reflCharge.spec.left <= 0) fighter.effects = fighter.effects.filter((e) => e !== reflCharge);
+      if (!reflected && source && source !== fighter) {
+        log(`${fighter.name} 免疫并反弹${def.name}`);
+        applyStatus(source, statusId, turns, log, fighter, true, random, skipTickRound != null ? {skipTickRound} : {});
+      } else {
+        log(`${fighter.name} 免疫了本次异常状态，${def.name}未生效`);
+      }
+      return false;
+    }
+  }
   if (!convert && !bypassImmunity && !activeToxic && consumeStatusImmunityCharge(fighter, log, def.name, source, statusId)) {
     return false;
   }

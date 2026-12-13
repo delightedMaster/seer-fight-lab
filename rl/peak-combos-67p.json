@@ -2095,6 +2095,66 @@
         "25849",
         "25848"
       ]
+    },
+    "4510": {
+      "name": "卫岳",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": ["28316", "28317"],
+      "kill": ["36613", "36614", "28318"],
+      "onFoeBoost": ["28316", "36614"],
+      "onNoImmunity": ["28316"],
+      "cycle": ["28316", "28317", "36613", "36614", "28318"]
+    },
+    "4840": {
+      "name": "霞冠·星礼",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": ["29197", "29198"],
+      "kill": ["38161", "38162", "38163"],
+      "onFoeBoost": ["38161", "38163"],
+      "onNoImmunity": ["29197"],
+      "cycle": ["38161", "29198", "38163", "38162", "29197"]
+    },
+    "4853": {
+      "name": "梅赫维特",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": ["29215", "29216"],
+      "kill": ["38171", "38172", "38173"],
+      "onFoeBoost": ["38171", "38173"],
+      "onNoImmunity": ["29215"],
+      "cycle": ["29215", "38171", "29216", "38172", "38173"]
+    },
+    "4355": {
+      "name": "终末大天使",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": ["27925", "27926"],
+      "kill": ["35796", "35794", "35797"],
+      "onFoeBoost": ["35794", "35797"],
+      "onNoImmunity": ["27925"],
+      "cycle": ["27925", "27926", "35796", "35794", "35797"]
+    },
+    "4648": {
+      "name": "星光·鲁斯王",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": ["37383", "28738"],
+      "kill": ["37381", "10020", "37387"],
+      "onFoeBoost": ["37383", "37381"],
+      "onNoImmunity": ["37383"],
+      "cycle": ["37381", "37383", "28738", "10020", "37387"]
     }
   }
 }

@@ -21,7 +21,7 @@ class SeerEntityTransformer(nn.Module):
     def __init__(
         self,
         global_dim: int = 42,
-        fighter_dim: int = 156,
+        fighter_dim: int = 163,
         action_dim: int = 34,
         monster_vocab_size: int = 64,
         move_vocab_size: int = 256,

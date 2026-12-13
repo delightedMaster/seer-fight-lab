@@ -323,7 +323,7 @@ export function buildMetaBatch9A(h) {
           if (c.target.hp > 0) applied = putStatus(c, 'foe', sid, null) || applied;
         }
         if (applied) return true;
-      } else return false;
+      }
       const amt = Math.floor(c.target.maxHp / a[0]);
       const {removed, gained} = h.skillDrain(c, c.target, amt);
       h.logDrain(c, removed, gained);

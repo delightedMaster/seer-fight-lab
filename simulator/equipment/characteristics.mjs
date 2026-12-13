@@ -158,6 +158,12 @@ export const FIXED_CHARACTERISTICS_36P = Object.freeze({
   4358: 'jingshen',  // 杰特洛（特攻精神）
   3886: 'jianying',  // 冰魄·柯尔德（坚硬）
   3507: 'qiangxi',   // 冥王·苍月影（强袭）
+  // Batch 14 (+5 sparring monsters = 75 total)
+  4510: 'jianying',  // 卫岳（双攻均衡高双防站场坚硬）
+  4840: 'jingshen',  // 霞冠·星礼（特攻精神）
+  4853: 'jingshen',  // 梅赫维特（特攻精神）
+  4355: 'jingshen',  // 终末大天使（特攻精神）
+  4648: 'qiangxi',   // 星光·鲁斯王（全技能必爆物攻强袭）
 });
 
 export function characteristicById(id) {

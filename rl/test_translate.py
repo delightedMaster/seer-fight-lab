@@ -232,7 +232,7 @@ class TranslateTests(unittest.TestCase):
             expected.parent.name in ("sports", "wild")
             or expected.parent.name.endswith(("v5_refresh_300upd", "v5_dualpool", "v4_h6"))
         )
-        allowed_dims = {(42, 156, 34), (34, 122, 34)} if is_modern else {(34, 112, 34)}
+        allowed_dims = {(42, 163, 34), (42, 156, 34), (34, 122, 34)} if is_modern else {(34, 112, 34)}
 
         battle = _sample_battle()
         mid_base = {k: v for k, v in battle.items() if k != "result"}
@@ -797,6 +797,118 @@ class TranslateTests(unittest.TestCase):
         self.assertAlmostEqual(self0_t2[111], 0.0, places=5)             # 觉醒 expired
         self.assertAlmostEqual(foe0_t2[108], 0.0, places=5)              # 三色龙鳞 cleared
         self.assertAlmostEqual(foe0_t2[109], 0.0, places=5)              # 白龙鳞 cleared
+
+    def test_batch14_server_signs_sync_and_expiry(self):
+        """Batch 14 server signs (45/46/97/141/142) translate into fighter obs [156..162] and clear on expiry."""
+        battle = {
+            "battle_id": 214,
+            "be_challenged": 0,
+            "players": {
+                "player": {
+                    "user_id": 1,
+                    "suit": {"id": 447, "name": "晨曦之星战甲"},
+                    "pets": [
+                        {
+                            "pet_id": 4510, "name": "卫岳", "level": 100, "hp": 1040, "max_hp": 1040,
+                            "catch_time": 1401,
+                            "skills": [
+                                {"id": 36613, "pp": 5}, {"id": 36614, "pp": 5},
+                                {"id": 28316, "pp": 5}, {"id": 28317, "pp": 5}, {"id": 28318, "pp": 1},
+                            ],
+                        },
+                        {
+                            "pet_id": 4853, "name": "梅赫维特", "level": 100, "hp": 1080, "max_hp": 1080,
+                            "catch_time": 1402,
+                            "skills": [{"id": 38171, "pp": 20}, {"id": 29215, "pp": 5}],
+                        },
+                    ],
+                },
+                "enemy": {
+                    "user_id": 2,
+                    "suit": {"id": 462, "name": "影翼裁决"},
+                    "pets": [
+                        {
+                            "pet_id": 4853, "name": "梅赫维特", "level": 100, "hp": 1080, "max_hp": 1080,
+                            "catch_time": 2401,
+                            "skills": [{"id": 38171, "pp": 20}],
+                        },
+                        {
+                            "pet_id": 4648, "name": "星光·鲁斯王", "level": 100, "hp": 1100, "max_hp": 1100,
+                            "catch_time": 2402,
+                            "skills": [{"id": 37383, "pp": 20}],
+                        },
+                    ],
+                },
+            },
+            "events": [{"type": "battle_begin", "player_pet": 4510, "enemy_pet": 4853}],
+            "turns": [
+                {
+                    "turn": 1,
+                    "actions": [
+                        {"action_type": "skill", "side": "player", "skill_id": 28316, "damage": 0, "priority": 0},
+                        {"action_type": "skill", "side": "enemy", "skill_id": 38171, "damage": 120, "priority": 3},
+                    ],
+                    "hp": {
+                        "player": {"pet_id": 4510, "hp": 920, "max_hp": 1040},
+                        "enemy": {"pet_id": 4853, "hp": 1080, "max_hp": 1080},
+                    },
+                    "state": {
+                        "player": {
+                            "pet_id": 4510, "hp": 920, "max_hp": 1040,
+                            "signs": [
+                                {"id": 45, "lv": 50, "rounds": 0, "sp_value": 0},    # 拥君之盾
+                                {"id": 46, "lv": 25, "rounds": 0, "sp_value": 0},    # 绝缘之罩
+                                {"id": 97, "lv": 2, "rounds": 0, "sp_value": 0},     # 星海之浸 2回合
+                                {"id": 141, "lv": 1, "rounds": 0, "sp_value": 0},    # 曝
+                            ],
+                        },
+                        "enemy": {
+                            "pet_id": 4853, "hp": 1080, "max_hp": 1080,
+                            "signs": [
+                                {"id": 142, "lv": 0, "rounds": 0, "sp_value": 2324}, # 4句唱词
+                                {"id": 100, "lv": 2, "rounds": 0, "sp_value": 0},    # 次数免控
+                            ],
+                        },
+                    },
+                },
+                {
+                    "turn": 2,
+                    "actions": [
+                        {"action_type": "skill", "side": "player", "skill_id": 36613, "damage": 200, "priority": 0},
+                        {"action_type": "skill", "side": "enemy", "skill_id": 38171, "damage": 120, "priority": 3},
+                    ],
+                    "hp": {
+                        "player": {"pet_id": 4510, "hp": 800, "max_hp": 1040},
+                        "enemy": {"pet_id": 4853, "hp": 880, "max_hp": 1080},
+                    },
+                    "state": {
+                        "player": {"pet_id": 4510, "hp": 800, "max_hp": 1040, "signs": []},
+                        "enemy": {"pet_id": 4853, "hp": 880, "max_hp": 1080, "signs": []},
+                    },
+                },
+            ],
+        }
+
+        with CaptureTranslator() as tr:
+            live_t1 = tr.encode_live({**battle, "turns": battle["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}}, side="player", obs_mode="live")
+            live_t2 = tr.encode_live({**battle, "turns": battle["turns"][:2], "_live": {"trigger": "turn_end", "turn": 2}}, side="player", obs_mode="live")
+
+        self0 = live_t1["obs"]["fighters"][0]
+        foe0 = live_t1["obs"]["fighters"][2]
+        self.assertEqual(len(self0), 163)
+        self.assertAlmostEqual(self0[156], 1.0, places=5)       # Sign 45 拥君之盾
+        self.assertAlmostEqual(self0[157], 1.0, places=5)       # Sign 46 绝缘之罩
+        self.assertAlmostEqual(self0[159], 1.0, places=5)       # Sign 141 曝
+        self.assertAlmostEqual(self0[161], 2 / 3, places=5)     # Sign 97 星海之浸 (2/3)
+        self.assertAlmostEqual(foe0[160], 1.0, places=5)        # Sign 142 唱词 (sp_value=2324 -> 4/4)
+        self.assertGreater(foe0[23], 0.0)                       # Sign 100 次数免控 -> chargeImm
+
+        # Authoritative signs=[] clears all transient Batch 14 signs
+        self0_t2 = live_t2["obs"]["fighters"][0]
+        foe0_t2 = live_t2["obs"]["fighters"][2]
+        for idx in (156, 157, 159, 161):
+            self.assertAlmostEqual(self0_t2[idx], 0.0, places=5)
+        self.assertAlmostEqual(foe0_t2[160], 0.0, places=5)
 
 
 if __name__ == "__main__":

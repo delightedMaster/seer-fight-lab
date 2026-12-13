@@ -195,10 +195,11 @@ def main() -> None:
                     r0 = sr0.get((k, 0))
                     if r0 is not None:
                         probs0 = np.asarray(r0["probs"], dtype=np.float32)
-                        wp0 = float(r0.get("search_win_prob", r0.get("win_prob", 0.5)))
+                        wp0 = float(r0.get("nash_win_prob", r0.get("search_win_prob", r0.get("win_prob", 0.5))))
                         val0 = max(-1.0, min(1.0, 2.0 * wp0 - 1.0))
                         before_len = len(ep_bufs[k])
-                        _append_step(ep_bufs[k], obs0, k, probs0, val0)
+                        # Blunder replay only retains rescued wins -> policy-only (value_weight=0.0) so value head never inflates!
+                        _append_step(ep_bufs[k], obs0, k, probs0, val0, value_weight=0.0)
 
                         if step_i == 0 and len(ep_bufs[k]) > before_len:
                             orig_v = batch_jobs[k]["orig_val"]
