@@ -33,6 +33,7 @@ import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effec
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
+import {runRegisteredOnLeave} from './traits/spirit-helpers.mjs';
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentuDivine, shentuSwitchLock, hasQiaoCritGuard, consumeQiaoCritGuard} from './traits/meta-ops.mjs';
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
@@ -1340,6 +1341,7 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
     delete f.traitState['lusiwang:starSea'];
     delete f.traitState['archangel:zeroAtk'];
   }
+  runRegisteredOnLeave(f, switchCtx);
   if (switchCtx?.foe?.effects?.length) {
     switchCtx.foe.effects = switchCtx.foe.effects.filter(e => !e.spec?.boundToCaster);
   }

@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "checkJs": false,
+    "allowJs": true,
+    "noEmit": true
+  },
+  "include": [
+    "simulator/**/*.mjs",
+    "rl/**/*.mjs"
+  ],
+  "exclude": [
+    "node_modules",
+    ".tmp",
+    "data",
+    "simulator/_scratch*.mjs",
+    "rl/_scratch*.mjs"
+  ]
+}

@@ -8,13 +8,8 @@ import {effectiveMaxHpOf} from './meta-ops-b10a.mjs';
 
 export function ensureTs(f) {
   if (!f || typeof f !== 'object') return {};
-  if (f.traitState && typeof f.traitState === 'object') {
-    if (!f.ts || typeof f.ts !== 'object') f.ts = f.traitState;
-    return f.traitState;
-  }
-  if (!f.ts || typeof f.ts !== 'object') f.ts = {};
-  f.traitState = f.ts;
-  return f.ts;
+  if (!f.traitState || typeof f.traitState !== 'object') f.traitState = {};
+  return f.traitState;
 }
 
 export function isPvp(ctx) {
