@@ -5,33 +5,11 @@ import {PRIMITIVES, knownPrimitive, validatePrimitive} from './primitives.mjs';
 import {parseEffects} from '../effects/validation.mjs';
 import {ENGINE_HOOKS, ENGINE_PASSIVE_OPS, tickTimedShields} from './engine-ops.mjs';
 import {STATEFUL_HOOKS} from './stateful-ops.mjs';
-import {META_PASSIVE_OPS, hasGammaCritGuard} from './meta-ops.mjs';
-import {META_B2A_PASSIVE_OPS, metaBatch2ABlocks} from './meta-ops-b2a.mjs';
-import {metaBatch2BBlocks} from './meta-ops-b2b.mjs';
+import {META_PASSIVE_OPS} from './meta-ops.mjs';
+import {META_B2A_PASSIVE_OPS} from './meta-ops-b2a.mjs';
 import {META_B3A_PASSIVE_OPS} from './meta-ops-b3a.mjs';
-import {metaBatch3BBlocks} from './meta-ops-b3b.mjs';
-import {metaBatch4BBlocks} from './meta-ops-b4b.mjs';
-import {metaBatch5Blocks} from './meta-ops-b5.mjs';
-import {metaBatch7BBlocksStatus} from './meta-ops-b7b.mjs';
-import {suojieBlocksStatus, moruierBlocksStatus, moruierBlocksStatDown} from './meta-ops-b9a.mjs';
-import {zhaoyunBlocksStatus, xieyanBlocksStatus, xieyanBlocksStatDown} from './meta-ops-b9b.mjs';
-import {
-  puniBlocksStatus,
-  puniBlocksStatDown,
-  guangtangBlocksStatDown,
-  qilingBlocksStatus,
-  qilingBlocksStatDown,
-} from './meta-ops-b10a.mjs';
-import {isSishaGuilingActive} from './meta-ops-b11a.mjs';
-import {yingzhengBlocksStatus} from './meta-ops-b11b.mjs';
-import {
-  kenzhateBlocksStatus,
-  kenzhateBlocksStatDown,
-  xinghuangBlocksStatus,
-  xinghuangBlocksStatDown,
-} from './meta-ops-b12a.mjs';
-import {kongyuanBlocksStatus, gelaonsiImmuneStatus} from './meta-ops-b12b.mjs';
-import {metaBatch14Blocks} from './meta-ops-b14.mjs';
+import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
+import './meta-rules.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -409,46 +387,15 @@ function spendCharge(fighter, path) {
  * caller never draws. A blocking 次数类 window spends one charge. `turn`: {move: the foe's move, movedFirst: holder's order}.
  */
 export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false, activeToxic = false} = {}) {
-  // 芳馨之祝（3613 遗愿）：可赋予任意队友（即便无魂印），先于 traits 判空检查
-  if (kind === 'status' && !bossOnly && moruierBlocksStatus(fighter, battle)) return true;
-  // 4444 百罗鬼帝 四杀鬼囹：4 回合内双方无法附加异常状态（全局场域，先于 traits 判空检查）
-  if (kind === 'status' && !bossOnly && (battle?.boss ?? 0) === 0 && isSishaGuilingActive(battle)) return true;
-  // 3291 瀚宇星皇 星皇之佑（首发 3 回合免控免弱，可赋予任意队友，boss 有效）
-  if (!bossOnly && kind === 'status' && xinghuangBlocksStatus(fighter, battle)) return true;
-  if (!bossOnly && kind === 'statDown' && xinghuangBlocksStatDown(fighter, battle)) return true;
-  // 3407 格劳恩斯觉醒 九劫之痕/百炼之炎（下场可继承给队友 1 回合，先于 traits 判空检查）
-  if (kind === 'status' && !bossOnly && (battle?.boss ?? 0) === 0 && gelaonsiImmuneStatus(fighter, id, battle)) return true;
-  if (!fighter?.traits?.length) return false;
-  if (kind === 'statDown' && !bossOnly && (battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch2ABlocks(fighter, kind)) return true;
-  if (!bossOnly && metaBatch2BBlocks(fighter, kind, random)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, kind, battle)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, kind, id)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, kind, battle)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0 && kind === 'status' && metaBatch7BBlocksStatus(fighter, id, battle)) return true;
-  if (!bossOnly && (battle?.boss ?? 0) === 0) {
-    if (kind === 'status') {
-      if (suojieBlocksStatus(fighter, id)) return true;
-      if (zhaoyunBlocksStatus(fighter, battle)) return true;
-      if (xieyanBlocksStatus(fighter, battle, {isActiveToxic: activeToxic})) return true;
-      if (yingzhengBlocksStatus(fighter, id, battle)) return true;
-      if (kenzhateBlocksStatus(fighter, battle)) return true;
-      if (kongyuanBlocksStatus(fighter, id, battle)) return true;
-      if (metaBatch14Blocks(fighter, foe, battle, kind, id)) return true;
-    } else if (kind === 'statDown') {
-      if (moruierBlocksStatDown(fighter, battle)) return true;
-      if (xieyanBlocksStatDown(fighter, battle)) return true;
-      if (guangtangBlocksStatDown(fighter, battle)) return true;
-      if (kenzhateBlocksStatDown(fighter, battle)) return true;
-    }
-  }
-  // 圣灵谱尼（圣洁，boss有效）与启灵元神（神启，boss有效）
-  if (kind === 'status') {
-    if (puniBlocksStatus(fighter)) return true;
-    if (qilingBlocksStatus(fighter, battle)) return true;
-  } else if (kind === 'statDown') {
-    if (puniBlocksStatDown(fighter)) return true;
-    if (qilingBlocksStatDown(fighter, battle)) return true;
+  if (!bossOnly) {
+    const query = {fighter, foe, battle, kind, id, random, activeToxic};
+    if (kind === 'status' && queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, query)) return true;
+    if (kind === 'statDown' && queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN_GLOBAL, query)) return true;
+    if (!fighter?.traits?.length) return false;
+    if (kind === 'status' && queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS, query)) return true;
+    if (kind === 'statDown' && queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN, query)) return true;
+  } else if (!fighter?.traits?.length) {
+    return false;
   }
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {

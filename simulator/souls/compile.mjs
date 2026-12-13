@@ -1,6 +1,8 @@
 // Closed, whole-description grammar. Every clause must match; no NLP candidate
 // or unmatched remainder is executable. All numbers remain literal parameters.
 import {validateTraits} from '../traits/index.mjs';
+import {registerSoulCompiler, unregisterSoulCompiler, runRegisteredSoulCompilers, listSoulCompilers} from './compiler-registry.mjs';
+export {registerSoulCompiler, unregisterSoulCompiler, listSoulCompilers};
 import {parsePermanentStat, PERMANENT_STAT_OP} from './grammar-stat-bonus.mjs';
 import {timedClause} from './grammar-timed.mjs';
 import {damageAtom, damagePrefix, triggerClause, stripSoulNamePrefix} from './grammar-damage.mjs';
@@ -29,6 +31,25 @@ import {compileMetaBatch11Soul} from './grammar-meta-batch11.mjs'; // meta batch
 import {compileMetaBatch12Soul} from './grammar-meta-batch12.mjs'; // meta batch 12 sparring souls (4749, 3291, 4732, 4942, 4586, 3407, 4622, 4761)
 import {compileMetaBatch13Soul} from './grammar-meta-batch13.mjs'; // meta batch 13 sparring souls (4358, 3886, 3507)
 import {compileMetaBatch14Soul} from './grammar-meta-batch14.mjs'; // meta batch 14 sparring souls (4510, 4840, 4853, 4355, 4648)
+
+// Register built-in soul compilers in exact deterministic priority order.
+// Future batches (Batch 15+) may call registerSoulCompiler() directly without editing compile.mjs.
+[
+  ['glory', compileGlorySoul, 10],
+  ['meta-batch1', compileMetaBatch1Soul, 20],
+  ['meta-batch2', compileMetaBatch2Soul, 30],
+  ['meta-batch3', compileMetaBatch3Soul, 40],
+  ['meta-batch4', compileMetaBatch4Soul, 50],
+  ['meta-batch5', compileMetaBatch5Soul, 60],
+  ['meta-batch7', compileMetaBatch7Soul, 70],
+  ['meta-batch8', compileMetaBatch8Soul, 80],
+  ['meta-batch9', compileMetaBatch9Soul, 90],
+  ['meta-batch10', compileMetaBatch10Soul, 100],
+  ['meta-batch11', compileMetaBatch11Soul, 110],
+  ['meta-batch12', compileMetaBatch12Soul, 120],
+  ['meta-batch13', compileMetaBatch13Soul, 130],
+  ['meta-batch14', compileMetaBatch14Soul, 140],
+].forEach(([id, fn, priority]) => registerSoulCompiler(id, fn, {priority}));
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
 export const DAMAGE_HEAL_ASSUMPTION = '源说明未区分伤害类型；本模型只按攻击直接造成的实际 HP 损失回血，在技能附加效果前结算，不含护盾吸收、溢出伤害、粉伤、真伤及异常跳伤。';
@@ -245,75 +266,10 @@ function useTiming(part,parsed){
 export function compileSoulText(source) {
   const text=stripSoulNamePrefix(stripVersionLabels(normalizeSoulText(source))); // batch 29 step 2: leading monster names
   if(!text)return {supported:false,reason:'魂印说明为空',rules:[],families:[]};
-  const glory=compileGlorySoul(text);
-  if(glory){
-    try{validateTraits(glory.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return glory;
-  }
-  const meta1=compileMetaBatch1Soul(text);
-  if(meta1){
-    try{validateTraits(meta1.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta1;
-  }
-  const meta2=compileMetaBatch2Soul(text);
-  if(meta2){
-    try{validateTraits(meta2.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta2;
-  }
-  const meta3=compileMetaBatch3Soul(text);
-  if(meta3){
-    try{validateTraits(meta3.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta3;
-  }
-  const meta4=compileMetaBatch4Soul(text);
-  if(meta4){
-    try{validateTraits(meta4.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta4;
-  }
-  const meta5=compileMetaBatch5Soul(text);
-  if(meta5){
-    try{validateTraits(meta5.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta5;
-  }
-  const meta7=compileMetaBatch7Soul(text);
-  if(meta7){
-    try{validateTraits(meta7.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta7;
-  }
-  const meta8=compileMetaBatch8Soul(text);
-  if(meta8){
-    try{validateTraits(meta8.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta8;
-  }
-  const meta9=compileMetaBatch9Soul(text);
-  if(meta9){
-    try{validateTraits(meta9.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta9;
-  }
-  const meta10=compileMetaBatch10Soul(text);
-  if(meta10){
-    try{validateTraits(meta10.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta10;
-  }
-  const meta11=compileMetaBatch11Soul(text);
-  if(meta11){
-    try{validateTraits(meta11.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta11;
-  }
-  const meta12=compileMetaBatch12Soul(text);
-  if(meta12){
-    try{validateTraits(meta12.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta12;
-  }
-  const meta13=compileMetaBatch13Soul(text);
-  if(meta13){
-    try{validateTraits(meta13.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta13;
-  }
-  const meta14=compileMetaBatch14Soul(text);
-  if(meta14){
-    try{validateTraits(meta14.rules);}catch(e){return {supported:false,reason:`规则参数无效：${e.message}`,rules:[],families:[]};}
-    return meta14;
+  const registered = runRegisteredSoulCompilers(text);
+  if (registered) {
+    try { validateTraits(registered.rules); } catch (e) { return {supported: false, reason: `规则参数无效：${e.message}`, rules: [], families: []}; }
+    return registered;
   }
   // These markers change scope/activation. Never discard them as formatting. A clause containing one is only
   // executable when the engine grammar (grammar-engine.mjs, `engine: true`) models it explicitly.

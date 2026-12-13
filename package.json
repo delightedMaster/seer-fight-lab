@@ -10,7 +10,7 @@
     "audit": "node simulator/audit-coverage.mjs",
     "audit:meta": "node simulator/audit-meta.mjs",
     "audit:static": "node simulator/audit-static.mjs",
-    "test:unit": "node --test \"simulator/tests/core/{battle-mechanics,builds-moves,damage-pipeline,damage-result-and-lifecycle,engine-team,equipment-cultivation,p0-fixes,p1-roster-36sp,p1-teacher-audit,p1-timing-gems,strategy}.test.mjs\" \"simulator/tests/effects/*.test.mjs\" \"simulator/tests/souls/*.test.mjs\" \"simulator/tests/meta/*.test.mjs\" rl/bridge.test.mjs",
+    "test:unit": "node --test \"simulator/tests/core/{battle-mechanics,builds-moves,damage-pipeline,damage-result-and-lifecycle,engine-team,equipment-cultivation,kernel-rules-events,p0-fixes,p1-roster-36sp,p1-teacher-audit,p1-timing-gems,strategy}.test.mjs\" \"simulator/tests/effects/*.test.mjs\" \"simulator/tests/souls/*.test.mjs\" \"simulator/tests/meta/*.test.mjs\" rl/bridge.test.mjs",
     "audit:souls": "node simulator/audit-souls.mjs"
   }
 }
