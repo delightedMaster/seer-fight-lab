@@ -2,6 +2,9 @@
 // 灵巢之主·索杰德尔 (4599 / effectIcon:1805), 混沌魔君索伦森 (3414 / effectIcon:728),
 // 芳馨·茉蕊儿觉醒 (3613 / effectIcon:1825).
 import {STAT_KEYS, applyChanneledDamage, clearStageSign, hasStatUp} from '../effects/ops.mjs';
+import {registerStayStateKeys} from './spirit-helpers.mjs';
+
+registerStayStateKeys(['soren:atkBlock', 'soren:red50Round']);
 import {STATUS_DEFS, applyStatus} from '../statuses.mjs';
 import {hasLockStatUp} from '../effects/spec-op-handlers.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';

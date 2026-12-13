@@ -1,4 +1,8 @@
 // Meta Batch 10B soul primitives & helpers:
+import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
+
+registerStayStateKeys(['leoZhoubian', 'leoZhoubianEntryRound']);
+registerOnLeaveHandler('b10b:gelaorui', f => gelaoruiClearOnLeave(f));
 // #4808 讳迹·米修莉 (effectIcon:1999)
 // #4125 洪荒·列奥尼达进阶 (effectIcon:2051)
 // #4004 圣光格劳瑞进阶 (effectIcon:2121)

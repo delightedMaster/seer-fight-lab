@@ -1,20 +1,31 @@
 /**
- * Shared, zero-dependency authoring helpers & extensible lifecycle registry for spirit modules.
+ * Shared, zero-dependency authoring helpers & extensible scoped-state lifecycle registry.
  *
- * New spirit batches (Batch 15+) should import these helpers instead of duplicating
- * defensive ctx/state boilerplate or modifying `engine.mjs` for switch-out state cleanup.
+ * Scopes aligned with Seer round timings (`docs/mechanics-reference/timings/时点一览.md`):
+ *   - `skill` : cleared at the end of a single skill execution (`clearRegisteredSkillState`)
+ *   - `turn`  : cleared at round-end (`clearRegisteredTurnState`)
+ *   - `stay`  : cleared automatically when a fighter leaves the field (`runRegisteredOnLeave`)
+ *   - `battle`: unregistered keys persist across switch-out for the whole match
+ *
+ * New spirit batches (Batch 15+) should register keys/handlers here in their own file
+ * instead of adding imports or cleanup code to `simulator/engine.mjs`.
  */
 
 /** @typedef {import('../types.mjs').Fighter} Fighter */
 /** @typedef {import('../types.mjs').BattleState} BattleState */
 /** @typedef {import('../types.mjs').TraitHookContext} TraitHookContext */
 
-/**
- * Declarative registry of `fighter.traitState` keys that must be cleared automatically
- * whenever a fighter leaves the field (voluntary switch or expel).
- * @type {Set<string>}
- */
+/** @type {Set<string>} */
 export const STAY_STATE_KEYS = new Set();
+
+/** @type {Set<string>} */
+export const STAY_STATE_PREFIXES = new Set();
+
+/** @type {Set<string>} */
+export const TURN_STATE_KEYS = new Set();
+
+/** @type {Set<string>} */
+export const SKILL_STATE_KEYS = new Set();
 
 /**
  * Named custom on-leave handlers executed automatically inside `resetFighterOnSwitchOut`.
@@ -23,18 +34,46 @@ export const STAY_STATE_KEYS = new Set();
  */
 const ON_LEAVE_HANDLERS = new Map();
 
-/**
- * Register one or more `fighter.traitState` keys to be automatically deleted on switch-out.
- * @param {string | Iterable<string>} keys
- */
-export function registerStayStateKeys(keys) {
+function addKeys(targetSet, keys) {
   if (typeof keys === 'string') {
-    STAY_STATE_KEYS.add(keys);
+    if (keys.length > 0) targetSet.add(keys);
     return;
   }
   for (const key of keys || []) {
-    if (typeof key === 'string' && key.length > 0) STAY_STATE_KEYS.add(key);
+    if (typeof key === 'string' && key.length > 0) targetSet.add(key);
   }
+}
+
+/**
+ * Register one or more `fighter.traitState` keys to be automatically deleted on switch-out (`scope: 'stay'`).
+ * @param {string | Iterable<string>} keys
+ */
+export function registerStayStateKeys(keys) {
+  addKeys(STAY_STATE_KEYS, keys);
+}
+
+/**
+ * Register one or more `fighter.traitState` key prefixes (e.g. `'se906:'`) to be deleted on switch-out.
+ * @param {string | Iterable<string>} prefixes
+ */
+export function registerStayStatePrefixes(prefixes) {
+  addKeys(STAY_STATE_PREFIXES, prefixes);
+}
+
+/**
+ * Register `fighter.traitState` keys to be automatically deleted at round-end (`scope: 'turn'`).
+ * @param {string | Iterable<string>} keys
+ */
+export function registerTurnStateKeys(keys) {
+  addKeys(TURN_STATE_KEYS, keys);
+}
+
+/**
+ * Register `fighter.traitState` keys to be automatically deleted after a single skill resolves (`scope: 'skill'`).
+ * @param {string | Iterable<string>} keys
+ */
+export function registerSkillStateKeys(keys) {
+  addKeys(SKILL_STATE_KEYS, keys);
 }
 
 /**
@@ -57,7 +96,29 @@ export function listOnLeaveHandlers() {
 }
 
 /**
- * Execute all registered stay-state key cleanups and custom on-leave handlers.
+ * Clear all `scope: 'skill'` keys on `fighter.traitState`.
+ * @param {Fighter | null | undefined} fighter
+ */
+export function clearRegisteredSkillState(fighter) {
+  if (!SKILL_STATE_KEYS.size || !fighter?.traitState) return;
+  for (const key of SKILL_STATE_KEYS) {
+    if (key in fighter.traitState) delete fighter.traitState[key];
+  }
+}
+
+/**
+ * Clear all `scope: 'turn'` keys on `fighter.traitState`.
+ * @param {Fighter | null | undefined} fighter
+ */
+export function clearRegisteredTurnState(fighter) {
+  if (!TURN_STATE_KEYS.size || !fighter?.traitState) return;
+  for (const key of TURN_STATE_KEYS) {
+    if (key in fighter.traitState) delete fighter.traitState[key];
+  }
+}
+
+/**
+ * Execute all registered stay-state key/prefix cleanups and custom on-leave handlers.
  * Called once inside `resetFighterOnSwitchOut` in `simulator/engine.mjs`.
  * @param {Fighter} fighter
  * @param {Object | null} [switchCtx]
@@ -67,6 +128,16 @@ export function runRegisteredOnLeave(fighter, switchCtx = null) {
   if (fighter.traitState && typeof fighter.traitState === 'object') {
     for (const key of STAY_STATE_KEYS) {
       if (key in fighter.traitState) delete fighter.traitState[key];
+    }
+    if (STAY_STATE_PREFIXES.size > 0) {
+      for (const k of Object.keys(fighter.traitState)) {
+        for (const prefix of STAY_STATE_PREFIXES) {
+          if (k.startsWith(prefix)) {
+            delete fighter.traitState[k];
+            break;
+          }
+        }
+      }
     }
   }
   for (const handler of ON_LEAVE_HANDLERS.values()) {

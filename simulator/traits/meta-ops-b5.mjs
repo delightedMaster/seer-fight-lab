@@ -1,5 +1,6 @@
 // Meta Batch 5 soul primitives: 圣光灵神SP (13311 / effectIcon:2162) — 神魂之器.
 import {hasStatusImmunity} from '../statuses.mjs';
+import {registerStayStateKeys} from './spirit-helpers.mjs';
 
 export const SHENHUN_INITIAL_ITEMS = Object.freeze(['status', 'statDown', 'percent', 'fixed']);
 export const SHENHUN_LABELS = Object.freeze({
@@ -206,3 +207,5 @@ export function installMetaB5Primitives(PRIMITIVES) {
     },
   });
 }
+
+registerStayStateKeys(['shenhun:activeFreeSlots', 'shenhun:nextFreeSlots']);

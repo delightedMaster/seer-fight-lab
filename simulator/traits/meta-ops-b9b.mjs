@@ -1,6 +1,11 @@
 // Meta Batch 9B soul primitives:
 // 赤胆游龙·赵云 (4421 / effectIcon:1638), 狂沙之主·萨特进阶 (4354 / effectIcon:2079), 圣谕邪魇 (4554 / effectIcon:1764).
 import {STAT_KEYS, addStage, applyChanneledDamage, hasStatUp, hasStatDown} from '../effects/ops.mjs';
+import {registerStayStateKeys} from './spirit-helpers.mjs';
+
+registerStayStateKeys([
+  'sate:dust', 'sate:lastFoeCat', 'sate:imm1', 'sate:highHpCapRound', 'sate:lowHpPrioRound', 'sate:gainDustBpeRound',
+]);
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
 
 function ensureTs(f) {

@@ -1,5 +1,8 @@
 // Meta Top 20 Batch 1 soul primitives & predicates (圣甲·盖亚 410, 艾夏拉 959, 伽玛星魂 1959, 柯尔霍德 2150).
 import {clearStageSign, applyChanneledDamage, clearMoveSlotsPp, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {registerStayStateKeys} from './spirit-helpers.mjs';
+
+registerStayStateKeys(['qiao:clearRoundAtk', 'qiao:lastCat', 'mark:qiaoFirst', 'mark:qiaoSamePrio']);
 import {STATUS_DEFS, applyStatus, applyStatusResult, hasOverclock, hasStatusImmunity} from '../statuses.mjs';
 import {mirrorCount} from '../effects/meta-batch1.mjs';
 import {shentuLayers, nimingLayers, gainNimingLayers, gainHuangguLayers} from '../effects/meta-batch1b.mjs';

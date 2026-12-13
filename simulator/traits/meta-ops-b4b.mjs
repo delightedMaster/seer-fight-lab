@@ -1,6 +1,9 @@
 // Meta Top 30 Batch 4B soul primitives:
 // 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973).
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
+import {registerStayStateKeys} from './spirit-helpers.mjs';
+
+registerStayStateKeys(['star:dialGuard', 'star:nextStarQiRound']);
 import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
 import {starDialTicks, isStarDialReturning, addDevilCurse, devilCurseLayers} from '../effects/meta-batch4b.mjs';
 import {liumengHasHope, liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';

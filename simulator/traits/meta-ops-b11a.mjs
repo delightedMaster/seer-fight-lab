@@ -5,6 +5,10 @@ import {
   STATUS_DEFS, applyStatus, applyStatusResult, clearStatus, engineStatusFromClient,
 } from '../statuses.mjs';
 import { effectiveMaxHpOf } from './meta-ops-b10a.mjs';
+import { registerStayStateKeys, registerOnLeaveHandler } from './spirit-helpers.mjs';
+
+registerStayStateKeys(['bailuoMarks', 'bailuoCursePierce', 'bailuo2473Used', 'tiantangOptimalRound']);
+registerOnLeaveHandler('b11a:keleifude', f => keleifudeClearOnLeave(f));
 
 // ---------- 内部通用工具函数 ----------
 function ensureTs(f) {
