@@ -72,7 +72,7 @@ export function buildMetaBatch6(h) {
 
   return {
     // =================== 圣光莫妮卡(觉) (3711) ===================
-    736: after((c, a) => {
+    736: {hooks: ['skillEffect'], apply(c, a) {
       const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
       if (clearStageSign(c.target, 'up')) {
         c.log(`${c.target.name} 的能力提升被清除`);
@@ -80,12 +80,11 @@ export function buildMetaBatch6(h) {
         h.grantTurn(c.self, 736, a[0], {spec: {op: 'blockStatus', actsOn: 'foe', chance: 100}});
         c.log(`${c.self.name} 消强成功，${a[0]} 回合内令 ${c.target.name} 属性技能无效`);
       }
-    }),
+    }},
     1485: after((c, a) => {
-      if (hasStatUp(c.target)) {
-        const s1 = eng(a[1]);
-        if (s1 && rollStatusChance(c, a[0]) && putStatus(c, 'foe', s1, null)) return;
-      }
+      if (!hasStatUp(c.target)) return;
+      const s1 = eng(a[1]);
+      if (s1 && rollStatusChance(c, a[0]) && putStatus(c, 'foe', s1, null)) return;
       const s2 = eng(a[3]);
       if (s2 && rollStatusChance(c, a[2])) putStatus(c, 'foe', s2, null);
     }),
@@ -150,7 +149,8 @@ export function buildMetaBatch6(h) {
 
     // =================== 混元天尊 (3788) ===================
     789: {hooks: ['skillEffect'], apply(c, a) {
-      if (c.clearRound(c.target).cleared > 0) {
+      const res = c.clearRound(c.target);
+      if (!res?.blocked && (res?.cleared ?? 0) > 0) {
         h.delayedAura(c, 789, a[0], {op: 'incoming', kind: 'attack', pct: -100}, c.target);
         h.delayedAura(c, 789, a[0], {op: 'incoming', kind: 'pink', pct: -100}, c.target);
         c.log(`${c.self.name} 断回合成功，${c.target.name} 下 ${a[0]} 回合受到的伤害翻倍`);
@@ -385,38 +385,43 @@ export function buildMetaBatch6(h) {
 
     // =================== 战之狂热·英卡洛斯 (3586) ===================
     2350: {
-      hooks: ['outgoing', 'afterAttack'],
+      hooks: ['skillEffect', 'afterAttackDamage'],
       apply(c, a) {
-        if (c.hook === 'outgoing') {
+        if (c.hook === 'skillEffect' && c.hit && c.strike) {
           const lost = Math.max(0, c.self.maxHp - c.self.hp);
           const noDown = !hasStatDown(c.target);
           const pct = noDown ? a[0] * 2 : a[0];
-          c.preReduceFloor = Math.max(c.preReduceFloor ?? 0, Math.floor((lost * pct) / 100));
-        } else if (c.hook === 'afterAttack') {
-          if (!hasStatDown(c.target) && (c.dealt ?? 0) > 0 && c.self.hp > 0) {
-            const g = h.skillHeal(c, c.self, c.dealt);
-            c.log(`${c.self.name} 虐饕伏苍斩将 ${c.dealt} 点攻击伤害恢复为 ${g} 点体力`);
+          c.strike.preReduceFloor = Math.max(c.strike.preReduceFloor ?? 0, Math.floor((lost * pct) / 100));
+          c.strike.heal2350 = noDown;
+        } else if (c.hook === 'afterAttackDamage') {
+          if (c.strike?.heal2350 && c.strikeDamage > 0 && c.self.hp > 0) {
+            const g = h.skillHeal(c, c.self, c.strikeDamage);
+            c.log(`${c.self.name} 虐饕伏苍斩将 ${c.strikeDamage} 点攻击伤害恢复为 ${g} 点体力`);
           }
         }
       },
     },
-    2353: after((c, a) => {
-      if ((c.self.shield ?? 0) > 0) {
-        const spent = c.self.shield;
-        c.self.shield = 0;
-        if (c.target.hp > 0) {
-          const d = h.hurt(c, c.target, {fixed: spent}, 'fixed');
-          c.log(`${c.self.name} 消耗 ${spent} 点护盾，附加 ${d} 点固定伤害`);
+    2353: {
+      hooks: ['skillEffect', 'afterAttackDamage'],
+      apply(c, a) {
+        if (!c.strike) return;
+        if (c.hook === 'skillEffect') {
+          if (!c.hit || c.self.hp <= 0) return;
+          if (c.self.shield > 0) {
+            c.strike.fixed2353 = c.self.shield;
+            c.self.shield = 0;
+            c.log(`${c.self.name} 消耗 ${c.strike.fixed2353} 点护盾`);
+          } else {
+            const spent = Math.min(Math.floor((c.self.maxHp * a[0]) / 100), c.self.hp - 1);
+            c.strike.fixed2353 = spent;
+            c.self.hp -= spent;
+            if (spent > 0) c.log(`${c.self.name} 消耗自身 ${spent} 点体力`);
+          }
+        } else if (c.strike.fixed2353 > 0 && c.target.hp > 0) {
+          const d = h.hurt(c, c.target, {fixed: c.strike.fixed2353}, 'fixed');
+          c.log(`${c.self.name} 虐饕伏苍斩附加 ${d} 点固定伤害`);
         }
-      } else if (c.self.hp > 1) {
-        const want = Math.floor((c.self.maxHp * a[0]) / 100);
-        const spent = Math.max(0, Math.min(want, c.self.hp - 1));
-        c.self.hp -= spent;
-        if (spent > 0 && c.target.hp > 0) {
-          const d = h.hurt(c, c.target, {fixed: spent}, 'fixed');
-          c.log(`${c.self.name} 消耗自身 ${spent} 点体力，附加 ${d} 点固定伤害`);
-        }
-      }
-    }),
+      },
+    },
   };
 }

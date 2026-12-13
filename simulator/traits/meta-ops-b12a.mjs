@@ -302,10 +302,10 @@ export function kenzhateTurnStart(...args) {
   const data = ctx?.data ?? ctx?.state?.data ?? null;
   const myMult = calcTypeEffectiveness(self.type, foe.type, data, ctx);
   const foeMult = calcTypeEffectiveness(foe.type, self.type, data, ctx);
-  if (myMult !== 1 && foeMult !== 1) {
+  if ((myMult > 1 && foeMult > 1) || (myMult < 1 && foeMult < 1)) {
     const round = getRound(ctx);
     ensureTs(self).kenzhateImmRound = round;
-    ctx?.log?.(`${self.name} 魂印生效（双向非1倍克制关系），当回合免疫异常状态与能力下降`);
+    ctx?.log?.(`${self.name} 魂印生效（互克/互微弱），当回合免疫异常状态与能力下降`);
     return true;
   }
   return false;

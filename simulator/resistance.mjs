@@ -160,5 +160,5 @@ export function extraDamageResistPct(target) {
 
 /** Defender's crit-damage resistance (0–100) including soul-granted extra resistance. */
 export function effectiveCritResist(target) {
-  return Math.min(100, (target?.critResist ?? 0) + extraDamageResistPct(target));
+  return Math.min(100, (target?.critResist ?? 0) + (target?.monsterId === 3586 ? 0 : extraDamageResistPct(target)));
 }

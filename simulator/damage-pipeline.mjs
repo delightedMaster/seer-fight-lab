@@ -25,6 +25,7 @@ import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from 
 import {younasi2254OutgoingMul, incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
 import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
+import {keerdeApplyIncomingSkillCap, keerdeOnSkillDamageReduced} from './traits/meta-ops-b13.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
 import {
   collectIncomingDefenseSpecs,
@@ -210,6 +211,7 @@ export function runAttackDamagePipeline({
   let traitAddReducePct = 0;
   let traitFlat = 0;
   let traitCap = null;
+  let keerde60Track = false;
   const firstMover = firstSide ?? order[0];
   const defTurnIndex = foeTurnIndex !== undefined ? foeTurnIndex : (firstMover === 1 - side ? 0 : 1);
   const defMovedFirst = foeMovedFirst !== undefined ? foeMovedFirst : (firstMover === 1 - side);
@@ -230,6 +232,7 @@ export function runAttackDamagePipeline({
     traitAddReducePct = guardCtx.reduceAddPct ?? 0;
     traitFlat = guardCtx.incomingFlat ?? 0;
     traitCap = guardCtx.damageCap ?? null;
+    keerde60Track = Boolean(guardCtx.keerde60Track);
   }
   traces.GUARD_DETECT = amount;
 
@@ -253,6 +256,7 @@ export function runAttackDamagePipeline({
     traitOutgoingMul: strike.traitOutgoingMul ?? 1,
     rawOutgoingMul: strike.rawOutgoingMul ?? 1,
   }).amount;
+  if (strike.doubleOnFailedStatus) amount *= 2;
   traces.AMP = amount;
 
   // 4. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 致命诅咒 id 23 / 武诛高半血 +50%，对变威力保持有效)
@@ -344,9 +348,8 @@ export function runAttackDamagePipeline({
   const gl2549Mul = gelaorui2549IncomingMul(target, state);
   if (gl2549Mul !== 1 && !bypassReduce) foeExtraMul *= gl2549Mul;
   // 4644 协议II·限 2150/2153（1次受攻伤-50%）与 4717 瞬影绝冥 2034（回合受攻伤减免）
+  if (amount > 0) foeExtraMul *= consumeIncomingHalfHit(target, log, null, bypassReduce);
   if (!bypassReduce) {
-    const halfMul = consumeIncomingHalfHit(target, log);
-    if (halfMul !== 1) foeExtraMul *= halfMul;
     const b11bInMul = incomingMulFromSpecs(target);
     if (b11bInMul !== 1) foeExtraMul *= b11bInMul;
     // 4761 琉梦 团队永久「希望」：受攻击伤害额外减少 25%
@@ -382,6 +385,20 @@ export function runAttackDamagePipeline({
   if (strike.foeReduceCapPct != null && preMitigate > 0) {
     const capFloor = Math.floor(preMitigate * selfPenaltyMul * (100 - strike.foeReduceCapPct) / 100);
     if (amount < capFloor) amount = capFloor;
+  }
+  // 3886 冰魄·柯尔德（1971）：记录此 60% 减伤减少的伤害值（<200 双方战阶末真伤；>200 且有寂杀之魄则对手冻伤 3 回合；===200 无事）
+  if (keerde60Track && !bypassReduce && preMitigate > 0) {
+    const keerdeEffMul = huotuPierce50 ? 0.7 : 0.4;
+    const withoutKeerdeMul = effTraitMul / keerdeEffMul;
+    const withoutKeerdeAmt = ignoreReducePct > 0 && ignoreReducePct < 100
+      ? (() => {
+          const afterFoe = applyDefensePct(reducePctSpecs, preMitigate, withoutKeerdeMul * effHalveMul * effFoeAuraMul * foeExtraMul, effTraitAddPct);
+          const restored = applyPartialIgnoreReduce(preMitigate, afterFoe, ignoreReducePct);
+          return selfPenaltyMul === 1 ? restored : Math.max(0, Math.floor(restored * selfPenaltyMul));
+        })()
+      : applyDefensePct(reducePctSpecs, preMitigate, withoutKeerdeMul * effHalveMul * effFoeAuraMul * foeExtraMul * selfPenaltyMul, effTraitAddPct);
+    const reducedByKeerde = Math.max(0, withoutKeerdeAmt - amount);
+    keerdeOnSkillDamageReduced(target, self, reducedByKeerde, state, log, null, random);
   }
   traces.REDUCE_PCT = amount;
 
@@ -421,10 +438,16 @@ export function runAttackDamagePipeline({
     amount = atkCap800;
     log(`${self.name} 受伤害上限限制，本次伤害不超过 ${atkCap800} 点`);
   }
+  // 3886 冰魄·柯尔德（1971）肃霜之禁：攻击方造成的技能伤害无法超过肃霜之禁点数（可被无视伤害限制穿透）
+  const sushuangCap = keerdeApplyIncomingSkillCap(state, self, target, amount, log, {ignoreDamageLimit: effectiveIgnoreCap});
+  if (sushuangCap.capped) {
+    amount = sushuangCap.amount;
+  }
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
   if (effectiveIgnoreCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
     log(`${self.name} 无视了伤害上限限制`);
   }
+  strike.damageCapped = amount < preCap;
   traces.CAP = amount;
 
   // Consume REDUCE_FLAT / REDUCE_PCT charges for hits reaching mitigation.

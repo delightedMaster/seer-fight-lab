@@ -1,6 +1,6 @@
 // Meta Top 30 Batch 4A skill SideEffects:
 // 帝录天锋 (4903), 帝皇铠甲 (4930), 魂帝·天循道 (3847), 圣灵守护奥斯卡 (3425), 魔灵王·斯摩亚蒂 (3541).
-import {STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown, typeComponents} from './ops.mjs';
+import {STAT_KEYS, applyChanneledDamage, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown, typeComponents} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
@@ -275,30 +275,17 @@ export function buildMetaBatch4A(h) {
       }
     }),
     1959: {
-      hooks: ['skillEffect', 'afterAttack'],
+      hooks: ['skillEffect'],
       apply(c, a) {
-        if (c.hook === 'skillEffect') {
-          const res = c.clearRound(c.target);
-          if (!res.blocked && res.cleared > 0) {
-            const sid = eng(a[1]);
-            if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) {
-              c.self._hit1959 = true;
-              return;
-            }
-          }
-          c.self._hit1959 = false;
-        } else if (c.hook === 'afterAttack') {
-          const hit = c.self._hit1959 === true;
-          delete c.self._hit1959;
-          if (!hit) {
-            // 未触发则下一次/本回合伤害翻倍标记
-            h.grantTurn(c.self, 1959, 1, {spec: {op: 'outgoingMul', a: 2, attacksOnly: true}});
-          }
-        }
+        if (!c.clearRound(c.target).cleared) return false;
+        const sid = eng(a[1]);
+        if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return true;
+        if (c.strike) c.strike.doubleOnFailedStatus = true;
+        return true;
       },
     },
     2231: after((c, a) => {
-      h.delayedAura(c, 2231, a[0], {op: 'customSkillAura', kind: 'selfHpPink', frac: a[1], attacksOnly: true});
+      h.delayedAura(c, 2231, a[0], {op: 'onHitSelfHpPink', frac: a[1], attacksOnly: true});
     }),
     2269: {
       hooks: ['voided'],
@@ -318,30 +305,18 @@ export function buildMetaBatch4A(h) {
           if (extra > 0) c.priorityAdd += extra;
           return extra > 0;
         }
-        if (extra <= 0) {
-          c.clearRound(c.target);
-          return true;
-        }
+        if (extra <= 0) return false;
         const pool = a.slice(1, 7).map(eng).filter(Boolean);
         const totalPicks = extra * Math.max(1, a[7]);
-        const baseTurns = Math.max(1, a[8]);
+        const baseTurns = Math.max(1, selfFifthPp - foeFifthPp);
         let any = false;
-        const appliedIds = [];
         if (pool.length) {
           const distinctCount = Math.min(pool.length, totalPicks);
           const chosen = h.pickSome(pool, distinctCount, c.random);
           for (const sid of chosen) {
             if (putStatus(c, 'foe', sid, baseTurns)) {
               any = true;
-              appliedIds.push(sid);
             }
-          }
-          // 若 PP 差推算次数超出异常池上限，将剩余步数的回合数累加至已附加异常上
-          const overflow = totalPicks - distinctCount;
-          for (let k = 0; k < overflow && appliedIds.length; k++) {
-            const sid = appliedIds[Math.floor(c.random() * appliedIds.length)];
-            const stEntry = (c.target.statuses || []).find(s => s.id === sid);
-            if (stEntry && stEntry.turns != null) stEntry.turns += baseTurns;
           }
         }
         if (!any) c.clearRound(c.target);
@@ -366,7 +341,7 @@ export function buildMetaBatch4A(h) {
       h.grantTurn(c.self, 1027, a[0], {spec: {op: 'customSkillAura', kind: 'noUpFixedDmg', amount: a[1]}});
     }),
     1303: after((c) => {
-      h.grantTurn(c.self, 1303, 4, {spec: {op: 'turnEndEmperorDrain'}});
+      h.skillGate(c, 1303, 4, {op: 'emperorDrain'});
       c.log(`${c.self.name} 开启 4 回合强效吸血（残血翻倍，满血回全队）`);
     }),
     1803: {
@@ -412,9 +387,10 @@ export function buildMetaBatch4A(h) {
     }),
     2527: after((c, a) => {
       const tot = wuxingTotalTurns(c.state);
-      const t = a[0] > 0 ? Math.min(5, Math.floor(tot / a[0]) * a[1]) : 0;
+      const t = a[0] > 0 ? Math.floor(tot / a[0]) * a[1] : 0;
       if (t > 0) {
-        h.grantTurn(c.self, 2527, t, {spec: {op: 'incoming', kind: 'pink', pct: 100}});
+        const ss = ensureSideState(c.state, c.side);
+        ss.armorPinkUntil = Math.max(ss.armorPinkUntil ?? 0, c.state.round + t - 1);
         c.log(`${c.self.name} 借五行印记 ${t} 回合内免疫固定与百分比伤害`);
       }
     }),
@@ -447,7 +423,9 @@ export function buildMetaBatch4A(h) {
         const cap = Math.floor((c.target.maxHp * a[2]) / 100);
         const amt = Math.min(cap, Math.floor(offDmg / Math.max(1, a[0])) * a[1]);
         if (amt > 0) {
-          const dealt = h.applyPink(c, c.target, amt);
+          // 实机验证（#13 冰凌·拥天对天启帝君/满抗性精灵均造成 100% 满额汲取）：
+          // SE 2532 属于直接体力汲取（direct），无视粉伤抗性与帝君之御，仍尊重锁血类致死存活。
+          const dealt = applyChanneledDamage(c, c.target, amt, 'direct');
           for (const mate of c.state.teams[side]) {
             if (mate !== c.self && mate.hp > 0) mate.hp = Math.min(mate.maxHp, mate.hp + dealt);
           }
@@ -497,41 +475,75 @@ export function buildMetaBatch4A(h) {
       }
     }},
     2057: after((c, a) => {
-      const isAdv = (c.rawFactor ?? 1) > 1;
+      // 天道宁论为属性技（Category=4），c.rawFactor 恒为 1，需按自身属性对对手属性的克制倍数判定是否为对手天敌
+      const isAdv = (c.effectiveness && c.state?.data && c.self?.type != null && c.target?.type != null)
+        ? c.effectiveness(c.self.type, c.target.type) > 1
+        : (c.rawFactor ?? 1) > 1;
       h.buffAll(c, isAdv ? a[0] * 2 : a[0], c.self);
     }),
     2058: prio((c) => {
-      if ((c.rawFactor ?? 1) > 1) c.priorityAdd += 1;
+      const isAdv = (c.effectiveness && c.state?.data && c.self?.type != null && c.target?.type != null)
+        ? c.effectiveness(c.self.type, c.target.type) > 1
+        : (c.rawFactor ?? 1) > 1;
+      if (isAdv) c.priorityAdd += 1;
     }),
-    2284: after((c, a) => {
-      if (c.target.hp <= 0) return false;
-      // 若对手不为普通系(8)则剥夺对手的系别，每剥夺1种单系别附1种控制异常；咽咎尸骸每剥夺1种单系别令本场咒骸魂契+50伤害
-      if (c.target.type === 8) return false;
-      const stripped = typeComponents(c.target.type, c.state?.data?.types ?? c.state?.data);
-      const count = Math.max(1, stripped.length);
-      if (!c.target.typeLocked) {
-        c.target.baseType ??= c.target.type;
-        c.target.type = 8;
-        c.log(`${c.self.name} 剥夺了 ${c.target.name} 的系别（变为普通系）`);
-      }
-      recordYanjiuTypeStrip(c.self, count, c.log);
-      const bonus = yanjiuBonusDamage(c.self);
-      let any = false;
-      for (let i = 0; i < count && c.target.hp > 0; i++) {
-        const sid = CTRL_IDS[Math.floor(c.random() * CTRL_IDS.length)];
-        const ok = sid && putStatus(c, 'foe', sid, null);
-        if (ok) {
-          any = true;
-        } else {
-          const eff = (stripped[i] != null && c.effectiveness) ? c.effectiveness(stripped[i], c.target.type) : 1;
-          const raw = Math.floor((a[1] + bonus) * eff);
+    2284: {
+      hooks: ['afterAttack', 'actionEnd'],
+      apply(c, a) {
+        if (c.hook === 'actionEnd') {
+          const rec = c.self?.traitState?.['hundi:zhouhai'];
+          if (!rec || rec.n <= 0 || !c.self || c.self.hp <= 0 || !c.target || c.target.hp <= 0) return false;
+          rec.n -= 1;
+          const bonus = yanjiuBonusDamage(c.self);
+          const types = Array.isArray(rec.types) && rec.types.length ? rec.types : [8];
+          const strippedType = types[(rec.idx ?? 0) % types.length];
+          rec.idx = (rec.idx ?? 0) + 1;
+          const eff = (strippedType != null && c.effectiveness) ? c.effectiveness(strippedType, c.target.type) : 1;
+          const base = rec.base ?? a?.[1] ?? 250;
+          const raw = Math.floor((base + bonus) * eff);
           const dealt = h.hurt(c, c.target, {fixed: raw}, 'fixed');
-          c.log(`${c.self.name} 触发咒骸魂契，附加 ${dealt} 点伤害（基础 ${a[1]} + 咽咎增益 ${bonus}）`);
-          if (dealt > 0) any = true;
+          c.log(`${c.self.name} 额外行动触发咒骸魂契，附加 ${dealt} 点伤害（基础 ${base} + 咽咎增益 ${bonus}，剩余 ${rec.n} 次）`);
+          if (rec.n <= 0) delete c.self.traitState['hundi:zhouhai'];
+          return dealt > 0;
         }
-      }
-      return any;
-    }),
+        if (c.target.hp <= 0) return false;
+        // 若对手不为普通系(8)则剥夺对手的系别，每剥夺1种单系别附1种不同控制异常；
+        // 每有1种异常状态未触发，自身下 a[0] 次行动结束后进行额外行动以触发咒骸魂契：附加 a[1] (+咽咎) 点所剥夺系别的伤害。
+        if (c.target.type === 8) return false;
+        const stripped = typeComponents(c.target.type, c.state?.data?.types ?? c.state?.data);
+        const count = Math.max(1, stripped.length);
+        if (!c.target.typeLocked) {
+          c.target.baseType ??= c.target.type;
+          c.target.type = 8;
+          c.log(`${c.self.name} 剥夺了 ${c.target.name} 的系别（变为普通系）`);
+        }
+        recordYanjiuTypeStrip(c.self, count, c.log);
+        const pickedControls = h.pickSome(CTRL_IDS, Math.min(count, CTRL_IDS.length), c.random);
+        let any = false;
+        const failedTypes = [];
+        for (let i = 0; i < count && c.target.hp > 0; i++) {
+          const sid = pickedControls[i];
+          const ok = sid && putStatus(c, 'foe', sid, null);
+          if (ok) {
+            any = true;
+          } else {
+            failedTypes.push(stripped[i] ?? stripped[0] ?? 8);
+          }
+        }
+        if (failedTypes.length > 0) {
+          const chargesPerFail = Math.max(1, a?.[0] ?? 1);
+          const totalCharges = failedTypes.length * chargesPerFail;
+          const st = ensureTs(c.self);
+          st['hundi:zhouhai'] = {
+            k: 'counter', a: 1, p: 0, l: 0, b: c.state?.round ?? 0, e: 0,
+            n: totalCharges, base: a?.[1] ?? 250, types: failedTypes, idx: 0,
+          };
+          c.log(`${c.self.name} 咒骸魂契蓄能：${failedTypes.length} 种异常未触发，下 ${totalCharges} 次行动结束后触发额外行动`);
+          any = true;
+        }
+        return any;
+      },
+    },
     2456: after((c, a) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
         c.self.hp = c.self.maxHp;
@@ -640,7 +652,7 @@ export function buildMetaBatch4A(h) {
     }),
     1162: after((c, a) => {
       h.grantTurn(c.self, 1162, a[0], {
-        spec: {op: 'turnEndStatusOrFlatGuard', chance: a[1], statusId: eng(a[2]), hits: a[4], reduce: a[5]},
+        spec: {op: 'hitStatusOrFlatGuard', chance: a[1], statusId: eng(a[2]), hits: a[4], reduce: a[5]},
       });
     }),
     2458: out((c) => {
@@ -655,7 +667,7 @@ export function buildMetaBatch4A(h) {
         const fv = c.target.stages[k] ?? 0;
         if (sv < fv) { c.self.stages[k] = fv; c.target.stages[k] = sv; }
       }
-      if (hasStatDown(c.target)) c.grantAttackImmune(c.self, {hits: a[0]});
+      if (hasStatDown(c.target)) h.grantTurn(c.self, 2459, null, {countBased: true, spec: {op: 'blockAttack', actsOn: 'foe', chance: 100, left: a[0]}});
       if (hasStatUp(c.self)) h.delayedAura(c, 2459, 1, {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true});
     }),
   };

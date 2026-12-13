@@ -74,6 +74,9 @@
     { "rank": 64, "id": 4586, "name": "空元行者",         "limit": "限3", "bp": 30636,  "winRate": 50.89, "soulId": "effectIcon:1791", "isAdv": 0, "tier": "限3",  "batch": 12, "coreMoveIds": [37004, 28535, 28534, 36998, 37005] },
     { "rank": 65, "id": 3407, "name": "格劳恩斯",         "limit": null,  "bp": 19235,  "winRate": 47.72, "soulId": "effectIcon:2093", "isAdv": 1, "tier": "限外", "role": "sparring", "batch": 12, "coreMoveIds": [38407, 25584, 29361, 38408, 38409] },
     { "rank": 66, "id": 4622, "name": "希拓",             "limit": "限2", "bp": 8755,   "winRate": 51.92, "soulId": "effectIcon:1829", "isAdv": 0, "tier": "限2",  "role": "sparring", "batch": 12, "coreMoveIds": [37218, 28659, 28660, 37221, 37222] },
-    { "rank": 67, "id": 4761, "name": "琉梦",             "limit": null,  "bp": 14827,  "winRate": 42.60, "soulId": "effectIcon:1972", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 12, "coreMoveIds": [37928, 29055, 29056, 37929, 37930] }
+    { "rank": 67, "id": 4761, "name": "琉梦",             "limit": null,  "bp": 14827,  "winRate": 42.60, "soulId": "effectIcon:1972", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 12, "coreMoveIds": [37928, 29055, 29056, 37929, 37930] },
+    {"rank": 68, "id": 4358, "name": "杰特洛", "soulId": "effectIcon:1905", "isAdv": 0, "coreMoveIds": [35809, 27933, 27934, 35813, 38358], "limit": null, "batch": 13, "role": "sparring"},
+    {"rank": 69, "id": 3886, "name": "冰魄·柯尔德", "soulId": "effectIcon:1971", "isAdv": 1, "coreMoveIds": [37809, 28973, 37810, 26781, 37811], "limit": null, "batch": 13, "role": "sparring"},
+    {"rank": 70, "id": 3507, "name": "冥王·苍月影", "soulId": "effectIcon:1718", "isAdv": 1, "coreMoveIds": [36573, 25848, 25849, 36574, 31481], "limit": null, "batch": 13, "role": "sparring"}
   ]
 }

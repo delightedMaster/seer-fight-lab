@@ -179,7 +179,7 @@ class TestPeakBPEngine(unittest.TestCase):
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 67)
+        self.assertEqual(len(roster), 70)
         by_id = {int(r["id"]): r for r in roster}
         for mid, expected_lim in [
             (4186, "ban"),
@@ -227,7 +227,7 @@ class TestPeakBPEngine(unittest.TestCase):
                     self.assertTrue(banned_idx.isdisjoint(bag), "Sports bag must never include banned pets")
 
         # Older 30p checkpoint safely maps out-of-range fighter_ids (>=31) to row 0 (unknown), not row 30
-        old_model = SeerEntityTransformer(monster_vocab_size=31, move_vocab_size=151, d_model=32, nhead=4, num_layers=1, dim_feedforward=64)
+        old_model = SeerEntityTransformer(global_dim=34, fighter_dim=122, monster_vocab_size=31, move_vocab_size=151, d_model=32, nhead=4, num_layers=1, dim_feedforward=64)
         old_model.eval()
         g = torch.zeros(1, 34)
         f = torch.zeros(1, 2, 122)
@@ -240,13 +240,15 @@ class TestPeakBPEngine(unittest.TestCase):
         self.assertTrue(torch.allclose(l_zero, l_oor))
         self.assertTrue(torch.allclose(v_zero, v_oor))
 
-        # load_state_dict_compat remaps expanded 30p -> 37p vocab rows by raw ID
-        new_model = SeerEntityTransformer(monster_vocab_size=38, move_vocab_size=190, d_model=32, nhead=4, num_layers=1, dim_feedforward=64)
+        # load_state_dict_compat remaps expanded 30p -> 37p vocab rows AND expands 34/122 -> 42/156 input cols cleanly
+        new_model = SeerEntityTransformer(global_dim=42, fighter_dim=156, monster_vocab_size=38, move_vocab_size=190, d_model=32, nhead=4, num_layers=1, dim_feedforward=64)
         src_meta = {"monster_vocab": {"4186": 1, "3311": 3}, "move_vocab": {"19366": 1, "38633": 10}}
         dst_meta = {"monster_vocab": {"4186": 1, "3311": 3, "13311": 37}, "move_vocab": {"19366": 1, "38633": 15}}
         adapted = load_state_dict_compat(new_model, old_model.state_dict(), src_meta=src_meta, dst_meta=dst_meta)
         self.assertTrue(any("monster_emb.weight" in s for s in adapted))
         self.assertTrue(any("move_emb.weight" in s for s in adapted))
+        self.assertTrue(any("fighter_proj.0.weight (122->156)" in s for s in adapted))
+        self.assertTrue(any("global_proj.0.weight (34->42)" in s for s in adapted))
         self.assertTrue(torch.allclose(new_model.monster_emb.weight[3], old_model.monster_emb.weight[3]))
         self.assertTrue(torch.allclose(new_model.move_emb.weight[15], old_model.move_emb.weight[10]))
 
@@ -287,13 +289,13 @@ class TestPeakBPEngine(unittest.TestCase):
 
         # Model with slot_emb + H=6 history explicitly binds switch action 7+k to fighter k
         net = SeerEntityTransformer(
-            fighter_dim=122, monster_vocab_size=38, move_vocab_size=190,
+            global_dim=42, fighter_dim=156, monster_vocab_size=38, move_vocab_size=190,
             d_model=32, nhead=4, num_layers=2, dim_feedforward=64,
             use_slot_emb=True, use_history=True, history_len=6, history_dim=20,
         )
         net.eval()
-        g = torch.zeros(1, 34)
-        f = torch.zeros(1, 12, 122)
+        g = torch.zeros(1, 42)
+        f = torch.zeros(1, 12, 156)
         f[:, :6, 0] = 1.0  # self side
         fids = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]], dtype=torch.long)
         a = torch.zeros(1, 13, 34)
@@ -340,11 +342,12 @@ class TestPeakBPEngine(unittest.TestCase):
             self.assertFalse(legacy_net.use_slot_emb)
             self.assertFalse(legacy_net.use_history)
 
-        # End-to-end binary SeerVecEnv check: carries H=6 history & 122-dim fighter obs into new model
+        # End-to-end binary SeerVecEnv check: carries H=6 history & 156-dim fighter obs into new model
         from env import SeerVecEnv
         with SeerVecEnv(num_workers=1, envs_per_worker=2, team_size=6, obs_mode="live", binary=True) as env:
             obs0, _ = env.reset()
-            self.assertEqual(obs0.fighters.shape, (2, 12, 122))
+            self.assertEqual(obs0.global_feat.shape, (2, 42))
+            self.assertEqual(obs0.fighters.shape, (2, 12, 156))
             self.assertIsNotNone(obs0.history)
             self.assertEqual(obs0.history.shape, (2, 6, 20))
             self.assertEqual(obs0.history_ids.shape, (2, 6, 4))

@@ -2005,6 +2005,96 @@
         "37929",
         "37930"
       ]
+    },
+    "4358": {
+      "name": "杰特洛",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": false,
+      "entry": [
+        "38358",
+        "27933"
+      ],
+      "kill": [
+        "35809",
+        "38358",
+        "35813"
+      ],
+      "onFoeBoost": [
+        "35809",
+        "38358"
+      ],
+      "onNoImmunity": [
+        "38358"
+      ],
+      "cycle": [
+        "38358",
+        "27934",
+        "35809",
+        "35813",
+        "27933"
+      ]
+    },
+    "3886": {
+      "name": "冰魄·柯尔德",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "28973",
+        "37810"
+      ],
+      "kill": [
+        "37809",
+        "37811",
+        "37810"
+      ],
+      "onFoeBoost": [
+        "37809",
+        "37811"
+      ],
+      "onNoImmunity": [
+        "28973"
+      ],
+      "cycle": [
+        "37811",
+        "37809",
+        "28973",
+        "37810",
+        "26781"
+      ]
+    },
+    "3507": {
+      "name": "冥王·苍月影",
+      "source": "semantic_auto",
+      "healProfile": "standard_heal",
+      "ppPriority": false,
+      "maintainImmunity": true,
+      "entry": [
+        "36573",
+        "25848"
+      ],
+      "kill": [
+        "36573",
+        "36574",
+        "31481"
+      ],
+      "onFoeBoost": [
+        "36573",
+        "31481"
+      ],
+      "onNoImmunity": [
+        "25848"
+      ],
+      "cycle": [
+        "36573",
+        "36574",
+        "31481",
+        "25849",
+        "25848"
+      ]
     }
   }
 }

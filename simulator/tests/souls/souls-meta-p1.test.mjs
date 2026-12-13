@@ -278,7 +278,7 @@ test('3056 圣甲·盖亚(410): 原文仅战斗阶段内死亡时反弹当回合
 // ---------------------------------------------------------------------------------------------
 // 4. 3586 战之狂热·英卡洛斯 (879)
 // ---------------------------------------------------------------------------------------------
-test('3586 英卡洛斯(879): 战之狂热「伤害抗性减免额外提高15%」作用于固伤/百分比/暴击抗性，不再折算为红伤减伤', () => {
+test('3586 英卡洛斯(879): 战之狂热额外抗性仅作用于固伤与百分比伤害', () => {
   const b = createBattle({seed: 10, mode: 'experimental', fighters: [
     {...INKALOS, stats: {hp: 1000, atk: 300, def: 200, spAtk: 100, spDef: 200, spd: 200}, resistance: 'peak'},
     dummy({hp: 1000, atk: 300, def: 200, spAtk: 100, spDef: 200, spd: 100}, {resistance: 'peak'}),
@@ -288,14 +288,14 @@ test('3586 英卡洛斯(879): 战之狂热「伤害抗性减免额外提高15%�
   assert.equal(applyDamageResistance(ink, 1000, 'fixed'), 500, '固伤 35%+15%');
   assert.equal(applyDamageResistance(ink, 1000, 'percent'), 500, '百分比 35%+15%');
   assert.equal(applyDamageResistance(ink, 1000, 'trueDamage'), 1000, '真伤不受抗性影响');
-  assert.equal(effectiveCritResist(ink), 50, '暴伤抗性 35%+15%');
+  assert.equal(effectiveCritResist(ink), 35, '暴伤抗性保持 35%');
   // negative: 普通精灵仅 35%
   assert.equal(applyDamageResistance(foe, 1000, 'fixed'), 650);
   assert.equal(effectiveCritResist(foe), 35);
   // 未开启抗性系统时仍有魂印给予的 15%
   const bare = {...ink, resistance: normalizeResistance(null), critResist: 0};
   assert.equal(applyDamageResistance(bare, 1000, 'percent'), 850);
-  assert.equal(effectiveCritResist(bare), 15);
+  assert.equal(effectiveCritResist(bare), 0);
   // 红伤不再有 -15% 常驻减伤 rule
   const rules = JSON.stringify(ink.traits ?? []);
   assert.ok(!rules.includes('"mulIncoming","pct":-15'), '移除旧的红伤 -15%');
@@ -466,7 +466,7 @@ test('圣光莫妮卡 (3711 / 2072) 琼华之庇: 清 PP 保留 1/层且锁对�
   assert.equal(hasPriorityBlock(bNeg.fighters[1]), false, 'without 琼华之庇 foe should not be priority-locked');
 });
 
-test('圣光莫妮卡 (3711 / 2072) 琼华之庇: 每有 1 个 0-PP 技能 +8% 额外攻伤与 -4% 额外受攻伤', () => {
+test('圣光莫妮卡 (3711 / 2072) 琼华之庇: 每有 1 个 0-PP 技能 +8% 额外攻伤与 -8% 额外受攻伤', () => {
   const a = fullCfg(3056, 'effectIcon:410', [19366, 24779, 24780, 19368, 19369]);
   const b = fullCfg(3056, 'effectIcon:410', [19366, 24779, 24780, 19368, 19369]);
   const base = createBattle({seed: 102, mode: 'experimental', fighters: [a, b]}, data);
@@ -486,18 +486,18 @@ test('圣光莫妮卡 (3711 / 2072) 琼华之庇: 每有 1 个 0-PP 技能 +8% �
   const baseTaken = dmgEventsNoQh[1]?.damage ?? 0;
   assert.ok(baseDealt > 50 && baseTaken > 50, `baseline damage should be >50 (${baseDealt}, ${baseTaken})`);
 
-  // With 1 layer of 琼华之庇 and 3 moves at 0 PP -> +24% outgoing, -12% incoming
+  // With 1 layer of 琼华之庇 and 3 moves at 0 PP -> +24% outgoing, -24% incoming
   const bWithQh = cloneBattleState(bNoQh);
   bWithQh.fighters[0].traitState = {'counter:qionghua': {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 1}};
   assert.ok(Math.abs(qionghuaOutgoingMul(bWithQh.fighters[0]) - 1.24) < 1e-9);
-  assert.ok(Math.abs(qionghuaIncomingMul(bWithQh.fighters[0]) - 0.88) < 1e-9);
+  assert.ok(Math.abs(qionghuaIncomingMul(bWithQh.fighters[0]) - 0.76) < 1e-9);
   const rWithQh = stepBattle(bWithQh, [19369, 19369], data, undefined, {meanRoll: true});
   const dmgEventsQh = rWithQh.events.filter(e => typeof e.damage === 'number');
   const qhDealt = dmgEventsQh[0]?.damage ?? 0;
   const qhTaken = dmgEventsQh[1]?.damage ?? 0;
 
   assert.equal(qhDealt, Math.floor(baseDealt * 1.24), `expected exact +24% outgoing (${qhDealt} vs base ${baseDealt})`);
-  assert.equal(qhTaken, Math.ceil(Math.round(baseTaken * 0.88 * 1e9) / 1e9), `expected exact -12% incoming (${qhTaken} vs base ${baseTaken})`);
+  assert.equal(qhTaken, Math.ceil(Math.round(baseTaken * 0.76 * 1e9) / 1e9), `expected exact -24% incoming (${qhTaken} vs base ${baseTaken})`);
 });
 
 test('圣光莫妮卡 (3711 / 2072) 宁界之律 5 层: 下场保留、保护己方场下体力与 PP（4 层不保护，且不保护敌方场下）', () => {
@@ -634,7 +634,7 @@ test('混元天尊 (3788 / 1061): 对手为英雄圣殿成员时闪避率翻倍�
   assert.equal(modNorm.dodgePct, 18, 'dodge rate must remain 18% against non-Hero Temple member');
 });
 
-test('混元天尊 (3788 / 1061): 辛阵亡时即时驱逐对手（非延迟到下回合 turnStart）', () => {
+test('混元天尊 (3788 / 1061): 辛阵亡当回合不即时驱逐、保留承伤至回合末，并于下回合开始时 100% 驱逐对手', () => {
   const hy = fullCfg(3788, 'effectIcon:1061', [26542, 26543, 32911, 26541, 32912]);
   const foe1 = fullCfg(3056, 'effectIcon:410', [19366, 24779, 24780, 19368, 19369]);
   const foe2 = fullCfg(4500, 'effectIcon:1724', [36633, 36634, 28327, 36635, 28328]);
@@ -654,14 +654,18 @@ test('混元天尊 (3788 / 1061): 辛阵亡时即时驱逐对手（非延迟到�
   assert.equal(isXinAlive(rSurv.fighters[0]), true);
   assert.equal(rSurv.active[1], 0, 'when Xin survives, foe1 must stay on field');
 
-  // Positive: Xin has 10 HP -> foe1 attacks and kills Xin -> IMMEDIATE expel in the SAME round!
+  // Positive: Xin has 10 HP -> foe1 attacks and kills Xin -> NOT expelled mid-turn; expelled at NEXT round turnStart!
   const bKillXin = cloneBattleState(b0);
   bKillXin.fighters[0].traitState['xin:hp'].n = 10;
   const rKill = stepBattle(bKillXin, [{type: 'item', item: 'hp'}, 19369], data);
   assert.equal(isXinDead(rKill.fighters[0]), true, 'Xin should be dead');
-  assert.equal(rKill.active[1], 1, 'foe1 must be expelled IMMEDIATELY upon Xin death, not next round');
-  assert.equal(rKill.fighters[1].monsterId, 4500, 'foe2 must immediately take the field');
-  assert.ok(rKill.events.some(e => e.text.includes('被驱逐下场')), 'should log immediate expel');
+  assert.equal(rKill.active[1], 0, 'foe1 must NOT be expelled mid-hit on the round Xin dies');
+  assert.equal(rKill.fighters[0].traitState['xin:pendingExpel']?.a, 1, 'pendingExpel must be queued for next round');
+
+  const rNext = stepBattle(rKill, [{type: 'item', item: 'hp'}, {type: 'item', item: 'hp'}], data);
+  assert.equal(rNext.active[1], 1, 'foe1 must be expelled at next round turnStart');
+  assert.equal(rNext.fighters[1].monsterId, 4500, 'foe2 must take the field on next round');
+  assert.ok(rNext.events.some(e => e.text.includes('被驱逐下场')), 'should log next-round expel');
 });
 
 test('混元天尊 (3788 / 1061): 辛阵亡荒神融合与辛之印记在免疫穿透路径下固伤/粉伤抗性强制视为 100%', () => {
@@ -1154,11 +1158,11 @@ test('2009 无极圣武 武诛引爆：视敌防御强化为弱化、自身攻�
   assert.equal(defenseStat(foe, 'def', true, null, true, -2), 300 * stageMultiplier(-4), '+2 def seen as -2, plus own -2');
   const foe2 = {stats: {def: 300}, stages: {def: -5}, effects: []};
   assert.equal(defenseStat(foe2, 'def', true, null, true, -3), 300 * stageMultiplier(-6), 'capped at -6');
-  // 无武诛：只无视强化，不设置转移/翻转
+  // 无武诛：保留对手双防强化
   const ctx2 = {...ctx, foe: {effects: [], shield: 0}, self: {stages: {atk: -2}, traitState: {}}};
   delete ctx2.invertFoeUp; delete ctx2.ignoreSelfDown; delete ctx2.foeDefStageShift; delete ctx2.invertSelfDown;
   PRIMITIVES.wujiOutgoing({}, ctx2);
-  assert.equal(ctx2.ignoreFoeUp, true);
+  assert.equal(Boolean(ctx2.ignoreFoeUp), false);
   assert.equal(ctx2.foeDefStageShift, undefined);
   assert.equal(ctx2.invertFoeUp, undefined);
 });
@@ -1340,7 +1344,7 @@ test('4930 帝皇铠甲(2125): 登场正确挂4种真实五行印记（无伪标
   assert.equal(b0.fighters[1].effects.some(e => e.id === 2125), false, '空场登场不应触发封技补偿');
 
   // 2) 场上已有 1 种印记时帝皇铠甲中切登场：新增 3 种 -> 执行断回合、消强、解自身异常；
-  // 对手有免控（48）使追控失败 -> 获封技补偿；自身无异常（第3项消除未成功）-> 回 100 血
+  // 对手的回合免控会先被消除，追控成功时不单独补偿失败的解控项。
   const lead = cfg(4903, null, [38391, 29351, 29352, 38392, 38393]);
   const bTeam = createBattle({seed: 102, mode: 'experimental', teams: [[lead, armor], [dummy]]}, data);
   grantWuxingMark(bTeam, 0, WUXING_MARKS.JIN, 5);
@@ -1352,9 +1356,7 @@ test('4930 帝皇铠甲(2125): 登场正确挂4种真实五行印记（无伪标
   // 切入帝皇铠甲（对手使用普通攻击）
   const bAfterSwitch = stepBattle(bTeam, [{type: 'switch', slot: 1}, 38391], data);
   assert.equal(bAfterSwitch.fighters[1].stages.atk, 0, '新增 3 种印记应消除对手能力提升');
-  // 第 3 项（解自身异常）因帝皇铠甲无异常而失败 -> 恢复 100 血（且对手被封技无法出手伤血）
-  assert.ok(bAfterSwitch.fighters[0].hp >= bTeam.teams[0][1].hp + 100 || bAfterSwitch.events.some(e => e.text.includes('恢复 100 点体力')),
-    '消除未成功项应触发回血 100');
+  assert.ok(!bAfterSwitch.events.some(e => e.text.includes('登场控场均未触发')), '追控成功不应补偿');
   assert.ok(bAfterSwitch.events.some(e => e.text.includes('技能无效') || e.text.includes('陷入')),
     '消除成功后应追加五行异常或触发封技补偿');
 });

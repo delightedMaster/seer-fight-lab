@@ -113,7 +113,7 @@ export function buildMetaBatch7B(h) {
     // 926: 反转自身能力下降状态，反转成功则下{0}回合先制+{1}
     926: after((c, a) => {
       if (!Object.values(reverseSelfDown({...c, h})).some(Boolean)) return false;
-      h.turnAura(c, 926, a[0], {op: 'priority', bonus: a[1]});
+      h.delayedAura(c, 926, a[0], {op: 'priority', a: a[1]});
       c.log(`${c.self.name} 反转成功，下 ${a[0]} 回合先制 +${a[1]}`);
       return true;
     }),

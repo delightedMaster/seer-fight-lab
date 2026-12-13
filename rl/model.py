@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as nnF
@@ -19,8 +20,8 @@ from env import ObsBatch
 class SeerEntityTransformer(nn.Module):
     def __init__(
         self,
-        global_dim: int = 34,
-        fighter_dim: int = 122,
+        global_dim: int = 42,
+        fighter_dim: int = 156,
         action_dim: int = 34,
         monster_vocab_size: int = 64,
         move_vocab_size: int = 256,
@@ -253,9 +254,27 @@ class SeerEntityTransformer(nn.Module):
 
     def obs_to_tensors(self, obs: ObsBatch, device: torch.device) -> tuple[torch.Tensor, ...]:
         nb = device.type == "cuda"
+        g_np = obs.global_feat
+        g_exp = int(self.config["global_dim"])
+        if g_np.shape[-1] != g_exp:
+            if g_np.shape[-1] > g_exp:
+                g_np = g_np[..., :g_exp]
+            else:
+                pad = np.zeros((*g_np.shape[:-1], g_exp), dtype=np.float32)
+                pad[..., : g_np.shape[-1]] = g_np
+                g_np = pad
+        f_np = obs.fighters
+        f_exp = int(self.config["fighter_dim"])
+        if f_np.shape[-1] != f_exp:
+            if f_np.shape[-1] > f_exp:
+                f_np = f_np[..., :f_exp]
+            else:
+                pad = np.zeros((*f_np.shape[:-1], f_exp), dtype=np.float32)
+                pad[..., : f_np.shape[-1]] = f_np
+                f_np = pad
         base = (
-            torch.from_numpy(obs.global_feat).to(device=device, dtype=torch.float32, non_blocking=nb),
-            torch.from_numpy(obs.fighters).to(device=device, dtype=torch.float32, non_blocking=nb),
+            torch.from_numpy(g_np).to(device=device, dtype=torch.float32, non_blocking=nb),
+            torch.from_numpy(f_np).to(device=device, dtype=torch.float32, non_blocking=nb),
             torch.from_numpy(obs.fighter_ids).to(device=device, dtype=torch.long, non_blocking=nb),
             torch.from_numpy(obs.actions).to(device=device, dtype=torch.float32, non_blocking=nb),
             torch.from_numpy(obs.move_ids).to(device=device, dtype=torch.long, non_blocking=nb),

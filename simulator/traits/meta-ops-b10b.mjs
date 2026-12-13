@@ -128,7 +128,7 @@ function grantShield(ctx, fighter, amount) {
   return n;
 }
 
-function inflictStatusViaSoul(ctx, source, victim, statusId, turns = null) {
+function inflictStatusViaSoul(ctx, source, victim, statusId, turns = null, extraOpts = {}) {
   if (!victim || victim.hp <= 0 || !STATUS_DEFS[statusId]) return false;
   const ignoreImmunity = Boolean(source?._shenhunIgnoreStatus);
   if (!ignoreImmunity && ctx?.blocksStatus?.(victim, statusId)) {
@@ -141,7 +141,7 @@ function inflictStatusViaSoul(ctx, source, victim, statusId, turns = null) {
   if (statusId === 11 && turns == null) {
     succeeded = addWeaknessLayer(victim, ctx?.log ?? (() => {}), source, false, rng, {ignoreImmunity});
   } else {
-    succeeded = applyStatusResult(victim, statusId, turns, ctx?.log, source, rng, {ignoreImmunity}).succeeded;
+    succeeded = applyStatusResult(victim, statusId, turns, ctx?.log, source, rng, {ignoreImmunity, ...extraOpts}).succeeded;
   }
   if (statusId === 5) gelaoruiRecordParalysisEvent(ctx?.state, victim, 5, succeeded);
   return succeeded;
@@ -735,7 +735,7 @@ export const META_B10B_PRIMITIVES = {
       }
 
       if (!ts.leoGainedSundialThisEntry && self.hp > 0 && foe && foe.hp > 0) {
-        const ok = inflictStatusViaSoul(ctx, self, foe, 11, 1);
+        const ok = inflictStatusViaSoul(ctx, self, foe, 11, 1, {skipTickRound: round});
         if (!ok) {
           leonidaAddZhoubian(foe, 3, ctx.state, ctx.log);
         }

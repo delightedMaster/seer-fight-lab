@@ -803,7 +803,7 @@ def build_rl_6v6_matchup_matrix(
     import time
     import torch
     from env import SeerVecEnv
-    from model import load_checkpoint
+    from model import SeerEntityTransformer, load_checkpoint, load_state_dict_compat
     from recommend_team import simulate_matchups
 
     t0 = time.perf_counter()
@@ -825,10 +825,47 @@ def build_rl_6v6_matchup_matrix(
     ) as env:
         roster = env.roster
         n = len(roster)
-        if len(ck_meta.get("roster", [])) != n:
-            raise ValueError(
-                f"Checkpoint roster size ({len(ck_meta.get('roster', []))}) != current READY roster ({n})"
-            )
+        cfg = dict(model.config)
+        env_dims = env.dims
+        env_info = env.info
+        env_hdim = int(env_dims.get("history", cfg.get("history_dim", 20)))
+        env_m_vocab = int(env_info.get("monster_vocab_size", cfg.get("monster_vocab_size", n + 1)))
+        env_mv_vocab = int(env_info.get("move_vocab_size", cfg.get("move_vocab_size", 256)))
+        vocab_changed = (
+            cfg.get("monster_vocab_size") != env_m_vocab
+            or cfg.get("move_vocab_size") != env_mv_vocab
+            or ck_meta.get("monster_vocab") != env_info.get("monster_vocab")
+            or ck_meta.get("move_vocab") != env_info.get("move_vocab")
+        )
+        dims_changed = (
+            cfg.get("global_dim") != env_dims["global"]
+            or cfg.get("fighter_dim") != env_dims["fighter"]
+            or cfg.get("action_dim") != env_dims["action"]
+            or (cfg.get("use_history", False) and cfg.get("history_dim") != env_hdim)
+        )
+        if vocab_changed or dims_changed:
+            cfg["global_dim"] = env_dims["global"]
+            cfg["fighter_dim"] = env_dims["fighter"]
+            cfg["action_dim"] = env_dims["action"]
+            if cfg.get("use_history", False):
+                cfg["history_dim"] = env_hdim
+            cfg["monster_vocab_size"] = env_m_vocab
+            cfg["move_vocab_size"] = env_mv_vocab
+            compat = SeerEntityTransformer(**cfg).to(device)
+            # Zero unseen vocab rows (matching padding_idx=0 UNK) so newly added pets/moves
+            # generalize cleanly via continuous fighter/action features without random emb noise.
+            with torch.no_grad():
+                compat.monster_emb.weight.zero_()
+                compat.move_emb.weight.zero_()
+            adapted = load_state_dict_compat(compat, model.state_dict(), src_meta=ck_meta, dst_meta=env_info)
+            compat.eval()
+            model = compat
+            if verbose:
+                print(
+                    f"[bp-matrix] Adapted checkpoint ({len(ck_meta.get('roster', []))}p -> {n}p): "
+                    f"{', '.join(adapted)}",
+                    flush=True,
+                )
 
         rng = np.random.default_rng(base_seed)
         matchups: list[tuple[list[int], list[int]]] = []

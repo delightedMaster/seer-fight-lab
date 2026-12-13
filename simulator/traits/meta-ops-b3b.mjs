@@ -53,7 +53,7 @@ export function syncWeiershiTeamMarks(self, state, side) {
   const st = ensureTs(self);
   const s = (side != null && side >= 0) ? side : (state?.fighters?.indexOf(self) ?? -1);
   if (s >= 0 && Array.isArray(state?.teams?.[s])) {
-    const team = state.teams[s];
+    const team = state.teams[s].filter(m => !m.vanished);
     const slot = team.indexOf(self) >= 0 ? team.indexOf(self) : (state.active?.[s] ?? 0);
     const adj = [team[slot - 1], team[slot + 1]].filter(Boolean);
     const gap = [team[slot - 2], team[slot + 2]].filter(Boolean);
@@ -353,6 +353,10 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     // =================== 薇尔诗 (2098) ===================
     weiershiEntry(_node, ctx) {
       if (ctx.approx) return false;
+      const marks = ctx.self.traitState ??= {};
+      if (marks['wei:entryImmune']) marks['wei:previousImmune'] = marks['wei:entryImmune'];
+      else delete marks['wei:previousImmune'];
+      delete marks['wei:entryImmune'];
       const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self) ?? 0;
       const {gap} = syncWeiershiTeamMarks(ctx.self, ctx.state, side);
       // 隔位存活：登场双方免疫下 1 次异常
@@ -370,14 +374,15 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
       // 首位存活：己方全队每损失 1% 体力，自身攻击伤害提升 1%（常规增伤）
       if (ctx.self.traitState?.['wei:firstDead']?.a !== 1) {
         const team = (side >= 0 && ctx.state?.teams?.[side]) ? ctx.state.teams[side] : [ctx.self];
-        let totalMax = 0, totalLost = 0;
+        let totalMax = 0, totalHp = 0;
         for (const m of team) {
+          if (m.vanished) continue;
           totalMax += Math.max(1, m.maxHp ?? 1);
-          totalLost += Math.max(0, (m.maxHp ?? 0) - Math.max(0, m.hp ?? 0));
+          totalHp += Math.max(0, m.hp ?? 0);
         }
-        const lostPct = Math.floor((totalLost * 100) / Math.max(1, totalMax));
-        if (lostPct > 0) {
-          applyOutgoingAmp(ctx, lostPct, {extra: false});
+        const hpPct = Math.floor((totalHp * 100) / Math.max(1, totalMax));
+        if (hpPct > 0) {
+          applyOutgoingAmp(ctx, hpPct, {extra: false});
           return true;
         }
       }
@@ -465,8 +470,13 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     },
 
     leiyiAfterAttack(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
+      if (ctx.approx || !ctx.foe) return false;
       const st = ensureTs(ctx.self);
+      // 觉醒状态：造成的技能伤害额外恢复至自身体力（击杀对手同样触发，effectDes:445）
+      if (isLeiyiAwakened(ctx.self) && ctx.dealt > 0 && ctx.self.hp > 0) {
+        ctx.heal(ctx.self, ctx.dealt);
+      }
+      if (ctx.foe.hp <= 0) return true;
       // 2571 秒杀对象：下次对秒杀对象使用攻击技能直接秒杀!
       if (st['leiyi:executeTarget']?.n === ctx.foe.monsterId && ctx.move?.ID !== 38537) {
         st['leiyi:executeTarget'].n = 0;
@@ -474,10 +484,6 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
         ctx.damage(ctx.foe, kill, {channel: 'trueDamage', source: ctx.self});
         ctx.log(`${ctx.self.name} 对已声明的秒杀对象 ${ctx.foe.name} 触发必杀！`);
         return true;
-      }
-      // 觉醒状态：攻击伤害额外恢复自身体力
-      if (isLeiyiAwakened(ctx.self) && ctx.dealt > 0 && ctx.self.hp > 0) {
-        ctx.heal(ctx.self, ctx.dealt);
       }
       // 回合开始对手有强化：附加 70 × 强化项数 固定伤害
       const upFix = st['leiyi:upFixed'];

@@ -54,6 +54,19 @@ export function damageAmount(self, target, spec, dealt = 0) {
   throw Error('伤害参数无效');
 }
 
+// Same-source shields replenish their own remaining points without capping other grants.
+export function replenishGuards(ctx, source, shield, barrier) {
+  const f = ctx.self;
+  f.traitState ??= {};
+  for (const [field, cap] of [['shield', shield], ['barrier', barrier]]) {
+    const key = `guardSource:${source}:${field}`;
+    const record = f.traitState[key] ??= {k: 'counter', a: 1, l: 0, b: 0, p: 0, e: 0, n: 0};
+    record.n = Math.min(record.n, f[field] ?? 0);
+    const gain = cap - record.n;
+    if (gain > 0) record.n += (field === 'shield' ? ctx.addShield(f, gain) : ctx.addBarrier(f, gain)) ?? 0;
+  }
+}
+
 // direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
 export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = null) {
   let effectiveChannel = channel;

@@ -189,7 +189,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   def(1322, '受击概率异常，未触发则对手全属性下降', ['afterAttack', 'trigger'], (c, a) => {
     if (c.hook !== 'trigger') {
-      h.grantTurn(c.self, 1322, a[0], {spec: {op: 'trigger', on: 'hit', id: 1322, args: a.slice()}});
+      h.grantTurn(c.self, 1322, a[0], {spec: {op: 'trigger', on: 'hit', triggerOnMiss: true, id: 1322, args: a.slice()}});
       h.announceTurn(c, c.self, 1322, a[0]);
       return true;
     }
@@ -199,7 +199,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   def(1235, 'N回合概率闪避，未触发则对手随机PP归零', ['afterAttack', 'trigger'], (c, a) => {
     if (c.hook !== 'trigger') {
-      h.grantTurn(c.self, 1235, a[0], {spec: {op: 'evade', dodge: a[1], category: null, on: 'hit', id: 1235, args: a.slice()}});
+      h.grantTurn(c.self, 1235, a[0], {spec: {op: 'evade', dodge: a[1], category: null, on: 'evadeFailed', id: 1235, args: a.slice()}});
       h.announceTurn(c, c.self, 1235, a[0]);
       return true;
     }

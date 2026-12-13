@@ -235,7 +235,9 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   });
 
   def(1756, '消除回合类效果，成功概率异常，否则下N次对手属性技能无效', ['skillEffect'], (c, a) => {
-    if (clearedRound(c) && rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
+    const {cleared, blocked} = c.clearRound(c.target);
+    if (!cleared && !blocked) return false;
+    if (cleared && rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
     h.grantTurn(c.self, 1756, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe', left: a[2]}});
     c.log(`${c.target.name} 下 ${a[2]} 次属性技能无效`);
     return true;
@@ -260,7 +262,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(2615, 'N回合概率闪避，对手攻击命中时令对手异常', ['afterAttack', 'trigger'], (c, a) => {
     if (c.hook !== 'trigger') {
-      h.grantTurn(c.self, 2615, a[0], {spec: {op: 'evade', dodge: a[1], category: null, on: 'hit', id: 2615, args: a.slice()}});
+      h.grantTurn(c.self, 2615, a[0], {spec: {op: 'evade', dodge: a[1], category: null, on: 'evadeFailed', id: 2615, args: a.slice()}});
       h.announceTurn(c, c.self, 2615, a[0]);
       return true;
     }
@@ -269,7 +271,18 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(2613, '回复1/N体力，低血翻倍，满血改为回复己方全体固定体力', ['afterAttack'], (c, a) => {
     if (c.self.hp >= c.self.maxHp) {
-      c.log(`${c.self.name} 体力已满，改为回复己方全体 ${a[2]} 点体力（单挑无后排）`);
+      let healedCount = 0;
+      const side = c.side ?? c.state?.fighters?.indexOf(c.self);
+      const team = side >= 0 ? c.state?.teams?.[side] : null;
+      if (Array.isArray(team)) {
+        for (const mate of team) {
+          if (!mate || mate.hp <= 0) continue;
+          const before = mate.hp;
+          mate.hp = Math.min(mate.maxHp, mate.hp + a[2]);
+          if (mate.hp > before) healedCount++;
+        }
+      }
+      c.log(`${c.self.name} 体力已满，改为恢复己方全体 ${a[2]} 点体力${healedCount > 0 ? `（${healedCount} 只队友受益）` : ''}`);
       return true;
     }
     const mult = c.self.hp < c.self.maxHp / a[1] ? 2 : 1;
@@ -310,7 +323,18 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(1307, '未击败对手则回复己方所有不在场精灵体力', ['afterAttack'], (c, a) => {
     if (c.target.hp <= 0) return false;
-    c.log(`未击败对手，己方后排精灵恢复 ${a[0]} 点体力（单挑无后排）`);
+    let healedCount = 0;
+    const side = c.side ?? c.state?.fighters?.indexOf(c.self);
+    const team = side >= 0 ? c.state?.teams?.[side] : null;
+    if (Array.isArray(team)) {
+      for (const mate of team) {
+        if (!mate || mate === c.self || mate.hp <= 0) continue;
+        const before = mate.hp;
+        mate.hp = Math.min(mate.maxHp, mate.hp + a[0]);
+        if (mate.hp > before) healedCount++;
+      }
+    }
+    c.log(`未击败对手，己方后排精灵恢复 ${a[0]} 点体力${healedCount > 0 ? `（${healedCount} 只队友受益）` : ''}`);
     return true;
   });
 
@@ -374,7 +398,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     // 2层 圣世锋芒斩 (609 [7]): 已在 power 钩子结算（对手疲惫时威力翻倍）
     // 3层 神圣领域 (433 [3,1,0,0,0,1,1], 491 [2,50], 690 [3]): 3回合每回合攻/速/命+1 + 2回合减伤50% + 下3回合强消封属
     if (layers >= 3) {
-      h.turnGate(c, 433, 3, {op: 'stageVec', vec: [1, 0, 0, 0, 1, 1]});
+      h.skillGate(c, 433, 3, {op: 'stageVec', vec: [1, 0, 0, 0, 1, 1]});
       h.grantTurn(c.self, 491, 2, {spec: {op: 'incoming', kind: 'attack', pct: 50}});
       h.delayedAura(c, 690, 3, {op: 'onStatUpClearedBlockStatusSkill', blockTurns: 2}, c.self);
     }

@@ -2,7 +2,7 @@
 import {applyChanneledDamage, addStage, STAT_KEYS, typeComponents} from '../effects/ops.mjs';
 import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
 import {addChiyongLock, chiyongLayers, ningjieLayers, qionghuaLayers} from '../effects/meta-batch2b.mjs';
-import {hasDs001ResonanceMatch} from '../equipment/characteristics.mjs';
+import {hasDs001ResonanceMatch, hasDs001Turbulence} from '../equipment/characteristics.mjs';
 
 export {qionghuaLayers, ningjieLayers};
 
@@ -43,17 +43,17 @@ export function qionghuaOutgoingMul(fighter) {
   return zeros > 0 ? 1 + zeros * 0.08 : 1;
 }
 
-/** 圣光莫妮卡 琼华之庇 (effectDes 488): 每有 1 个 0-PP 技能，受到的攻击伤害额外减少 4%。 */
+/** 琼华之庇：每个 0-PP 技能额外减伤 8%，至多 40%。 */
 export function qionghuaIncomingMul(fighter) {
   if (qionghuaLayers(fighter) <= 0) return 1;
   const zeros = (fighter.moves || []).filter(m => (m.pp ?? 0) === 0).length;
-  return zeros > 0 ? Math.max(0, 1 - zeros * 0.04) : 1;
+  return 1 - Math.min(5, zeros) * 0.08;
 }
 
 /** 圣光莫妮卡 最优系别 (effectDes 487 / 489)：攻方取最高、守方取最低，双方冲突时按当前系别计算。 */
 export function applyNingjieOptimalEffectiveness(baseFactor, effectiveMoveType, self, target, side, state, data, strike, strikeEffectivenessFn) {
   const atkHasAura = self?.effects?.some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'ningjieOptimalType');
-  const atkOptimal = Boolean(atkHasAura || hasSideNingjie5(state, side));
+  const atkOptimal = Boolean(atkHasAura);
   const defOptimal = hasSideNingjie5(state, 1 - side);
   if (atkOptimal && defOptimal) return baseFactor;
   const types = data?.types;
@@ -173,19 +173,19 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
         const cat = Number(ctx.move.Category);
         if (cat === 1 || cat === 2) {
           ctx.self.effects.push({
-            id: 1878, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
+            id: 1878, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
             spec: {op: 'priority', a: 1},
           });
           ctx.self.effects.push({
-            id: 1878, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
-            spec: {op: 'sureHit'},
+            id: 1878, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
+            spec: {op: 'sure', allSkills: true},
           });
           ctx.log(`${ctx.self.name} 下回合全技能先制+1 且必定命中`);
         } else if (cat === 4) {
           const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / 3), 'percent');
           ctx.foe.effects.push({
             id: 1878, kind: 'turn', turns: null, hits: 1, shield: null, bind: 'target', origin: 'soul',
-            spec: {op: 'incomingMul', a: 2, kind: 'attack'},
+            spec: {op: 'incomingMul', pct: 100, kind: 'attack'},
           });
           ctx.log(`${ctx.self.name} 附加 ${dealt} 点百分比伤害且 ${ctx.foe.name} 下次受攻伤提升 100%`);
         }
@@ -252,11 +252,11 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
     ds001TurnEnd(_node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const st = ensureTs(ctx.self);
-      // 算力乱流仅影响特性，不影响回合末 5 项 20% 魂印收益
-      const chance = 20;
+      const chance = hasDs001Turbulence(ctx.self, ctx.state) ? 100 : 20;
       let anyHit = false;
       if (ctx.random() * 100 < chance) {
-        if (ctx.self.statuses?.length) { ctx.self.statuses = []; anyHit = true; }
+        ctx.self.statuses = [];
+        anyHit = true;
       }
       if (ctx.random() * 100 < chance) {
         for (const sl of ctx.self.moves || []) if ((sl.maxPp ?? 0) > 0) sl.pp = Math.min(sl.maxPp, sl.pp + 1);
@@ -272,11 +272,11 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       }
       if (ctx.random() * 100 < chance) {
         const g = ctx.heal(ctx.self, 200);
-        if (ctx.foe?.hp > 0) applyChanneledDamage(ctx, ctx.foe, g || 200, 'fixed');
+        if (g > 0 && ctx.foe?.hp > 0) applyChanneledDamage(ctx, ctx.foe, g, 'percent');
         anyHit = true;
       }
       if (anyHit) {
-        ctx.log(`${ctx.self.name} 回合结束触发算力五重收益（20%）`);
+        ctx.log(`${ctx.self.name} 回合结束触发算力五重收益（${chance}%）`);
       } else {
         const comp = st['ds:compute'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
         comp.n += 20;
@@ -332,9 +332,9 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       if (n <= 0) return false;
       // 每道受到的攻击伤害减少 8%（加算减伤）
       ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + n * 8;
-      // 每道 25% 概率免疫对手非同系攻击技能（可被穿盔/挡伤失效穿透）
-      if (!ctx.ignoreAttackImmune && !ctx.damageSuppress && ctx.foe
-          && isNonSameType(ctx.foe.type, ctx.self.type, ctx.state?.data?.types)) {
+      // 每道 25% 概率免疫对手非同系攻击技能（比较对手技能系别与对手精灵当前系别，双属性父系别亦算非同系；可被穿盔/挡伤失效穿透）
+      if (!ctx.ignoreAttackImmune && !ctx.damageSuppress && ctx.foe && ctx.move?.Type != null && ctx.foe.type != null
+          && Number(ctx.move.Type) !== Number(ctx.foe.type)) {
         const chance = Math.min(100, n * 25);
         if (chance >= 100 || ctx.random() * 100 < chance) {
           ctx.incomingMul = 0;
@@ -352,8 +352,7 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       const foeMove = ctx.foeMove;
       if ((!foeMove || foeMove.item || foeMove.switch != null) && ctx.foe?.hp > 0) {
         if (n < 5) ctx.self.traitState['counter:ningjie'].n = Math.max(0, n - 1);
-        applyStatusResult(ctx.foe, 25, 2 + bonus, ctx.log, ctx.self, ctx.random);
-      } else {
+        if (applyStatusResult(ctx.foe, 25, 2 + bonus, ctx.log, ctx.self, ctx.random).succeeded) return true;
         ctx.self.effects.push({
           id: 2072, kind: 'turn', turns: 2 + bonus, hits: null, shield: null, bind: 'self', origin: 'soul',
           spec: {op: 'ningjieOptimalType'},
@@ -389,6 +388,7 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       if (side < 0) return false;
       const ss = ensureSideState(ctx.state, side);
       const energy = ctx.self.maxHp;
+      ctx.self.vanished = true;
       ss.starKeeper = {
         active: true,
         recordedStatusId: ss.starKeeper?.recordedStatusId ?? 8,

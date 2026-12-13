@@ -42,16 +42,16 @@ test('rl/bridge.mjs (1v1) loads all 20 READY meta monsters, enforces sports pool
     assert.equal(info.obs_mode, 'live');
     assert.ok(info.roster.length >= 30, `expected >=30 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {
-      global: 34, fighter: 122, action: 34, num_fighters: 2, num_actions: 7,
+      global: 42, fighter: 156, action: 34, num_fighters: 2, num_actions: 7,
       history_len: 6, history: 20, history_ids: 4,
     });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
     assert.equal(reset.ok, true);
     assert.equal(reset.obs0.length, 16);
-    assert.equal(reset.obs0[0].global.length, 34);
+    assert.equal(reset.obs0[0].global.length, 42);
     assert.equal(reset.obs0[0].fighters.length, 2);
-    assert.equal(reset.obs0[0].fighters[0].length, 122);
+    assert.equal(reset.obs0[0].fighters[0].length, 156);
     assert.equal(reset.obs0[0].history.length, 6);
     assert.equal(reset.obs0[0].history[0].length, 20);
     assert.equal(reset.obs0[0].actions.length, 7);
@@ -91,7 +91,7 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 6);
     assert.deepEqual(info.dims, {
-      global: 34, fighter: 122, action: 34, num_fighters: 12, num_actions: 13,
+      global: 42, fighter: 156, action: 34, num_fighters: 12, num_actions: 13,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -258,10 +258,50 @@ test('rl/encoder.mjs exposes round-class auras in oracle mode and masks server-i
   const foeLive = obsLive.fighters[2];
   assert.equal(selfLive[22], 1, 'live FOW: status immunity remains visible');
   assert.ok(Math.abs(selfLive[83] - 0.8) < 1e-6, 'live FOW: immStatusTurns (4/5) remains visible');
-  for (const idx of [18, 19, 20, 21, 23, 24, 25, 26, 27, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 84, 85, 86, 87, 88]) {
+  for (const idx of [18, 19, 20, 21, 24, 25, 26, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 84, 85, 86, 87, 88]) {
     assert.equal(selfLive[idx], 0, `live FOW: self hidden aura idx=${idx} must be masked to 0`);
     assert.equal(foeLive[idx], 0, `live FOW: foe hidden aura idx=${idx} must be masked to 0`);
   }
+
+  // 2b. Server-visible soul forms, counters, chargeImm, moonNight & team buffs stay visible in live FOW mode,
+  // while revealed benched foes keep bench-persistent traits and unseen bench foes leak nothing.
+  st.teams[0][0].traitState = {
+    'xy:form': {k: 'state', a: 1, v: 'shengyu'},
+    'xy:marks': {shenggao: 2, xiehui: 1, pendingDec: 0},
+    iceCurseTurns: 2,
+    xinghuangProtectActive: true,
+    xinghuangProtectTurns: 3,
+    'suojie:mh': {k: 'counter', a: 1, mq: 3, hl: 1},
+  };
+  st.teams[0][0].effects.push(
+    {id: 1440, signId: 60, kind: 'turn', turns: null, countBased: true, immuneStatus: true, spec: {op: 'immuneStatusCharges', left: 3}},
+    {id: 2579, signId: 217, kind: 'turn', turns: 4, spec: {op: 'moonNight', celestialKind: 'moon'}},
+  );
+  st.teams[1][1].traitState = {
+    'xy:form': {k: 'state', a: 1, v: 'xieyan'},
+    'counter:devilCurse': {k: 'counter', a: 1, n: 5},
+    iceCurseTurns: 2, // switch-cleared / active-only -> must be 0 when benched
+  };
+  st.sideState[0].pishenFeathers = 7;
+  st.sideState[1].shenhun = {items: ['status', 'fixed']};
+  const liveViewRev = {revealed: [true, true], lastSeenHp: [st.teams[1][0].hp, st.teams[1][1].hp], lastSeenMaxHp: [st.teams[1][0].maxHp, st.teams[1][1].maxHp]};
+  const obsVis = encodeObservation(st, 0, {data, monsterVocab, moveVocab, moveById, teamSize: 2, obsMode: 'live'}, liveViewRev);
+  assert.equal(obsVis.fighters[0][23], 1, 'live FOW: server-visible chargeImm (3/3) visible');
+  assert.ok(Math.abs(obsVis.fighters[0][27] - 0.8) < 1e-6, 'live FOW: server-visible moonNight (4/5) visible');
+  assert.equal(obsVis.fighters[0][122], 1, 'live FOW: self xy:form shengyu = +1');
+  assert.ok(Math.abs(obsVis.fighters[0][123] - 2 / 3) < 1e-6, 'live FOW: self shenggao = 2/3');
+  assert.ok(Math.abs(obsVis.fighters[0][124] - 1 / 3) < 1e-6, 'live FOW: self xiehui = 1/3');
+  assert.equal(obsVis.fighters[0][125], 0.5, 'live FOW: self iceCurseTurns = 2/4');
+  assert.equal(obsVis.fighters[0][126], 1, 'live FOW: self xinghuangProtectTurns = 3/3');
+  assert.equal(obsVis.fighters[0][127], 1, 'live FOW: self suojie mq = 3/3');
+  assert.equal(obsVis.fighters[3][122], -1, 'live FOW: revealed benched foe keeps xy:form xieyan = -1');
+  assert.equal(obsVis.fighters[3][102], 0.5, 'live FOW: revealed benched foe keeps devilCurse = 5/10');
+  assert.equal(obsVis.fighters[3][125], 0, 'live FOW: benched foe active-only iceCurseTurns masked to 0');
+  assert.equal(obsVis.global[34], 1, 'live FOW: self pishenFeathers = 7/7');
+  assert.equal(obsVis.global[41], 0.5, 'live FOW: foe shenhun items = 2/4');
+  const liveViewUnrev = {revealed: [true, false], lastSeenHp: [st.teams[1][0].hp, st.teams[1][1].hp], lastSeenMaxHp: [st.teams[1][0].maxHp, st.teams[1][1].maxHp]};
+  const obsUnrev = encodeObservation(st, 0, {data, monsterVocab, moveVocab, moveById, teamSize: 2, obsMode: 'live'}, liveViewUnrev);
+  assert.equal(obsUnrev.fighters[3][122], 0, 'live FOW: unseen bench foe never leaks xy:form');
 });
 
 test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 terminal reward on 50-round draw', async () => {
@@ -422,8 +462,8 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   }
   assert.ok(obsAfterRace.fighters[0][83] > 0, 'precise immStatusTurns encoded at fighter index 83');
 
-  // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121)
-  assert.equal(FIGHTER_DIM, 122, 'FIGHTER_DIM expanded to 122 (+9 revealed move tags +1 cast count)');
+  // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121) + visible buffs (122..155)
+  assert.equal(FIGHTER_DIM, 156, 'FIGHTER_DIM expanded to 156 (+34 server-visible soul form/buff features)');
   assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
   assert.equal(obsAfterRace.history[0].length, 20, 'HISTORY_DIM = 20 (+mySkillFailed, +foeSkillFailed)');
   assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');

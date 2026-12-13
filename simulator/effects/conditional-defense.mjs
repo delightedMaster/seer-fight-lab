@@ -147,8 +147,7 @@ export function missAvoidance(defender, move) {
 
 /** The attacker's own attacks always hit (81). */
 export function sureHitAura(attacker, move) {
-  if (!attackLike(move)) return false;
-  return (attacker.effects || []).some(e => live(e) && e.spec?.op === 'sure');
+  return (attacker.effects || []).some(e => live(e) && e.spec?.op === 'sure' && (e.spec.allSkills || attackLike(move)));
 }
 
 // 解除自身能力下降（568 / 1153）：成功 = 确有负向等级被清除。

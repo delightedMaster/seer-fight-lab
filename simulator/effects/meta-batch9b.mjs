@@ -169,7 +169,7 @@ export function buildMetaBatch9B(h) {
     // ==================== 狂沙之主·萨特进阶 (4354) ====================
 
     // 1110: 反转对手能力提升状态，反转成功则令对手下{0}次属性技能失效，反转失败则消除对手能力提升状态
-    1110: after((c, a) => {
+    1110: skillFx((c, a) => {
       if (!c.target || c.target.hp <= 0 || !hasStatUp(c.target)) return false;
       const rev = reverseFoeUp({...c, h});
       if (Object.values(rev || {}).some(Boolean)) {

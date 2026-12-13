@@ -190,8 +190,10 @@ export function buildMetaBatch3A(h) {
     2343: after((c) => {
       const wt = weiqieTurns(c.target);
       if (wt > 0 && c.target.hp > 0) {
-        h.grantTurn(c.target, 2343, wt, {spec: {op: 'blockAttack'}});
-        h.grantTurn(c.target, 2343, wt, {spec: {op: 'blockStatus', chance: 100}});
+        // 绑自身、后延：先手当回合即封技，后手时晚 1 回合生效。
+        const delay = c.movedFirst === false ? 1 : 0;
+        h.grantTurn(c.self, 2343, wt, {delay, spec: {op: 'blockAttack', actsOn: 'foe', chance: 100}});
+        h.grantTurn(c.self, 2343, wt, {delay, spec: {op: 'blockStatus', actsOn: 'foe', chance: 100}});
         c.log(`${c.target.name} 因 ${wt} 回合威怯，${wt} 回合内所有技能无效`);
       }
     }),
@@ -220,6 +222,7 @@ export function buildMetaBatch3A(h) {
         }
         c.log(`${c.self.name} 耀武辉遗消逝，为己方队友附加「英雄之诫」（全能力+65、特性概率极化、最高异常抗性100%、失去全免抗性）`);
       }
+      c.self.vanished = true;
       c.damage(c.self, c.self.hp, {channel: 'recoil', source: c.self});
     }),
     2346: {
@@ -277,7 +280,6 @@ export function buildMetaBatch3A(h) {
       const sh = c.self.shield ?? 0;
       if (sh <= 0) return;
       c.self.shield = 0;
-      c.self.shieldLostThisRound = (c.self.shieldLostThisRound ?? 0) + sh;
       h.hurt(c, c.target, {fixed: sh}, 'fixed');
       if (sh > 300) {
         h.applyPink(c, c.target, Math.floor(c.self.maxHp / 3));
@@ -302,7 +304,6 @@ export function buildMetaBatch3A(h) {
       const sh = c.self.shield ?? 0;
       if (sh <= 0) return;
       c.self.shield = 0;
-      c.self.shieldLostThisRound = (c.self.shieldLostThisRound ?? 0) + sh;
       const bonus = Math.floor(sh / 400) * 40;
       const dealt = h.applyPink(c, c.target, sh + bonus);
       c.log(`${c.self.name} 主动击破全部 ${sh} 点护盾，附加 ${dealt} 点百分比伤害`);

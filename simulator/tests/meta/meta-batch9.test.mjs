@@ -608,6 +608,8 @@ test('3613 芳馨·茉蕊儿觉醒: 回合开始三分支（选攻清PP+锁1/3�
 
   // Verify 3 cores amplify percent drain (2123) by +30% while NOT amplifying 200 trueDamage (1680)!
   const foeHpBefore = st3.fighters[1].hp; // 3000
+  st3.fighters[1].effects.push({id: 9999, kind: 'turn', turns: 2, spec: {op: 'noop'}},
+    {id: 2098, kind: 'turn', turns: null, countBased: true, spec: {op: 'immuneStatusCharges', left: 4}});
   st3 = stepBattle(st3, [37195, WAIT], data);
   assert.ok(st3.events.some(e => e.text?.includes('未处于异常状态，受到 200 点真实伤害')), '1680 trueDamage must stay 200 (not boosted by cores)');
   assert.ok(st3.events.some(e => e.text?.includes('吸取') && e.text?.includes('1300')), '2123 percent drain should be amplified +30% to 1300');

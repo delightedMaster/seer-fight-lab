@@ -145,7 +145,7 @@ export function installMetaPrimitives(PRIMITIVES) {
           if (ctx.canStage?.(ctx.foe, -1) !== false) addStage(ctx.foe, k, -1);
         }
         ctx.self.effects.push({
-          id: 879, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
+          id: 879, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
           spec: {op: 'incoming', kind: 'attack', pct: 50},
         });
         ctx.log(`${ctx.self.name} 受击高于 280，对手随机 3 项属性-1 且下回合自身受到攻击伤害减少 50%`);
@@ -306,13 +306,13 @@ export function installMetaPrimitives(PRIMITIVES) {
       const move = ctx.selectedMove;
       if (!move || move.item || move.switch != null) return false;
       const st = ensureState(ctx.self);
-      const cat = Number(move.Category);
+      const cat = Number(move.Category) === 4 ? 4 : 1;
       const prevCat = st['qiao:lastCat']?.n ?? null;
       const roundNum = ctx.state?.round ?? ctx.round ?? 0;
       if (prevCat == null) {
         st['mark:qiaoFirst'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
       } else if (prevCat === cat) {
-        for (const slot of ctx.self.moves || []) slot.pp += 1;
+        for (const slot of ctx.self.moves || []) slot.pp = Math.min(slot.maxPp, slot.pp + 1);
         st['mark:qiaoSamePrio'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
         ctx.log(`${ctx.self.name} 与上次技能类型相同，全技能 PP+1 且当回合先制+1`);
       } else {
@@ -320,7 +320,6 @@ export function installMetaPrimitives(PRIMITIVES) {
         st['qiao:diffPink'] = {k: 'counter', a: 1, p: 0, l: 0, b: roundNum, e: 0, n: gained};
         ctx.log(`${ctx.self.name} 与上次技能类型不同，恢复 ${gained} 点体力`);
       }
-      st['qiao:lastCat'] = {k: 'counter', a: 1, p: 0, l: 0, b: roundNum, e: 0, n: cat};
       return true;
     },
 
@@ -342,6 +341,18 @@ export function installMetaPrimitives(PRIMITIVES) {
       return false;
     },
 
+    qiaolienideBeforeSkill(_node, ctx) {
+      if (ctx.approx || !ctx.move) return false;
+      const st = ensureState(ctx.self);
+      st['qiao:lastCat'] = {k: 'counter', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0, n: Number(ctx.move.Category) === 4 ? 4 : 1};
+      const clearAtk = st['qiao:clearRoundAtk'];
+      if (clearAtk?.n > 0 && [1, 2].includes(Number(ctx.move.Category)) && ctx.foe?.hp > 0) {
+        clearAtk.n -= 1;
+        ctx.clearRound(ctx.foe);
+      }
+      return true;
+    },
+
     qiaolienideAfterSelfSkill(_node, ctx) {
       if (ctx.approx) return false;
       const st = ensureState(ctx.self);
@@ -351,11 +362,6 @@ export function installMetaPrimitives(PRIMITIVES) {
         const dealt = applyChanneledDamage(ctx, ctx.foe, diff.n, 'percent');
         ctx.log(`${ctx.self.name} 行动后附加恢复量等额的 ${dealt} 点百分比伤害`);
         diff.n = 0;
-      }
-      const clearAtk = st['qiao:clearRoundAtk'];
-      if (clearAtk?.n > 0 && [1, 2].includes(Number(ctx.move?.Category)) && ctx.foe?.hp > 0) {
-        clearAtk.n -= 1;
-        ctx.clearRound?.(ctx.foe);
       }
       if (st['mark:qiaoFirst']?.b !== roundNum && ctx.foe?.hp > 0) {
         const add = 1 + (st['qiao:extraHuanggu']?.n ?? 0);
@@ -456,7 +462,7 @@ export function installMetaPrimitives(PRIMITIVES) {
     gammaSwitchLockTrigger(_node, ctx) {
       if (ctx.approx) return false;
       const locked = (ctx.self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'switchBlock')
-        || (ctx.self.statuses || []).some(s => s.id === 216);
+        || (ctx.self.statuses || []).some(s => s.id === 17 || s.id === 38);
       if (!locked) return false;
       PRIMITIVES.gammaArmEntry(_node, ctx);
       const own = [...(ctx.self.statuses || [])];
@@ -524,13 +530,12 @@ export function installMetaPrimitives(PRIMITIVES) {
             const j = Math.floor(ctx.random() * pool.length);
             picked.push(pool.splice(j, 1)[0]);
           }
-          const pickedIds = new Set(picked.map(s => s.id));
-          foe.statuses = foe.statuses.filter(s => !pickedIds.has(s.id));
+          foe.statuses = foe.statuses.filter(s => STATUS_DEFS[s.id]?.tab !== 3);
           for (const st of picked) {
             self.statuses = (self.statuses || []).filter(s => s.id !== st.id);
             self.statuses.push({...st});
             const gained = ctx.heal(self, Math.floor(self.maxHp * 0.3));
-            for (const slot of self.moves || []) slot.pp += 1;
+            for (const slot of self.moves || []) slot.pp = Math.min(slot.maxPp, slot.pp + 1);
             ctx.log(`${self.name} 转移了 ${STATUS_DEFS[st.id]?.name}，恢复 ${gained} 点体力并全技能 PP+1`);
           }
         }

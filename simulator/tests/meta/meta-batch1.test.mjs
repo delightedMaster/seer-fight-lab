@@ -401,9 +401,13 @@ test('乔列尼德 (3524 / 2005): entry shield, round 1 逆命之威 + round 2 s
     },
   );
   assert.equal(b1.fighters[0].shield, 100, 'entry grants 100 shield for 1 alive pet in 1v1');
-  // Round 1: first move (cat 1: 38075) -> after foe acts, gain 1 layer 逆命之威
+  // 38075 blocks the slower foe; only an actual action grants 逆命之威.
   const r1 = stepBattle(b1, [38075, 10001], data);
-  assert.equal(nimingLayers(r1.fighters[0]), 1, 'round 1 grants 1 layer 逆命之威 after foe action');
+  assert.equal(nimingLayers(r1.fighters[0]), 0);
+  const fast = cloneBattleState(b1);
+  fast.fighters[1].stats.spd = 600;
+  const acted = stepBattle(fast, [29142, 10001], data);
+  assert.equal(nimingLayers(acted.fighters[0]), 1, 'actual foe action grants 1 layer');
 
   // Round 2: same category (cat 1: 38074) -> PP+1 & prio+1 & after self skill inflicts 1 layer 荒古之慑
   const r2 = stepBattle(r1, [38074, wait], data);

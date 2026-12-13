@@ -129,7 +129,8 @@ test('消除 then inflict, with 未触发 alternative', () => {
   assert.deepEqual(foeIds(withFoe({}, fx(889, [6]), round)), [7]);
   assert.deepEqual(foeIds(withFoe({}, fx(889, [6]), null)), []);
   assert.deepEqual(foeIds(withFoe({}, fx(1138, [100, 6, 100, 0]), round)), [7]);
-  assert.deepEqual(foeIds(withFoe({}, fx(1138, [100, 6, 100, 0]), null)), [5]);
+  assert.deepEqual(foeIds(withFoe({}, fx(1138, [0, 6, 100, 0]), round)), [5]);
+  assert.deepEqual(foeIds(withFoe({}, fx(1138, [100, 6, 100, 0]), null)), []);
   const up = f => { f.stages.atk = 2; };
   assert.deepEqual(foeIds(withFoe({}, fx(636, [0, 6]), up)), [7]);
   assert.deepEqual(foeIds(withFoe({}, fx(636, [0, 6]), null)), []);
@@ -319,7 +320,7 @@ test('battle: 疲惫 and 冰封 without a duration are now supported and expire'
 });
 
 test('unmodelled statuses stay unsupported without a duration', () => {
-  const index = CLIENT_STATUS_NAMES.indexOf('凝滞');
+  const index = CLIENT_STATUS_NAMES.indexOf('沸涌');
   assert.throws(() => parseEffects({SideEffect: [173], SideEffectArg: [100, index]}), /参数 1 无效/);
 });
 
@@ -466,7 +467,8 @@ test('消除 alternatives: 未触发 heal, healBlock and PP zero', () => {
   const withRound = f => f.effects.push({id: 44, kind: 'round', turns: 3, hits: null, shield: null});
   assert.deepEqual(cast(1423, [100, 6, 3], withRound).fighters[1].statuses.map(s => s.id), [7]);
   assert.equal(cast(1423, [100, 6, 3], withRound).fighters[0].hp, 100);
-  assert.equal(cast(1423, [100, 6, 3]).fighters[0].hp, 200);
+  assert.equal(cast(1423, [0, 6, 3], withRound).fighters[0].hp, 200);
+  assert.equal(cast(1423, [100, 6, 3]).fighters[0].hp, 100);
   const dry = cast(1361, [2], null);
   assert.equal(dry.fighters[1].effects.some(e => e.spec?.op === 'healBlock'), true);
   const wet = cast(1361, [2], f => { f.stages.def = 1; });

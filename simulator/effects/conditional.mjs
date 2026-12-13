@@ -34,6 +34,7 @@ import {META_BATCH11A_SHAPES, buildMetaBatch11A} from './meta-batch11a.mjs';
 import {META_BATCH11B_SHAPES, buildMetaBatch11B} from './meta-batch11b.mjs';
 import {META_BATCH12A_SHAPES, buildMetaBatch12A} from './meta-batch12a.mjs';
 import {META_BATCH12B_SHAPES, buildMetaBatch12B} from './meta-batch12b.mjs';
+import {META_BATCH13_SHAPES, buildMetaBatch13} from './meta-batch13.mjs';
 
 /**
  * Argument kinds, one letter per argument (string length = effectInfo argsNum):
@@ -85,6 +86,7 @@ export const SHAPES = {
   ...META_BATCH11B_SHAPES,
   ...META_BATCH12A_SHAPES,
   ...META_BATCH12B_SHAPES,
+  ...META_BATCH13_SHAPES,
 };
 
 export const CONDITIONAL_IDS = Object.keys(SHAPES).map(Number);
@@ -262,7 +264,7 @@ export function buildConditional(h) {
     173: [first, inflict('foe', A(1), {chance: A(0)})],
     719: [noko, inflict('foe', A(1), {chance: A(0)})],
     147: [last, inflict('foe', A(1), {chance: A(0)})],
-    1040: [always, orElse(noko, inflict('foe', A(1), {chance: A(0)}), allOf('self', A(2)))],
+    1040: [noko, orElse(always, inflict('foe', A(1), {chance: A(0)}), allOf('self', A(2)))],
     909: [always, orElse(first, inflict('foe', A(1), {chance: A(0)}), fixed((c, a) => a[2]))],
     1401: [always, orElse(last, inflict('foe', A(1), {chance: A(0)}), critTurns(A(2)))],
     1201: [always, orElse(first, inflict('foe', A(1), {chance: A(0)}), priority('self', A(2), A(3)))],
@@ -273,7 +275,7 @@ export function buildConditional(h) {
     1092: [always, orElse(last, inflict('foe', A(0)), pink((c, a) => c.self.hp / a[1]))],
     1107: [noko, seq(allOf('self', A(1), {chance: A(0)}), allOf('foe', NEG(3), {chance: A(2)}))],
     1625: [above(0), allOf('self', A(2), {chance: A(1)})],
-    1436: [always, orElse(ko, chanceFull(A(0)), allOf('self', A(1)))],
+    1436: [ko, orElse(always, chanceFull(A(0)), allOf('self', A(1)))],
     2166: [ko, seq(heal(selfMaxFrac(0)), allOf('self', A(1)))],
     1045: [noko, pink(selfMaxFrac(0))], 1607: [noko, pink(selfMaxFrac(0))],
     939: [last, spec('healFracPink')],
@@ -355,10 +357,11 @@ export function buildConditional(h) {
   for (const [id, def] of Object.entries(buildMetaBatch11B(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch12A(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch12B(h))) defs.set(Number(id), def);
+  for (const [id, def] of Object.entries(buildMetaBatch13(h))) defs.set(Number(id), def);
   // 即时断回合类 T 条目位于「技能效果时点（技效时）」（初伤公式后、伤害管线前），在对手回合类减伤/锁伤/挡伤/受击触发前消除。
   const SKILL_EFFECT_T_IDS = new Set([
     942, 945, 879, 1114, 1523, 959, 913, 1124, 1224, 1423, 1297, 1370, 1877,
-    889, 973, 1138, 1187, 915,
+    889, 973, 1138, 1187, 915, 636,
   ]);
   for (const [idText, [cond, act, dbl]] of Object.entries(T)) {
     const id = Number(idText);
@@ -373,6 +376,18 @@ export function buildConditional(h) {
       if (!cond(c, a)) return false;
       return applyOutgoingAmp(c, pct(c, a, dbl?.(c, a) ? 2 : 1));
     }});
+  }
+  // 即时消强/吸强/反强先于受击魂印。保留未击败判定、受击触发和多时点技能的独立处理。
+  const immediateStageEffects = [
+    143, 453, 485, 548, 624, 652, 743, 766, 777, 794, 801, 805, 827, 868, 872,
+    905, 931, 970, 978, 985, 994, 995, 1009, 1010, 1012, 1022, 1025, 1044,
+    1052, 1055, 1060, 1061, 1062, 1099, 1123, 1170, 1199, 1207, 1216, 1217,
+    1220, 1261, 1287, 1298, 1347, 1361, 1398, 1471, 1529, 1776, 1880, 1974,
+    2342, 2360, 2444, 2470, 2558, 2580, 2612,
+  ];
+  for (const id of immediateStageEffects) {
+    const def = defs.get(id);
+    if (def?.hooks.length === 1 && def.hooks[0] === 'afterAttack') def.hooks = ['skillEffect'];
   }
   const missing = CONDITIONAL_IDS.filter(id => !defs.has(id));
   if (missing.length) throw Error(`条件效果缺少实现：${missing.join(',')}`);

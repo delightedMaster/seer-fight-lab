@@ -629,6 +629,52 @@ console.log('AURA_EXPIRY_AND_SWITCH_OK');
         self.assertEqual(proc.returncode, 0, f"JS aura expiry test failed:\n{proc.stdout}\n{proc.stderr}")
         self.assertIn("AURA_EXPIRY_AND_SWITCH_OK", proc.stdout)
 
+    def test_binary_search_obs_exact_equivalence(self) -> None:
+        """Verify binary ObsBatch transport for search_start/search_step matches JSON bit-for-bit."""
+        from env import ObsBatch
+
+        cfg = SearchConfig.from_preset("mcts_fast", num_worlds=2)
+        cfg.simulations = 48
+        results = {}
+        seen_types = {}
+        for binary_mode in (True, False):
+            with SeerVecEnv(
+                num_workers=1,
+                envs_per_worker=1,
+                team_size=6,
+                rule_mode="sports",
+                build_mode="resist_only",
+                obs_mode="live",
+                binary=binary_mode,
+            ) as env:
+                obs0, _ = env.reset(teams=[[[0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11]]], seeds=[123456])
+                with torch.no_grad():
+                    _, _, vals, probs = self.model.act(obs0, self.device, deterministic=True)
+                types_cur = set()
+
+                def _eval(x):
+                    types_cur.add(type(x))
+                    return evaluate_obs_with_model(self.model, x, self.device)
+
+                results[binary_mode] = run_single_search(
+                    start_fn=lambda: env.search_start(
+                        0, 0, 0,
+                        options=cfg.to_js_options(),
+                        root_probs_self=probs[0].cpu().tolist(),
+                        root_val=float(vals[0].item()),
+                    ),
+                    step_fn=lambda sid, p, v: env.search_step(0, sid, p, v),
+                    eval_fn=_eval,
+                )
+                seen_types[binary_mode] = types_cur
+
+        self.assertEqual(seen_types[True], {ObsBatch})
+        self.assertEqual(seen_types[False], {list})
+        self.assertEqual(results[True]["action"], results[False]["action"])
+        max_pdiff = float(np.max(np.abs(np.asarray(results[True]["probs"]) - np.asarray(results[False]["probs"]))))
+        self.assertLess(max_pdiff, 1e-5)
+        self.assertLess(abs(results[True]["search_win_prob"] - results[False]["search_win_prob"]), 1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

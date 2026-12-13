@@ -309,18 +309,19 @@ export function consumeBlockAnySkill(actor, move = null, log = null) {
   return true;
 }
 
-/** 2150 / 2153 (构造II): 自身下 1 次受到的攻击伤害减少 50%（incomingMul pct < 0）。 */
-export function consumeIncomingHalfHit(defender, amount, log = null) {
+/** 次数型受攻倍率：减伤可以被穿透，易伤仍生效。 */
+export function consumeIncomingHalfHit(defender, amount, log = null, bypassReduce = false) {
   const effLog = typeof amount === 'function' ? amount : log;
   const hasAmount = typeof amount === 'number';
-  const fx = (defender?.effects || []).find(
-    e => isActiveEffect(e) && e.spec?.op === 'incomingMul' && (e.spec.pct ?? 0) < 0 && (e.hits != null || e.spec?.left != null),
-  );
-  if (!fx) return hasAmount ? amount : 1;
-  consumeEffectCharge(defender, fx);
-  const pct = fx.spec.pct ?? -50;
-  const factor = Math.max(0, 1 + pct / 100);
-  effLog?.(`${defender.name} 触发构造II减伤，本次受到的攻击伤害减少 ${Math.abs(pct)}%`);
+  let factor = 1;
+  for (const fx of defender?.effects ?? []) {
+    if (!isActiveEffect(fx) || fx.spec?.op !== 'incomingMul' || (fx.hits == null && fx.spec.left == null)) continue;
+    const pct = fx.spec.pct;
+    if (!pct || (bypassReduce && pct < 0)) continue;
+    consumeEffectCharge(defender, fx);
+    factor *= Math.max(0, 1 + pct / 100);
+    effLog?.(`${defender.name} 本次受到的攻击伤害${pct > 0 ? '提升' : '减少'} ${Math.abs(pct)}%`);
+  }
   if (!hasAmount) return factor;
   return Math.max(0, Math.floor(amount * factor));
 }
@@ -975,7 +976,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     }),
 
     // 1294 (天狱反转 []): 消除双方能力提升、下降与护盾，成功则无放回抽2异常施加给对手；未触发则挂 endTurnDrainThird
-    1294: after((c) => {
+    1294: skillFx((c) => {
       let anyCleared = false;
       for (const fighter of [c.self, c.target]) {
         if (!fighter) continue;
@@ -1001,10 +1002,11 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
       if (anyCleared) {
         if (c.target && c.target.hp > 0) {
           const picks = sampleWithoutReplacement(RANDOM_STATUS_IDS, 2, c.random ?? Math.random);
-          for (const sid of picks) putStatus(c, 'foe', sid, null);
+          let applied = false;
+          for (const sid of picks) applied = putStatus(c, 'foe', sid, null) || applied;
+          if (applied) return true;
         }
-        return true;
-      }
+      } else return false;
       h.grantTurn(c.self, 1294, 1, {spec: {op: 'endTurnDrainThird', denom: 3}});
       c.log?.(`${c.self.name} 消除未触发，回合结束时将吸取 ${c.target?.name ?? '对手'} 最大体力的 1/3`);
       return true;

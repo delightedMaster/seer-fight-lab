@@ -28,7 +28,12 @@ export function findFighterSide(state, fighter) {
 
 export function getShenhunState(state, side) {
   if (side < 0 || !state?.sideState?.[side]) return null;
-  return state.sideState[side].shenhun ?? null;
+  const sh = state.sideState[side].shenhun ?? null;
+  if (sh) {
+    if (!Array.isArray(sh.items)) sh.items = [];
+    if (!Array.isArray(sh.removed)) sh.removed = [];
+  }
+  return sh;
 }
 
 export function ensureShenhunState(state, side) {

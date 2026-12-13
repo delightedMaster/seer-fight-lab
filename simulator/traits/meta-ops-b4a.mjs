@@ -129,15 +129,15 @@ export function onStatusChanceEmperorArmor(state, attacker, victim, chancePct, l
   return {blocked: false};
 }
 
-/** 水之掩藏 (552)：对方场下精灵指定场上精灵为效果目标时为其附加5回合水之掩藏；己方场下指定己方在场时将其取消。 */
+/** 水之掩藏 (552)：取消被标记方场下指向任一在场精灵的效果。 */
 export function checkOffFieldTargetOnField(state, sourceSide, targetSide, log) {
   if (!state || (state.boss ?? 0) !== 0 || sourceSide < 0 || targetSide < 0) return false;
   const oppSide = 1 - sourceSide;
   if (hasEmperorArmorInBag(state, oppSide)) {
     grantWuxingMark(state, sourceSide, WUXING_MARKS.SHUI, 5, log);
   }
-  if (sourceSide === targetSide && hasWuxingMark(state, sourceSide, WUXING_MARKS.SHUI)) {
-    log?.(`受「${WUXING_MARKS.SHUI}」影响，己方场下精灵指定己方在场精灵的效果被取消`);
+  if (hasWuxingMark(state, sourceSide, WUXING_MARKS.SHUI)) {
+    log?.(`受「${WUXING_MARKS.SHUI}」影响，场下精灵指定在场精灵的效果被取消`);
     return true;
   }
   return false;
@@ -175,8 +175,8 @@ function triggerDiluEntryEffects(ctx, count) {
       spec: {op: 'critImmune'}});
   }
   if (n >= 4 && foe) {
-    foe.effects.push({id: 2090, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'target', origin: 'soul',
-      spec: {op: 'healReduce', pct: 50}});
+    self.effects.push({id: 2090, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', origin: 'soul',
+      spec: {op: 'reduceFoeHealing'}});
   }
   if (n >= 5) {
     self.effects.push({id: 2090, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', origin: 'soul',
@@ -247,7 +247,7 @@ export function installMetaB4APrimitives(PRIMITIVES) {
     },
 
     diluPrio(_node, ctx) {
-      if (ctx.self.traitState?.['dilu:lowHp']?.b === (ctx.state?.round ?? 0)) {
+      if (ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp) {
         ctx.priorityAdd += 1;
         return true;
       }
@@ -255,8 +255,8 @@ export function installMetaB4APrimitives(PRIMITIVES) {
     },
 
     diluPower(_node, ctx) {
-      if (ctx.self.traitState?.['dilu:lowHp']?.b === (ctx.state?.round ?? 0) && ctx.move && [1, 2].includes(Number(ctx.move.Category))) {
-        ctx.outgoingMul *= 2;
+      if (ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp && ctx.move && [1, 2].includes(Number(ctx.move.Category))) {
+        ctx.diluPower = true;
         return true;
       }
       return false;
@@ -271,10 +271,10 @@ export function installMetaB4APrimitives(PRIMITIVES) {
         const amt = Math.floor(ctx.foe.maxHp / 3);
         const d = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
         if (d > 0) ctx.heal(ctx.self, d);
-      } else if (ctx.dealt === 0 && st['dilu:lowHp']?.b === round) {
-        const d = applyChanneledDamage(ctx, ctx.foe, ctx.foe.maxHp, 'percent');
+      } else if (ctx.dealt === 0 && ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp) {
+        const d = applyChanneledDamage(ctx, ctx.foe, ctx.foe.hp, 'percent');
         if (d > 0) ctx.heal(ctx.self, d);
-        ctx.log(`${ctx.self.name} 低血 0 攻伤触发反吸对手最大体力 100%（造成 ${d} 点百分比伤害）`);
+        ctx.log(`${ctx.self.name} 低血 0 攻伤触发反吸对手当前体力 100%（造成 ${d} 点百分比伤害）`);
       }
       return true;
     },
@@ -332,33 +332,31 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       if (beforeTotal > 0 && added > 0) {
         const n = Math.min(3, added);
         const statusPool = [5, 13, 16, 20, 9]; // 麻痹/感染/冰封/焚烬/石化
-        let failedClears = 0;
-        let failedStatuses = 0;
+        let anyCleared = false;
         for (let i = 0; i < n; i++) {
           let cleared = false;
           if (i === 0 && ctx.foe) cleared = (ctx.clearRound?.(ctx.foe)?.cleared ?? 0) > 0;
           else if (i === 1 && ctx.foe) cleared = clearStageSign(ctx.foe, 'up');
           else if (i === 2 && ctx.self.statuses?.length) { ctx.self.statuses = []; cleared = true; }
 
-          if (cleared && ctx.foe?.hp > 0) {
+          anyCleared ||= cleared;
+        }
+        let applied = false;
+        if (anyCleared && ctx.foe?.hp > 0) {
+          for (let i = 0; i < n; i++) {
             const pickIdx = Math.floor(ctx.random() * statusPool.length);
             const sid = statusPool.splice(pickIdx, 1)[0];
             const blocked = ctx.blocksStatus?.(ctx.foe, sid);
             const r = blocked ? {succeeded: false} : applyStatusResult(ctx.foe, sid, null, ctx.log, ctx.self, ctx.random);
-            if (!r.succeeded) failedStatuses++;
-          } else {
-            failedClears++;
+            applied ||= r.succeeded;
           }
         }
-        if (failedClears > 0) {
-          const healAmt = failedClears * 100;
-          ctx.heal(ctx.self, healAmt);
-          ctx.log(`${ctx.self.name} 登场有 ${failedClears} 项消除未成功，恢复 ${healAmt} 点体力`);
-        }
-        if (failedStatuses > 0 && ctx.foe?.hp > 0) {
-          ctx.foe.effects.push({id: 2125, kind: 'turn', turns: failedStatuses, hits: null, shield: null, bind: 'target', spec: {op: 'blockAttack'}});
-          ctx.foe.effects.push({id: 2125, kind: 'turn', turns: failedStatuses, hits: null, shield: null, bind: 'target', spec: {op: 'blockStatus', chance: 100}});
-          ctx.log(`${ctx.self.name} 登场有 ${failedStatuses} 种异常未触发，令 ${ctx.foe.name} ${failedStatuses} 回合技能无效`);
+        if (anyCleared && !applied && ctx.foe?.hp > 0) {
+          for (const m of ctx.state.teams?.[side] ?? [ctx.self]) if (m.hp > 0 && !m.vanished) ctx.heal(m, n * 100);
+          for (const op of ['blockAttack', 'blockStatus']) {
+            ctx.foe.effects.push({id: 2125, kind: 'turn', turns: n, hits: null, shield: null, bind: 'target', spec: {op, chance: 100}});
+          }
+          ctx.log(`${ctx.self.name} 登场控场均未触发，全队恢复 ${n * 100} 点体力，令 ${ctx.foe.name} ${n} 回合技能无效`);
         }
       }
       return true;
@@ -434,9 +432,7 @@ export function installMetaB4APrimitives(PRIMITIVES) {
     },
 
     hundiAfterHit(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe || ctx.foe.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const round = ctx.state?.round ?? 0;
+      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
       if (ctx.dealt > 300) {
         ctx.clearRound?.(ctx.foe);
         const ref = applyChanneledDamage(ctx, ctx.foe, ctx.dealt, 'percent');
@@ -444,7 +440,12 @@ export function installMetaB4APrimitives(PRIMITIVES) {
           applyStatusResult(ctx.foe, 6, null, ctx.log, ctx.self, ctx.random); // 疲惫
         }
         ctx.log(`${ctx.self.name} 受高伤反制：消回合、反弹 ${ref} 粉伤并尝试令对手疲惫`);
-      } else if (ctx.dealt < 300) {
+        return true;
+      }
+      if (ctx.self.hp <= 0) return false;
+      const st = ensureTs(ctx.self);
+      const round = ctx.state?.round ?? 0;
+      if (ctx.dealt < 300) {
         st['hundi:lowHitBoost'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
       }
       return true;

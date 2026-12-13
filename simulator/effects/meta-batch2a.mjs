@@ -68,7 +68,8 @@ export function evolveWudao(f, ctx) {
     for (const k of STAT_KEYS) f.stages[k] = Math.min(6, (f.stages[k] ?? 0) + 1);
     ctx.log?.(`${f.name} 衍化武道触发全属性+1`);
   }
-  if (nextPath === 0) {
+  rec.steps = ((rec.steps ?? 0) + 1) % 3;
+  if (rec.steps === 0) {
     for (const slot of f.moves || []) {
       if ((slot.maxPp ?? 0) > 0) slot.pp = slot.maxPp;
     }
@@ -142,7 +143,7 @@ export function buildMetaBatch2A(h) {
     2291: after((c, a) => {
       const wd = getWudao(c.self);
       if (wd?.reversed) {
-        h.grantTurn(c.target, 2291, a[1], {spec: {op: 'outgoingMul', a: (100 - a[2]) / 100, attacksOnly: true}});
+        h.grantTurn(c.self, 2291, a[1], {spec: {op: 'incoming', kind: 'attack', pct: a[2]}});
         c.log(`${c.self.name} 武道逆转，${a[1]} 回合内 ${c.target.name} 攻击伤害减少 ${a[2]}%`);
       } else {
         h.grantTurn(c.target, 2291, a[0], {bind: 'foe', spec: {op: 'healBlock'}});
@@ -152,6 +153,7 @@ export function buildMetaBatch2A(h) {
     2292: after((c, a) => {
       const st = ensureTs(c.self);
       const rec = st['wudao:state'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+      if (rec.p !== 1) rec.steps = 0;
       rec.p = 1; // 逆转轨迹
       const cap = Math.floor((c.self.maxHp * a[0]) / 100);
       const feedback = Math.min(cap, rec.l ?? 0);
@@ -166,12 +168,13 @@ export function buildMetaBatch2A(h) {
     2293: after((c, a) => {
       const st = ensureTs(c.self);
       const rec = st['wudao:state'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+      if (rec.p !== 0) rec.steps = 0;
       rec.p = 0; // 复原为正转
       rec.b = (rec.b ?? 0) + a[0];
       st['wudao:state'] = rec;
       c.log(`${c.self.name} 复原武道轨迹为正转，下 ${a[0]} 次衍化武道时全属性+1`);
     }),
-    2294: after((c) => { evolveWudao(c.self, c); }),
+    2294: {hooks: ['onUse'], apply(c) { evolveWudao(c.self, c); }},
     2298: prio((c) => {
       if (!hasStatUp(c.self)) c.priorityAdd += 2;
     }),
@@ -182,13 +185,16 @@ export function buildMetaBatch2A(h) {
           const mv = c.state?.data?.moves?.find?.(x => x.ID === m.id);
           return !mv || [1, 2].includes(Number(mv.Category));
         });
-        const zeroed = clearMoveSlotsPp(c.target, atkSlots.length ? atkSlots : c.target.moves, c);
+        const targetSlots = atkSlots.length ? atkSlots : c.target.moves;
+        const ppBefore = targetSlots.filter(m => (m.pp ?? 0) > 0).length;
+        clearMoveSlotsPp(c.target, targetSlots, c);
+        const zeroed = Math.max(0, ppBefore - targetSlots.filter(m => (m.pp ?? 0) > 0).length);
         c.log(`${c.self.name} 消除回合类效果成功，令 ${c.target.name} ${zeroed} 个攻击技能 PP 归零`);
       }
     }},
     2300: after((c, a) => {
       // 攻击伤害被限制（被免疫/抵挡/护盾吸收导致实际扣血为0或低于预期）
-      if (c.hit && c.dealt === 0 && c.target.hp > 0 && rollStatusChance(c, a[0])) {
+      if (c.hit && c.damageCapped && c.target.hp > 0 && rollStatusChance(c, a[0])) {
         const sid = eng(a[1]);
         if (sid) putStatus(c, 'foe', sid, null);
       }
@@ -211,14 +217,13 @@ export function buildMetaBatch2A(h) {
     1256: after((c, a) => {
       if (c.dealt < a[0]) {
         const sid = eng(a[1]);
-        if (sid) putStatus(c, 'foe', sid, null);
-      } else {
-        h.grantTurn(c.self, 1256, null, {
-          hits: a[2],
-          spec: {op: 'outgoingMul', a: 1 + a[3] / 100, attacksOnly: true, extra: true},
-        });
-        c.log(`${c.self.name} 下 ${a[2]} 次攻击技能伤害额外提升 ${a[3]}%`);
+        if (sid && putStatus(c, 'foe', sid, null)) return true;
       }
+      h.grantTurn(c.self, 1256, null, {
+        hits: a[2],
+        spec: {op: 'outgoingMul', a: 1 + a[3] / 100, attacksOnly: true, extra: true},
+      });
+      c.log(`${c.self.name} 下 ${a[2]} 次攻击技能伤害额外提升 ${a[3]}%`);
     }),
     1269: after((c, a) => {
       h.grantTurn(c.self, 1269, a[0], {

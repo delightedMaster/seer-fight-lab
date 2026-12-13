@@ -139,6 +139,19 @@ test('神觉·米斯蒂克 (4676 / 1878): 登场封对手属性技, 2211 叠蚩�
   assert.ok(b2.fighters[0].shield > 200 && b2.fighters[0].barrier > 200, 'replacement should receive shield & barrier');
 });
 
+test('DS-001 首回合荡世：乱流期间稳定全属性+1（20261210T202846、20261212T225101）', () => {
+  const ds = fullCfg(4797, 'effectIcon:1987', [38018, 29107, 29108, 38019, 38020]);
+  const foe = fullCfg(3056, 'effectIcon:410', [19366, 24779, 24780, 19368, 19369]);
+  foe.soul = {mode: 'off'};
+  foe.stats = {hp: 3000, atk: 300, def: 500, spAtk: 300, spDef: 500, spd: 200};
+  for (let seed = 1; seed <= 16; seed++) {
+    const state = createBattle({seed, mode: 'experimental', fighters: [ds, foe]}, data);
+    const next = stepBattle(state, [38019, {type: 'item', item: 'hp'}], data);
+    assert.deepEqual(Object.values(next.fighters[0].stages), [1, 1, 1, 1, 1, 1], `seed ${seed}`);
+    assert.equal(next.fighters[0].traitState['ds:compute'].n, 50);
+  }
+});
+
 test('极渊DS-001 (4797 / 1987): 登场 100 算力+算力限制, 算力乱流令回合末五项20%收益100%触发, 极渊·渎神(2322)受算力限制零攻伤', () => {
   const ds = fullCfg(4797, 'effectIcon:1987', [38018, 29107, 29108, 38019, 38020]);
   const foe = fullCfg(3056, 'effectIcon:410', [19366, 24779, 24780, 19368, 19369]);

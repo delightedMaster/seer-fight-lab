@@ -418,8 +418,8 @@ export const MECHANIC_CONSTRAINTS_BY_ID = Object.freeze({
     archetypes: Object.freeze(['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']),
   }), // 无极圣武（破例两角攻体 + 5 大标准流派）
   4995: Object.freeze({
-    archetypes: Object.freeze(['xuanwu_def', 'bulk']),
-  }), // 镇世神岳·玄武（开局双防转化刚需：纯双防三界α / 防体）
+    archetypes: Object.freeze(['bulk']),
+  }), // 镇世神岳·玄武（标准盾体 bulk）
   3986: Object.freeze({
     archetypes: Object.freeze(['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']),
   }), // 启灵元神（标准 5 套 + 体速流分支）
@@ -457,7 +457,7 @@ export const MECHANIC_CONSTRAINTS_BY_ID = Object.freeze({
  * Sparring monsters unlisted here automatically lock to `[defaultArchetypeFor(id)]`.
  */
 export const SPARRING_ARCHETYPE_BY_ID = Object.freeze({
-  4995: 'xuanwu_def',
+  4995: 'bulk',
   3541: 'atk_spd',
   3740: 'atk_hp_hp',
   13311: 'atk_spd_atk',
@@ -487,6 +487,10 @@ export const SPARRING_ARCHETYPE_BY_ID = Object.freeze({
   3407: 'gelaonsi_press_hp',
   4622: 'atk_hp_hp',
   4761: 'bulk',
+  // Batch 13 陪练池（3 只，结合 2026-12-12 实机抓包校准）
+  4358: 'bulk',        // 杰特洛（实机 3/3 场均刷盾体：高双防稳定保双防面板和触发回血）
+  3886: 'atk_spd_atk', // 冰魄·柯尔德（实机 2/2 场均刷攻速：抢先手王·苍银之棺凝滞+挂200肃霜）
+  3507: 'atk_spd',     // 冥王·苍月影（开朗攻速三影α）
 });
 
 /**
@@ -498,7 +502,7 @@ export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   3637: Object.freeze(['press_def']),                                       // 不灭地威·萨瑞卡（锁定压防攻体流）
   4677: Object.freeze(['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']), // 星辰万象·天启星魂（专属3流派池）
   4800: Object.freeze(['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']), // 无极圣武（两角攻体 + 标准5套）
-  4995: Object.freeze(['xuanwu_def']),                                      // 镇世神岳·玄武（纯双防三界α）
+  4995: Object.freeze(['bulk']),                                            // 镇世神岳·玄武（标准盾体 bulk）
   3986: Object.freeze(['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']), // 启灵元神（标准5套 + 体速流分支）
   4947: Object.freeze(['atk_hp']),                                          // 不灭战魂·盖亚（标准攻体三攻：三锋α）
   4661: Object.freeze(['wuwei_sum']),                                       // 无为觉者（最大化六维总和三无限流）
@@ -603,6 +607,9 @@ export const FIXED_RESISTANCE_BY_ID = Object.freeze({
   3407: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 格劳恩斯觉醒（满35三伤抗 + 主睡眠55%/副害怕18%，切忌抗麻痹/焚烬）
   4622: Object.freeze({primary: '睡眠', secondary: '疲惫', tertiary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}), // 希拓（满35三伤抗 + 睡眠/疲惫/害怕）
   4761: Object.freeze({primary: '睡眠', secondary: '疲惫', fixedPct: 35, percentPct: 35, critPct: 35}), // 琉梦（满35三伤抗 + 主睡眠55%/副疲惫18%）
+  4358: Object.freeze({primary: '睡眠', secondary: '害怕', fixedPct: 35, percentPct: 35, critPct: 35}),
+  3886: Object.freeze({primary: '睡眠', secondary: '麻痹', fixedPct: 35, percentPct: 35, critPct: 35}),
+  3507: Object.freeze({primary: '睡眠', secondary: '麻痹', fixedPct: 35, percentPct: 35, critPct: 35}),
 });
 
 /**
@@ -675,7 +682,7 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   4946: 'atk_spd',        // 万霆神律·雷伊
   4950: 'atk_spd_atk',    // 帝皇之戎（固执攻速三锋α）
   4800: 'wuji_twocorner', // 无极圣武（破例两角攻体：双瓏·寅勇 + 星辉·相伴）
-  4995: 'xuanwu_def',     // 镇世神岳·玄武（纯双防三界α）
+  4995: 'bulk',           // 镇世神岳·玄武（标准盾体 bulk）
   4500: 'atk_hp_hp',      // 武心婵（攻体三鸿α）
   3425: 'atk_spd',        // 圣灵守护奥斯卡（开朗攻速双封）
   3541: 'atk_spd',        // 魔灵王·斯摩亚蒂（胆小攻速爆速）
@@ -717,6 +724,10 @@ const DEFAULT_ARCHETYPE_BY_ID = {
   3407: 'gelaonsi_press_hp', // 格劳恩斯觉醒（火电压体攻盾：三偃月之华α）
   4622: 'atk_hp_hp',      // 希拓（标准攻体三体：三渊α）
   4761: 'bulk',           // 琉梦（标准防体三体：三鸿α）
+  // Batch 13 陪练池（3 只，结合 2026-12-12 实机抓包校准）
+  4358: 'bulk',        // 杰特洛（实机 3/3 场均刷盾体：高双防稳定保双防面板和触发回血）
+  3886: 'atk_spd_atk', // 冰魄·柯尔德（实机 2/2 场均刷攻速：抢先手王·苍银之棺凝滞+挂200肃霜）
+  3507: 'atk_spd',     // 冥王·苍月影（开朗攻速三影α）
 };
 
 export function isPhysicalMonster(monster) {

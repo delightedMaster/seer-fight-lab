@@ -2,11 +2,76 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadData} from '../../data.mjs';
 import {createBattle, stepBattle, cloneBattleState, support, canUseMoveSlot} from '../../engine.mjs';
+import {auraPriority} from '../../effects/registry.mjs';
 import {hasKuangbao, applyStatus} from '../../statuses.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 
 const data = loadData();
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
+
+test('虐饕伏苍斩：耗血后保底、终伤吸血、免弱补偿与先制绑定', () => {
+  const stats = {hp: 1000, atk: 1, def: 1000, spAtk: 1, spDef: 1000, spd: 300};
+  const ink = {monsterId: 3586, moveIds: [31894, 26056, 26057, 38119, 31897], stats, soul: {mode: 'off'}};
+  const foe = {
+    monsterId: 3056, moveIds: [19366, 24779, 24780, 19368, 19369],
+    stats: {...stats, hp: 2000}, resistance: {fixedPct: 35}, soul: {mode: 'off'},
+  };
+  const start = (targetConfig = foe) => {
+    const state = createBattle({seed: 83, mode: 'experimental', teams: [[ink, foe], [targetConfig, ink]]}, data);
+    state.fighters[0].hp = 600;
+    return state;
+  };
+  const wait = {type: 'item', item: 'pp'};
+  const attack = state => stepBattle(state, [38119, wait], data);
+
+  const normal = attack(start());
+  assert.deepEqual(normal.fighters.map(f => f.hp), [1000, 965], '红伤 840 + 抗性后固伤 195');
+  const next = stepBattle(normal, [wait, wait], data);
+  assert.equal(auraPriority(next.fighters[1], moveById.get(19366), next.fighters[0]), -2);
+  const switched = stepBattle(next, [{type: 'switch', slot: 1}, wait], data);
+  assert.equal(auraPriority(switched.fighters[1], moveById.get(19366), switched.fighters[0]), 0);
+
+  const shielded = start();
+  shielded.fighters[0].shield = 300;
+  const spentShield = attack(shielded);
+  assert.equal(spentShield.fighters[0].shield, 0);
+  assert.equal(spentShield.fighters[1].hp, 1325, '有盾时不扣血：红伤 480 + 固伤 195');
+
+  const weakened = start();
+  const target = weakened.fighters[1];
+  for (const key of Object.keys(target.stages)) target.stages[key] = -6;
+  const cappedStages = attack(weakened);
+  assert.deepEqual(cappedStages.fighters.map(f => f.hp), [300, 1385], '有弱化：红伤 420 + 固伤 195，不回血');
+  assert.ok(!cappedStages.fighters[1].effects.some(fx => fx.id === 2351), '已到 -6 不算免弱');
+
+  const immune = start();
+  immune.fighters[1].effects.push({id: 47, kind: 'turn', turns: 4, bind: 'self', spec: {op: 'statDownImmune'}});
+  const locked = attack(immune);
+  assert.ok(locked.fighters[1].effects.some(fx => fx.id === 2351 && fx.turns === 2 && fx.spec.op === 'switchBlock'));
+  assert.throws(() => stepBattle(locked, [wait, {type: 'switch', slot: 1}], data), /无法主动切换/);
+  const stillLocked = stepBattle(locked, [wait, wait], data);
+  assert.throws(() => stepBattle(stillLocked, [wait, {type: 'switch', slot: 1}], data), /无法主动切换/);
+  const unlocked = stepBattle(stillLocked, [wait, wait], data);
+  assert.equal(stepBattle(unlocked, [wait, {type: 'switch', slot: 1}], data).active[1], 1);
+
+  const lethal = start();
+  lethal.fighters[1].hp = 500;
+  const overkill = attack(lethal);
+  assert.deepEqual(overkill.fighters.map(f => f.hp), [1000, 0], '红伤 840，吸血不受对手剩余 500 HP 限制');
+
+  const reduced = start();
+  reduced.fighters[1].effects.push({id: 491, kind: 'turn', turns: 2, spec: {op: 'incoming', kind: 'attack', pct: 50}});
+  assert.deepEqual(attack(reduced).fighters.map(f => f.hp), [720, 1385], '红伤减至 420，吸血不计固伤');
+
+  const targetShielded = start();
+  targetShielded.fighters[1].shield = 200;
+  assert.deepEqual(attack(targetShielded).fighters.map(f => f.hp), [940, 1165], '只按穿过护盾的 640 红伤吸血');
+
+  const suited = start({...foe, equipment: {suit: 'chenxi_zhixing'}});
+  suited.fighters[1].hp = 500;
+  suited.fighters[1].stages.atk = -1;
+  assert.equal(attack(suited).fighters[1].hp, 0, '336 红伤 + 195 固伤应在晨曦受击回血前完成击败');
+});
 
 function fullCfg(monsterId, soulId, moveIds, extra = {}) {
   return {monsterId, moveIds, soul: {mode: 'model', id: soulId}, ...extra};
@@ -210,8 +275,13 @@ test('薇尔诗 沙海之萌芽 (2488/2498/1347/2492) & 圣光莫妮卡 觉醒 3
   assert.ok(bw1.fighters[1].effects.some(e => e.spec?.op === 'blockStatus'), '2492 0==0 应触发封属');
   assert.equal(bw1.fighters[1].stages.atk, -2, '1347 应反转对手能力提升');
 
-  // 圣光莫妮卡 2427 耗半宁界封属 + 1909 满血且高半血回合末再满血
+  // 圣光莫妮卡 1485 (万籁悦性): 对手无强化时既不触发睡眠也不触发空定（不受 1485 任何控场）
   const monica = fullCfg(3711, 'effectIcon:2072', [38317, 29299, 26358, 38318, 38319]);
+  const bmNoUp = createBattle({seed: 62, mode: 'experimental', fighters: [monica, foe]}, data);
+  const bmNoUp1 = stepBattle(bmNoUp, [38317, {type: 'item', item: 'pp'}], data);
+  assert.equal(bmNoUp1.fighters[1].statuses.some(s => s.id === 8 || s.id === 40 || s.id === 36), false, '1485 对手无能力提升时不应附加睡眠或空定');
+
+  // 圣光莫妮卡 2427 耗半宁界封属 + 1909 满血且高半血回合末再满血
   const bm0 = createBattle({seed: 61, mode: 'experimental', fighters: [monica, foe]}, data);
   assert.equal(bm0.fighters[0].traitState?.['counter:ningjie']?.n, 4, '莫妮卡登场应有 4 道宁界之律');
   bm0.fighters[0].hp = Math.floor(bm0.fighters[0].maxHp * 0.6); // > 50%

@@ -116,11 +116,13 @@ export function buildMetaBatch9A(h) {
         const foeSs = foeSide >= 0 ? c.state?.sideState?.[foeSide] : null;
         if (foeSs) {
           if (foeSs.jinzuAlive === false && !foeSs.jinzuVanished) {
-            foeSs.jinzuVanished = true;
+          foeSs.jinzuVanished = true;
+          for (const m of c.state.teams?.[foeSide] ?? [c.target]) if (m.traitState?.['qiao:jinzu']) m.traitState['qiao:jinzu'].v = 1;
             vanishedCnt++;
           }
           if (foeSs.xuanyuanAlive === false && !foeSs.xuanyuanVanished) {
-            foeSs.xuanyuanVanished = true;
+          foeSs.xuanyuanVanished = true;
+          for (const m of c.state.teams?.[foeSide] ?? [c.target]) if (m.traitState?.['qiao:xuanyuan']) m.traitState['qiao:xuanyuan'].v = 1;
             vanishedCnt++;
           }
         }
@@ -265,13 +267,13 @@ export function buildMetaBatch9A(h) {
     }),
 
     // 1726: 吸取对手能力提升，成功则令对手{0}回合所有技能先制-{1}；若对手原本无能力提升则令其全属性-{2}
-    1726: after((c, a) => {
+    1726: skillFx((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
       const hadUp = hasStatUp(c.target);
       if (hadUp) {
         const took = takeFoeUp({...c, h});
         if (!Object.keys(took).length) return false;
-        h.grantTurn(c.target, 1726, a[0], {spec: {op: 'priority', a: -a[1]}});
+        h.grantTurn(c.target, 1726, a[0], {delay: 1, spec: {op: 'priority', a: -a[1]}});
         c.log?.(`${c.self.name} 吸取强化成功，令 ${c.target.name} ${a[0]} 回合内所有技能先制 -${a[1]}`);
         return true;
       }
@@ -315,13 +317,13 @@ export function buildMetaBatch9A(h) {
       const res = c.clearRound(c.target);
       if ((res?.cleared ?? 0) > 0) {
         c.log?.(`${c.self.name} 消除了 ${c.target.name} 的回合类效果`);
-        putStatus(c, 'foe', 13, null); // 13 = 感染
+        let applied = putStatus(c, 'foe', 13, null);
         const cores = moruierCores(c.self);
         for (const sid of [1, 8, 12].slice(0, cores)) {
-          if (c.target.hp > 0) putStatus(c, 'foe', sid, null);
+          if (c.target.hp > 0) applied = putStatus(c, 'foe', sid, null) || applied;
         }
-        return true;
-      }
+        if (applied) return true;
+      } else return false;
       const amt = Math.floor(c.target.maxHp / a[0]);
       const {removed, gained} = h.skillDrain(c, c.target, amt);
       h.logDrain(c, removed, gained);

@@ -812,12 +812,17 @@ class AutoClickController:
         with self._lock:
             self._latest_advice = adv
             phase = str(adv.get("phase") or "")
-            if phase in ("ready", "over"):
+            if phase in ("ready", "over", "ejection"):
                 self._cancel_active_locked()
                 if phase == "over":
                     self._acked_keys.clear()
                     if self.mode == "auto":
                         self._emit_status("全自动 · 战斗结束", "#94a3b8")
+                elif phase == "ejection":
+                    if self.mode == "auto":
+                        req_name = str((adv.get("req_switch_pet") or {}).get("name") or "").strip()
+                        suffix = f" ({req_name})" if req_name else ""
+                        self._emit_status(f"全自动 · 被驱逐，等待客户端切宠{suffix}", "#f59e0b")
                 return
             if self.mode == "auto":
                 self._maybe_schedule_auto_locked(adv)

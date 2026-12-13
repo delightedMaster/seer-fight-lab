@@ -654,6 +654,7 @@ class LiveAdvisorEngine:
                 "round": t_res["round"],
                 "trigger": t_res["trigger"],
                 "phase": t_res["phase"],
+                "req_switch_pet": t_res.get("req_switch_pet"),
                 "result": t_res.get("result"),
                 "rule_mode": self.active_rule_mode,
                 "ui": t_res["ui"],

@@ -266,13 +266,8 @@ export function procAfterAttackSpecOps(self, target, actx, attackResolved) {
   if (!self?.effects?.length || self.hp <= 0) return;
   for (const fx of [...self.effects]) {
     if (!isActiveEffect(fx)) continue;
-    // 2077 (神明送葬): 5 回合内使用技能（含属性技能）吸取对手 280 体力（低半血翻倍），对手掉血 <180 则补 180 真伤+1层同形态标记
+    // 2077 (神明送葬): 5 回合内使用技能（含释放当回合及属性技能）吸取对手 280 体力（低半血翻倍），对手掉血 <180 则补 180 真伤+1层同形态标记
     if (fx.spec?.op === 'xieyan2077Drain') {
-      if (actx?.move?.ID === 28442 && !fx._armed) {
-        fx._armed = true;
-        continue;
-      }
-      fx._armed = true;
       if (target && target.hp > 0) {
         const base = fx.spec.amount ?? 280;
         const halfDenom = fx.spec.halfDenom ?? 2;
@@ -418,15 +413,16 @@ export function procSpecTriggers(holder, ctx, on) {
 
 // 12. turnEndDefBuff (4995 165)
 // 14a. delayedFixedBomb (3541 571)
-// 14c. turnEndStatusOrFlatGuard (3541 1162)
+// 14c. hitStatusOrFlatGuard (3541 1162)
 // 15. turnEndRestoreAllPp (4903 1655)
 // 16. turnEndNoHitDrain (3425 1226)
-export function procSpecTurnEndEffects(fighter, ctx) {
+export function procTimedSpecEffects(fighter, ctx, timing) {
   if (!fighter || fighter.hp <= 0 || !fighter.effects?.length) return;
   for (const effect of [...fighter.effects]) {
     if (fighter.hp <= 0) break;
     if (!isActiveEffect(effect)) continue;
     const op = effect.spec?.op;
+    if ((timing === 'hit') !== (op === 'hitStatusOrFlatGuard')) continue;
 
     if (op === 'turnEndDefBuff') {
       const delta = effect.spec.delta ?? 1;
@@ -455,7 +451,7 @@ export function procSpecTurnEndEffects(fighter, ctx) {
       continue;
     }
 
-    if (op === 'turnEndStatusOrFlatGuard') {
+    if (op === 'hitStatusOrFlatGuard') {
       const rawChance = effect.spec.chance ?? 100;
       const sid = effect.spec.statusId;
       const hits = effect.spec.hits ?? 1;
@@ -480,7 +476,7 @@ export function procSpecTurnEndEffects(fighter, ctx) {
           bind: 'self',
           spec: {op: 'incoming', kind: 'attack', flat: reduce, left: hits},
         });
-        ctx.log?.(`${fighter.name} 回合末异常未触发，下 ${hits} 次受到的攻击伤害减少 ${reduce} 点`);
+        ctx.log?.(`${fighter.name} 命中后异常未触发，下 ${hits} 次受到的攻击伤害减少 ${reduce} 点`);
       }
       continue;
     }
