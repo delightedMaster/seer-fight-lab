@@ -1,4 +1,5 @@
 // Meta Batch 10A Core-4 soul primitives & helpers:
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
 registerStayStateKeys([
@@ -995,3 +996,15 @@ export function installMetaB10APrimitives(PRIMITIVES) {
     PRIMITIVES[name] = (node, ctx) => entry.apply(node, ctx);
   }
 }
+
+// Boss-valid status/statDown immunities (圣灵谱尼 圣洁 & 启灵元神 神启) + 光螳螂 PvP 免弱
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b10a:puni',
+  ({ fighter }) => puniBlocksStatus(fighter), { priority: 140 });
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b10a:qiling',
+  ({ fighter, battle }) => qilingBlocksStatus(fighter, battle), { priority: 150 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:guangtang',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && guangtangBlocksStatDown(fighter, battle), { priority: 90 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:puni',
+  ({ fighter }) => puniBlocksStatDown(fighter), { priority: 110 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:qiling',
+  ({ fighter, battle }) => qilingBlocksStatDown(fighter, battle), { priority: 120 });

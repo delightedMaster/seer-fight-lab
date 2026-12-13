@@ -1,4 +1,5 @@
 // Meta Batch 8 soul compiler:
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 不灭战魂·盖亚 (4947 / effectIcon:2147), 无为觉者 (4661 / effectIcon:1862).
 
 function compileGaia4947(text) {
@@ -42,3 +43,5 @@ function compileWuwei4661(text) {
 export function compileMetaBatch8Soul(text) {
   return compileGaia4947(text) ?? compileWuwei4661(text);
 }
+
+registerSoulCompiler('meta-batch8', compileMetaBatch8Soul, {priority: 80});

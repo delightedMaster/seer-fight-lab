@@ -325,8 +325,9 @@ export function isBlockedOffFieldToOnField(state, source, victim) {
 }
 
 // 9. priorityBlock (4500 1994 / 4946 2017): 先制效果失效
-export function hasPriorityBlockAura(fighter) {
-  return (fighter?.effects || []).some(e => isActiveEffect(e) && e.spec?.op === 'priorityBlock');
+export function hasPriorityBlockAura(fighter, foe = null) {
+  return (fighter?.effects || []).some(e => isActiveEffect(e) && e.spec?.op === 'priorityBlock' && e.spec?.actsOn !== 'foe')
+    || (foe?.effects || []).some(e => isActiveEffect(e) && e.spec?.op === 'priorityBlock' && e.spec?.actsOn === 'foe');
 }
 
 // 10. blockStatusHits (3740/4126 1399): 按次数抵挡异常状态

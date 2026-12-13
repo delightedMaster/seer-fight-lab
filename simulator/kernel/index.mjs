@@ -34,6 +34,17 @@ export {
 } from '../souls/compiler-registry.mjs';
 
 export {
+  SPEC_OP_PHASES,
+  registerSpecOp,
+  registerSpecOps,
+  unregisterSpecOp,
+  hasSpecOp,
+  runRegisteredSpecOp,
+  runRegisteredSpecOpsForPhase,
+  listSpecOps,
+} from './spec-op-registry.mjs';
+
+export {
   createDamageResult,
   wasDamagePreventedOrResisted,
   wasDamageFullyAbsorbed,

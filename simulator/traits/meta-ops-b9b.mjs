@@ -1,5 +1,6 @@
 // Meta Batch 9B soul primitives:
 // 赤胆游龙·赵云 (4421 / effectIcon:1638), 狂沙之主·萨特进阶 (4354 / effectIcon:2079), 圣谕邪魇 (4554 / effectIcon:1764).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {STAT_KEYS, addStage, applyChanneledDamage, hasStatUp, hasStatDown} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
@@ -362,6 +363,7 @@ export function xieyanForm(f) {
 export function setXieyanForm(f, form, log) {
   if (!f) return false;
   const next = form === 'xieyan' ? 'xieyan' : 'shengyu';
+  if (xieyanForm(f) === next) return false;
   const ts = ensureTs(f);
   ts['xy:form'] = {k: 'state', a: 1, v: next};
   ts['xy:nextAtk'] = {k: 'times', a: 1};
@@ -694,3 +696,10 @@ export function installMetaB9BPrimitives(PRIMITIVES) {
     return false;
   };
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b9b:zhaoyun',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && zhaoyunBlocksStatus(fighter, battle), { priority: 80 });
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b9b:xieyan',
+  ({ fighter, battle, activeToxic }) => (battle?.boss ?? 0) === 0 && xieyanBlocksStatus(fighter, battle, { isActiveToxic: activeToxic }), { priority: 90 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b9b:xieyan',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && xieyanBlocksStatDown(fighter, battle), { priority: 80 });

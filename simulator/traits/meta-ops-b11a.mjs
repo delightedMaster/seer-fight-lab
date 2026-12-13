@@ -1,3 +1,4 @@
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS, addStage, applyChanneledDamage, clearStageSign,
 } from '../effects/ops.mjs';
@@ -772,3 +773,12 @@ export function installMetaB11APrimitives(PRIMITIVES) {
   PRIMITIVES.tiantangBattlePhaseEnd = wrap(tiantangBattlePhaseEnd);
   return PRIMITIVES;
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, 'b11a:sishaGuiling',
+  ({ battle }) => (battle?.boss ?? 0) === 0 && isSishaGuilingActive(battle), { priority: 20 });
+registerRule(RULE_CHANNELS.BLOCKS_SWITCH, 'b11a:sishaGuiling',
+  ({ state }) => Boolean(state && isSishaGuilingActive(state)), { priority: 20 });
+registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b11a:sishaGuiling',
+  ({ state }) => isSishaGuilingActive(state), { priority: 20 });
+registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b11a:bailuoPercent',
+  ({ fighter, source, channel, state }) => (channel === 'percent' && source ? bailuoPercentDamageScale(fighter, source, state) : 1), { priority: 40 });

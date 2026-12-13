@@ -221,7 +221,7 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
   value += FORCED_FIRST_BONUS * tier;
   // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
   if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state, {move, nextRound: true}).priorityAdd;
-  if (hasPriorityBlock(fighter) && value > 0) value = 0;
+  if (hasPriorityBlock(fighter, state.fighters[1 - side]) && value > 0) value = 0;
   return value;
 }
 /** Effect 39: expected PP after the round-start drain, and the chance each side still has PP to act. Does not mutate. */

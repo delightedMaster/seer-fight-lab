@@ -31,6 +31,8 @@ export const RULE_CHANNELS = Object.freeze({
   CAP_FOE_ATK_PRIORITY_ZERO: 'capFoeAtkPriorityZero',
   /** Caps opponent skill priority to <= holder's priority. */
   CAP_FOE_PRIORITY_TO_SELF: 'capFoePriorityToSelf',
+  /** Zeroes opponent priority (e.g. SE #2142, #2504, #2603, Leiyi Awakened, Keerde Jisha). */
+  IGNORE_FOE_PRIORITY: 'ignoreFoePriority',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

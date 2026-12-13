@@ -1,4 +1,5 @@
 // Meta Top 20 Batch 2 full-build soul compilers (4766, 3788, 4500, 4676, 4797, 3711, 4643).
+import {registerSoulCompiler} from './compiler-registry.mjs';
 
 export const GAIA_1967_ASSUMPTION = '灭战神决·盖亚（1967）：每次登场开启血之道武道，按血→邪→天→血轨迹衍化（完成一轮回满 PP）；血/邪/天三道分别在场前10回合、对手在场>2回合、非暴击时于规范挡伤时点抵挡攻击并衍化，逆转轨迹时改为挡伤并反弹当次攻击伤害 100% 的百分比伤害（不计入正转存伤）。';
 export const HUNYUAN_1061_ASSUMPTION = '混元天尊（1061）：首发封切并 50% 驱逐对手；首次出战召唤等血「辛」分担 60% 伤害（每损 20% 增伤 10%，异常清 PP、弱化回合末 1/4 粉伤），辛死后即时驱逐对手并触发荒神融合（免固粉/免弱且固粉抗性视为 100%）；阵亡给己方 3 回合辛之印记（含固粉抗性 100%）；队死每只 +6% 闪避（对手为英雄圣殿成员翻倍）。';
@@ -100,3 +101,5 @@ export function compileMetaBatch2Soul(text) {
     || compileMonica2072(text)
     || compileBeliante1844(text);
 }
+
+registerSoulCompiler('meta-batch2', compileMetaBatch2Soul, {priority: 30});

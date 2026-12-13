@@ -3,6 +3,7 @@
 // 2. #3407 格劳恩斯（觉醒） (effectIcon:2093)
 // 3. #4622 希拓 (effectIcon:1829)
 // 4. #4761 琉梦 (effectIcon:1972)
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   applyChanneledDamage,
 } from '../effects/ops.mjs';
@@ -1364,3 +1365,14 @@ export function installMetaB12BPrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, META_B12B_PRIMITIVES);
   return PRIMITIVES;
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, 'b12b:gelaonsiInherited',
+  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && gelaonsiImmuneStatus(fighter, id, battle), { priority: 40 });
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b12b:kongyuan',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kongyuanBlocksStatus(fighter, battle), { priority: 120 });
+registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b12b:xituoBurn',
+  ({ fighter, state }) => xituoBlocksFoeHeal(fighter, state), { priority: 30 });
+registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:xituo',
+  ({ fighter, channel, state, benchBypass }) => (benchBypass ? 1 : xituoPinkDamageScale(fighter, channel, state)), { priority: 10 });
+registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:liumengHope',
+  ({ fSide, state, benchBypass }) => (!benchBypass && fSide >= 0 && liumengHasHope(state, fSide) ? 0.75 : 1), { priority: 30 });

@@ -1,10 +1,11 @@
 // Meta Batch 9A soul primitives:
 // 灵巢之主·索杰德尔 (4599 / effectIcon:1805), 混沌魔君索伦森 (3414 / effectIcon:728),
 // 芳馨·茉蕊儿觉醒 (3613 / effectIcon:1825).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {STAT_KEYS, applyChanneledDamage, clearStageSign, hasStatUp} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
-registerStayStateKeys(['soren:atkBlock', 'soren:red50Round']);
+registerStayStateKeys(['soren:atkBlock', 'soren:red50Round', 'suojie:2108']);
 import {STATUS_DEFS, applyStatus} from '../statuses.mjs';
 import {hasLockStatUp} from '../effects/spec-op-handlers.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
@@ -590,3 +591,10 @@ export function installMetaB9APrimitives(PRIMITIVES) {
     return false;
   };
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, 'b9a:moruierBlessing',
+  ({ fighter, battle }) => moruierBlocksStatus(fighter, battle), { priority: 10 });
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b9a:suojie',
+  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && suojieBlocksStatus(fighter, id), { priority: 70 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b9a:moruier',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && moruierBlocksStatDown(fighter, battle), { priority: 70 });

@@ -140,6 +140,26 @@ export function longyanIgnoresShield(fighter) {
   return fighter?.monsterId === 4373 && (fighter?.traitState?.['longyan:minglong']?.n ?? 0) > 0;
 }
 
+/** 龙琰 (4712 / 1914) 虐龙古咒：每使用第奇数/偶数次属性技时，消除对手回合类/能力提升并附 250 龙/邪灵系伤害。 */
+export function runLongyanCurse(self, target, move, state, ctx, {applyDamage = true, onStatUpCleared = null} = {}) {
+  if (!self || self.monsterId !== 4712 || self.soul?.id !== 'effectIcon:1914') return false;
+  if (Number(move?.Category) !== 4 || (state?.boss ?? 0) !== 0 || self.hp <= 0) return false;
+  self.traitState ??= {};
+  const cntRec = self.traitState['longyan:statusUsed'] ?? {k: 'counter', a: 0, p: 0, l: 0, b: 0, e: 0, n: 0};
+  cntRec.n += 1;
+  self.traitState['longyan:statusUsed'] = cntRec;
+  if (cntRec.n % 2 === 1) {
+    if (target?.hp > 0) ctx.clearRound?.(target);
+    if (applyDamage) applyTypedSoulDamage(ctx, target, 250, 15, '虐龙古咒·龙');
+  } else {
+    if (target?.hp > 0 && clearStageSign(target, 'up')) {
+      onStatUpCleared?.();
+    }
+    if (applyDamage) applyTypedSoulDamage(ctx, target, 250, 19, '虐龙古咒·邪灵');
+  }
+  return true;
+}
+
 export function applyTypedSoulDamage(ctx, target, baseAmount, typeId, label) {
   if (!target || target.hp <= 0 || baseAmount <= 0) return 0;
   const mult = ctx.effectiveness ? ctx.effectiveness(typeId, target.type) : 1;

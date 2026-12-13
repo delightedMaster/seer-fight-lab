@@ -1,4 +1,5 @@
 // Meta Top 30 Batch 4 (4A & 4B) full-build soul compilers:
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 4A: 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 圣灵守护奥斯卡 (1030), 魔灵王·斯摩亚蒂 (847)
 // 4B: 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973)
 
@@ -190,3 +191,5 @@ export function compileMetaBatch4Soul(text) {
     || compileXuanwu2144(text)
     || compileZhakesi1973(text);
 }
+
+registerSoulCompiler('meta-batch4', compileMetaBatch4Soul, {priority: 50});

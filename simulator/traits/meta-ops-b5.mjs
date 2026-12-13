@@ -1,4 +1,5 @@
 // Meta Batch 5 soul primitives: 圣光灵神SP (13311 / effectIcon:2162) — 神魂之器.
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {hasStatusImmunity} from '../statuses.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
@@ -209,3 +210,8 @@ export function installMetaB5Primitives(PRIMITIVES) {
 }
 
 registerStayStateKeys(['shenhun:activeFreeSlots', 'shenhun:nextFreeSlots']);
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b5:blocks',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, 'status', battle), { priority: 50 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b5:blocks',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, 'statDown', battle), { priority: 60 });

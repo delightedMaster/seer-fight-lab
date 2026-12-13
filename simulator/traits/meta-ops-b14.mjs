@@ -4,11 +4,21 @@
 // #4853 梅赫维特 (effectIcon:2038)
 // #4355 终末大天使 (effectIcon:1579)
 // #4648 星光·鲁斯王 (effectIcon:1848)
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {STAT_KEYS, addStage, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage} from '../effects/ops.mjs';
 import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['lusiwang:starSea', 'archangel:zeroAtk']);
 registerOnLeaveHandler('b14:weiyue', f => weiyueClearOnLeave(f));
+registerOnLeaveHandler('b14:mhwtOnLeave', (f, switchCtx) => {
+  if (!switchCtx?.state) return;
+  const reason = switchCtx.reason === 'ko' ? 'ko' : 'switch';
+  if (reason === 'ko' && mhwtHasBao(f)) {
+    f.vanished = true;
+    emitLog(switchCtx.log, `${f.name} 因「曝」被击败并消逝`);
+  }
+  mhwtOnLeave(switchCtx.state, switchCtx.side ?? -1, f, switchCtx.foe, reason, switchCtx.log);
+});
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
 import {typeComponents} from '../effects/ops.mjs';
 import {applyTypedSoulDamage} from './meta-ops-b7a.mjs';
@@ -939,3 +949,10 @@ export function installMetaB14Primitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, META_B14_PRIMITIVES);
   return PRIMITIVES;
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b14:blocks',
+  ({ fighter, foe, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch14Blocks(fighter, foe, battle, 'status', id), { priority: 130 });
+registerRule(RULE_CHANNELS.HEAL_MULTIPLIER, 'b14:weiyue',
+  ({ fighter, state }) => weiyueHealFactor(fighter, state), { priority: 10 });
+registerRule(RULE_CHANNELS.PINK_OUTGOING_SCALE, 'b14:weiyue',
+  ({ source, state }) => weiyuePinkDamageMul(source, state), { priority: 10 });

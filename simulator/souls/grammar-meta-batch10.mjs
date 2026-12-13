@@ -1,4 +1,5 @@
 // Meta Batch 10 soul compiler (Core +4, Sparring +3):
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 圣灵谱尼 (5000 / effectIcon:753), 光之惩戒·英卡洛斯 (3577 / effectIcon:881),
 // 启灵元神 (3986 / effectIcon:1246), 玛洛迪斯 (3739 / effectIcon:1017),
 // 讳迹·米修莉 (4808 / effectIcon:1999), 洪荒·列奥尼达进阶 (4125 / effectIcon:2051),
@@ -137,3 +138,5 @@ export function compileMetaBatch10Soul(text) {
     ?? compileGelaorui4004(text)
   );
 }
+
+registerSoulCompiler('meta-batch10', compileMetaBatch10Soul, {priority: 100});

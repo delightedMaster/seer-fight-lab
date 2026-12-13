@@ -1,5 +1,7 @@
 // Meta BP Batch 3B soul primitives: 帝皇之戎 (2149), 薇尔诗 (2098), 万霆神律·雷伊 (2146).
-import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, STAT_KEYS} from '../effects/ops.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clearStageSign, STAT_KEYS} from '../effects/ops.mjs';
+import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, finalizeStatusChance, hasSubjugated} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {
@@ -502,12 +504,11 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
       }
       if (!para && ctx.foe.hp > 0) {
         const amt = Math.floor(ctx.foe.hp * 0.7);
-        const hpBefore = ctx.foe.hp;
-        const barrierBefore = ctx.foe.barrier ?? 0;
-        let removed = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
+        const res = applyChanneledDamageResult(ctx, ctx.foe, amt, 'percent');
+        let removed = res.hpLoss;
         let verb = '吸取';
-        // 对手免疫百分比伤害（未扣血且护罩未承伤）则改为汲取：直接扣除对手对应体力
-        if (removed === 0 && amt > 0 && ctx.foe.hp === hpBefore && (ctx.foe.barrier ?? 0) === barrierBefore && !hasSubjugated(ctx.self)) {
+        // 对手免疫百分比伤害（非护罩吸收、非自身臣服）则改为汲取：直接扣除对手对应体力
+        if (amt > 0 && wasDamagePreventedOrResisted(res) && res.reason !== 'subjugated') {
           removed = applyChanneledDamage(ctx, ctx.foe, amt, 'direct');
           verb = '汲取';
         }
@@ -570,3 +571,12 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     },
   });
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b3b:blocks',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'status', battle), { priority: 30 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b3b:blocks',
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'statDown', battle), { priority: 40 });
+registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b3b:lianzhu',
+  ({ fighter, state }) => lianzhuBlocksHeal(state, fighter), { priority: 10 });
+registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b3b:leiyiAwakened',
+  ({ self }) => Boolean(leiyiAwakenedOverrides(self)), { priority: 30 });

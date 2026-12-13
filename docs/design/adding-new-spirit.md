@@ -4,7 +4,8 @@
 
 自三阶段架构重构完成后，战斗引擎已提供统一内核入口 [simulator/kernel/index.mjs](../../simulator/kernel/index.mjs)。新增 **Batch 15+ 精灵** 时，请遵循以下核心原则：
 
-- **零侵入优先**：在精灵自己的模块内调用内核注册 API（状态生命周期、跨精灵规则 `RuleCenter`、纯入队事件 `EventCenter`、魂印编译器 `SoulCompilerRegistry`），**原则上不要再向 `engine.mjs`、`traits/index.mjs`、`souls/compile.mjs` 堆砌精灵专属 import 或硬编码分支**。
+- **零侵入优先**：在精灵自己的模块内调用内核注册 API（状态生命周期、跨精灵规则 `RuleCenter`、纯入队事件 `EventCenter`、技能 `spec.op` 注册表 `SpecOpRegistry`、魂印编译器 `SoulCompilerRegistry`），**原则上不要再向 `engine.mjs`、`traits/index.mjs`、`souls/compile.mjs` 堆砌精灵专属 import 或硬编码分支**。
+- **共性通道借机迁移**：若新精灵引入或扩充了跨精灵共享的内核通道或新时点，**应在同一次改动中把 `engine.mjs` 里同语义的老精灵硬编码一并迁入该通道**，杜绝“新精灵走新通道、老精灵留旧硬编码”的双轨顺序冲突；但老精灵模块内私有逻辑无 bug 则不扩面重写。
 - **规则对齐先行**：动代码前先核对 [docs/mechanics-reference/](../mechanics-reference/README.md) 中的《时点一览》与《术语一览一～十》，确保伤害管线、免疫判定、穿盔、回血续航与实机规则一致。
 - **门禁兜底**：所有新精灵必须通过 `npm run audit:static`、`npm run audit:meta` 和 `npm test`（含全量 6v6 fuzz 与 `cloneBattleState === structuredClone` 强约束）。
 
@@ -98,7 +99,7 @@ flowchart TD
      - `BLOCKS_SWITCH`：禁止主动切换。
      - `BLOCKS_HEAL` / `HEAL_MULTIPLIER`：禁疗 / 乘算回血系数（顺序 `Math.floor(amount * factor)`）。
      - `PINK_INCOMING_SCALE` / `PINK_OUTGOING_SCALE`：粉伤（`fixed`/`percent`）受伤或出伤倍率。
-     - `CAP_FOE_ATK_PRIORITY_ZERO` / `CAP_FOE_PRIORITY_TO_SELF`：先制封顶。
+     - `CAP_FOE_ATK_PRIORITY_ZERO` / `CAP_FOE_PRIORITY_TO_SELF` / `IGNORE_FOE_PRIORITY`：先制封顶 / 对手先制归零。
 3. **跨时点响应（`EventCenter`，纯入队）**：
    - 若魂印需要在护盾破碎、护罩破碎、伤害提交、回血、消回合、异常进入、切出/切入、阵亡、回合末时做解耦响应，使用 `registerEventWatcher(BATTLE_EVENTS.*, id, fn)`。
    - 注意：`emitBattleEvent` 仅入队，回调会在引擎固定检查点（行动末 / 死亡检查点 / 登场末 / 回合末）统一按 FIFO 波次执行，**不破坏赛尔号原子伤害与死亡结算时点**。
@@ -241,7 +242,8 @@ registerSoulCompiler('meta-batch15', compileMetaBatch15Soul, { priority: 150 });
      - `'f'`：分母（如最大体力 `1/{0}`）
      - `'D'`：客户端异常状态索引（需经 `engineStatusFromClient(idx)` 转为引擎 `statusId`）
      - `'v'`：能力等级变化量
-   - 若写入了回合/次数类效果 `{ spec: { op: '...' } }`，**必须确保该 `spec.op` 有对应的消费方**（否则会被 `audit:static` 拦截为死 `spec.op`）。
+   - 若写入了回合/次数类效果 `{ spec: { op: '...' } }`，**必须确保该 `spec.op` 有对应的消费方**（推荐在精灵自己的技能模块内通过 `registerSpecOp` / `registerSpecOps` 注册到 `SpecOpRegistry`，不再往 `engine.mjs` 堆 `if (op === ...)`；否则会被 `audit:static` 拦截为死 `spec.op`）。
+   - 若回合类效果按实机口径应绑定在**施法者自身**但作用于对手（如可被对手断回合清除的封先制/封切），应挂在 `c.self` 并标记 `spec: { op: '...', actsOn: 'foe' }`（参考 `4500` `SE #1994`）。
 3. 在 [simulator/effects/conditional.mjs](../../simulator/effects/conditional.mjs) 中导入并合入：
    - 将 `...META_BATCH15_SHAPES` 合并到 `CONDITIONAL_SHAPES`；
    - 将 `buildMetaBatch15(h)` 的结果注册到 `defs`。
@@ -285,7 +287,43 @@ npm test
 
 ---
 
-## 三、高频踩坑自查表（Anti-Bug Checklist）
+## 三、新老共建规范：内核通道与时点扩充（借机迁移老精灵）
+
+当前三阶段内核已经具备注册表骨架，但在**锁血/免死/防秒杀/穿盔等共性通道**与**细粒度战斗时点**上仍在持续补齐。新增精灵时如果遇到「现有内核还承载不了」的共性机制，**不要退回到 `engine.mjs` 写精灵硬编码**，而是按以下「借机共建共迁」流程推进：
+
+### 1. 判断标准：什么时候新建内核通道并顺手迁移老精灵？
+
+用一条测试题区分「内核」与「精灵数据」：
+
+> **这个机制会不会被多个不相关的引擎原语或 2 只以上精灵反复查询/介入？**
+> - **会 → 扩充内核**（在 `simulator/kernel/` 新增 `RULE_CHANNELS`、`BATTLE_EVENTS` 或公共原语），并在**同一次提交里顺手把 `engine.mjs` 中同语义的老精灵硬编码一并迁入**。
+>   - 正面范例：新增 `RULE_CHANNELS.IGNORE_FOE_PRIORITY` 时，同步将 `2504`/`2603`/`雷伊`/`4911`/`3886` 共 5 处老硬编码全部迁入该通道并删掉旧分支。
+> - **不会 → 保持数据局部化**（留在精灵自己的 `meta-ops-bXX.mjs` / `meta-batchXX.mjs` 内）。
+> - **边界约束**：只迁「共享通道对应的横切钩子」，**不要**顺手重写老精灵模块内部的私有逻辑，避免扩大回归面。
+
+### 2. 待补齐的高频内核通道（Phase 4 共建清单）
+
+若新精灵命中以下任一能力，优先直接在内核立新通道并顺手收口对应老精灵：
+
+| 待建通道 / 原语 | 语义边界 | 顺手可收口的老精灵硬编码 |
+| --- | --- | --- |
+| **锁血保底 (`HP_FLOOR`) & 归零免死/复活 (`LETHAL_SURVIVE`)** | 明确拆分「扣血前保底留血（红/粉伤统一口径）」与「HP 归零后触发免死/复活（含伪致死兼容）」，按优先级有序执行 | `engine.mjs` 中散落的 `3741`、`13311`、`5000`、`3577`、`4586`、`4648`、`3056` 等免死/锁血链 |
+| **体力归零 / 防秒杀 (`forceHpToZero` + `IMMUNE_INSTANT_KILL`)** | 所有「将体力降低为 0 / 秒杀」统一走单一原语，由内核查询纯免疫或转化规则 | `4762` 咤克斯、`4995` 玄武、`3847` 天循道等 |
+| **狮盔 / 技能无效与穿盔 (`ARMOR_BLOCK` + `ARMOR_RESOLVED`)** | 统一挡攻/挡属/技能无效判定，并在被挡或被穿时统一发射 `ARMOR_RESOLVED(blocked)` 事件，供计数型魂印监听 | 各类狮盔/封属/穿盔计数逻辑 |
+| **异常单跳转化 / 能力锁** | 统一异常入场转化表与能力升降锁定查询，避免散落多处特判 | 各类异常转化、锁强/锁弱效果 |
+
+### 3. 待补齐的细粒度时点（对齐《时点一览》）
+
+对照 [docs/mechanics-reference/timings/时点一览.md](../mechanics-reference/timings/时点一览.md)，目前引擎仍以粗粒度钩子为主；若新精灵或修 bug 遇到时点先后纠纷，应按需将以下标准时点正式接入调度（并同步开放给魂印 `HOOKS` 或 `BATTLE_EVENTS`，确保 `cloneBattleState === structuredClone` 零开销）：
+
+- **行动内细分**：`actionStart`（异常扣血/封技回血开启）→ `beforeSkillHit`（命中前/闪避前）→ `onSkillHit`（命中时/红伤初算）→ `afterSkillEffect`（技效后）→ `afterAttackDamage`（攻伤后）→ `actionEnd`（行动结束时）→ `afterActionEnd`（行动结束后）
+- **死亡与回合末细分**：`firstMoverDeath` / `secondMoverDeath`（先后手死亡检查点）、`roundEndBeforeTick`（旧版回合末 1）→ `roundTick`（回合扣减点）→ `roundEndAfterTick`（新版回合末）
+
+> **渐进演进红线**：坚持「补 1 条通道/时点 → 迁完同类老精灵 → 过 `audit:static` / `audit:meta` / `npm test` / 实机录像对拍」的小步闭环，避免推倒重写破坏已对齐的 75 宠数值与实机精度。
+
+---
+
+## 四、高频踩坑自查表（Anti-Bug Checklist）
 
 | 踩坑点 | 错误写法 | 正确写法 | 拦截门禁 |
 | --- | --- | --- | --- |

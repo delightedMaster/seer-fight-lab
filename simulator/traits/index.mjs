@@ -9,7 +9,6 @@ import {META_PASSIVE_OPS} from './meta-ops.mjs';
 import {META_B2A_PASSIVE_OPS} from './meta-ops-b2a.mjs';
 import {META_B3A_PASSIVE_OPS} from './meta-ops-b3a.mjs';
 import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
-import './meta-rules.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';

@@ -1,4 +1,5 @@
 // Issue #38: Wing of Rebirth (神耀能量 372/574) and verified classic/date/rebirth soul rules.
+import {registerSoulCompiler} from './compiler-registry.mjs';
 
 export const GLORY_INITIAL_ASSUMPTION = '“神耀能量”开局初始为 0 层，依赖技能效果叠加（5 技能及特定回合效果消耗或清零）；第 6 层“赛尔对战中击败对手后清零且下回合先制+3”按主动出招击败对手时触发（1v1 中对手体力归零随即分出胜负），非赛尔对战按维持 6 层满 4 个回合结束后清零并在下一回合先制+3。';
 export const GLORY_REVIVE_ASSUMPTION = '“自身被击败后随机复活出战背包内已被击败的1只精灵”在 1v1 单挑中没有出战背包队友可复活，单挑中忽略该复活队友条款。';
@@ -160,3 +161,5 @@ export function classicSoulAtom(text, hook) {
   }
   return null;
 }
+
+registerSoulCompiler('glory', compileGlorySoul, {priority: 10});

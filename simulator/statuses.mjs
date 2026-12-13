@@ -222,9 +222,10 @@ export function isControlled(fighter) {
   return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.control);
 }
 
-export function hasPriorityBlock(fighter) {
+export function hasPriorityBlock(fighter, foe = null) {
   return (fighter.statuses || []).some((s) => STATUS_DEFS[s.id]?.blocksPriority)
-    || (fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'priorityBlock');
+    || (fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'priorityBlock' && e.spec?.actsOn !== 'foe')
+    || (foe?.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'priorityBlock' && e.spec?.actsOn === 'foe');
 }
 
 export function blocksFifthSkill(fighter) {

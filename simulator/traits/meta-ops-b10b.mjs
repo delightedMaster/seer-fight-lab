@@ -1,4 +1,5 @@
 // Meta Batch 10B soul primitives & helpers:
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['leoZhoubian', 'leoZhoubianEntryRound']);
@@ -895,3 +896,6 @@ export function installMetaB10BPrimitives(PRIMITIVES) {
     PRIMITIVES[name] = (node, ctx) => def.apply(node, ctx);
   }
 }
+
+registerRule(RULE_CHANNELS.CAP_FOE_ATK_PRIORITY_ZERO, 'b10b:gelaorui',
+  ({ fighter, state }) => gelaoruiFoeAtkPriCappedZero(fighter, state), { priority: 10 });

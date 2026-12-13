@@ -1,4 +1,5 @@
 // Meta Top 20 Batch 2B soul primitives: 神觉·米斯蒂克 (1878), 极渊DS-001 (1987), 圣光莫妮卡 (2072), 蓓丽安特 (1844).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {applyChanneledDamage, addStage, STAT_KEYS, typeComponents} from '../effects/ops.mjs';
 import {registerOnLeaveHandler} from './spirit-helpers.mjs';
 
@@ -407,3 +408,8 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
     },
   });
 }
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b2b:blocks',
+  ({ fighter, random }) => metaBatch2BBlocks(fighter, 'status', random), { priority: 20 });
+registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b2b:blocks',
+  ({ fighter, random }) => metaBatch2BBlocks(fighter, 'statDown', random), { priority: 30 });

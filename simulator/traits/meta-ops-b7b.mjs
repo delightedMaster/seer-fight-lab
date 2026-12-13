@@ -1,4 +1,5 @@
 // Meta Batch 7B soul primitives: 黄月英 (4971 / effectIcon:2172).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {hasStatUp, hasStatDown, clearStageSign, typeComponents} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
@@ -207,3 +208,6 @@ export function isStabMoveType(moveType, fighterType, types) {
 }
 
 export function validateMetaB7BPrimitive() {}
+
+registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b7b:yueying',
+  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch7BBlocksStatus(fighter, id, battle), { priority: 60 });

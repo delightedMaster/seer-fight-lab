@@ -3,6 +3,7 @@
 // #4258 环·源 (7): 716, 1717, 1295, 1718, 2566, 2565, 2240
 // #4644 克雷弗德 (12): 2149, 1876, 2150, 2151, 2152, 1747, 1600, 2155, 2153, 2154, 1563, 1444
 // #4921 天堂极龙兽 (6): 2226, 1688, 2144, 2524, 1294, 1799
+import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -1030,3 +1031,10 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
 }
 
 export const META_BATCH11A_EFFECTS = buildMetaBatch11A(FALLBACK_HELPERS);
+
+registerSpecOps([
+  ['onFoeStatusCapDmg', [SPEC_OP_PHASES.FOE_STATUS]],
+  ['onFoeStatusReduceAtkFlat', [SPEC_OP_PHASES.FOE_STATUS]],
+  ['onFoeAttackZeroPp', [SPEC_OP_PHASES.FOE_ATTACK]],
+  ['endTurnDrainThird', [SPEC_OP_PHASES.TURN_END, SPEC_OP_PHASES.RUN_SPEC]],
+], runMetaBatch11ASpecOp);

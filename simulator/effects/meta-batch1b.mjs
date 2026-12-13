@@ -1,4 +1,5 @@
 // Meta Top 20 Batch 1B skill SideEffects (战之狂热·英卡洛斯 3586, 圣光灵神 3311, 乔列尼德 3524).
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage,
 } from './ops.mjs';
@@ -548,3 +549,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   return defs;
 }
+
+registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b1:effect2603',
+  ({ self, move }) => Boolean(move?.SideEffect?.includes(2603) && self?.type === 223),
+  { priority: 20 });

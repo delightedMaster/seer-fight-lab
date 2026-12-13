@@ -1,4 +1,5 @@
 // Meta Batch 12 soul compiler (Sparring +8):
+import {registerSoulCompiler} from './compiler-registry.mjs';
 // 对神兵器肯扎特 (4749 / effectIcon:1953), 瀚宇星皇 (3291 / effectIcon:622),
 // 闪光皮神 (4732 / effectIcon:1930), 极度冰凌·阿克希亚 (4942 / effectIcon:2141),
 // 空元行者 (4586 / effectIcon:1791), 格劳恩斯觉醒 (3407 / effectIcon:2093),
@@ -159,3 +160,5 @@ export function compileMetaBatch12Soul(text) {
     ?? compileLiumeng4761(text)
   );
 }
+
+registerSoulCompiler('meta-batch12', compileMetaBatch12Soul, {priority: 120});

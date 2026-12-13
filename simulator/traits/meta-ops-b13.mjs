@@ -1,3 +1,4 @@
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {applyChanneledDamage, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {applyStatusResult} from '../statuses.mjs';
 import {effectiveMaxHpOf} from './meta-ops-b10a.mjs';
@@ -291,23 +292,25 @@ export function jieteluoTurnStart(ctx) {
 
   let failCount = 0;
 
+  // 实机抓包验证（185940 T4/T6、190607 T3 vs 3577 光螳螂；123451 T10-T12 vs 5000 圣灵谱尼，6/6 回合）：
+  // 强化魂印 1905 满足「低于对手」比较分支但被对手被动免弱挡掉时，不计入 failCount（不触发 3 项清回合/吸 PP）。
   // (1) HP + SPD comparison -> drop foe SPD / accuracy
   if ((effectiveMaxHpOf(self) + effStat(self, 'spd')) < (effectiveMaxHpOf(foe) + effStat(foe, 'spd'))) {
-    if (!tryDropPair(foe, 'spd', 'accuracy', ctx)) failCount += 1;
+    tryDropPair(foe, 'spd', 'accuracy', ctx);
   } else {
     failCount += 1;
   }
 
   // (2) ATK + SpAtk comparison -> drop foe ATK / SpAtk
   if ((effStat(self, 'atk') + effStat(self, 'spAtk')) < (effStat(foe, 'atk') + effStat(foe, 'spAtk'))) {
-    if (!tryDropPair(foe, 'atk', 'spAtk', ctx)) failCount += 1;
+    tryDropPair(foe, 'atk', 'spAtk', ctx);
   } else {
     failCount += 1;
   }
 
   // (3) DEF + SpDef comparison -> drop foe DEF / SpDef
   if ((effStat(self, 'def') + effStat(self, 'spDef')) < (effStat(foe, 'def') + effStat(foe, 'spDef'))) {
-    if (!tryDropPair(foe, 'def', 'spDef', ctx)) failCount += 1;
+    tryDropPair(foe, 'def', 'spDef', ctx);
   } else {
     failCount += 1;
   }
@@ -710,3 +713,12 @@ export function installMetaB13Primitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, META_B13_PRIMITIVES);
   return PRIMITIVES;
 }
+
+// 3886 冰魄·柯尔德（1971）寂杀之魄：双方任意一方处于异常时无视对手不高于寂杀之魄数量（自身异常时×3）的正先制等级
+registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b13:keerdeJisha',
+  ({ self, foe, foePriority }) => {
+    if (!(foePriority > 0)) return false;
+    const cap = keerdePriorityIgnoreCap(self, foe);
+    return cap > 0 && foePriority <= cap;
+  },
+  { priority: 50 });
