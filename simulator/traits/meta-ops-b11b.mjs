@@ -343,53 +343,7 @@ export function yingzhengOnKo(self, foe, ctx, skill) {
   }
 }
 
-// ---------- 2. #4717 原始黑洞·尤纳斯 (effectIcon:1919) ----------
-export function isYounasiFighter(fighter) {
-  return hasTraitOp(fighter, 'younasiTurnStart')
-    || (fighter?.monsterId === 4717 && fighter?.soul?.id === 'effectIcon:1919');
-}
-
-export function younasiIsAttackImmune(fighter, state = null) {
-  return Boolean(isYounasiFighter(fighter) && isPvp(null, state) && !fighter.traitState?.younasiBroken);
-}
-
-export function younasiOnSkillDamaged(fighter, amount, state = null, log = null) {
-  if (isYounasiFighter(fighter) && isPvp(null, state) && !fighter.traitState?.younasiBroken && amount > 0) {
-    ensureTs(fighter).younasiBroken = true;
-    emitLog(log, '原始黑洞·尤纳斯 受到技能伤害，攻击免疫失效');
-    return true;
-  }
-  return false;
-}
-
-export function younasiTurnStart(self, foe, ctx, skill) {
-  const parsed = parsePrimArgs([self, foe, ctx, skill]);
-  self = parsed.self; ctx = parsed.ctx;
-  if (!self) return;
-  if (ctx?.approx || ctx?.isApprox || ctx?.isApproximate || ctx?.preview) return;
-  const ts = ensureTs(self);
-  if (!ts.younasiBroken) {
-    const side = findSide(ctx.state, self);
-    const team = side >= 0 ? ctx.state?.teams?.[side] : undefined;
-    let teamTotal;
-    if (Array.isArray(team)) {
-      teamTotal = team.filter((m) => m && m.hp > 0).reduce((sum, m) => sum + (m.maxHp ?? 0), 0);
-    } else {
-      teamTotal = self.maxHp ?? 0;
-    }
-    if ((self.maxHp ?? 0) * 2 >= teamTotal) ts.younasiBroken = true;
-  }
-  if (!ts.younasiBroken) {
-    const gain = Math.max(1, Math.floor((self.maxHp ?? 0) * 0.01));
-    self.maxHp = (self.maxHp ?? 0) + gain;
-    self.hp = (self.hp ?? 0) + gain;
-  } else {
-    const loss = Math.max(1, Math.floor((self.maxHp ?? 0) * 0.1));
-    self.maxHp = Math.max(1, (self.maxHp ?? 1) - loss);
-    self.hp = Math.min(self.hp ?? self.maxHp, self.maxHp);
-  }
-}
-
+// (#4717 原始黑洞·尤纳斯已迁移至 simulator/spirits/4717-younasi.mjs)
 // (#4163 逆魂·佩特菲德已迁移至 simulator/spirits/4163-peitefeide.mjs)
 
 // ---------- 3. 安装原语 ----------
@@ -402,7 +356,6 @@ export function installMetaB11BPrimitives(PRIMITIVES) {
   PRIMITIVES.yingzhengAfterSkill = wrap(yingzhengAfterSkill);
   PRIMITIVES.yingzhengBattlePhaseEnd = wrap(yingzhengBattlePhaseEnd);
   PRIMITIVES.yingzhengOnKo = wrap(yingzhengOnKo);
-  PRIMITIVES.younasiTurnStart = wrap(younasiTurnStart);
   return PRIMITIVES;
 }
 

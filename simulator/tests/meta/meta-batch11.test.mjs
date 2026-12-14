@@ -42,9 +42,9 @@ import {
   yingzhengCapsFoePriority,
   yingzhengHasJunlinMustHitCrit,
   yingzhengIsSelfSwitchBlocked,
-  younasiIsAttackImmune,
 } from '../../traits/meta-ops-b11b.mjs';
-import {younasi2254OutgoingMul, applyHealReduce} from '../../effects/meta-batch11b.mjs';
+import {younasiIsAttackImmune, younasi2254OutgoingMul} from '../../spirits/4717-younasi.mjs';
+import {applyHealReduce} from '../../effects/meta-batch11b.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 import {
   BUILD_ARCHETYPES,
@@ -1472,6 +1472,35 @@ test('4717 原始黑洞·尤纳斯: 6v6未破功免疫常规攻技+每回合+1%�
   st = stepBattle(st, [WAIT, 38484], data);
   assert.equal(st.fighters[0].maxHp, maxBeforeBreakTurn - expectedLoss, 'broken Younasi must lose 10% maxHp at turnStart');
   assert.ok(st.fighters[1]._thisRoundAttackDmgDealt > 0, 'broken Younasi must no longer be immune to attacks');
+});
+
+test('4717 原始黑洞·尤纳斯: 仅攻击技能红伤破功，固伤/百分比/真伤粉伤不破免疫且继续+1%上限（实机 Loss #4 回归）', () => {
+  const yn = cleanCfg(4717, {stats: {hp: 2000, atk: 200, def: 500, spAtk: 450, spDef: 500, spd: 200}});
+  const allyA = dummyCfg(4995, {stats: {hp: 2500, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}});
+  const allyB = dummyCfg(4995, {stats: {hp: 2500, atk: 200, def: 400, spAtk: 200, spDef: 400, spd: 200}});
+  // Foe 4717 (soul off) uses 28941 无望深空 (status skill dealing fixed + attribute pink damage) then 37752 (normal attack)
+  const pinkFoe = cleanCfg(4717, {soul: {mode: 'off'}, stats: {hp: 1200, atk: 200, def: 400, spAtk: 550, spDef: 400, spd: 500}});
+
+  let st = createBattle({
+    seed: 1609,
+    mode: 'experimental',
+    teams: [[yn, allyA, allyB], [pinkFoe]],
+  }, data);
+  st.fighters[0].stages.spAtk = 2; // trigger 1209 fixed damage + 2253 attribute damage
+
+  // Round 1: 28941 deals fixed + attribute pink damage to Younasi -> MUST NOT break Younasi attack immunity!
+  const hpAfterTurnStart = 2000 + Math.floor(2000 * 0.01);
+  st = stepBattle(st, [WAIT, 28941], data);
+  assert.ok(st.fighters[0].hp < hpAfterTurnStart, `Younasi must actually take pink damage (${st.fighters[0].hp} < ${hpAfterTurnStart})`);
+  assert.equal(younasiIsAttackImmune(st.fighters[0], st), true, 'pink/fixed/attribute damage MUST NOT break Younasi attack immunity');
+
+  // Round 2: Younasi must STILL gain +1% maxHp (not -10%) and STILL block normal attack 37751!
+  const maxBeforeR2 = st.fighters[0].maxHp;
+  const expectedGainR2 = Math.floor(maxBeforeR2 * 0.01);
+  st = stepBattle(st, [WAIT, 37751], data);
+  assert.equal(st.fighters[0].maxHp, maxBeforeR2 + expectedGainR2, 'unbroken Younasi must still gain +1% maxHp after taking pink damage');
+  assert.equal(st.fighters[1]._thisRoundAttackDmgDealt, 0, 'unbroken Younasi must still block normal attacks on next round');
+  assert.equal(younasiIsAttackImmune(st.fighters[0], st), true, 'Younasi must remain unbroken across consecutive pink-damage turns');
 });
 
 test('4717 原始黑洞·尤纳斯: 1v1首回合自身上限≥全队总上限一半立刻破功（-10%上限）', () => {
