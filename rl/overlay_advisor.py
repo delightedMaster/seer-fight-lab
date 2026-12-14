@@ -879,7 +879,7 @@ class OverlayHUD:
         self._bp_opp_pool: list[int] | None = None
         self._bp_pool_battle_id: int | None = None
         self._last_rendered_gen = 0
-        self._search_presets = ("1ply_wide", "mcts_fast", "mcts", "off")
+        self._search_presets = ("1ply_wide", "mcts_fast", "mcts", "mcts_deep", "off")
         self.in_bp_mode = False
         self.latest_bp_advice: dict[str, Any] | None = None
         self.advisor_worker = _AdvisorWorker(self.engine, self.in_q)
@@ -1216,7 +1216,9 @@ class OverlayHUD:
 
     def _refresh_search_button(self) -> None:
         m = self.engine.search_config.resolved_preset
-        if m == "mcts":
+        if m == "mcts_deep":
+            self.search_btn.config(text="搜:MCTS极深", bg="#581c87", fg="#ffffff")
+        elif m == "mcts":
             self.search_btn.config(text="搜:MCTS深", bg="#6d28d9", fg="#ffffff")
         elif m == "mcts_fast":
             self.search_btn.config(text="搜:MCTS快", bg="#0284c7", fg="#ffffff")
