@@ -3,6 +3,12 @@
 // Timing follows effectDes text; still needs live-log calibration.
 import {consumeBlockStatusHits} from './effects/spec-op-handlers.mjs';
 
+/** Optional engine-provided pink-drain handler for status-immunity drains (e.g. SE 2059), avoiding circular imports. */
+let statusDrainHandler = null;
+export function registerStatusDrainHandler(fn) {
+  statusDrainHandler = typeof fn === 'function' ? fn : null;
+}
+
 export const STATUS_DEFS = {
   1:  {id:1,  name:'中毒', tab:2, control:false},
   2:  {id:2,  name:'冻伤', tab:2, control:false},
@@ -146,22 +152,29 @@ function consumeStatusImmunityCharge(fighter, log, statusName, source = null, st
     }
     const rawDrain = fx2059.spec.drain ?? 200;
     let drained = 0;
-    if (source && source !== fighter && source.hp > 0 && rawDrain > 0) {
-      const fixRes = Math.max(0, Math.min(100, source.resistance?.fixedPct ?? 0));
-      let amt = Math.floor((rawDrain * (100 - fixRes)) / 100);
-      if (source.barrier > 0 && amt > 0) {
-        const ab = Math.min(source.barrier, amt);
-        source.barrier -= ab;
-        amt -= ab;
-      }
-      drained = Math.min(source.hp, Math.max(0, Math.floor(amt)));
-      source.hp -= drained;
-    }
     let gained = 0;
-    if (fighter.hp > 0 && rawDrain > 0) {
-      const before = fighter.hp;
-      fighter.hp = Math.min(fighter.maxHp, fighter.hp + rawDrain);
-      gained = fighter.hp - before;
+    if (statusDrainHandler) {
+      const res = statusDrainHandler(fighter, source, rawDrain, 'fixed', log);
+      drained = res?.drained ?? 0;
+      gained = res?.gained ?? 0;
+    } else {
+      if (source && source !== fighter && source.hp > 0 && rawDrain > 0) {
+        const extra = Math.max(0, source.traitState?.['resist:extraPct']?.n ?? 0);
+        const fixRes = Math.max(0, Math.min(100, (source.resistance?.fixedPct ?? 0) + extra));
+        let amt = Math.floor((rawDrain * (100 - fixRes)) / 100);
+        if (source.barrier > 0 && amt > 0) {
+          const ab = Math.min(source.barrier, amt);
+          source.barrier -= ab;
+          amt -= ab;
+        }
+        drained = Math.min(source.hp, Math.max(0, Math.floor(amt)));
+        source.hp -= drained;
+      }
+      if (fighter.hp > 0 && rawDrain > 0) {
+        const before = fighter.hp;
+        fighter.hp = Math.min(fighter.maxHp, fighter.hp + rawDrain);
+        gained = fighter.hp - before;
+      }
     }
     log?.(`${fighter.name} 免疫了${statusName}并吸取对手 ${drained} 点体力（恢复 ${gained} 点）`);
     return true;

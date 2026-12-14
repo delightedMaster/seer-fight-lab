@@ -10,7 +10,7 @@ import {
 import {DEFAULT_GEMS, isGen2ControlGemEffect, effectiveCharacteristicChance} from '../../equipment/index.mjs';
 import {peakResistance} from '../../resistance.mjs';
 import {hasDili, hasLiangjie} from '../../statuses.mjs';
-import {chenlvPoints} from '../../effects/meta-batch3b.mjs';
+import {chenlvPoints} from '../../spirits/4946-leiyi.mjs';
 import {qitunLayers} from '../../traits/meta-ops-b4b.mjs';
 
 const data = loadData({dataRoot: defaultDataRoot()});

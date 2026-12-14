@@ -1,5 +1,5 @@
 // Meta BP Batch 3A soul primitives: 镇世·乔特鲁德 (2028), 无极圣武 (2009), 混沌地王莱茵哈特 (1985).
-import {applyChanneledDamage, applyOutgoingAmp, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, drainFrom, applyOutgoingAmp, STAT_KEYS} from '../effects/ops.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns, grantWeiqie, grantWuzhu} from '../effects/meta-batch3a.mjs';
 import {CHARACTERISTICS} from '../equipment/characteristics.mjs';
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
@@ -334,9 +334,8 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       if (st['lai:noUpEndDrain']?.b === roundNum && ctx.foe?.hp > 0) {
         st['lai:noUpEndDrain'].b = -1;
         const amt = Math.floor(ctx.foe.maxHp / 3);
-        const dealt = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
-        ctx.heal(ctx.self, dealt);
-        if (dealt > 0) ctx.addShield(ctx.self, Math.min(400, dealt));
+        const {removed: dealt} = drainFrom(ctx, ctx.foe, amt, 'percent');
+        if (amt > 0) ctx.addShield(ctx.self, Math.min(400, amt));
         ctx.log(`${ctx.self.name} 无强化回合末吸取 ${dealt} 点体力并获得护盾`);
       }
       // 护盾值为 400 正整数倍 -> 种下 1 只留魂之蛊 (上限 4)；实际汲取在 engine.mjs restoreWithTraits 中对手回血时触发

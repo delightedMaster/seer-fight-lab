@@ -902,7 +902,7 @@ function runSpec(spec, ctx) {
     const fighter = ctx.self;
     const wasFull = fighter.hp >= fighter.maxHp;
     const amount = Math.floor(ctx.target.maxHp * (fighter.hp * 2 < fighter.maxHp ? 2 : 1) / 3);
-    const {removed, gained} = skillDrain(ctx, ctx.target, amount, 'fixed');
+    const {removed, gained} = skillDrain(ctx, ctx.target, amount, 'percent');
     ctx.log(`${fighter.name} 终焉时刻吸取对手 ${removed} 点体力并恢复 ${gained} 点体力`);
     if (wasFull) {
       for (const m of ctx.state?.teams?.[ctx.side] ?? []) {

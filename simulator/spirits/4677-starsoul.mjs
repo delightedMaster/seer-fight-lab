@@ -24,7 +24,7 @@ import {
   ensureTraitState,
   isPvpBattle,
 } from '../kernel/index.mjs';
-import { applyChanneledDamage } from '../effects/ops.mjs';
+import { drainFrom } from '../effects/ops.mjs';
 import { STATUS_DEFS, applyStatus, engineStatusFromClient } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { takeFoeUp } from '../effects/conditional-stage.mjs';
@@ -141,11 +141,40 @@ export function starSoulAfterAttack(_node, ctx) {
   }
   if (effCat === 1) {
     const amt = Math.floor(((ctx.foe.stats.def + ctx.foe.stats.spDef) * 30) / 100);
-    const d = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
-    if (d > 0) ctx.heal(ctx.self, d);
+    drainFrom(ctx, ctx.foe, amt, 'percent');
     return true;
   }
   return false;
+}
+
+export function starSoulTurnStart(_node, ctx) {
+  if (ctx.approx || ctx.self.hp <= 0 || !isStarDialReturning(ctx.self)) return false;
+  // 回返期间：每回合免疫对手的攻击
+  ctx.grantAttackImmune?.(ctx.self, { turns: 1 });
+  return true;
+}
+
+export function starSoulExtraAction(_node, ctx) {
+  if (ctx.approx || ctx.self.hp <= 0 || !isStarDialReturning(ctx.self)) return false;
+  if (ctx.switched) return false;
+  const st = ensureTraitState(ctx.self);
+  const round = ctx.state?.round ?? 0;
+  if (st['star:extraActionRound']?.b === round) return false;
+  st['star:extraActionRound'] = { k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0 };
+  const dial = st['counter:starDial'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
+  // 额外行动触发覆宙星回（effectDes 438：附加 120 点神秘·轮回系(123)额外行动伤害并令星盘回返 1 个刻度；被控亦触发）
+  if (ctx.foe?.hp > 0) {
+    const eff = ctx.effectiveness ? ctx.effectiveness(123, ctx.foe.type) : 1;
+    const raw = Math.floor(120 * eff);
+    const dealt = raw > 0
+      ? ctx.damage(ctx.foe, raw, { channel: 'direct', source: ctx.self, extraAction: true, nonSkillDamage: true, moveType: 123 })
+      : 0;
+    ctx.log?.(`${ctx.self.name} 额外行动触发「覆宙星回」，对 ${ctx.foe.name} 造成 ${dealt} 点神秘·轮回系伤害（克制 ×${eff}）`);
+  }
+  dial.n = Math.max(0, dial.n - 1);
+  st['counter:starDial'] = dial;
+  if (dial.n <= 0) st['star:returning'].a = 0;
+  return true;
 }
 
 export function starSoulTurnEnd(_node, ctx) {
@@ -154,18 +183,8 @@ export function starSoulTurnEnd(_node, ctx) {
   const round = ctx.state?.round ?? 0;
   const dial = st['counter:starDial'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
   if (isStarDialReturning(ctx.self)) {
-    // 回返期间：免疫对手攻击 + 每回合触发覆宙星回（effectDes 438：附加 120 点神秘·轮回系(123)伤害并令星盘回返 1 个刻度）
-    ctx.grantAttackImmune?.(ctx.self, { turns: 1 });
-    if (ctx.foe?.hp > 0) {
-      const eff = ctx.effectiveness ? ctx.effectiveness(123, ctx.foe.type) : 1;
-      const raw = Math.floor(120 * eff);
-      const dealt = raw > 0 ? ctx.damage(ctx.foe, raw, { channel: 'direct', source: ctx.self }) : 0;
-      ctx.log?.(`${ctx.self.name} 触发「覆宙星回」，对 ${ctx.foe.name} 造成 ${dealt} 点神秘·轮回系伤害（克制 ×${eff}）`);
-    }
-    dial.n = Math.max(0, dial.n - 1);
-    st['counter:starDial'] = dial;
-    if (dial.n <= 0) st['star:returning'].a = 0;
-    return true;
+    // 回返期间（刻度回返至 0 前）不再转动星盘；覆宙星回已迁移至标准 extraAction 时点执行
+    return false;
   }
   // 上回合转动星盘预约的「下回合末星启」：先执行星启（若清除残余星赐/星哲则立即触发当回合异常结束）
   if (st['star:nextStarQiRound']?.b === round) {
@@ -190,7 +209,7 @@ export function starSoulTurnEnd(_node, ctx) {
 }
 
 export const STAR_SOUL_1879_ASSUMPTION =
-  '星辰万象·天启星魂（1879）：双攻合并计算，特攻先+1，物攻后吸对手双防 30%；登场星启（星赐免疲惫/星哲免害怕/双持免控）；异常流转转动星盘，12 刻进入回返免攻并每回合触发覆宙星回（120 神秘·轮回系伤害）。';
+  '星辰万象·天启星魂（1879）：双攻合并计算，特攻先+1，物攻后吸对手双防 30%；登场星启（星赐免疲惫/星哲免害怕/双持免控）；异常流转转动星盘，12 刻进入回返免攻并每回合在额外行动节点自动触发覆宙星回（120 神秘·轮回系额外行动伤害）。';
 
 export function compileStarSoul1879(text) {
   if (typeof text !== 'string' || !text.includes('天启星魂每次登场时进行星启') || !text.includes('转动星盘1刻')) return null;
@@ -200,9 +219,11 @@ export function compileStarSoul1879(text) {
     assumptions: [STAR_SOUL_1879_ASSUMPTION],
     rules: [
       { hook: 'onEntry', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulEntry' }] },
+      { hook: 'turnStart', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulTurnStart' }] },
       { hook: 'priority', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulPrio' }] },
       { hook: 'modifyOutgoing', if: [{ op: 'affectedBoss', value: 0 }, { op: 'damagingAttack' }], then: [{ op: 'starSoulOutgoing' }] },
       { hook: 'afterAttack', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulAfterAttack' }] },
+      { hook: 'extraAction', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulExtraAction' }] },
       { hook: 'unbeatenEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulTurnEnd' }] },
     ],
   };
@@ -223,17 +244,21 @@ export const starsoul4677 = defineSpirit({
 
   soulRules: [
     { hook: 'onEntry', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulEntry' }] },
+    { hook: 'turnStart', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulTurnStart' }] },
     { hook: 'priority', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulPrio' }] },
     { hook: 'modifyOutgoing', if: [{ op: 'affectedBoss', value: 0 }, { op: 'damagingAttack' }], then: [{ op: 'starSoulOutgoing' }] },
     { hook: 'afterAttack', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulAfterAttack' }] },
+    { hook: 'extraAction', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulExtraAction' }] },
     { hook: 'unbeatenEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'starSoulTurnEnd' }] },
   ],
 
   primitives: {
     starSoulEntry,
+    starSoulTurnStart,
     starSoulPrio,
     starSoulOutgoing,
     starSoulAfterAttack,
+    starSoulExtraAction,
     starSoulTurnEnd,
   },
 

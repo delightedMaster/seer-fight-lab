@@ -26,7 +26,7 @@ import {
 } from '../simulator/engine.mjs';
 import {STATUS_DEFS} from '../simulator/statuses.mjs';
 import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
-import {leiyiAwakenedOverrides} from '../simulator/traits/meta-ops-b3b.mjs';
+import {leiyiAwakenedOverrides} from '../simulator/spirits/4946-leiyi.mjs';
 import {hasBafangZhenwudi, isDuelImmobilized} from '../simulator/traits/meta-ops-b4b.mjs';
 import {isWuweiSoul} from '../simulator/traits/meta-ops-b8.mjs';
 import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';

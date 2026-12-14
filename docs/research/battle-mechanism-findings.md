@@ -245,3 +245,17 @@
    - **魂印「先 / 后出手时」命中前分流**：按《时点一览》§5.1 与华尔兹原文（`bilibili.com/opus/524556974477668340`），非伤害类条款（`#392` 害怕、`#370` 回血、`#156`/`#175`/`#199`/`#209`/`#429`/`#436`）前移至 `beforeSkill`（命中前，未命中或被对手魂印无效也触发），固伤类条款（`#392` 150 固伤、`#370` 200 固伤）保留 `afterSkill`；同时核对了华尔兹原文必先等级表（`魂印必先 > 攻击条件必先 > 表姐自爆 > 幻影蝶自爆 > 无条件必先 694 > 低体必先 1251`），与现有 `FIRST_TIER` 一致。
    - **首登窗口计数**：`runEntry` 维护 `entryCount`，将 `首次上场，对手当回合技能失效`（`grammar-engine.mjs` / `grammar-r3.mjs`）从写死全局 `roundIs: 1` 改为 `turnsOnFieldIs: {n: 1, firstEntry: true}`（首发与 6v6 中途首次切宠当回合均算第 1 回合，二次切宠不重复触发），`首回合受致命伤留 1 血` 改为 `turnsOnFieldIs: {n: 1}`。
    - **反弹压至 0 血后的普通回血禁复活**：经希拓Hitto《赛尔号简易回合流程》（`opus/1050409358359265286`）、玛洛迪斯机制解析（`opus/1145764169274884101`）与科罗丽娜机制解析（`opus/633726869906128921`）交叉核对，实机在死亡结算节点①/②前处于「0 血未阵亡」状态，但**普通回血/吸血/续航在体力为 0 时一律不触发**，仅伤转体（`时点一览 L266`）等特例允许 0 血回血；在 `restoreWithTraits` 与 `ctx.heal` 加入 `f.hp <= 0 && !allowZeroHp` 守卫，仅为伤转体（`pipe.convertedToHeal`）放行 `allowZeroHp: true`。
+
+## 2026-12-14：DS-001 通道核验、吸取体力抗性收口与回复量独立结算校准
+
+经 BWIKI《对战机制》（2026-12-11 更新）、2025-08-01 极渊DS-001 首发公告文本、腾讯频道（`星辰万象·天启星魂解析`）、B站机制实测专栏（《粉伤及其引申》《寒吟·龙裳》《魂帝·天循道》）与本地《术语一览·一》《极渊DS-001》《帝录天锋》《混沌地王莱茵哈特》《蓓丽安特》脑图交叉论证，完成以下收口：
+
+1. **极渊DS-001（`4797`）魂印回合末吃 200 月亮通道确认**：
+   - 虽然客户端后期文案改写为「附加等量固定伤害」，但 2025-08-01 首发文本原文为「造成等量百分比伤害」，且社区实机测试为 `130粉，百伤`（与吃月亮底层统一走百分比伤害的历史改动一致）。因此 [4797-ds001.mjs](../../simulator/spirits/4797-ds001.mjs) 保持 `'percent'` 通道并补充实机说明注释；其余核心技能（`2303`/`971`/`1679`/`1814`）亦全部按 `percent` 走抗性管线。
+2. **统一 `drainFrom` 原语，消除吸取体力绕过抗性与子通道写反**：
+   - 将 [ops.mjs](../../simulator/effects/ops.mjs) 的 `drainFrom(ctx, target, amount, channel = 'percent')` 从硬编码 `'direct'` + `heal(removed)` 升级为与 `skillDrain` 对齐的统一原语（走 `applyChanneledDamageResult` 完整粉伤抗性/免疫/护罩管线，并按原始 `amount` 独立回血），同时由 `simulator/kernel/index.mjs` 统一导出供精灵插件复用。
+   - 通用魂印原语 `primitives.drain`（整数点数走 `fixed`、比例走 `percent`）、`stateful-ops.counterDrain`（`percent`）、SE `955`（`fixed`）、SE `1226` 奥斯卡 `turnEndNoHitDrain`（`fixed`）全部收口走抗性管线。
+   - `engine.mjs` 新增共享模块级粉伤结算器 `resolveStandalonePinkDamage`，供脱离 `stepBattle` 闭包的切宠吸取 **SE `2481`（格劳恩斯王·焚罡九虺）** 与异常免疫吸取 **SE `2059`（净世新生 `immuneStatusDrain`）** 复用，完整经过抗性（含魂印额外抗性、`FULL_PINK_RESIST`）、免粉、减粉、增粉、锁粉、护罩（含破罩事件）与锁血。
+   - 修正 5 处 `fixed` / `percent` 子通道写反：SE `1189`/`1362`/`1613`（`conditional.mjs`）、SE `1903`（`meta-batch11b.mjs`）、SE `2477`（`4903-dilu.mjs`）、SE `1752`（`meta-batch1b.mjs`）改走 `fixed`；`emperorDrain`（`registry.mjs`）比例吸取改走 `percent`。
+3. **修复 11 处回复量因对手抗性/护罩/免粉减少的问题**：
+   - 天启星魂（`4677-starsoul.mjs`）、帝录天锋两处魂印吸血（`4903-dilu.mjs`）、冥王·苍月影（`meta-ops-b13.mjs`）、混沌地王莱茵哈特（`meta-ops-b3a.mjs`，同步修正其无强化回合末护盾按标称 `min(400, amt)` 结算）、魂帝·天循道（`meta-ops-b4a.mjs`）、万霆神律·雷伊（`meta-ops-b3b.mjs`）、SE `1752`（`meta-batch1b.mjs`）以及吐月亮类 SE `2168`（`meta-batch2b.mjs`）、SE `1144`（`conditional-heal.mjs`）、SE `1709`（`conditional.mjs`）统一改为按标称值独立结算回复量。

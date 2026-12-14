@@ -44,7 +44,7 @@ export const META_BATCH3B_SHAPES = {
   2497: '',
   2500: '',
   2501: '',
-  // 万霆神律·雷伊 (4946)
+  // 共享 SE（原 4946 批次；专属 2571/2572/2573/2591 已迁至 spirits/4946-leiyi.mjs）
   794: 't',
   927: 'tff',
   1683: 't',
@@ -52,11 +52,7 @@ export const META_BATCH3B_SHAPES = {
   1885: 'fcD',
   2017: '',
   2570: '',
-  2571: '',
-  2572: '',
-  2573: '',
   2574: 't',
-  2591: 'np',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
@@ -145,83 +141,7 @@ export function applyStarEmperorBlessings(fighter, log = null) {
   return true;
 }
 
-// 万霆神律·雷伊 雷辰 (0..4) & 觉醒状态 (turns 0..3)
-// 自身点亮的雷辰记录在 counter:leichen（s=1 表示当前连接仍可构成“ㄣ”形）；己方辰律记录在 counter:chenlv（effectDes 568：
-// 辰律额外视为点亮的雷辰，上限 4 点）。
-export function ownLeichen(f) {
-  return Math.max(0, Math.min(4, f?.traitState?.['counter:leichen']?.n ?? 0));
-}
-export function chenlvPoints(f) {
-  return Math.max(0, Math.min(4, f?.traitState?.['counter:chenlv']?.n ?? 0));
-}
-export const chenlvCount = chenlvPoints;
-export function leichenCount(f) {
-  return Math.min(4, ownLeichen(f) + chenlvPoints(f));
-}
-export function gainChenlv(c, fighter, delta = 1) {
-  if (!fighter || !(delta > 0)) return 0;
-  const gained = grantChenlv(fighter, delta, c?.state?.round ?? c?.round ?? 0, c?.log);
-  const side = c?.side ?? c?.state?.fighters?.indexOf(fighter) ?? -1;
-  if (side >= 0 && c?.state) {
-    const ss = ensureSideState(c.state, side);
-    ss.chenlv = Math.min(4, (ss.chenlv ?? 0) + gained);
-  }
-  // 辰律 (ED 568)：己方获得的当回合结束后消除对手回合类效果、能力提升并令其麻痹
-  // 与 resolveChenlvTurnEnd 共用 leiyi:chenlvGain.a 标志防双触发
-  fighter.effects ??= [];
-  if (!fighter.effects.some(e => e.spec?.op === 'chenlvTurnEnd')) {
-    fighter.effects.push({
-      id: 2572, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul',
-      spec: {op: 'chenlvTurnEnd'},
-    });
-  }
-  return gained;
-}
-export function leichenShaped(f) {
-  return (f?.traitState?.['counter:leichen']?.s ?? 1) === 1;
-}
-export function isLeiyiAwakened(f) {
-  return (f?.traitState?.['leiyi:awaken']?.l ?? 0) > 0;
-}
-/** 点亮 n 颗自身雷辰。shaped=false 表示本次点亮无法保证以“ㄣ”形连接（effectDes 444）。 */
-export function lightLeichen(f, n, {shaped = true} = {}) {
-  if (!f || !(n > 0)) return 0;
-  if (!f.traitState) f.traitState = {};
-  const rec = f.traitState['counter:leichen'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0, s: 1};
-  const before = rec.n ?? 0;
-  rec.n = Math.min(4, before + n);
-  if (rec.s == null) rec.s = 1;
-  if (!shaped && rec.n > before) rec.s = 0;
-  f.traitState['counter:leichen'] = rec;
-  return rec.n - before;
-}
-export function resetLeichen(f) {
-  if (!f?.traitState) return;
-  f.traitState['counter:leichen'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0, s: 1};
-}
-/** 2571 消耗末位的点亮的雷辰：先消耗自身雷辰，再消耗视为点亮雷辰的辰律。 */
-export function consumeLeichen(f, n = 1) {
-  let left = n;
-  const own = f?.traitState?.['counter:leichen'];
-  if (own && own.n > 0 && left > 0) { const d = Math.min(own.n, left); own.n -= d; left -= d; }
-  const cl = f?.traitState?.['counter:chenlv'];
-  if (cl && cl.n > 0 && left > 0) { const d = Math.min(cl.n, left); cl.n -= d; left -= d; }
-  return n - left;
-}
-/**
- * 己方获得 n 点辰律（上限 4）。记录获得回合，当回合结束后由 resolveChenlvTurnEnd 消除对手回合类效果、能力提升并令其麻痹。
- */
-export function grantChenlv(holder, n, round, log) {
-  if (!holder || !(n > 0)) return 0;
-  if (!holder.traitState) holder.traitState = {};
-  const cl = holder.traitState['counter:chenlv'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  const before = cl.n ?? 0;
-  cl.n = Math.min(4, before + n);
-  holder.traitState['counter:chenlv'] = cl;
-  holder.traitState['leiyi:chenlvGain'] = {k: 'mark', a: 1, p: 0, l: 0, b: round ?? 0, e: 0};
-  log?.(`己方获得 ${n} 点辰律（当前 ${cl.n}/4）`);
-  return cl.n - before;
-}
+// 万霆神律·雷伊 雷辰 / 辰律 / 觉醒辅助与专属 SE (2571/2572/2573/2591) 已完整迁至 spirits/4946-leiyi.mjs
 
 function reverseSelfStatDown(c) {
   let flipped = false;
@@ -534,7 +454,7 @@ export function buildMetaBatch3B(h) {
       },
     },
 
-    // =================== 万霆神律·雷伊 (4946) ===================
+    // =================== 共享 SE（原 4946 批次；专属 2571/2572/2573/2591 在 spirits/4946-leiyi.mjs） ===================
     794: after((c, a) => {
       if (clearStageSign(c.target, 'up')) {
         c.grantAttackDamageImmune(c.self, {turns: a[0]});
@@ -573,35 +493,8 @@ export function buildMetaBatch3B(h) {
         c.log(`${c.self.name} 技能失效反制，消除对手回合效果并恢复 ${g} 点体力`);
       },
     },
-    2571: after((c) => {
-      if (c.target.hp <= 0) return;
-      const st = ensureTs(c.self);
-      const cnt = leichenCount(c.self);
-      if (cnt > 0) {
-        consumeLeichen(c.self, 1);
-        st['leiyi:executeTarget'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: c.target.monsterId};
-        c.log(`${c.self.name} 消耗 1 颗雷辰，声明 ${c.target.name} 为秒杀对象！`);
-      }
-    }),
-    2572: after((c) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        applyStatus(c.self, 32, 3, c.log, c.self, false, c.random, {convert: true}); // 雷解 (id 32)
-        // 己方获得 1 点辰律（辰律额外视为点亮的雷辰，不再重复点亮自身雷辰）
-        gainChenlv(c, c.self, 1);
-        c.log(`${c.self.name} 击败对手，进入雷解并获得 1 点辰律（当前 ${chenlvPoints(c.self)}/4）`);
-      }
-    }),
-    2573: pow((c) => {
-      if (leichenCount(c.self) > 0) c.power += 160;
-    }),
     2574: after((c, a) => {
       h.grantTurn(c.self, 2574, a[0], {spec: {op: 'blockOffFieldTarget'}});
-    }),
-    2591: after((c, a) => {
-      if (c.target.hp > 0) {
-        for (const sl of c.self.moves || []) if ((sl.maxPp ?? 0) > sl.pp) sl.pp = Math.min(sl.maxPp, sl.pp + a[0]);
-        h.grantTurn(c.self, 2591, 1, {spec: {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true}});
-      }
     }),
   };
 }

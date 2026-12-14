@@ -53,7 +53,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.IMMUNE_PINK).includes('b9b:xieyan'));
   assert.ok(listRules(RULE_CHANNELS.IMMUNE_PINK).includes('spirit:3788:rule:immunePink'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3788:rule:forceCrit'));
-  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b3b:leiyiAwaken'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:4946:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:guangtangNextCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:maluodisiNextCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b11b:yingzhengJunlin'));

@@ -243,9 +243,10 @@ export function buildHealPp(h, k) {
       return c.self.hp < c.target.hp ? H(b => ({amt: {frac: b[1]}}))(c, a) : false;
     }],
     1144: [always, (c, a) => {
-      const n = h.hurt(c, c.target, {fixed: a[0] + Math.floor(c.random() * (a[1] - a[0] + 1))}, 'fixed');
+      const raw = a[0] + Math.floor(c.random() * (a[1] - a[0] + 1));
+      const n = h.hurt(c, c.target, {fixed: raw}, 'fixed');
       c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
-      const gained = h.skillHeal(c, c.self, n);
+      const gained = h.skillHeal(c, c.self, raw);
       c.log(`${c.self.name} 恢复 ${gained} 点体力`);
       return n > 0 || gained > 0;
     }],

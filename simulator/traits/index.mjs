@@ -13,7 +13,7 @@ export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
 
-export const HOOKS = ['onBattleStart', 'onDeploy', 'onEntry', 'turnStart', 'actionStart', 'priority', 'onSkillHit', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'onDamaged', 'afterDamage', 'actionEnd', 'afterFoeAction', 'battlePhaseEnd', 'turnEnd', 'roundEndBeforeTick', 'roundEndAfterTick', 'unbeatenEnd', 'onKo', 'onDefeated', 'onSwitchOut', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
+export const HOOKS = ['onBattleStart', 'onDeploy', 'onEntry', 'turnStart', 'actionStart', 'priority', 'onSkillHit', 'modifyOutgoing', 'modifyIncoming', 'afterSkill', 'afterAttackDamage', 'afterAttack', 'afterHit', 'onDamaged', 'afterDamage', 'actionEnd', 'extraAction', 'afterFoeAction', 'battlePhaseEnd', 'turnEnd', 'roundEndBeforeTick', 'roundEndAfterTick', 'unbeatenEnd', 'onKo', 'onDefeated', 'onSwitchOut', ...ENGINE_HOOKS, ...STATEFUL_HOOKS];
 
 // nextTurns (batch 29 round 2): the next N full rounds, armed by the trigger. Re-arming while active extends the window.
 const DURATION_KIND = {thisTurn: 'this', nextTurn: 'next', nextTurns: 'nexts', nTurns: 'turns', nTimes: 'times'};

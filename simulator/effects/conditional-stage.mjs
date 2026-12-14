@@ -139,8 +139,8 @@ export function buildConditionalStage(h, k) {
     return n > 0;
   };
   const healFull = (c, a) => heal(c2 => c2.self.maxHp - c2.self.hp)(c, a);
-  const drain = amount => (c, a) => {
-    const {removed, gained} = h.skillDrain(c, c.target, amount(c, a));
+  const drain = (amount, channel = 'percent') => (c, a) => {
+    const {removed, gained} = h.skillDrain(c, c.target, amount(c, a), channel);
     h.logDrain(c, removed, gained);
     return removed > 0 || gained > 0;
   };
@@ -224,8 +224,8 @@ export function buildConditionalStage(h, k) {
   AFTER(1010, onSuccess(clearFoeUp, (c, a, id) => delayedMul(A(0), x => 1 + x[1] / 100)(c, a, 1, id)));
   AFTER(1012, onSuccess(takeFoeUp, (c, a) => { c.addShield(c.self, a[0]); return true; }));
   AFTER(1025, onSuccess(takeFoeUp, (c, a) => heal((c2, x) => c2.self.maxHp / x[0])(c, a)));
-  AFTER(1062, onSuccess(takeFoeUp, (c, a) => drain((c2, x) => c2.target.maxHp / x[0])(c, a)));
-  AFTER(1022, onSuccess(takeFoeUp, (c, a) => drain((c2, x) => x[0])(c, a)));
+  AFTER(1062, onSuccess(takeFoeUp, (c, a) => drain((c2, x) => c2.target.maxHp / x[0], 'percent')(c, a)));
+  AFTER(1022, onSuccess(takeFoeUp, (c, a) => drain((c2, x) => x[0], 'fixed')(c, a)));
   AFTER(1261, onSuccess(takeFoeUp, (c, a) => fixed((c2, x) => x[0])(c, a)));
   AFTER(1052, onSuccess(clearFoeUp, (c, a) => h.buffAll(c, a[0], c.self)));
   AFTER(1009, onSuccess(clearFoeUp, (c, a) => h.buffAll(c, -a[0], c.target)));

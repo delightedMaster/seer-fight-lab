@@ -439,7 +439,7 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   if (s.kind === 'fixedAndHeal') {
     if (ctx.target.hp > 0) {
       const fd = h.hurt(ctx, ctx.target, {fixed: s.amount}, 'fixed');
-      const g = h.skillHeal(ctx, self, fd);
+      const g = h.skillHeal(ctx, self, s.amount);
       ctx.log(`${self.name} 附加 ${fd} 点固定伤害并恢复 ${g} 点体力`);
     }
     return true;

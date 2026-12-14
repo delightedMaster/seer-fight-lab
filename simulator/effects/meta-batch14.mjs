@@ -395,7 +395,9 @@ function createMetaBatch14Effects(h = null) {
       if (reversed === 0) return false;
       c.log?.(`${c.self.name} 反转了 ${reversed} 项能力下降状态`);
       if (c.target && c.target.hp > 0 && a[0] > 0) {
-        const {removed, gained} = drainFrom(c, c.target, a[0], 'fixed');
+        const {removed, gained} = h?.skillDrain
+          ? h.skillDrain(c, c.target, a[0], 'fixed')
+          : drainFrom(c, c.target, a[0], 'fixed');
         c.log?.(`${c.self.name} 吸取 ${c.target.name} ${removed} 点体力（恢复 ${gained} 点）`);
       }
       return true;

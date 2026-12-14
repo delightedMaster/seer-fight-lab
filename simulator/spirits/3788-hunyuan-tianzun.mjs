@@ -31,7 +31,7 @@ const HUNYUAN_ID = 3788;
 const roll = (c, p) => c.random() * 100 < p;
 const eng = (idx) => engineStatusFromClient(idx);
 
-export const HUNYUAN_1061_ASSUMPTION = '混元天尊（1061）：首发封切并 50% 驱逐对手；首次出战召唤等血「辛」分担 60% 伤害（每损 20% 增伤 10%，异常清 PP、弱化回合末 1/4 粉伤），辛死后即时驱逐对手并触发荒神融合（免固粉/免弱且固粉抗性视为 100%）；阵亡给己方 3 回合辛之印记（含固粉抗性 100%）；队死每只 +6% 闪避（对手为英雄圣殿成员翻倍）。';
+export const HUNYUAN_1061_ASSUMPTION = '混元天尊（1061）：首发封切并 50% 驱逐对手（boss无效）；首次出战召唤等血「辛」分担 60% 非真实伤害且每损 20% 增攻伤 10%（boss有效）；辛存活时自身异常清 PP、弱化回合末 1/4 粉伤（boss无效）；辛死后下回合 100% 驱逐对手并触发荒神融合（免固粉/免弱且固粉抗性视为 100%，boss无效）；阵亡给己方 3 回合辛之印记（含固粉抗性 100%，boss有效）；队死每只 +6% 闪避（对英雄圣殿成员翻倍，boss无效）。';
 
 /** 英雄圣殿成员 (effectDes 190) */
 export const HERO_TEMPLE_IDS = new Set([
@@ -58,12 +58,13 @@ export function isXinDead(f) {
   return Boolean(rec && rec.a === 1 && rec.n <= 0);
 }
 
-/** 混元天尊 (effectDes 403 辛阵亡 / 75 辛之印记): 固定伤害与百分比伤害抗性始终视为 100%。 */
+/** 混元天尊 (effectDes 403 辛阵亡/boss无效 | effectDes 75 辛之印记/boss有效): 固定伤害与百分比伤害抗性始终视为 100%。 */
 export function hasHunyuanFullPinkResist(fighter, state, side) {
-  if (!fighter || !isPvpBattle(state)) return false;
+  if (!fighter) return false;
+  if (side >= 0 && (state?.sideState?.[side]?.xinMarkTurns ?? 0) > 0) return true;
+  if (!isPvpBattle(state)) return false;
   const xinRec = fighter.traitState?.['xin:hp'];
-  if (isXinDead(fighter) && (xinRec?.deathRound == null || xinRec.deathRound < (state?.round ?? Infinity))) return true;
-  return side >= 0 && (state?.sideState?.[side]?.xinMarkTurns ?? 0) > 0;
+  return isXinDead(fighter) && (xinRec?.deathRound == null || xinRec.deathRound < (state?.round ?? Infinity));
 }
 
 function hasActiveXinMark(state, fighter, side = -1) {
@@ -87,8 +88,8 @@ function shareDamageWithXin(ctx) {
   const round = ctx.state?.round ?? 0;
   const rec = ctx.self.traitState?.['xin:hp'];
   const sameDeathRound = rec && rec.n <= 0 && rec.deathRound != null && rec.deathRound === round;
-  // 荒神融合：辛死亡后自当回合结束后起免疫固定伤害与百分比伤害（若对手穿透免疫则由 FULL_PINK_RESIST 兜底）
-  if (isXinDead(ctx.self) && !sameDeathRound && ['fixed', 'percent'].includes(ctx.channel)) {
+  // 荒神融合（boss 无效）：辛死亡后自当回合结束后起免疫固定伤害与百分比伤害（若对手穿透免疫则由 FULL_PINK_RESIST 兜底）
+  if (isPvpBattle(ctx.state) && isXinDead(ctx.self) && !sameDeathRound && ['fixed', 'percent'].includes(ctx.channel)) {
     if (ctx.ignoreImmunity) return false;
     ctx.incomingMul = 0;
     ctx.log(`${ctx.self.name} 荒神融合免疫固定与百分比伤害`);
@@ -113,9 +114,13 @@ function shareDamageWithXin(ctx) {
   ctx.log(`「辛」替 ${ctx.self.name} 承受 ${shared} 点伤害（辛剩余体力 ${rec.n}）`);
   if (rec.n <= 0) {
     rec.deathRound = round;
-    const st = ensureTraitState(ctx.self);
-    st['xin:pendingExpel'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0 };
-    ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（当回合结束后起免疫固/粉伤与能力下降且固/粉伤抗性视为 100%，下回合 100% 驱逐对手）`);
+    if (isPvpBattle(ctx.state)) {
+      const st = ensureTraitState(ctx.self);
+      st['xin:pendingExpel'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0 };
+      ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（当回合结束后起免疫固/粉伤与能力下降且固/粉伤抗性视为 100%，下回合 100% 驱逐对手）`);
+    } else {
+      ctx.log(`「辛」体力归零（BOSS 战不触发荒神融合与驱逐）`);
+    }
   }
   return true;
 }
@@ -125,7 +130,7 @@ export const hunyuanPlugin = defineSpirit({
   slug: 'hunyuan-tianzun',
   name: '混元天尊',
   soulId: 'effectIcon:1061',
-  coreMoveIds: [26542, 32910, 26543, 32911, 32912],
+  coreMoveIds: [32907, 26542, 26543, 32911, 32912, 26541, 32910, 32909],
   soulTextIncludes: ['辛之印记', '驱逐对手'],
   families: ['meta-hunyuan-1061'],
   assumptions: [HUNYUAN_1061_ASSUMPTION],
@@ -190,13 +195,13 @@ export const hunyuanPlugin = defineSpirit({
 
   timings: {
     onEntry(ctx) {
-      if (!isPvpBattle(ctx.state)) return false;
       const st = ensureTraitState(ctx.self);
       if (!st['xin:summoned']) {
+        // 召唤「辛」及辛分担/增伤为 boss 有效；仅首发封切与 50% 驱逐为 boss 无效
         st['xin:summoned'] = { k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0 };
         st['xin:hp'] = { k: 'counter', a: 1, p: ctx.self.maxHp, l: 0, b: 0, e: 0, n: ctx.self.maxHp };
         ctx.log(`${ctx.self.name} 首次出战，召唤「辛」（体力 ${ctx.self.maxHp}）`);
-        if ((ctx.state?.round ?? 0) === 0 && ctx.foe) {
+        if (isPvpBattle(ctx.state) && (ctx.state?.round ?? 0) === 0 && ctx.foe) {
           ctx.foe.effects.push({
             id: 1061, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target',
             spec: { op: 'switchBlock' },

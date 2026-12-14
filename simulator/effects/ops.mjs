@@ -73,12 +73,15 @@ export function replenishGuards(ctx, source, shield, barrier) {
 // direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
 export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = null) {
   let effectiveChannel = channel;
-  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
-    ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
-    return 0;
-  }
-  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223 && (ctx.self?.traitState?.['counter:shentu']?.n ?? 0) > 0) {
-    effectiveChannel = 'trueDamage';
+  const engineHandlesChanneled = Boolean(ctx.state && (typeof ctx.damage?.detailed === 'function' || typeof ctx.damageDetailed === 'function'));
+  if (!engineHandlesChanneled) {
+    if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
+      ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
+      return 0;
+    }
+    if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223 && (ctx.self?.traitState?.['counter:shentu']?.n ?? 0) > 0) {
+      effectiveChannel = 'trueDamage';
+    }
   }
   const attSide = ctx.side ?? findFighterSide(ctx.state, ctx.self);
   const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
@@ -104,7 +107,7 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
   if (effectiveChannel === 'direct') return ctx.damage(target, effectiveAmount, meta);
   const rawPink = typeof ctx.applyPink === 'function' ? ctx.applyPink(target, effectiveAmount) : Math.max(0, Math.floor(effectiveAmount));
   const dealt = ctx.damage(target, rawPink, meta);
-  if (effectiveChannel === 'fixed' && dealt > 0 && ctx.state) {
+  if (!engineHandlesChanneled && effectiveChannel === 'fixed' && dealt > 0 && ctx.state) {
     ctx.state.roundFixedDmg = (ctx.state.roundFixedDmg ?? 0) + dealt;
   }
   return dealt;
@@ -117,12 +120,15 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
  */
 export function applyChanneledDamageResult(ctx, target, amount, channel, extraMeta = null) {
   let effectiveChannel = channel;
-  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
-    ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
-    return createDamageResult({channel: effectiveChannel, rawDamage: amount, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'subjugated'});
-  }
-  if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223 && (ctx.self?.traitState?.['counter:shentu']?.n ?? 0) > 0) {
-    effectiveChannel = 'trueDamage';
+  const engineHandlesChanneled = Boolean(ctx.state && (typeof ctx.damage?.detailed === 'function' || typeof ctx.damageDetailed === 'function'));
+  if (!engineHandlesChanneled) {
+    if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && hasSubjugated(ctx.self)) {
+      ctx.log?.(`${ctx.self.name} 处于臣服状态，无法造成固定/百分比伤害`);
+      return createDamageResult({channel: effectiveChannel, rawDamage: amount, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'subjugated'});
+    }
+    if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && ctx.self?.type === 223 && (ctx.self?.traitState?.['counter:shentu']?.n ?? 0) > 0) {
+      effectiveChannel = 'trueDamage';
+    }
   }
   const attSide = ctx.side ?? findFighterSide(ctx.state, ctx.self);
   const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
@@ -151,16 +157,38 @@ export function applyChanneledDamageResult(ctx, target, amount, channel, extraMe
   if (effectiveChannel === 'direct') return runDetailed(target, effectiveAmount);
   const rawPink = typeof ctx.applyPink === 'function' ? ctx.applyPink(target, effectiveAmount) : Math.max(0, Math.floor(effectiveAmount));
   const res = runDetailed(target, rawPink);
-  if (effectiveChannel === 'fixed' && res.hpLoss > 0 && ctx.state) {
+  if (!engineHandlesChanneled && effectiveChannel === 'fixed' && res.hpLoss > 0 && ctx.state) {
     ctx.state.roundFixedDmg = (ctx.state.roundFixedDmg ?? 0) + res.hpLoss;
   }
   return res;
 }
 
-export function drainFrom(ctx, target, amount) {
-  const removed = applyChanneledDamage(ctx, target, amount, 'direct');
-  const gained = ctx.heal(ctx.self, removed);
-  return {removed, gained};
+/**
+ * Drain HP from `target` through the specified pink/direct channel and heal `ctx.self`
+ * independently by the nominal drain amount (per 《术语一览·一》吸血 & BWIKI《对战机制》:
+ * opponent resistance, barrier, or pink immunity reduces damage taken without shrinking healing).
+ *
+ * @param {object} ctx
+ * @param {object} target
+ * @param {number} amount
+ * @param {'percent' | 'fixed' | 'direct'} [channel='percent']
+ * @param {object | null} [extraMeta=null]
+ * @returns {{ removed: number, gained: number, damageResult: object }}
+ */
+export function drainFrom(ctx, target, amount, channel = 'percent', extraMeta = null) {
+  const raw = Math.max(0, Math.floor(amount ?? 0));
+  const effectiveChannel = channel === 'fixed' || channel === 'percent' || channel === 'direct' ? channel : 'percent';
+  if (!target || target.hp <= 0 || raw <= 0) {
+    return {
+      removed: 0,
+      gained: 0,
+      damageResult: createDamageResult({channel: effectiveChannel, rawDamage: 0, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'zero'}),
+    };
+  }
+  const damageResult = applyChanneledDamageResult(ctx, target, raw, effectiveChannel, extraMeta);
+  const removed = damageResult.hpLoss;
+  const gained = typeof ctx.heal === 'function' ? ctx.heal(ctx.self, raw) : 0;
+  return {removed, gained, damageResult};
 }
 
 // Same arithmetic as engine.mjs stagedStat (kept here because effects cannot import the engine).
