@@ -15,6 +15,8 @@ export const BATTLE_EVENTS = Object.freeze({
   SHIELD_BROKEN: 'shield_broken',
   BARRIER_BROKEN: 'barrier_broken',
   DAMAGE_COMMITTED: 'damage_committed',
+  HP_FLOOR_TRIGGERED: 'hp_floor_triggered',
+  INSTANT_KILL_RESOLVED: 'instant_kill_resolved',
   SWITCH_OUT: 'switch_out',
   SWITCH_IN: 'switch_in',
   KO: 'ko',

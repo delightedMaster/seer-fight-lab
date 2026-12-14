@@ -5,7 +5,7 @@ import {
   clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
 } from './ops.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
-import {parseEffects} from './validation.mjs';
+import {parseEffects, registerEffectShape, unregisterEffectShape} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
@@ -1277,7 +1277,7 @@ function queueTurnEnd(fighter, id, spec) {
   replaceEffect(fighter, {id, kind: 'pending', turns: null, hits: null, shield: null, spec});
 }
 
-const CONDITIONAL_HELPERS = {
+export const CONDITIONAL_HELPERS = {
   skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
   skillGate, turnGate, grantTurn, announceTurn, queueTurnEnd,
   kill: ctx => (ctx.instantKill ? ctx.instantKill(ctx.target) : applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage')),
@@ -1286,6 +1286,87 @@ const CONDITIONAL_HELPERS = {
 for (const [id, def] of buildConditional(CONDITIONAL_HELPERS)) {
   if (def.label) TURN_LABEL[id] = def.label;
   reg(id, def);
+}
+
+const SHORTHAND_HOOK_MAP = {
+  before: 'before',
+  after: 'afterAttack',
+  afterAttack: 'afterAttack',
+  priority: 'priority',
+  skillEffect: 'skillEffect',
+  power: 'power',
+  crit: 'crit',
+  accuracy: 'accuracy',
+  actionEnd: 'actionEnd',
+  turnEnd: 'turnEnd',
+  onLethal: 'onLethal',
+  miss: 'miss',
+  voided: 'voided',
+  trigger: 'trigger',
+};
+
+const DYNAMIC_EFFECT_SHAPES = new Set();
+
+function normalizeSkillEffectDef(defOrFactory) {
+  const raw = typeof defOrFactory === 'function' ? defOrFactory(CONDITIONAL_HELPERS) : defOrFactory;
+  if (!raw || typeof raw !== 'object') throw Error('registerSkillEffect expects a definition object or factory');
+  if (Array.isArray(raw.hooks) && typeof raw.apply === 'function') {
+    return raw;
+  }
+  const hookFns = new Map();
+  for (const [key, hookName] of Object.entries(SHORTHAND_HOOK_MAP)) {
+    if (typeof raw[key] === 'function') hookFns.set(hookName, raw[key]);
+  }
+  if (hookFns.size === 0) {
+    throw Error('registerSkillEffect requires {hooks, apply} or at least one shorthand hook (before/after/priority/...)');
+  }
+  const normalized = {
+    hooks: [...hookFns.keys()],
+    apply(ctx, args) {
+      const fn = hookFns.get(ctx.hook);
+      return fn ? fn(ctx, args, CONDITIONAL_HELPERS) : false;
+    },
+  };
+  if (raw.label) normalized.label = raw.label;
+  if (typeof raw.hitCount === 'function') normalized.hitCount = raw.hitCount;
+  if (typeof raw.damageFloor === 'function') normalized.damageFloor = raw.damageFloor;
+  return normalized;
+}
+
+/**
+ * Dynamically register a skill SideEffect (used by single-file spirit plugins).
+ * @param {number} id
+ * @param {Object | ((h: typeof CONDITIONAL_HELPERS) => Object)} defOrFactory
+ * @param {{shape?: string, replace?: boolean}} [opts]
+ */
+export function registerSkillEffect(id, defOrFactory, {shape, replace = false} = {}) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) throw Error(`技能效果 ID 无效: ${id}`);
+  const effectiveShape = shape ?? (typeof defOrFactory === 'object' && defOrFactory !== null ? defOrFactory.shape : undefined);
+  const def = normalizeSkillEffectDef(defOrFactory);
+  if (effectiveShape != null) {
+    registerEffectShape(numId, effectiveShape);
+    DYNAMIC_EFFECT_SHAPES.add(numId);
+  }
+  if (SKILL_EFFECTS.has(numId) && !replace) throw Error(`技能效果 ${numId} 重复注册`);
+  if (def.label) TURN_LABEL[numId] = def.label;
+  SKILL_EFFECTS.set(numId, def);
+}
+
+/**
+ * Unregister a dynamically registered skill SideEffect (for plugin teardown / isolated tests).
+ * @param {number} id
+ * @returns {boolean}
+ */
+export function unregisterSkillEffect(id) {
+  const numId = Number(id);
+  const removed = SKILL_EFFECTS.delete(numId);
+  delete TURN_LABEL[numId];
+  if (DYNAMIC_EFFECT_SHAPES.has(numId)) {
+    DYNAMIC_EFFECT_SHAPES.delete(numId);
+    unregisterEffectShape(numId);
+  }
+  return removed;
 }
 
 export function applySkillHook(hook, effects, ctx) {

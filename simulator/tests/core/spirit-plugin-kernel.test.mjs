@@ -1,0 +1,285 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadData, defaultDataRoot } from '../../data.mjs';
+import { createBattle, stepBattle, cloneBattleState } from '../../engine.mjs';
+import { compileSoulText } from '../../souls/compile.mjs';
+import { parseEffects } from '../../effects/validation.mjs';
+import { SKILL_EFFECTS } from '../../effects/registry.mjs';
+import { PRIMITIVES } from '../../traits/primitives.mjs';
+import { executeInstantKill } from '../../traits/meta-ops-b4b.mjs';
+import {
+  RULE_CHANNELS,
+  BATTLE_EVENTS,
+  SPEC_OP_PHASES,
+  defineSpirit,
+  registerSpiritPlugin,
+  unregisterSpiritPlugin,
+  getSpiritPlugin,
+  listSpiritPlugins,
+  listRules,
+  listEventWatchers,
+  listSoulCompilers,
+  hasSpecOp,
+  registerRule,
+  unregisterRule,
+  registerEventWatcher,
+  unregisterEventWatcher,
+  drainBattleEvents,
+  queryRuleMax,
+  ensureTraitState,
+} from '../../kernel/index.mjs';
+
+test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCenter', () => {
+  const surviveIds = listRules(RULE_CHANNELS.LETHAL_SURVIVE);
+  assert.ok(surviveIds.includes('b10a:puniSamsara'));
+  assert.ok(surviveIds.includes('b10a:guangtangHolyBlessing'));
+  assert.ok(surviveIds.includes('b12b:kongyuanLethal'));
+  assert.ok(surviveIds.includes('b14:lusiwangRevive'));
+
+  const nonRedIds = listRules(RULE_CHANNELS.NON_RED_SOUL_SURVIVE);
+  assert.ok(nonRedIds.includes('b3a:qiao4186'));
+  assert.ok(nonRedIds.includes('b5:shenling13311'));
+  assert.ok(nonRedIds.includes('b7a:kubesa3741'));
+
+  assert.ok(listRules(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL).includes('b5:shenling13311Probe'));
+
+  const killIds = listRules(RULE_CHANNELS.IMMUNE_INSTANT_KILL);
+  assert.ok(killIds.includes('b4b:xuanwuImmuneKill'));
+  assert.ok(killIds.includes('b12b:liumengHope'));
+  assert.ok(killIds.includes('b4b:zhakesiConvertKill'));
+});
+
+test('defineSpirit + registerSpiritPlugin: single-file plugin wires timings, rules, events, sideEffects, specOps, state, and cleanly unmounts', () => {
+  const realData = loadData(defaultDataRoot());
+  const trace = [];
+  const SYNTH_ID = 99901;
+  const SYNTH_EFFECT_ID = 99901;
+  const SYNTH_SPEC_OP = 'testPluginTurnAura';
+  const SOUL_NEEDLE = '__SYNTH_PLUGIN_SOUL_TEST_99901__';
+
+  const plugin = defineSpirit({
+    id: SYNTH_ID,
+    slug: 'synth-demo',
+    name: '合成插件测试精灵',
+    soulTextIncludes: SOUL_NEEDLE,
+    state: {
+      stay: ['synth:stayMark'],
+      turn: ['synth:turnMark'],
+      skill: ['synth:skillMark'],
+    },
+    timings: {
+      onEntry(ctx) {
+        trace.push('onEntry');
+        const ts = ensureTraitState(ctx.self);
+        ts['synth:stayMark'] = 1;
+      },
+      actionStart(ctx) {
+        trace.push(`actionStart:${ctx.side}`);
+        ensureTraitState(ctx.self)['synth:turnMark'] = 1;
+      },
+      onSkillHit(ctx) {
+        trace.push(`onSkillHit:${ctx.initialDamage >= 0 ? 'ok' : 'bad'}`);
+        ensureTraitState(ctx.self)['synth:skillMark'] = 1;
+      },
+      afterAttackDamage() {
+        trace.push('afterAttackDamage');
+      },
+      actionEnd() {
+        trace.push('actionEnd');
+      },
+      roundEndBeforeTick(ctx) {
+        const fx = (ctx.self.effects || []).find(e => e.id === 88801);
+        trace.push(`roundEndBeforeTick:turns=${fx?.turns ?? -1}`);
+      },
+      roundEndAfterTick(ctx) {
+        const fx = (ctx.self.effects || []).find(e => e.id === 88801);
+        trace.push(`roundEndAfterTick:turns=${fx?.turns ?? -1}`);
+      },
+    },
+    sideEffects: {
+      [SYNTH_EFFECT_ID]: {
+        shape: 'n',
+        after(ctx, args) {
+          trace.push(`sideEffect:${args[0]}`);
+          return true;
+        },
+      },
+    },
+    specOps: {
+      [SYNTH_SPEC_OP]: {
+        phases: [SPEC_OP_PHASES.RUN_SPEC],
+        run() {
+          trace.push('specOpRun');
+        },
+      },
+    },
+  });
+
+  registerSpiritPlugin(plugin, { replace: true });
+  try {
+    assert.equal(getSpiritPlugin(SYNTH_ID)?.name, '合成插件测试精灵');
+    assert.ok(listSpiritPlugins().some(p => p.id === SYNTH_ID));
+    assert.ok(SKILL_EFFECTS.has(SYNTH_EFFECT_ID));
+    assert.ok(hasSpecOp(SYNTH_SPEC_OP, SPEC_OP_PHASES.RUN_SPEC));
+    assert.deepEqual(parseEffects({ SideEffect: [SYNTH_EFFECT_ID], SideEffectArg: [42] }), [{ id: SYNTH_EFFECT_ID, args: [42] }]);
+
+    // Auto-registered soul compiler compiles our timings into validated AST rules
+    const compiled = compileSoulText(SOUL_NEEDLE);
+    assert.equal(compiled.supported, true);
+    assert.equal(compiled.rules.length, 7);
+
+    // Run a live stepBattle with compiled plugin traits on fighter 0
+    const f0 = {
+      monsterId: 3577,
+      moveIds: [31844, 26032, 31845, 31846, 31847],
+      soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 500, def: 350, spAtk: 200, spDef: 350, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 3788,
+      moveIds: [26542, 32910, 26543, 32911, 32912],
+      soul: { mode: 'off' },
+      stats: { hp: 1200, atk: 300, def: 350, spAtk: 400, spDef: 350, spd: 300 },
+    };
+    let s = createBattle({ seed: 101, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[0].traits = compiled.rules;
+    s.fighters[0].effects.push({ id: 88801, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', spec: {} });
+
+    // Clone equivalence holds before & after stepBattle
+    assert.deepEqual(cloneBattleState(s), structuredClone(s));
+    s = stepBattle(s, [31844, 26542], realData);
+    assert.deepEqual(cloneBattleState(s), structuredClone(s));
+
+    // Verify exact chronological order of the 5 new fine-grained hooks:
+    // actionStart -> onSkillHit -> afterAttackDamage -> actionEnd -> roundEndBeforeTick (turns=2) -> roundEndAfterTick (turns=1)
+    const idxActionStart = trace.indexOf('actionStart:0');
+    const idxOnSkillHit = trace.indexOf('onSkillHit:ok');
+    const idxAfterAtkDmg = trace.indexOf('afterAttackDamage');
+    const idxActionEnd = trace.indexOf('actionEnd');
+    const idxBeforeTick = trace.indexOf('roundEndBeforeTick:turns=2');
+    const idxAfterTick = trace.indexOf('roundEndAfterTick:turns=1');
+    assert.ok(idxActionStart >= 0, `missing actionStart in ${JSON.stringify(trace)}`);
+    assert.ok(idxOnSkillHit > idxActionStart, `onSkillHit must follow actionStart: ${JSON.stringify(trace)}`);
+    assert.ok(idxAfterAtkDmg > idxOnSkillHit, `afterAttackDamage must follow onSkillHit: ${JSON.stringify(trace)}`);
+    assert.ok(idxActionEnd > idxAfterAtkDmg, `actionEnd must follow afterAttackDamage: ${JSON.stringify(trace)}`);
+    assert.ok(idxBeforeTick > idxActionEnd, `roundEndBeforeTick must follow actionEnd: ${JSON.stringify(trace)}`);
+    assert.ok(idxAfterTick > idxBeforeTick, `roundEndAfterTick must follow roundEndBeforeTick: ${JSON.stringify(trace)}`);
+
+    // Registered skill & turn state keys were auto-cleared at action/turn end
+    assert.equal(s.fighters[0].traitState?.['synth:skillMark'], undefined);
+    assert.equal(s.fighters[0].traitState?.['synth:turnMark'], undefined);
+  } finally {
+    assert.equal(unregisterSpiritPlugin(SYNTH_ID), true);
+  }
+
+  // Clean teardown verified: zero residue left in any registry
+  assert.equal(getSpiritPlugin(SYNTH_ID), null);
+  assert.equal(SKILL_EFFECTS.has(SYNTH_EFFECT_ID), false);
+  assert.equal(hasSpecOp(SYNTH_SPEC_OP, SPEC_OP_PHASES.RUN_SPEC), false);
+  assert.equal(listSoulCompilers().includes(`spirit:${SYNTH_ID}:soul`), false);
+  assert.equal(`spirit:${SYNTH_ID}:actionStart` in PRIMITIVES, false);
+  assert.throws(() => parseEffects({ SideEffect: [SYNTH_EFFECT_ID], SideEffectArg: [1] }), /未支持效果/);
+});
+
+test('RULE_CHANNELS.HP_FLOOR locks HP uniformly on both red attack damage and pink/trueDamage, taking max floor', () => {
+  const realData = loadData(defaultDataRoot());
+  const floorEvents = [];
+  const r1 = 'test:hpFloor100';
+  const r2 = 'test:hpFloor250';
+  const w1 = 'test:watchHpFloor';
+
+  registerRule(RULE_CHANNELS.HP_FLOOR, r1, ({ fighter }) => (fighter.monsterId === 3788 ? 100 : 0), { priority: 10 });
+  registerRule(RULE_CHANNELS.HP_FLOOR, r2, ({ fighter }) => (fighter.monsterId === 3788 ? 250 : 0), { priority: 20 });
+  registerEventWatcher(BATTLE_EVENTS.HP_FLOOR_TRIGGERED, w1, (ev) => { floorEvents.push(ev.payload); });
+
+  try {
+    assert.equal(queryRuleMax(RULE_CHANNELS.HP_FLOOR, { fighter: { monsterId: 3788 } }), 250);
+
+    const f0 = {
+      monsterId: 3577,
+      moveIds: [31844, 26032, 31845, 31846, 31847],
+      soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 2000, def: 300, spAtk: 200, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 3788,
+      moveIds: [26542, 32910, 26543, 32911, 32912],
+      soul: { mode: 'off' },
+      stats: { hp: 400, atk: 200, def: 100, spAtk: 200, spDef: 100, spd: 200 },
+    };
+    let s = createBattle({ seed: 102, mode: 'experimental', fighters: [f0, f1] }, realData);
+    // Massive red hit from 2000 atk 3577 into 400 HP / 100 def 3788 must clamp at floor 250!
+    s = stepBattle(s, [31844, { type: 'item', item: 'pp' }], realData);
+    assert.equal(s.fighters[1].hp, 250, 'red attack damage must respect max HP_FLOOR (250)');
+    assert.ok(floorEvents.some(e => e.channel === 'red' && e.floor === 250), 'HP_FLOOR_TRIGGERED emitted on red clamp');
+
+    // Follow-up burn/fixed/percent/trueDamage also respects HP_FLOOR=250
+    // Inflict 300 fixed damage via 4766 or 4500? Even simpler: give 3788 burn (1/8 maxHp trueDamage) at hp=250 -> must stay 250!
+    s.fighters[1].statuses.push({ id: 2, turns: 3 }); // 烧伤 (trueDamage at turnEnd)
+    s = stepBattle(s, [{ type: 'item', item: 'pp' }, { type: 'item', item: 'pp' }], realData);
+    assert.equal(s.fighters[1].hp, 250, 'non-red trueDamage must also respect HP_FLOOR (250)');
+    assert.ok(floorEvents.some(e => e.channel !== 'red' && e.floor === 250), 'HP_FLOOR_TRIGGERED emitted on non-red clamp');
+  } finally {
+    unregisterRule(RULE_CHANNELS.HP_FLOOR, r1);
+    unregisterRule(RULE_CHANNELS.HP_FLOOR, r2);
+    unregisterEventWatcher(BATTLE_EVENTS.HP_FLOOR_TRIGGERED, w1);
+  }
+});
+
+test('RULE_CHANNELS.LETHAL_SURVIVE and IMMUNE_INSTANT_KILL work cleanly for dynamically registered plugins', () => {
+  const realData = loadData(defaultDataRoot());
+  const surviveId = 'test:pluginLethalSurvive';
+  const killRuleId = 'test:pluginImmuneKill';
+  const killWatchId = 'test:watchInstantKill';
+  const killEvents = [];
+
+  registerRule(RULE_CHANNELS.LETHAL_SURVIVE, surviveId, ({ fighter }) => {
+    if (fighter.monsterId !== 3788 || fighter.traitState?.testPluginRevived) return false;
+    ensureTraitState(fighter).testPluginRevived = true;
+    fighter.hp = 123;
+    return true;
+  }, { priority: 5 });
+
+  registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, killRuleId, ({ target }) => target?.traitState?.testImmuneKill === true, { priority: 5 });
+  registerEventWatcher(BATTLE_EVENTS.INSTANT_KILL_RESOLVED, killWatchId, (ev) => { killEvents.push(ev.payload); });
+
+  try {
+    const f0 = {
+      monsterId: 3577,
+      moveIds: [31844, 26032, 31845, 31846, 31847],
+      soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 2500, def: 300, spAtk: 200, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 3788,
+      moveIds: [26542, 32910, 26543, 32911, 32912],
+      soul: { mode: 'off' },
+      stats: { hp: 300, atk: 200, def: 100, spAtk: 200, spDef: 100, spd: 200 },
+    };
+    let s = createBattle({ seed: 103, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s = stepBattle(s, [31844, { type: 'item', item: 'pp' }], realData);
+    assert.equal(s.fighters[1].hp, 123, 'LETHAL_SURVIVE plugin rule revived fighter to 123 HP');
+    assert.equal(s.fighters[1].traitState?.testPluginRevived, true);
+
+    // Instant kill blocked by IMMUNE_INSTANT_KILL plugin rule
+    ensureTraitState(s.fighters[1]).testImmuneKill = true;
+    const blockedLoss = executeInstantKill(s, s.fighters[0], s.fighters[1], () => {});
+    drainBattleEvents(s, { state: s });
+    assert.equal(blockedLoss, 0);
+    assert.equal(s.fighters[1].hp, 123);
+    assert.equal(killEvents.at(-1)?.blocked, true);
+
+    // Once immunity flag is cleared, executeInstantKill succeeds and emits blocked=false
+    delete s.fighters[1].traitState.testImmuneKill;
+    const killedLoss = executeInstantKill(s, s.fighters[0], s.fighters[1], () => {});
+    drainBattleEvents(s, { state: s });
+    assert.equal(killedLoss, 123);
+    assert.equal(s.fighters[1].hp, 0);
+    assert.equal(killEvents.at(-1)?.blocked, false);
+  } finally {
+    unregisterRule(RULE_CHANNELS.LETHAL_SURVIVE, surviveId);
+    unregisterRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, killRuleId);
+    unregisterEventWatcher(BATTLE_EVENTS.INSTANT_KILL_RESOLVED, killWatchId);
+    assert.equal(listEventWatchers(BATTLE_EVENTS.INSTANT_KILL_RESOLVED).includes(killWatchId), false);
+  }
+});

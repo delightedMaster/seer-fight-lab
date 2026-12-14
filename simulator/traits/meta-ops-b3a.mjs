@@ -2,6 +2,7 @@
 import {applyChanneledDamage, applyOutgoingAmp, STAT_KEYS} from '../effects/ops.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns, grantWeiqie, grantWuzhu} from '../effects/meta-batch3a.mjs';
 import {CHARACTERISTICS} from '../equipment/characteristics.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 
 export const META_B3A_PASSIVE_OPS = new Set([
   'wujiIgnorePassive',
@@ -421,3 +422,6 @@ export function liuhunGuOnHeal(state, f, healed, hurtFn, restoreFn) {
   if (drained > 0 && foe?.monsterId === 3516 && foe.hp > 0) restoreFn(foe, drained);
   return drained;
 }
+
+registerRule(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, 'b3a:qiao4186',
+  ({ fighter, amount, hpBefore }) => fighter?.monsterId === 4186 && amount >= hpBefore, { priority: 10 });
