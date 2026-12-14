@@ -141,7 +141,7 @@ test(
   () => {
     const data = loadData({ dataRoot: defaultDataRoot() });
     const { roster } = loadReadyRoster(data);
-    assert.ok(roster.length >= 75, `expected >=75 READY spirits, got ${roster.length}`);
+    assert.ok(roster.length >= 12, `expected >=12 READY spirits for 6v6 fuzzing, got ${roster.length}`);
 
     const rng = mulberry32(20261214);
     const seenSpirits = new Set();

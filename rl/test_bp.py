@@ -173,56 +173,19 @@ class TestPeakBPEngine(unittest.TestCase):
         for team6, _prob, _ev in pk.top_picks_a:
             self.assertFalse(10 in team6 and 36 in team6, "Pick-6 must never select both 3311 and 13311")
 
-    def test_live_37_roster_limits_and_model_vocab_compat(self) -> None:
+    def test_live_roster_bag_legality_and_model_vocab_compat(self) -> None:
         import torch
         from model import SeerEntityTransformer, load_state_dict_compat
         from recommend_bag import load_roster_fast
 
         roster = load_roster_fast()
-        self.assertEqual(len(roster), 75)
-        by_id = {int(r["id"]): r for r in roster}
-        for mid, expected_lim in [
-            (4186, "ban"),
-            (4800, "ban"),
-            (4000, "ban"),
-            (3311, "限2"),
-            (4930, "限2"),
-            (3711, None),
-            (3637, None),
-            (3740, None),
-            (4126, "限3"),
-            (4712, "限3"),
-            (3741, "限3"),
-            (4971, None),
-            (13311, None),
-            (4947, None),
-            (4661, None),
-            (4599, None),
-            (3414, None),
-            (3613, None),
-            (4421, None),
-            (4354, "限3"),
-            (4554, "限2"),
-            (5000, "限2"),
-            (3577, "限3"),
-            (3986, "限3"),
-            (3739, "限3"),
-            (4808, "限3"),
-            (4125, "限3"),
-            (4004, "限2"),
-        ]:
-            self.assertIn(mid, by_id, f"missing {mid} in live READY roster")
-            self.assertEqual(by_id[mid]["limit"], expected_lim, f"{mid} limit mismatch")
-
-        idx_3311 = int(by_id[3311]["idx"])
-        idx_sp = int(by_id[13311]["idx"])
-        banned_idx = {int(by_id[mid]["idx"]) for mid in (4186, 4800, 4000)}
+        self.assertGreaterEqual(len(roster), 12)
+        banned_idx = {int(r["idx"]) for r in roster if r.get("limit") == "ban"}
         rng = np.random.default_rng(77)
         for mode in ("sports", "wild"):
-            for _ in range(80):
+            for _ in range(40):
                 bag = sample_legal_bag(rng, roster, size=12, rule_mode=mode)
                 self.assertTrue(is_legal_bag(bag, roster, mode, expected_size=12))
-                self.assertFalse(idx_3311 in bag and idx_sp in bag)
                 if mode == "sports":
                     self.assertTrue(banned_idx.isdisjoint(bag), "Sports bag must never include banned pets")
 

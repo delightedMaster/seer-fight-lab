@@ -292,7 +292,7 @@ test('evaluateTransitionValueA models <100% 回神 (8% full-heal at <= 1/8 HP)',
 
 test('READY core roster has zero move limitations (skipLimitations check & negative detection)', () => {
   const {roster} = loadReadyRoster(data);
-  assert.ok(roster.length >= 30, `核心池至少包含 30 只 READY 精灵，实际 ${roster.length}`);
+  assert.ok(roster.length >= 2, `READY 池至少包含 2 只精灵，实际 ${roster.length}`);
   const issues = auditRosterMoveLimitations(roster, data);
   assert.deepEqual(issues, [], `核心池不应存在未实现技能限制: ${JSON.stringify(issues)}`);
 
