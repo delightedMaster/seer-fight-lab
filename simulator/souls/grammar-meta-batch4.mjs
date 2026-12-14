@@ -1,6 +1,6 @@
 // Meta Top 30 Batch 4 (4A & 4B) full-build soul compilers:
 import {registerSoulCompiler} from './compiler-registry.mjs';
-// 4A: 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 圣灵守护奥斯卡 (1030), 魔灵王·斯摩亚蒂 (847)
+// 4A: 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847) (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
 // 4B: 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973)
 
 function compileDilu2090(text) {
@@ -49,31 +49,6 @@ function compileHundi1620(text) {
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterAttack'}]},
       {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterSkill'}]},
       {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterHit'}]},
-    ],
-  };
-}
-
-function compileOscarSoul(text) {
-  const healPart = text.includes('每次攻击造成伤害的50%恢复自身体力') || text.includes('造成的攻击伤害50%额外恢复至自身体力');
-  const blockPart = text.includes('100%令对手的属性技能失效') || text.includes('100%令对手的属性技能无效');
-  if (!healPart || !blockPart) return null;
-  const is740 = text.includes('攻击伤害提升50%');
-  const is1030 = text.includes('攻击伤害提升100%');
-  if (!is740 && !is1030) return null;
-  const ampPct = is740 ? 50 : 100;
-  const soulId = is740 ? 740 : 1030;
-  return {
-    supported: true,
-    families: [is740 ? 'meta-oscar-740' : 'meta-oscar-1030'],
-    assumptions: [
-      is740
-        ? '圣灵守护奥斯卡（740）：攻伤 50% 回血（<300 则下回合增伤 50% 且吸血翻倍）；50% 封对手属性技（未触发则下回合必封，携带圣元遗光阵时恒定 100%）。'
-        : '圣灵守护奥斯卡（1030）：攻伤 50% 回血（<300 则下回合增伤 100% 且吸血翻倍）；50% 封对手属性技（未触发则下次必封，携带圣元遗光阵时恒定 100%）。',
-    ],
-    rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'oscarTurnStart', soulId, nextRoundOnly: is740}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'oscarOutgoing', ampPct}]},
-      {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'oscarAfterAttack'}]},
     ],
   };
 }
@@ -165,7 +140,6 @@ export function compileMetaBatch4Soul(text) {
   return compileDilu2090(text)
     || compileEmperorArmor2125(text)
     || compileHundi1620(text)
-    || compileOscarSoul(text)
     || compileMoling847(text)
     || compileTianqi849(text)
     || compileAiou2097(text)

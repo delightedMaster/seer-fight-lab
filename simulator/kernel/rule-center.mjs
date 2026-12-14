@@ -49,6 +49,8 @@ export const RULE_CHANNELS = Object.freeze({
   IMMUNE_PINK: 'immunePink',
   /** Unconditional guaranteed critical hit (queried on both normal hits and negated/armor crit defense-break). */
   FORCE_CRIT: 'forceCrit',
+  /** Synchronous reaction hooks fired when a fighter's positive stat stages are cleared or stolen. */
+  ON_STAT_UP_CLEARED: 'onStatUpCleared',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -155,6 +157,23 @@ export function applyRuleMultipliers(channel, query, amount) {
     }
   }
   return cur;
+}
+
+/**
+ * Run ALL registered rules on `channel` (without short-circuiting) and return true if any returned truthy.
+ * Used for synchronous reaction channels like `RULE_CHANNELS.ON_STAT_UP_CLEARED`.
+ * @param {string} channel
+ * @param {Object} query
+ * @returns {boolean}
+ */
+export function runRuleHooks(channel, query) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0) return false;
+  let fired = false;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].fn(query)) fired = true;
+  }
+  return fired;
 }
 
 /**

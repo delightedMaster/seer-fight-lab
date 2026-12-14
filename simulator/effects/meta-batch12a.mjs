@@ -17,7 +17,7 @@ import {grantImmuneStatusCharges, procStatUpClearedAuras} from './meta-batch1.mj
 import {putStatus} from './conditional-status.mjs';
 import {hasLockStatDown, hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
 import {RANDOM_STATUS_IDS} from './meta-batch7a.mjs';
-import {effectiveMaxHpOf} from '../traits/meta-ops-b10a.mjs';
+import {effectiveMaxHpOf} from './ops.mjs';
 import {
   grantIceCurse,
   hasAkeBenchFrostArmor,

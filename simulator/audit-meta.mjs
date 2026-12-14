@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadData, defaultDataRoot } from './data.mjs';
 import { support, experimentalPlan, skillPools } from './engine.mjs';
 import { soulOptions } from './souls/catalog.mjs';
+import { listSpiritPlugins, getSpiritPlugin } from './kernel/index.mjs';
 
 const metaPath = fileURLToPath(new URL('./meta-top20.json', import.meta.url));
 const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
@@ -58,3 +59,37 @@ for (const entry of meta.monsters) {
 }
 
 console.log(`\nSummary: ${readyCount}/${meta.monsters.length} READY | Souls: ${soulReadyCount}/${meta.monsters.length} | Core moves: ${movesReadyCount}/${meta.monsters.length}`);
+
+// Shared SideEffect ownership check: single-file spirit plugins must only register
+// SideEffects exclusive to that spirit; multi-spirit SEs belong in simulator/effects/meta-shared.mjs.
+const seUsers = new Map();
+for (const entry of meta.monsters) {
+  const used = new Set();
+  for (const mid of entry.coreMoveIds || []) {
+    const mv = moveById.get(mid);
+    for (const se of mv?.SideEffect || []) used.add(se);
+  }
+  for (const se of used) {
+    if (!seUsers.has(se)) seUsers.set(se, []);
+    seUsers.get(se).push(`${entry.id}:${entry.name}`);
+  }
+}
+
+const sharedViolations = [];
+for (const pid of listSpiritPlugins()) {
+  const plugin = getSpiritPlugin(pid);
+  for (const rawId of Object.keys(plugin?.sideEffects || {})) {
+    const seId = Number(rawId);
+    const users = seUsers.get(seId) || [];
+    if (users.length > 1) {
+      sharedViolations.push(`spirit:${pid} (${plugin.name}) claims shared SE #${seId} used by [${users.join(', ')}]`);
+    }
+  }
+}
+if (sharedViolations.length > 0) {
+  console.error(`\n[audit:meta] FAIL shared SideEffect ownership (${sharedViolations.length}):`);
+  for (const v of sharedViolations) console.error(`  - ${v}`);
+  process.exitCode = 1;
+} else {
+  console.log(`[audit:meta] Spirit plugin SE ownership OK (${listSpiritPlugins().length} plugins checked, 0 shared SE conflicts)`);
+}

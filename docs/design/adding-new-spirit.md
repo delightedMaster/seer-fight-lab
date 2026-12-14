@@ -11,7 +11,7 @@
 
 > **生产样板参考**（已完整迁移并通过 1,212 项单测与 167 场实机录像零回归校验）：
 > - [simulator/spirits/4762-zhakesi.mjs](../../simulator/spirits/4762-zhakesi.mjs) — 涵盖开局扫描、多时点魂印、全局免控与背包防秒杀转层（`IMMUNE_INSTANT_KILL`）、`INSTANT_KILL_RESOLVED` 事件联动、技能 `SideEffect` 注册。
-> - [simulator/spirits/3788-hunyuan-tianzun.mjs](../../simulator/spirits/3788-hunyuan-tianzun.mjs) — 涵盖召唤物分伤/荒神融合、`BLOCKS_STATUS_GLOBAL` / `BLOCKS_STAT_DOWN_GLOBAL` / `FULL_PINK_RESIST` / `IMMUNE_PINK` / `FORCE_CRIT` 规则、阵亡遗留印记（`TURN_END` 事件递减）及 11 个技能 `SideEffect`。
+> - [simulator/spirits/3788-hunyuan-tianzun.mjs](../../simulator/spirits/3788-hunyuan-tianzun.mjs) — 涵盖召唤物分伤/荒神融合、`BLOCKS_STATUS_GLOBAL` / `BLOCKS_STAT_DOWN_GLOBAL` / `FULL_PINK_RESIST` / `IMMUNE_PINK` / `FORCE_CRIT` 规则、阵亡遗留印记（`TURN_END` 事件递减）及 9 个专属技能 `SideEffect`（多精灵共享的 `1165`/`1215` 归入 `simulator/effects/meta-shared.mjs`）。
 
 ---
 
@@ -42,7 +42,7 @@ flowchart TD
 ### Step 1：核对原始数据与实机机制
 
 1. **查客户端原始数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及 5 个核心技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数。
-2. **查现有效果覆盖**：先运行 `npm run audit:meta` 或检索 `simulator/effects/registry.mjs` 与 `simulator/spirits/`，已支持的通用 `SideEffect` **直接复用**，只补尚未实现的专属效果 ID。
+2. **查现有效果覆盖与共享边界**：先运行 `npm run audit:meta` 或检索 `simulator/effects/registry.mjs`、`simulator/effects/meta-shared.mjs` 与 `simulator/spirits/`，已支持的通用 `SideEffect` **直接复用**；**多只精灵共用的 `SideEffect`（`>=2` 只）必须放入 `simulator/effects/meta-shared.mjs`**，单精灵插件 `sideEffects` 仅登记该精灵独有的效果 ID（`npm run audit:meta` 会自动拦截归属冲突）。跨精灵通用工具（`effectiveMaxHpOf`、`applyTypedSoulDamage`、`calcTypeEffectiveness`、`healSafe`、`fighterSide`）统一从 `../kernel/index.mjs` 导入，禁止跨精灵插件互引。
 3. **查机制与时点红线**：
    - [时点一览](../mechanics-reference/timings/时点一览.md)：确认各子句所属标准时点（含 `actionStart` / `onSkillHit` / `afterAttackDamage` / `actionEnd` / `roundEndBeforeTick` / `roundEndAfterTick`）。
    - [术语一览·七：伤害类型](../mechanics-reference/glossary/07-伤害类型.md)：红伤 11 阶段管线、粉伤 6 步独立管线（抗性 → 免疫/反弹 → 免减 → 增粉 → 锁粉 → 护罩）、普通抗性上限 35%。

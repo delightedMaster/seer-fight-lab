@@ -1,6 +1,6 @@
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
-  STAT_KEYS, addStage, applyChanneledDamage, hasStatUp,
+  applyChanneledDamage,
 } from '../effects/ops.mjs';
 import { registerStayStateKeys } from './spirit-helpers.mjs';
 
@@ -390,72 +390,9 @@ export function younasiTurnStart(self, foe, ctx, skill) {
   }
 }
 
-// ---------- 3. #4163 逆魂·佩特菲德 觉醒 (effectIcon:1690) ----------
-export function isPeiteAwakened(fighter) {
-  return hasTraitOp(fighter, 'peiteOnEntry')
-    || (fighter?.monsterId === 4163 && fighter?.soul?.id === 'effectIcon:1690');
-}
+// (#4163 逆魂·佩特菲德已迁移至 simulator/spirits/4163-peitefeide.mjs)
 
-export function peiteOnStatUpClearedOrStolen(victim, attacker, clearedCount, ctx) {
-  if (!isPeiteAwakened(victim) || !isPvp(ctx) || !(clearedCount > 0)
-    || victim.hp <= 0 || !attacker || attacker.hp <= 0) return false;
-  const succeeded = inflictStatus(attacker, victim, engineStatusFromClient(9), ctx);
-  if (!succeeded) {
-    ctx?.clearRound?.(attacker);
-    const amt = Math.floor((victim.maxHp ?? 0) / 3);
-    if (typeof ctx?.addShield === 'function') {
-      ctx.addShield(victim, amt);
-    } else {
-      victim.shield = (victim.shield || 0) + amt;
-    }
-  }
-  return true;
-}
-
-export function peiteOnEntry(self, foe, ctx, skill) {
-  const parsed = parsePrimArgs([self, foe, ctx, skill]);
-  self = parsed.self;
-  if (!self) return;
-  addStage(self, 'def', 1);
-  addStage(self, 'spDef', 1);
-}
-
-export function peiteBattlePhaseEnd(self, foe, ctx, skill) {
-  const parsed = parsePrimArgs([self, foe, ctx, skill]);
-  self = parsed.self;
-  if (!self) return;
-  if (!hasStatUp(self) && (self.statuses?.length ?? 0) > 0) {
-    self.statuses.length = 0;
-  }
-}
-
-export function peiteAfterSkill(self, foe, ctx, skill) {
-  const parsed = parsePrimArgs([self, foe, ctx, skill]);
-  self = parsed.self; foe = parsed.foe; ctx = parsed.ctx; skill = parsed.skill;
-  if (!self || !foe) return;
-  if (!isAttackSkill(ctx, skill)) return;
-  const shieldVal = (self.shield || 0)
-    + (self.effects || []).filter((e) => e && !e.delay && (e.shield ?? 0) > 0).reduce((s, e) => s + e.shield, 0);
-  if (shieldVal > 0) {
-    const drain = Math.floor(shieldVal * 0.7);
-    applyChanneledDamage(ctx, foe, drain, 'percent');
-    ctx.heal?.(self, drain);
-    let petrified = false;
-    const roll = (typeof ctx.random === 'function' ? ctx.random() : Math.random()) * 100;
-    if (roll < 70) {
-      petrified = inflictStatus(foe, self, engineStatusFromClient(9), ctx);
-    }
-    if (!petrified) {
-      for (const k of STAT_KEYS) addStage(self, k, 1);
-    }
-  }
-  const totalUp = STAT_KEYS.reduce((acc, k) => acc + Math.max(0, self.stages?.[k] ?? 0), 0);
-  if (totalUp > 0) {
-    applyChanneledDamage(ctx, foe, totalUp * 30, 'fixed');
-  }
-}
-
-// ---------- 4. 安装原语 ----------
+// ---------- 3. 安装原语 ----------
 export function installMetaB11BPrimitives(PRIMITIVES) {
   if (!PRIMITIVES || typeof PRIMITIVES !== 'object') return PRIMITIVES;
   const wrap = (fn) => (_node, ctx) => fn(ctx);
@@ -466,9 +403,6 @@ export function installMetaB11BPrimitives(PRIMITIVES) {
   PRIMITIVES.yingzhengBattlePhaseEnd = wrap(yingzhengBattlePhaseEnd);
   PRIMITIVES.yingzhengOnKo = wrap(yingzhengOnKo);
   PRIMITIVES.younasiTurnStart = wrap(younasiTurnStart);
-  PRIMITIVES.peiteOnEntry = wrap(peiteOnEntry);
-  PRIMITIVES.peiteBattlePhaseEnd = wrap(peiteBattlePhaseEnd);
-  PRIMITIVES.peiteAfterSkill = wrap(peiteAfterSkill);
   return PRIMITIVES;
 }
 

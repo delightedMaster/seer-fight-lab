@@ -1,7 +1,8 @@
 // Meta Batch 7A soul primitives:
 // 萨瑞卡 (3637 / 928,1474), 怒涛·沧岚 (3740 / 1014,1932), 乌拉诺斯 (4126 / 1357), 龙琰 (4712 / 1914), 上古魔尊·库贝萨 (3741 / 1016).
-import {addStage, STAT_KEYS, typeComponents, clearStageSign} from '../effects/ops.mjs';
-import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
+import {addStage, STAT_KEYS, typeComponents, clearStageSign, applyTypedSoulDamage} from '../effects/ops.mjs';
+import {registerStayStateKeys, registerOnLeaveHandler, fighterSide as findSide} from './spirit-helpers.mjs';
+export {findSide, applyTypedSoulDamage};
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 
 registerStayStateKeys([
@@ -21,15 +22,7 @@ function ensureTs(f) {
   return f.traitState;
 }
 
-export function findSide(state, fighter) {
-  if (!state || !fighter) return -1;
-  const idx = state.fighters?.indexOf(fighter) ?? -1;
-  if (idx >= 0) return idx;
-  if (Array.isArray(state.teams)) {
-    for (let s = 0; s < 2; s++) if (state.teams[s]?.includes(fighter)) return s;
-  }
-  return -1;
-}
+
 
 // ---------- 怒涛·沧岚 (3740) ----------
 export function canglanWaterCount(f) {
@@ -110,32 +103,6 @@ export function canglanForbidsStatDownClear(fighter) {
   );
 }
 
-// ---------- 上古魔尊·库贝萨 (3741) ----------
-export function kubesaHasSpellSeal(fighter) {
-  if (!fighter || fighter.monsterId !== 3741) return false;
-  return fighter.traitState?.['kubesa:spellSeal']?.a === 1
-    || Boolean(fighter.moves?.some(s => s.id === 29246));
-}
-
-export function kubesaCanEndureLethal(fighter, state) {
-  if (!fighter || fighter.monsterId !== 3741 || (state?.boss ?? 0) !== 0) return false;
-  if (kubesaHasSpellSeal(fighter)) return (fighter.statuses?.length ?? 0) > 0;
-  const rec = fighter.traitState?.['kubesa:endureRound'];
-  return Boolean(rec && rec.e === state?.round && rec.n === 1);
-}
-
-function kubesaHighActive(self, foe, state) {
-  if (kubesaHasSpellSeal(self)) return Boolean(foe && foe.hp > 0 && self.hp > foe.hp);
-  const rec = self.traitState?.['kubesa:highRound'];
-  return Boolean(rec && rec.e === state?.round && rec.n === 1);
-}
-
-function kubesaLowActive(self, foe, state) {
-  if (kubesaHasSpellSeal(self)) return Boolean(foe && foe.hp > 0 && self.hp < foe.hp);
-  const rec = self.traitState?.['kubesa:lowRound'];
-  return Boolean(rec && rec.e === state?.round && rec.n === 1);
-}
-
 // ---------- 龙琰 (4712) ----------
 export function longyanIgnoresShield(fighter) {
   return fighter?.monsterId === 4373 && (fighter?.traitState?.['longyan:minglong']?.n ?? 0) > 0;
@@ -161,82 +128,10 @@ export function runLongyanCurse(self, target, move, state, ctx, {applyDamage = t
   return true;
 }
 
-export function applyTypedSoulDamage(ctx, target, baseAmount, typeId, label) {
-  if (!target || target.hp <= 0 || baseAmount <= 0) return 0;
-  const mult = ctx.effectiveness ? ctx.effectiveness(typeId, target.type) : 1;
-  const raw = Math.floor(baseAmount * mult);
-  if (raw <= 0) return 0;
-  const dealt = ctx.damage(target, raw, {channel: 'percent', source: ctx.self});
-  ctx.log?.(`${ctx.self.name}「${label}」对 ${target.name} 造成 ${dealt} 点伤害（克制 ×${mult}）`);
-  return dealt;
-}
+
 
 export function installMetaB7APrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, {
-    // ===== 萨瑞卡 (3637) =====
-    saruikaTurnStart(_node, ctx) {
-      if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) return false;
-      const stats = ['def', 'spDef', 'spd'];
-      for (const k of stats) {
-        if (ctx.canStage?.(ctx.self, 1)) addStage(ctx.self, k, 1);
-      }
-      if (ctx.foe && ctx.foe.hp > 0 && !ctx.blocksStatDown?.(ctx.foe)) {
-        for (const k of stats) {
-          if (ctx.canStage?.(ctx.foe, -1)) addStage(ctx.foe, k, -1);
-        }
-      }
-      ctx.log?.(`${ctx.self.name} 回合开始：自身防/特防/速+1，对手防/特防/速-1`);
-      return true;
-    },
-
-    // 时点一览 §5.1 第 8 步 GUARD_DETECT：读取衰弱/坚硬后、强袭/通用/额外增伤前的基础红伤判定阈值
-    // 会被水王四泪 / 穿挡伤 (damageSuppress) 跳过；恰好等于阈值两支均不触发。
-    saruikaDetect(node, ctx) {
-      if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.self.hp <= 0) {
-        ctx.self._saruikaGuard = null;
-        return false;
-      }
-      const threshold = node.threshold ?? 350;
-      const raw = ctx.incoming ?? 0;
-      if (ctx.damageSuppress || hasShiyanNoImmune(ctx.self)) {
-        ctx.self._saruikaGuard = {suppressed: true, mode: 'none', raw, threshold};
-        return false;
-      }
-      const mode = raw > threshold ? 'heal' : (raw > 0 && raw < threshold ? 'reflect' : 'none');
-      ctx.self._saruikaGuard = {suppressed: false, mode, raw, threshold};
-      return mode !== 'none';
-    },
-
-    // 原文：攻击伤害「大于」阈值回满、「小于」阈值附加伤害 50% 的百分比伤害；恰好等于阈值两支均不触发。
-    // 判定口径依 GUARD_DETECT 阶段增伤前基础红伤，结算于受攻存活后（致死不复活）。
-    saruikaOnHit(node, ctx) {
-      const guard = ctx.self._saruikaGuard ?? null;
-      ctx.self._saruikaGuard = null;
-      if (ctx.approx || (ctx.state?.boss ?? 0) !== 0 || ctx.channel != null || ctx.self.hp <= 0) return false;
-      const threshold = guard?.threshold ?? node.threshold ?? 350;
-      if (guard?.suppressed) {
-        ctx.log?.(`${ctx.self.name} 魂印红伤判定被穿挡伤/蚀砚之泪跳过`);
-        return false;
-      }
-      const dmg = ctx.dealt ?? ctx.damageAmount ?? 0;
-      const mode = guard
-        ? guard.mode
-        : (dmg > threshold ? 'heal' : (dmg > 0 && dmg < threshold ? 'reflect' : 'none'));
-      const judged = guard ? guard.raw : dmg;
-      if (mode === 'heal') {
-        const gained = ctx.heal?.(ctx.self, ctx.self.maxHp - ctx.self.hp) ?? 0;
-        ctx.log?.(`${ctx.self.name} 受攻基础红伤 ${judged} > ${threshold}（终伤 ${dmg}），恢复全部体力（+${gained}）`);
-        return true;
-      }
-      if (mode === 'reflect' && ctx.foe && ctx.foe.hp > 0) {
-        const amt = Math.floor(dmg * 0.5);
-        const dealt = ctx.damage(ctx.foe, amt, {channel: 'percent', source: ctx.self});
-        ctx.log?.(`${ctx.self.name} 受攻基础红伤 ${judged} < ${threshold}（终伤 ${dmg}），附加 ${dealt} 点百分比伤害`);
-        return dealt > 0;
-      }
-      return false;
-    },
-
     // ===== 怒涛·沧岚 (3740) =====
     canglan1932Entry(_node, ctx) {
       if (ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
@@ -477,81 +372,9 @@ export function installMetaB7APrimitives(PRIMITIVES) {
       return gained > 0;
     },
 
-    // ===== 上古魔尊·库贝萨 (3741) =====
-    kubesaEntry(_node, ctx) {
-      if (ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
-      const has29246 = Boolean(ctx.self.moves?.some(s => s.id === 29246));
-      if (!has29246) return false;
-      const ts = ensureTs(ctx.self);
-      ts['kubesa:spellSeal'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 1};
-      ctx.log?.(`${ctx.self.name} 携带「荒予咒缚」，移除魂印回合开始时限制（转为实时判定）并将符文锁链升级为符文咒印`);
-      return true;
-    },
 
-    kubesaTurnStart(_node, ctx) {
-      if (ctx.approx || kubesaHasSpellSeal(ctx.self)) return false;
-      const ts = ensureTs(ctx.self);
-      const r = ctx.state?.round ?? 0;
-      if ((ctx.state?.boss ?? 0) === 0 && (ctx.self.statuses?.length ?? 0) > 0) {
-        ts['kubesa:endureRound'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: r, n: 1};
-      }
-      if (ctx.foe && ctx.foe.hp > 0) {
-        if (ctx.self.hp > ctx.foe.hp) {
-          ts['kubesa:highRound'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: r, n: 1};
-        } else if (ctx.self.hp < ctx.foe.hp) {
-          ts['kubesa:lowRound'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: r, n: 1};
-        }
-      }
-      return true;
-    },
-
-    kubesaSurviveLethal(_node, ctx) {
-      if (ctx.approx || !kubesaCanEndureLethal(ctx.self, ctx.state)) return false;
-      if (!kubesaHasSpellSeal(ctx.self) && ctx.self.traitState?.['kubesa:endureRound']) {
-        ctx.self.traitState['kubesa:endureRound'].n = 0;
-      }
-      ctx.self.hp = 1;
-      ctx.self.statuses = [];
-      ctx.surviveKeep = 1;
-      ctx.log?.(`${ctx.self.name} 异常残留 1 点体力并立即解除异常状态`);
-      return true;
-    },
-
-    kubesaModifyOutgoing(_node, ctx) {
-      if (ctx.approx || !kubesaHighActive(ctx.self, ctx.foe, ctx.state)) return false;
-      if (![1, 2].includes(ctx.move?.Category)) return false;
-      ctx.outgoingMul *= 1.5;
-      return true;
-    },
-
-    kubesaModifyIncoming(_node, ctx) {
-      if (ctx.approx || !kubesaLowActive(ctx.self, ctx.foe, ctx.state)) return false;
-      ctx.incomingMul *= 0.5;
-      return true;
-    },
-
-    kubesaAfterSkill(_node, ctx) {
-      if (ctx.approx || !kubesaHighActive(ctx.self, ctx.foe, ctx.state)) return false;
-      if (!ctx.foe || ctx.foe.hp <= 0) return false;
-      const lost = Math.max(0, ctx.foe.maxHp - ctx.foe.hp);
-      if (lost <= 0) return false;
-      const pct = 20 + ctx.random() * 20;
-      const dealt = ctx.damage(ctx.foe, Math.floor((lost * pct) / 100), {channel: 'percent', source: ctx.self});
-      ctx.log?.(`${ctx.self.name} 附加 ${ctx.foe.name} 已损体力 ${pct.toFixed(0)}% 的 ${dealt} 点百分比伤害`);
-      return dealt > 0;
-    },
-
-    kubesaBattleEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !kubesaLowActive(ctx.self, ctx.foe, ctx.state)) return false;
-      const amt = 200 + Math.floor(ctx.random() * 201);
-      const gained = ctx.heal?.(ctx.self, amt) ?? 0;
-      ctx.log?.(`${ctx.self.name} 战斗阶段结束随机恢复 ${gained} 点体力`);
-      return gained > 0;
-    },
   });
 }
 
 export function validateMetaB7APrimitive() {}
 
-registerRule(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, 'b7a:kubesa3741',
-  ({ fighter, amount, hpBefore, state }) => fighter?.monsterId === 3741 && kubesaCanEndureLethal(fighter, state) && amount >= hpBefore, { priority: 30 });

@@ -1,5 +1,5 @@
 // Meta Top 30 Batch 4A skill SideEffects:
-// 帝录天锋 (4903), 帝皇铠甲 (4930), 魂帝·天循道 (3847), 圣灵守护奥斯卡 (3425), 魔灵王·斯摩亚蒂 (3541).
+// 帝录天锋 (4903), 帝皇铠甲 (4930), 魂帝·天循道 (3847), 魔灵王·斯摩亚蒂 (3541) + shared SE 1164 (#3425 奥斯卡专属 SE -> simulator/spirits/3425-oscar.mjs).
 import {STAT_KEYS, applyChanneledDamage, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown, typeComponents} from './ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
@@ -42,14 +42,8 @@ export const META_BATCH4A_SHAPES = {
   2284: 'nn',
   2456: 'n',
   2526: '',
-  // 圣灵守护奥斯卡 (3425)
-  792: '',
+  // 共享 SE (3425 等多精灵共用)
   1164: '',
-  1226: 'tnn',
-  2125: '',
-  2556: '',
-  2557: 'DDD',
-  2558: 'DDD',
   // 魔灵王·斯摩亚蒂 (3541)
   571: 'tn',
   944: 'tp',
@@ -189,68 +183,7 @@ export function procYanjiuActionEnd(c) {
   return true;
 }
 
-// =================== 圣灵守护奥斯卡 星界圣令加护 (effectDes:561-563 / SE 2556) ===================
-export const OSCAR_BLESSINGS = [
-  {key: 'rong', name: '熔之加护', ids: [3, 20]},   // 烧伤(3)、焚烬(20)
-  {key: 'shuang', name: '霜之加护', ids: [2, 16]}, // 冻伤(2)、冰封(16)
-  {key: 'can', name: '灿之加护', ids: [10, 5]},    // 混乱(10)、麻痹(5)
-];
-
-function isOscarCarrier(f) {
-  return Boolean(f && (f.monsterId === 3425 || (f.moves || []).some(m => m.id === 38525)));
-}
-
-export function initOscarBlessings(state, side, log) {
-  if (!state || side == null || side < 0) return false;
-  const ss = ensureSideState(state, side);
-  if (ss.oscarBlessings && typeof ss.oscarBlessings === 'object') return false;
-  ss.oscarBlessings = {rong: true, shuang: true, can: true};
-  log?.('己方战斗开始获得「熔之加护」「霜之加护」「灿之加护」');
-  return true;
-}
-
-export function procOscarBlessingsEntry(state, side, fighter, log) {
-  if (!state || side == null || side < 0 || !isOscarCarrier(fighter)) return false;
-  const ss = ensureSideState(state, side);
-  if (!ss.oscarBlessings || typeof ss.oscarBlessings !== 'object') {
-    ss.oscarBlessings = {rong: true, shuang: true, can: true};
-    return true;
-  }
-  let restored = false;
-  for (const b of OSCAR_BLESSINGS) {
-    if (!ss.oscarBlessings[b.key]) {
-      ss.oscarBlessings[b.key] = true;
-      restored = true;
-    }
-  }
-  if (restored) log?.(`${fighter.name} 登场，已失效的星界加护重新生效`);
-  return restored;
-}
-
-export function procOscarBlessingsTurnEnd(state, side, log) {
-  if (!state || side == null || side < 0) return false;
-  const bl = state.sideState?.[side]?.oscarBlessings;
-  if (!bl || typeof bl !== 'object') return false;
-  const active = state.fighters?.[side];
-  if (!active || active.hp <= 0 || !active.statuses?.length) return false;
-  const oscarOnField = isOscarCarrier(active);
-  let any = false;
-  for (const b of OSCAR_BLESSINGS) {
-    if (!bl[b.key]) continue;
-    const matched = active.statuses.some(s => b.ids.includes(s.id));
-    if (!matched) continue;
-    active.statuses = active.statuses.filter(s => !b.ids.includes(s.id));
-    if (oscarOnField) {
-      active.nextPriority = (active.nextPriority ?? 0) + 1;
-      log?.(`${active.name} 触发「${b.name}」解除对应异常，下回合奥斯卡先制 +1`);
-    } else {
-      bl[b.key] = false;
-      log?.(`${active.name} 触发「${b.name}」解除对应异常（奥斯卡不在场，该加护失效直至奥斯卡登场）`);
-    }
-    any = true;
-  }
-  return any;
-}
+// (#3425 圣灵守护奥斯卡 2556 星界圣令加护已迁移至 simulator/spirits/3425-oscar.mjs)
 
 export function buildMetaBatch4A(h) {
   const after = apply => ({hooks: ['afterAttack'], apply});
@@ -588,10 +521,7 @@ export function buildMetaBatch4A(h) {
       },
     },
 
-    // =================== 圣灵守护奥斯卡 (3425) ===================
-    792: after((c) => {
-      if (c.movedFirst) h.grantTurn(c.target, 792, 1, {spec: {op: 'blockAttack'}});
-    }),
+    // =================== 共享 SE (1164) ===================
     1164: {hooks: ['skillEffect'], apply(c) {
       const flipped = reverseFoeUp({...c, h});
       if (Object.keys(flipped).length === 0) {
@@ -599,40 +529,6 @@ export function buildMetaBatch4A(h) {
         c.clearRound(c.target);
       }
     }},
-    1226: after((c, a) => {
-      h.grantTurn(c.self, 1226, a[0], {spec: {op: 'incoming', kind: 'attack', flat: a[1]}});
-      h.grantTurn(c.self, 1226, a[0], {spec: {op: 'turnEndNoHitDrain', amount: a[2]}});
-    }),
-    2125: after(() => {}), // passive check in Oscar's soul (increases blockStatus chance to 100%)
-    2556: {
-      hooks: ['onBattleStart', 'onEntry', 'turnEnd'],
-      apply(c) {
-        if (!c.state) return false;
-        const side = c.side ?? c.state.fighters?.indexOf(c.self);
-        if (side == null || side < 0) return false;
-        if (c.hook === 'onBattleStart') return initOscarBlessings(c.state, side, c.log);
-        if (c.hook === 'onEntry') return procOscarBlessingsEntry(c.state, side, c.self, c.log);
-        if (c.hook === 'turnEnd') return procOscarBlessingsTurnEnd(c.state, side, c.log);
-        return false;
-      },
-    },
-    2557: {hooks: ['skillEffect'], apply(c, a) {
-      const res = c.clearRound(c.target);
-      if (!res.blocked && res.cleared > 0) {
-        for (const idx of a) {
-          const sid = eng(idx);
-          if (sid) putStatus(c, 'foe', sid, null);
-        }
-      }
-    }},
-    2558: after((c, a) => {
-      if (clearStageSign(c.target, 'up')) {
-        for (const idx of a) {
-          const sid = eng(idx);
-          if (sid) putStatus(c, 'foe', sid, null);
-        }
-      }
-    }),
 
     // =================== 魔灵王·斯摩亚蒂 (3541) ===================
     571: after((c, a) => {

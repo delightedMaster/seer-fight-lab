@@ -13,6 +13,7 @@ export {
   unregisterRule,
   queryRuleAny,
   queryRuleMax,
+  runRuleHooks,
   applyRuleMultipliers,
   listRules,
 } from './rule-center.mjs';
@@ -88,4 +89,15 @@ export {
   hasTraitOp,
   restoreAllMovePp,
   adjustAllMovePp,
+  effectiveMaxHpOf,
+  isApprox,
+  getSelf,
+  getFoe,
+  getRound,
+  healSafe,
+  calcTypeEffectiveness,
 } from '../traits/spirit-helpers.mjs';
+
+export {
+  applyTypedSoulDamage,
+} from '../effects/ops.mjs';

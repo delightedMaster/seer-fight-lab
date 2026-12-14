@@ -3,7 +3,7 @@ import {registerSoulCompiler} from './compiler-registry.mjs';
 // 对神兵器肯扎特 (4749 / effectIcon:1953), 瀚宇星皇 (3291 / effectIcon:622),
 // 闪光皮神 (4732 / effectIcon:1930), 极度冰凌·阿克希亚 (4942 / effectIcon:2141),
 // 空元行者 (4586 / effectIcon:1791), 格劳恩斯觉醒 (3407 / effectIcon:2093),
-// 希拓 (4622 / effectIcon:1829), 琉梦 (4761 / effectIcon:1972).
+// 琉梦 (4761 / effectIcon:1972). (#4622 希拓 -> simulator/spirits/4622-xituo.mjs)
 
 function compileKenzhate4749(text) {
   if (!text.includes('额外除以对手对自身的克制倍数') || !text.includes('防御、速度等级-1')) return null;
@@ -112,23 +112,6 @@ function compileGelaonsi3407(text) {
   };
 }
 
-function compileXituo4622(text) {
-  if (!text.includes('命运庇护') || !text.includes('战意') || !text.includes('烧伤')) return null;
-  return {
-    supported: true,
-    families: ['meta-xituo-4622'],
-    assumptions: [
-      '希拓（1829）：回合初100%令敌烧伤；敌烧伤时无法回血且回合末附战意×10真伤；回合末获2层+场下火系衍生数战意（每层固粉减伤4%/攻伤+5%，限20层下场保留），满10层获命运庇护（boss无效）',
-    ],
-    rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xituoTurnStart'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xituoModifyOutgoing'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xituoModifyIncoming'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'xituoTurnEnd'}]},
-    ],
-  };
-}
-
 function compileLiumeng4761(text) {
   if (!text.includes('希望之花') || !text.includes('危机感+1')) return null;
   return {
@@ -156,7 +139,6 @@ export function compileMetaBatch12Soul(text) {
     ?? compileAke4942(text)
     ?? compileKongyuan4586(text)
     ?? compileGelaonsi3407(text)
-    ?? compileXituo4622(text)
     ?? compileLiumeng4761(text)
   );
 }

@@ -14,7 +14,7 @@ import {
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
   blindCancelsAttack, shishenCancelsStatusMove,
 } from './statuses.mjs';
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage} from './effects/ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage} from './effects/ops.mjs';
 export {GAME_STAT_NAMES};
 import {EFFECT_ARGS as ARGS, parseEffects} from './effects/validation.mjs';
 import {PARTIAL_ROUND_CLEAR} from './effects/conditional-round-clear.mjs';
@@ -34,7 +34,7 @@ import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs'
 import {createDamageResult} from './damage-result.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
-import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredTurnState, clearRegisteredSkillState} from './traits/spirit-helpers.mjs';
+import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredTurnState, clearRegisteredSkillState, effectiveMaxHpOf} from './traits/spirit-helpers.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleMax, applyRuleMultipliers} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
@@ -59,7 +59,7 @@ import {
 } from './traits/meta-ops-b5.mjs';
 import {
   canglanShieldCapPink, hasShiyanNoShield, hasShiyanNoImmune, isCanglanUnshielded,
-  clearShiyanTearsIfCanglanDead, longyanIgnoresShield, applyTypedSoulDamage, runLongyanCurse,
+  clearShiyanTearsIfCanglanDead, longyanIgnoresShield, runLongyanCurse,
 } from './traits/meta-ops-b7a.mjs';
 import {
   yueyingGrantTianjiOnFoeEntry, yueyingRecordFoeStatus, isHuangyueyingActive,
@@ -86,7 +86,7 @@ import {
   guangtangMinTypeMultiplier, guangtangFoeStatusBlocked,
   isQilingFighter, qilingApplyInitialShields, qilingOnFoeVoluntarySwitch,
   qilingTriggerSacredMarkBattleEnd, qilingIsBanished, qilingClearBanishOnLeave,
-  isMaluodisiFighter, effectiveMaxHpOf, maluodisiTryRebirth,
+  isMaluodisiFighter, maluodisiTryRebirth,
   maluodisiTreeSeaOnAllyTrueDmg, maluodisiTreeSeaOnFoeSkill,
   maluodisiTreeSeaTurnEnd, maluodisiTreeSeaAfterTurnEnd,
 } from './traits/meta-ops-b10a.mjs';

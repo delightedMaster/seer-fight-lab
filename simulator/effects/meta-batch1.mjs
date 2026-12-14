@@ -1,5 +1,5 @@
 // Meta Top 20 Batch 1A skill SideEffects (圣甲·盖亚 3056, 艾夏拉 3673, 伽玛星魂 3896, 柯尔霍德 3432 + shared Top 20 primitives).
-import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, registerRule, runRuleHooks} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp,
 } from './ops.mjs';
@@ -8,7 +8,6 @@ import {
 } from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, clearSelfDown} from './conditional-stage.mjs';
-import {peiteOnStatUpClearedOrStolen} from '../traits/meta-ops-b11b.mjs';
 
 export const META_BATCH1_SHAPES = {
   // 圣甲·盖亚 (3056)
@@ -88,8 +87,8 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
     ctx.log?.(`${victim.name} 能力提升被消除，获得 1 层封邪之嶂（${fx.n}/4）与 400 点护盾`);
     fired = true;
   }
-  // 逆魂·佩特菲德进阶 (4163 / 1690): 能力提升被消除或吸取则 100% 石化，未触发则消对手回合 + 1/3 护盾
-  if (peiteOnStatUpClearedOrStolen(victim, attacker, clearedCount, ctx)) {
+  // 同步通知已注册的消强反应规则（如 #4163 逆魂·佩特菲德等独立插件）
+  if (runRuleHooks(RULE_CHANNELS.ON_STAT_UP_CLEARED, {victim, attacker, clearedCount, ctx})) {
     fired = true;
   }
   for (const fx of [...(victim.effects || [])]) {

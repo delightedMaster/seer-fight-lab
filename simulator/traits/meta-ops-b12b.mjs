@@ -1,8 +1,8 @@
 // Meta Batch 12B soul trait primitives & helpers:
 // 1. #4586 空元行者 (effectIcon:1791)
 // 2. #3407 格劳恩斯（觉醒） (effectIcon:2093)
-// 3. #4622 希拓 (effectIcon:1829)
-// 4. #4761 琉梦 (effectIcon:1972)
+// 3. #4761 琉梦 (effectIcon:1972)
+// (#4622 希拓已迁移至 simulator/spirits/4622-xituo.mjs)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   applyChanneledDamage,
@@ -12,9 +12,8 @@ import {
   applyStatus,
   applyStatusResult,
   hasLeijie,
-  isFireTypeId,
 } from '../statuses.mjs';
-import {effectiveMaxHpOf} from './meta-ops-b10a.mjs';
+import {effectiveMaxHpOf} from './spirit-helpers.mjs';
 
 // ---------- 内部通用工具 ----------
 function ensureTs(f) {
@@ -939,117 +938,7 @@ export function gelaonsiOnSwitchOut(...args) {
 }
 
 // =========================================================================
-// 3. #4622 希拓 (effectIcon:1829)
-// =========================================================================
-
-export function isXituoFighter(fighter) {
-  return hasTraitOp(fighter, 'xituoTurnStart')
-    || hasTraitOp(fighter, 'xituoTurnEnd')
-    || (fighter?.monsterId === 4622 && fighter?.soul?.id === 'effectIcon:1829');
-}
-
-/** 战意层数（0..20，下场保留）。 */
-export function xituoWillLayers(f) {
-  return Math.max(0, Math.min(20, f?.traitState?.xituoWill ?? 0));
-}
-
-/** 命运庇护（战意 >= 10 后永久获得，下场保留）：所有 >0 异常抗性提至 100%，全免抗性归 0。 */
-export function xituoHasDestinyShelter(f) {
-  return Boolean(f?.traitState?.xituoDestinyShelter || f?.traitState?.['xituo:destinyShelter']?.a === 1);
-}
-
-/**
- * 常驻效果：希拓在场存活且对手处于烧伤(id 3)状态 → 对手无法恢复体力。
- */
-export function xituoBlocksFoeHeal(target, state = null) {
-  if (!target || !state || !isPvp(null, state)) return false;
-  if (!(target.statuses || []).some((s) => s.id === 3)) return false;
-  const tSide = findSide(state, target);
-  const opp = tSide >= 0
-    ? state.fighters?.[1 - tSide]
-    : state.fighters?.find((f) => f && f !== target);
-  return Boolean(opp && opp.hp > 0 && isXituoFighter(opp));
-}
-
-/**
- * 战意粉伤减免倍率：每层减少固定/百分比伤害 4%（20 层减 80%）。
- * 供 engine.mjs applyPink / damage 管线查询。
- */
-export function xituoPinkDamageScale(defender, channel, state = null) {
-  if (!isXituoFighter(defender) || !isPvp(null, state)) return 1;
-  if (channel !== 'fixed' && channel !== 'percent') return 1;
-  const layers = xituoWillLayers(defender);
-  if (layers <= 0) return 1;
-  return Math.max(0, 1 - 0.04 * layers);
-}
-
-export function xituoTurnStart(...args) {
-  const {self, foe, ctx} = parsePrimArgs(args);
-  if (!self || !foe || self.hp <= 0 || foe.hp <= 0 || !isPvp(ctx) || isApprox(ctx)) return false;
-  // 回合开始 100% 令对手烧伤 (id 3)
-  return inflictStatus(foe, self, 3, ctx, null);
-}
-
-export function xituoModifyOutgoing(...args) {
-  const {self, ctx} = parsePrimArgs(args);
-  if (!self || self.hp <= 0 || !isPvp(ctx)) return false;
-  const layers = xituoWillLayers(self);
-  if (layers <= 0) return false;
-  ctx.outgoingMul = (ctx.outgoingMul ?? 1) * (1 + 0.05 * layers);
-  return true;
-}
-
-export function xituoModifyIncoming(...args) {
-  const {self, ctx} = parsePrimArgs(args);
-  if (!self || self.hp <= 0 || !isPvp(ctx)) return false;
-  // 战意仅减固定伤害与百分比伤害，不减红伤
-  if (ctx.channel !== 'fixed' && ctx.channel !== 'percent') return false;
-  const layers = xituoWillLayers(self);
-  if (layers <= 0) return false;
-  ctx.incomingMul = (ctx.incomingMul ?? 1) * Math.max(0, 1 - 0.04 * layers);
-  return true;
-}
-
-export function xituoTurnEnd(...args) {
-  const {self, foe, ctx} = parsePrimArgs(args);
-  if (!self || self.hp <= 0 || !isPvp(ctx) || isApprox(ctx)) return false;
-  const ts = ensureTs(self);
-  const currentWill = xituoWillLayers(self);
-
-  // ① 若对手处于烧伤 -> 附加 战意×10 点真实伤害
-  if (foe && foe.hp > 0 && (foe.statuses || []).some((s) => s.id === 3) && currentWill > 0) {
-    const dmg = currentWill * 10;
-    const dealt = dealChanneledSafe(ctx, foe, dmg, 'trueDamage');
-    emitLog(ctx.log, `${self.name} 战意（${currentWill} 层）灼烧 ${foe.name}，附加 ${dealt} 点真实伤害`);
-  }
-
-  // ② 获得 2 + 己方场下存活含火系精灵数 层战意（上限 20，下场保留）
-  const mySide = findSide(ctx.state, self);
-  const types = ctx.data?.types ?? ctx.state?.data?.types ?? null;
-  let benchFire = 0;
-  if (mySide >= 0 && Array.isArray(ctx.state?.teams?.[mySide])) {
-    for (const m of ctx.state.teams[mySide]) {
-      if (m && m !== self && m.hp > 0 && !m.vanished && isFireTypeId(m.type, types)) {
-        benchFire += 1;
-      }
-    }
-  }
-  const gain = 2 + benchFire;
-  const nextWill = Math.min(20, currentWill + gain);
-  ts.xituoWill = nextWill;
-  emitLog(ctx.log, `${self.name} 获得 ${gain} 层战意（基础 2 + 场下火系 ${benchFire}，当前 ${nextWill} 层）`);
-
-  // ③ 战意 >= 10 时永久获得「命运庇护」（下场保留）
-  if (nextWill >= 10 && !xituoHasDestinyShelter(self)) {
-    ts.xituoDestinyShelter = true;
-    ts['xituo:destinyShelter'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
-    emitLog(ctx.log, `${self.name} 战意达到 10 层，永久获得「命运庇护」`);
-  }
-  return true;
-}
-
-// =========================================================================
-// 4. #4761 琉梦 (effectIcon:1972)
+// 3. #4761 琉梦 (effectIcon:1972)
 // =========================================================================
 
 export function isLiumengFighter(fighter) {
@@ -1346,11 +1235,6 @@ export const META_B12B_PRIMITIVES = {
   gelaonsiAfterSkill: wrap(gelaonsiAfterSkill),
   gelaonsiTurnEnd: wrap(gelaonsiTurnEnd),
   gelaonsiOnSwitchOut: wrap(gelaonsiOnSwitchOut),
-  // #4622 希拓
-  xituoTurnStart: wrap(xituoTurnStart),
-  xituoModifyOutgoing: wrap(xituoModifyOutgoing),
-  xituoModifyIncoming: wrap(xituoModifyIncoming),
-  xituoTurnEnd: wrap(xituoTurnEnd),
   // #4761 琉梦
   liumengBattleStart: wrap(liumengBattleStart),
   liumengOnEntry: wrap(liumengOnEntry),
@@ -1370,10 +1254,6 @@ registerRule(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, 'b12b:gelaonsiInherited',
   ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && gelaonsiImmuneStatus(fighter, id, battle), { priority: 40 });
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b12b:kongyuan',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kongyuanBlocksStatus(fighter, battle), { priority: 120 });
-registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b12b:xituoBurn',
-  ({ fighter, state }) => xituoBlocksFoeHeal(fighter, state), { priority: 30 });
-registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:xituo',
-  ({ fighter, channel, state, benchBypass }) => (benchBypass ? 1 : xituoPinkDamageScale(fighter, channel, state)), { priority: 10 });
 registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:liumengHope',
   ({ fSide, state, benchBypass }) => (!benchBypass && fSide >= 0 && liumengHasHope(state, fSide) ? 0.75 : 1), { priority: 30 });
 registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b12b:kongyuanLethal',

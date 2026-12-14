@@ -16,8 +16,8 @@ import {
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {hasLockStatUp, hasLockStatDown, isActiveEffect, consumeEffectCharge} from './spec-op-handlers.mjs';
-import {applyTypedSoulDamage, hasShiyanNoShield} from '../traits/meta-ops-b7a.mjs';
-import {effectiveMaxHpOf} from '../traits/meta-ops-b10a.mjs';
+import {applyTypedSoulDamage, effectiveMaxHpOf} from './ops.mjs';
+import {hasShiyanNoShield} from '../traits/meta-ops-b7a.mjs';
 import {
   weiyueHasYongjun,
   weiyueHasJueyuan,

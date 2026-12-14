@@ -2,8 +2,8 @@
 import {registerSoulCompiler} from './compiler-registry.mjs';
 // 百罗鬼帝 (4444 / effectIcon:2085), 环·源觉醒/进阶 (4258 / effectIcon:2139),
 // 克雷弗德 (4644 / effectIcon:1845), 天堂极龙兽 (4921 / effectIcon:2117),
-// 始皇帝·嬴政 (4468 / effectIcon:1678), 原始黑洞·尤纳斯 (4717 / effectIcon:1919),
-// 逆魂·佩特菲德觉醒/进阶 (4163 / effectIcon:1690).
+// 始皇帝·嬴政 (4468 / effectIcon:1678), 原始黑洞·尤纳斯 (4717 / effectIcon:1919).
+// (#4163 逆魂·佩特菲德 -> simulator/spirits/4163-peitefeide.mjs)
 
 function compileBailuo4444(text) {
   if (!((text.includes('鬼祰·魑') && text.includes('鬼祰·魉')) || (text.includes('转化为4回合诅咒') && text.includes('鬼祰')))) return null;
@@ -108,22 +108,6 @@ function compileYounasi4717(text) {
   };
 }
 
-function compilePeite4163(text) {
-  if (!text.includes('防御、特防+1') || !text.includes('等同于自身护盾值70%') || !text.includes('70%令对手石化')) return null;
-  return {
-    supported: true,
-    families: ['meta-peite-4163'],
-    assumptions: [
-      '逆魂·佩特菲德觉醒/进阶（1690）：防御特防+1、护盾值70%与石化相关魂印（boss无效）',
-    ],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'peiteOnEntry'}]},
-      {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'peiteAfterSkill'}]},
-      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'peiteBattlePhaseEnd'}]},
-    ],
-  };
-}
-
 export function compileMetaBatch11Soul(text) {
   return (
     compileBailuo4444(text)
@@ -132,7 +116,6 @@ export function compileMetaBatch11Soul(text) {
     ?? compileTiantang4921(text)
     ?? compileYingzheng4468(text)
     ?? compileYounasi4717(text)
-    ?? compilePeite4163(text)
   );
 }
 

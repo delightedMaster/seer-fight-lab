@@ -15,7 +15,8 @@ import {hasHeroPrecept, applyHeroPreceptChance, effectiveCharacteristicChance} f
 import {peakResistance, statusResistancePct} from '../../resistance.mjs';
 import {lianzhuLayers, gainLianzhu, notifyBenchTargetedActive, chenlvCount, leichenCount, gainChenlv} from '../../effects/meta-batch3b.mjs';
 import {isHealBlocked} from '../../traits/engine-ops.mjs';
-import {yanjiuCount, yanjiuBonusDamage, initOscarBlessings, procOscarBlessingsEntry, procOscarBlessingsTurnEnd} from '../../effects/meta-batch4a.mjs';
+import {yanjiuCount, yanjiuBonusDamage} from '../../effects/meta-batch4a.mjs';
+import {initOscarBlessings, procOscarBlessingsEntry, procOscarBlessingsTurnEnd} from '../../spirits/3425-oscar.mjs';
 import {ivTierPower, resolveTianwuCategory} from '../../effects/meta-batch4b.mjs';
 import {countStatusSkillBlocks} from '../../effects/meta-batch7a.mjs';
 

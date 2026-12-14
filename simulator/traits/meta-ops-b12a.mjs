@@ -19,7 +19,7 @@ import {
   stagedStatOf,
 } from '../effects/ops.mjs';
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
-import {effectiveMaxHpOf} from './meta-ops-b10a.mjs';
+import {effectiveMaxHpOf} from './spirit-helpers.mjs';
 import {isSishaGuilingActive} from './meta-ops-b11a.mjs';
 
 // ==================== 内部通用工具 ====================

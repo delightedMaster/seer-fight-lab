@@ -5,7 +5,7 @@ import {
 import {
   STATUS_DEFS, applyStatus, applyStatusResult, clearStatus, engineStatusFromClient,
 } from '../statuses.mjs';
-import { effectiveMaxHpOf } from './meta-ops-b10a.mjs';
+import { effectiveMaxHpOf } from './spirit-helpers.mjs';
 import { registerStayStateKeys, registerOnLeaveHandler } from './spirit-helpers.mjs';
 
 registerStayStateKeys(['bailuoMarks', 'bailuoCursePierce', 'bailuo2473Used', 'tiantangOptimalRound']);

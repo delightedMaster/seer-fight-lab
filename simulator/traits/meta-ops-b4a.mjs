@@ -1,5 +1,5 @@
 // Meta Top 30 Batch 4A soul primitives:
-// 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 圣灵守护奥斯卡 (1030), 魔灵王·斯摩亚蒂 (847).
+// 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847). (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage} from '../effects/ops.mjs';
 import {applyStatusResult} from '../statuses.mjs';
 import {
@@ -451,49 +451,7 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       return true;
     },
 
-    // =================== 圣灵守护奥斯卡 (740 / 1030) ===================
-    oscarTurnStart(node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      const st = ensureTs(ctx.self);
-      const round = ctx.state?.round ?? 0;
-      const has2125 = ctx.self.moves?.some(m => m.id === 37198);
-      const prevGuar = st['oscar:guaranteeBlock'];
-      const guarActive = prevGuar?.a === 1 && (!node.nextRoundOnly || prevGuar.b === round);
-      const guaranteed = has2125 || guarActive;
-      const chance = guaranteed ? 100 : 50;
-      if (ctx.random() * 100 < chance) {
-        st['oscar:guaranteeBlock'] = {k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0};
-        ctx.foe.effects.push({
-          id: node.soulId ?? 1030, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul',
-          spec: {op: 'blockStatus', chance: 100},
-        });
-      } else {
-        st['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
-      }
-      return true;
-    },
-
-    oscarOutgoing(node, ctx) {
-      const round = ctx.state?.round ?? 0;
-      if (ctx.self.traitState?.['oscar:doubleNext']?.b === round) {
-        const ampPct = node.ampPct ?? 100;
-        ctx.outgoingMul *= 1 + ampPct / 100;
-        return true;
-      }
-      return false;
-    },
-
-    oscarAfterAttack(_node, ctx) {
-      if (ctx.approx || !(ctx.dealt > 0) || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const round = ctx.state?.round ?? 0;
-      const pct = st['oscar:doubleNext']?.b === round ? 1.0 : 0.5;
-      const g = ctx.heal(ctx.self, Math.floor(ctx.dealt * pct));
-      if (g < 300) {
-        st['oscar:doubleNext'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
-      }
-      return true;
-    },
+    // (#3425 圣灵守护奥斯卡已迁移至 simulator/spirits/3425-oscar.mjs)
 
     // =================== 魔灵王·斯摩亚蒂 (847) ===================
     molingEntry(_node, ctx) {

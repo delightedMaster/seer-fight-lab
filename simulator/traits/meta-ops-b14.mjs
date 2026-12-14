@@ -5,8 +5,13 @@
 // #4355 终末大天使 (effectIcon:1579)
 // #4648 星光·鲁斯王 (effectIcon:1848)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {STAT_KEYS, addStage, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage} from '../effects/ops.mjs';
-import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
+import {STAT_KEYS, addStage, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage, typeComponents} from '../effects/ops.mjs';
+import {
+  registerStayStateKeys, registerOnLeaveHandler,
+  effectiveMaxHpOf, calcTypeEffectiveness, ensureTraitState as ensureTs,
+  emitBattleLog as emitLog, getSelf, getFoe, getRound, healSafe, hasTraitOp,
+  isPvpBattle as isPvp, isApprox,
+} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['lusiwang:starSea', 'archangel:zeroAtk']);
 registerOnLeaveHandler('b14:weiyue', f => weiyueClearOnLeave(f));
@@ -20,11 +25,7 @@ registerOnLeaveHandler('b14:mhwtOnLeave', (f, switchCtx) => {
   mhwtOnLeave(switchCtx.state, switchCtx.side ?? -1, f, switchCtx.foe, reason, switchCtx.log);
 });
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
-import {typeComponents} from '../effects/ops.mjs';
-import {applyTypedSoulDamage} from './meta-ops-b7a.mjs';
-import {effectiveMaxHpOf} from './meta-ops-b10a.mjs';
 import {hasLockStatUp, hasLockStatDown} from '../effects/spec-op-handlers.mjs';
-import {calcTypeEffectiveness, ensureTs, emitLog, getSelf, getFoe, getRound, healSafe, hasTraitOp, isPvp, isApprox} from './meta-ops-b13.mjs';
 
 function sideOf(state, fighter) {
   if (!state?.fighters || !fighter) return -1;
