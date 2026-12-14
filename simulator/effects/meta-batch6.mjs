@@ -8,7 +8,6 @@ import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
-import {isXinDead} from './meta-batch2a.mjs';
 import {ningjieLayers} from './meta-batch2b.mjs';
 import {heroGloryLayers} from './meta-batch3a.mjs';
 
@@ -22,9 +21,6 @@ export const META_BATCH6_SHAPES = {
   2427: '',
   2428: '',
   2429: 'n',
-  // 混元天尊 (3788)
-  789: 't',
-  1431: '',
   // 蓓丽安特 (4643)
   1203: 'nnn',
   // 乔列尼德(觉) (3524)
@@ -147,23 +143,6 @@ export function buildMetaBatch6(h) {
       if (cleared > 0) c.log(`${c.target.name} 处于回合类效果，${cleared} 项技能 PP 归零`);
     }),
 
-    // =================== 混元天尊 (3788) ===================
-    789: {hooks: ['skillEffect'], apply(c, a) {
-      const res = c.clearRound(c.target);
-      if (!res?.blocked && (res?.cleared ?? 0) > 0) {
-        h.delayedAura(c, 789, a[0], {op: 'incoming', kind: 'attack', pct: -100}, c.target);
-        h.delayedAura(c, 789, a[0], {op: 'incoming', kind: 'pink', pct: -100}, c.target);
-        c.log(`${c.self.name} 断回合成功，${c.target.name} 下 ${a[0]} 回合受到的伤害翻倍`);
-      }
-    }},
-    1431: {
-      hooks: ['priority', 'outgoing'],
-      apply(c) {
-        if (!isXinDead(c.self)) return;
-        if (c.hook === 'priority') c.priorityAdd += 1;
-        else c.extraCritRate = Math.max(c.extraCritRate ?? 0, 0.25);
-      },
-    },
 
     // =================== 蓓丽安特 (4643) ===================
     1203: after((c, a) => {

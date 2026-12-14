@@ -43,6 +43,12 @@ export const RULE_CHANNELS = Object.freeze({
   TREAT_DAMAGE_AS_LETHAL: 'treatDamageAsLethal',
   /** Unified instant-kill / `forceHpToZero` immunity & conversion interceptors. */
   IMMUNE_INSTANT_KILL: 'immuneInstantKill',
+  /** Treats fixed & percent damage resistance as 100% (e.g. 3291 Xinghuang, 3788 Hunyuan Xin-dead/Xin-mark). */
+  FULL_PINK_RESIST: 'fullPinkResist',
+  /** Direct immunity to fixed/percent (pink) damage (e.g. 3788 Xin-mark, 4554 Xieyan forms). */
+  IMMUNE_PINK: 'immunePink',
+  /** Unconditional guaranteed critical hit (queried on both normal hits and negated/armor crit defense-break). */
+  FORCE_CRIT: 'forceCrit',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

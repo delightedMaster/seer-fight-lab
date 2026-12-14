@@ -4,33 +4,10 @@ import {registerOnLeaveHandler} from './spirit-helpers.mjs';
 import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS, isBenchProtected} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
-import {getWudao, evolveWudao, isXinAlive, isXinDead, getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
+import {getWudao, evolveWudao, getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
 import {resolveGaia4947ShengzhidaoBlock} from './meta-ops-b8.mjs';
 
 export {isBenchProtected};
-
-/** 英雄圣殿成员 (effectDes 190): 含圣光灵王、圣光灵皇、圣光灵神、重生之翼、瀚宇星皇、天启帝君、混元天尊、帝皇之钺、帝皇之御、天启星魂、凌波清芙、缥缈幽芙、空洄星徒、星辰万象·天启星魂 */
-export const HERO_TEMPLE_IDS = new Set([
-  2607, 2873, 3311, 2987, 3291, 3550, 3788, 3404, 3512, 3661, 3888, 4069, 4682, 4677,
-]);
-const HERO_TEMPLE_NAMES = new Set([
-  '圣光灵王', '圣光灵皇', '圣光灵神', '重生之翼', '瀚宇星皇', '天启帝君',
-  '混元天尊', '帝皇之钺', '帝皇之御', '天启星魂', '凌波清芙', '缥缈幽芙',
-  '空洄星徒', '星辰万象·天启星魂',
-]);
-
-export function isHeroTempleMember(fighter) {
-  if (!fighter) return false;
-  return HERO_TEMPLE_IDS.has(fighter.monsterId) || HERO_TEMPLE_NAMES.has(fighter.name);
-}
-
-/** 混元天尊 (effectDes 403 辛阵亡 / 75 辛之印记): 固定伤害与百分比伤害抗性始终视为 100%（穿透免疫但不穿透抗性时仍生效）。 */
-export function hasHunyuanFullPinkResist(fighter, state, side) {
-  if (!fighter || (state?.boss ?? 0) !== 0) return false;
-  const xinRec = fighter.traitState?.['xin:hp'];
-  if (isXinDead(fighter) && (xinRec?.deathRound == null || xinRec.deathRound < (state?.round ?? Infinity))) return true;
-  return side >= 0 && (state?.sideState?.[side]?.xinMarkTurns ?? 0) > 0;
-}
 
 function hasAnyBenchGuardCandidate(state) {
   if (!Array.isArray(state?.teams)) return false;
@@ -187,7 +164,6 @@ function ensureTs(f) {
 export function metaBatch2ABlocks(holder, kind, ctxLog) {
   if (!holder?.traitState) return false;
   if (kind === 'statDown') {
-    if (isXinDead(holder)) return true;
     const sc = getScales(holder);
     if (sc.blue || sc.white) {
       if (sc.white) {
@@ -273,148 +249,6 @@ export function installMetaB2APrimitives(PRIMITIVES) {
       return false;
     },
 
-    // =================== 混元天尊 (1061) ===================
-    hunyuanEntry(_node, ctx) {
-      if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      if (!st['xin:summoned']) {
-        st['xin:summoned'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-        st['xin:hp'] = {k: 'counter', a: 1, p: ctx.self.maxHp, l: 0, b: 0, e: 0, n: ctx.self.maxHp};
-        ctx.log(`${ctx.self.name} 首次出战，召唤「辛」（体力 ${ctx.self.maxHp}）`);
-        // 首发首次出战（round === 0）：令对手当回合无法主动切换且 50% 驱逐对手
-        if ((ctx.state?.round ?? 0) === 0 && ctx.foe) {
-          ctx.foe.effects.push({
-            id: 1061, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target',
-            spec: {op: 'switchBlock'},
-          });
-          ctx.log(`${ctx.self.name} 首发封锁 ${ctx.foe.name} 当回合主动切换`);
-          if (ctx.random() * 100 < 50 && ctx.state?.teams) {
-            const foeSide = ctx.state.fighters.indexOf(ctx.foe);
-            if (foeSide >= 0) ctx.forceExpel?.(foeSide);
-          }
-        }
-      }
-      return true;
-    },
-
-    hunyuanTurnStart(_node, ctx) {
-      if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      const round = ctx.state?.round ?? 0;
-      const pendExpel = st['xin:pendingExpel'];
-      if (pendExpel?.a === 1 && (pendExpel.b == null || pendExpel.b <= round)) {
-        delete st['xin:pendingExpel'];
-        const foeSide = ctx.state?.fighters?.indexOf(ctx.foe);
-        if (ctx.self.hp > 0 && ctx.foe?.hp > 0 && foeSide >= 0 && ctx.state?.teams) {
-          ctx.log(`${ctx.self.name} 荒神融合触发，驱逐对手 ${ctx.foe.name}`);
-          ctx.forceExpel?.(foeSide);
-        }
-      }
-      if (!isXinAlive(ctx.self)) return false;
-      // 异常状态 -> 对手随机1技能PP归0
-      if ((ctx.self.statuses?.length ?? 0) > 0 && ctx.foe?.moves?.length) {
-        const avail = ctx.foe.moves.filter(m => m.pp > 0);
-        if (avail.length) {
-          const pick = avail[Math.floor(ctx.random() * avail.length)];
-          clearMoveSlotsPp(ctx.foe, [pick], ctx);
-          ctx.log(`${ctx.self.name} 辛触发：因自身异常令对手 1 个技能 PP 归零`);
-        }
-      }
-      // 能力下降 -> 标记当回合结束附加对手最大体力 1/4 百分比伤害
-      const hasDown = STAT_KEYS.some(k => (ctx.self.stages?.[k] ?? 0) < 0);
-      if (hasDown) {
-        st['xin:downEndPink'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
-      }
-      return true;
-    },
-
-    hunyuanOutgoing(_node, ctx) {
-      if (!isXinAlive(ctx.self)) return false;
-      const rec = ctx.self.traitState['xin:hp'];
-      const maxXin = Math.max(1, rec.p ?? ctx.self.maxHp);
-      const lostRatio = Math.max(0, (maxXin - rec.n) / maxXin);
-      const steps = Math.floor(lostRatio / 0.2);
-      if (steps > 0) {
-        ctx.outgoingMul *= (100 + steps * 10) / 100;
-        return true;
-      }
-      return false;
-    },
-
-    hunyuanShareDamage(_node, ctx) {
-      if (ctx.approx) return false;
-      const round = ctx.state?.round ?? 0;
-      const rec = ctx.self.traitState?.['xin:hp'];
-      const sameDeathRound = rec && rec.n <= 0 && rec.deathRound != null && rec.deathRound === round;
-      // 荒神融合：辛死亡后自当回合结束后起免疫固定伤害与百分比伤害（若对手穿透免疫则由 engine 100% 固/粉伤抗性兜底）
-      if (isXinDead(ctx.self) && !sameDeathRound && ['fixed', 'percent'].includes(ctx.channel)) {
-        if (ctx.ignoreImmunity) return false;
-        ctx.incomingMul = 0;
-        ctx.log(`${ctx.self.name} 荒神融合免疫固定与百分比伤害`);
-        return true;
-      }
-      // 辛死亡当回合内仍保持 60% 承伤减免直至回合结束（回合开始时才解除承伤）
-      if (sameDeathRound) {
-        const amount = ctx.incoming ?? ctx.damageAmount ?? 0;
-        if (!(amount > 0)) return false;
-        if (ctx.channel && !['attack', 'fixed', 'percent', null].includes(ctx.channel)) return false;
-        ctx.incomingMul *= 0.4;
-        return true;
-      }
-      if (!isXinAlive(ctx.self)) return false;
-      const amount = ctx.incoming ?? ctx.damageAmount ?? 0;
-      if (!(amount > 0)) return false;
-      if (ctx.channel && !['attack', 'fixed', 'percent', null].includes(ctx.channel)) return false;
-      const shared = Math.min(rec.n, Math.floor(amount * 0.6));
-      if (shared <= 0) return false;
-      rec.n -= shared;
-      ctx.incomingMul *= Math.max(0, (amount - shared) / amount);
-      ctx.log(`「辛」替 ${ctx.self.name} 承受 ${shared} 点伤害（辛剩余体力 ${rec.n}）`);
-      if (rec.n <= 0) {
-        rec.deathRound = round;
-        const st = ensureTs(ctx.self);
-        st['xin:pendingExpel'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
-        ctx.log(`「辛」阵亡！${ctx.self.name} 触发荒神融合（当回合结束后起免疫固/粉伤与能力下降且固/粉伤抗性视为 100%，下回合 100% 驱逐对手）`);
-      }
-      return true;
-    },
-
-    hunyuanDodge(_node, ctx) {
-      const dead = ctx.self.teamDead ?? 0;
-      if (dead > 0) {
-        const base = Math.min(60, dead * 6);
-        const bonus = isHeroTempleMember(ctx.foe) ? base * 2 : base;
-        ctx.dodgePct = Math.min(100, (ctx.dodgePct ?? 0) + bonus);
-        return true;
-      }
-      return false;
-    },
-
-    hunyuanTurnEnd(_node, ctx) {
-      if (ctx.approx) return false;
-      const mark = ctx.self.traitState?.['xin:downEndPink'];
-      if (mark?.a === 1 && mark.b === (ctx.state?.round ?? 0) && ctx.foe?.hp > 0) {
-        mark.a = 0;
-        const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / 4), 'percent');
-        ctx.log(`${ctx.self.name} 辛触发：回合结束附加对手最大体力 1/4（${dealt} 点）百分比伤害`);
-        return true;
-      }
-      return false;
-    },
-
-    hunyuanOnKo(_node, ctx) {
-      if (ctx.approx || ctx.self.hp > 0) return false;
-      const st = ensureTs(ctx.self);
-      if (st['xin:hp']) st['xin:hp'].n = 0;
-      if (st['once:xinMark']?.a === 1) return false;
-      st['once:xinMark'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      const side = ctx.state?.fighters?.indexOf(ctx.self);
-      if (side >= 0) {
-        ensureSideState(ctx.state, side).xinMarkTurns = 3;
-        ctx.log(`${ctx.self.name} 被击败，为己方加持 3 回合「辛之印记」（免控/免固粉/免弱/必暴）`);
-      }
-      return true;
-    },
 
     // =================== 武心婵 (1724) ===================
     wuxinEntry(_node, ctx) {

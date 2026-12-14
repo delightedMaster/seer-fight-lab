@@ -48,7 +48,7 @@ import {qiao2028FlushPendingPink, liuhunGuOnHeal} from './traits/meta-ops-b3a.mj
 import {dihuangTaoBenchTarget, leiyiObserveFoeStatusChance, resolveChenlvTurnEnd, leiyiAwakenedOverrides, onFoeSkillCompleteWeiershi} from './traits/meta-ops-b3b.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import {
-  hasHunyuanFullPinkResist, snapshotBenchResources, syncBenchGuard,
+  snapshotBenchResources, syncBenchGuard,
 } from './traits/meta-ops-b2a.mjs';
 import {
   applyNingjieOptimalEffectiveness, mysticBlocksAttackSideDebuff,
@@ -78,16 +78,15 @@ import {
 import {
   zhaoyunHasWushuang, zhaoyunBlocksStatus, zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, zhaoyunTickTurnEnd, zhaoyunOnDefeated,
   sateOnUseAttack, sateConsumeDustOnHit, sateObserveFoeSkill, sateDamageCapAndHeal,
-  xieyanBlocksPink, xieyanOnSelfAttackHit, xieyanBlocksClearOnFoeNoSkill, procXieyanMarksAfterDamage, flushXieyanAnnihilateEnd,
+  xieyanOnSelfAttackHit, xieyanBlocksClearOnFoeNoSkill, procXieyanMarksAfterDamage, flushXieyanAnnihilateEnd,
 } from './traits/meta-ops-b9b.mjs';
 import {
   puniHasSoulAlwaysFirst, puniConsumeElemNullFoe,
   puniCaptureActionSnapshot, puniResolveSamsaraTurnEnd,
   guangtangMinTypeMultiplier, guangtangFoeStatusBlocked,
-  guangtangHasNextCrit,
   isQilingFighter, qilingApplyInitialShields, qilingOnFoeVoluntarySwitch,
   qilingTriggerSacredMarkBattleEnd, qilingIsBanished, qilingClearBanishOnLeave,
-  isMaluodisiFighter, effectiveMaxHpOf, maluodisiHasNextCrit, maluodisiTryRebirth,
+  isMaluodisiFighter, effectiveMaxHpOf, maluodisiTryRebirth,
   maluodisiTreeSeaOnAllyTrueDmg, maluodisiTreeSeaOnFoeSkill,
   maluodisiTreeSeaTurnEnd, maluodisiTreeSeaAfterTurnEnd,
 } from './traits/meta-ops-b10a.mjs';
@@ -128,7 +127,7 @@ import {
 import {
   isKenzhateFighter, onKenzhateFoeUseSkill, kenzhateShouldEvade,
   isXinghuangFighter, applyXinghuangBlessingHeal,
-  xinghuangTickProtectionTurnEnd, xinghuangImmuneFixedPercent,
+  xinghuangTickProtectionTurnEnd,
   consumeXinghuang1098AtkPrioHit, triggerXinghuangFury,
   runPishenBenchFeatherRescue,
   hasAkeBenchFrostArmor, applyNextEntryIceCurse,
@@ -171,7 +170,7 @@ import {
   onStatusChanceXuanwu, onFoeSkillCompleteB4B,
   isDuelDefeatActive, syncDuelCrisis, isDuelImmobilized,
   resolveDuelMoveConversion, onFighterLeaveDuel, tickDuelDefeatDurations,
-  interceptInstantKill, applyDevilCurseSameHpKill, executeInstantKill,
+  interceptInstantKill, executeInstantKill,
 } from './traits/meta-ops-b4b.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
@@ -1990,7 +1989,6 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       const bypassStatDown = delta < 0 && who === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, selfSide, 'statDown');
       if (bypassStatDown) return true;
       const fsIdx = state.fighters.indexOf(who);
-      if (delta < 0 && fsIdx >= 0 && (state.sideState?.[fsIdx]?.xinMarkTurns ?? 0) > 0) return false;
       return canApplyStageChange(who,delta)
         && (delta>=0 || !traitBlocks(who,peerOf(who),state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,who)))
         && (delta<=0 || !traitBlocksFoeStatUp(peerOf(who),who,state));
@@ -2006,7 +2004,6 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
         yueyingRecordFoeStatus(state, 1 - vIdx, id, log);
       }
       if (victim === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, selfSide, 'status')) return false;
-      if (vIdx >= 0 && (state.sideState?.[vIdx]?.xinMarkTurns ?? 0) > 0) return true;
       if (vIdx >= 0 && (state.sideState?.[vIdx]?.foeNoDmgStatusTurns ?? 0) > 0) return true;
       if (victim?.traitState?.['uranus:bloodPact']?.b === 1) return true;
       if (STATUS_DEFS[id]?.control && hasControlImmunity(victim)) return true;
@@ -2453,12 +2450,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       // ── 粉伤独立管线（官方顺序）：抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 ──
       // 1. 抗性免减 (RESIST)
       if (!shenhunBypass && !meta?.ignoreResistance) {
-        if (!meta?._xinghuangFuryBypass && xinghuangImmuneFixedPercent(f, state)) {
-          log(`${f.name} 免疫固定与百分比伤害（抗性视为 100%）`);
-          return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
-        }
-        if (hasHunyuanFullPinkResist(f, state, fSide)) {
-          log(`${f.name} 固定/百分比伤害抗性视为 100%，本次伤害归零`);
+        if (queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, { fighter: f, source: meta?.source ?? null, channel, state, fSide, meta, log })) {
           return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
         }
         amount = applyDamageResistance(f, amount, channel);
@@ -2467,12 +2459,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
       }
       // 2. 免疫粉伤 / 免疫并反弹 (IMMUNE)
-      if (!benchBypass && fSide >= 0 && (state.sideState?.[fSide]?.xinMarkTurns ?? 0) > 0) {
-        log(`${f.name} 因辛之印记免疫固定与百分比伤害`);
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
-      }
-      if (!benchBypass && xieyanBlocksPink(f, state, channel)) {
-        log(`${f.name} 形态免疫了本次${channel === 'percent' ? '百分比' : '固定'}伤害`);
+      if (!benchBypass && queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, { fighter: f, source: meta?.source ?? null, channel, state, fSide, log })) {
         return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
       }
       if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, null, log)) {
@@ -2701,7 +2688,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   state._roundChoseSkill = [false, false];
   state._roundActed = [false, false];
   state.inBattlePhase = false;
-  const xinPreRound = [state.sideState?.[0]?.xinMarkTurns ?? 0, state.sideState?.[1]?.xinMarkTurns ?? 0];
   const foeNoDmgPreRound = [state.sideState?.[0]?.foeNoDmgStatusTurns ?? 0, state.sideState?.[1]?.foeNoDmgStatusTurns ?? 0];
   const wuxingPreRound = snapshotWuxingTurns(state);
   beginTraitTurn(fs);
@@ -3072,12 +3058,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (![1, 2].includes(cat) || target.hp <= 0) return;
       const defKey = cat === 1 ? 'def' : 'spDef';
       if ((target.stages?.[defKey] ?? 0) <= 0) return;
-      let critOnNegated = forcedCritAgainst(target) || takeMustCrit(self)
-        || (state.sideState?.[i]?.xinMarkTurns ?? 0) > 0
-        || (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0
-        || guangtangHasNextCrit(self, state)
-        || maluodisiHasNextCrit(self, state)
-        || yingzhengHasJunlinMustHitCrit(self, state);
+      let critOnNegated = forcedCritAgainst(target) || takeMustCrit(self) || queryRuleAny(RULE_CHANNELS.FORCE_CRIT, { fighter: self, target, side: i, state });
       if (!critOnNegated) {
         let chance = Math.max(critChance(move, effects), fighterCritBonus(self));
         const forced = self.traits?.length ? traitMustCrit(self, target, state) : null;
@@ -3532,12 +3513,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (ignoreAttackImmune && incoming > 0 && (target.attackImmuneHits > 0 || target.attackImmuneTurns > 0)) {
         ignoredAttackImmune = true;
       }
-      critHit = forcedCritBy2380 || strike.sureCrit === true || strike.mustCrit === true || forcedCritAgainst(target) || takeMustCrit(self)
-        || (state.sideState?.[i]?.xinMarkTurns ?? 0) > 0
-        || (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0
-        || guangtangHasNextCrit(self, state)
-        || maluodisiHasNextCrit(self, state)
-        || yingzhengHasJunlinMustHitCrit(self, state);
+      critHit = forcedCritBy2380 || strike.sureCrit === true || strike.mustCrit === true || forcedCritAgainst(target) || takeMustCrit(self) || queryRuleAny(RULE_CHANNELS.FORCE_CRIT, { fighter: self, target, side: i, state });
       if (!critHit) {
         let chance = critChance(effMove, effects);
         if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
@@ -3761,7 +3737,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           self._thisRoundAttackDmgDealt = (self._thisRoundAttackDmgDealt ?? 0) + dealt;
         }
         if (shunshaOrigHp > 0 && target.hp <= 0) {
-          applyDevilCurseSameHpKill(state, self, target, shunshaOrigHp, log, syncTeamCounts);
+          emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker: self, target, origHp: shunshaOrigHp, tgtSide: targetSide, blocked: false });
           if ((state.boss ?? 0) === 0) {
             liumengOnInstantKillDefeat(state, targetSide, self, log);
           }
@@ -4191,7 +4167,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log('星执者能量耗尽消失');
       }
     }
-    if (ss?.xinMarkTurns > 0 && ss.xinMarkTurns <= xinPreRound[s]) ss.xinMarkTurns -= 1;
     if (ss?.foeNoDmgStatusTurns > 0 && ss.foeNoDmgStatusTurns <= foeNoDmgPreRound[s]) ss.foeNoDmgStatusTurns -= 1;
     // 亮节：回合结束时为对手 PP 值为 0 的技能恢复 5 点 PP
     if (fs[s].hp > 0 && fs[1 - s].hp > 0 && (fs[s].effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'liangjie')) {
@@ -4722,7 +4697,6 @@ export function replayObservedTurn(state, observedTurn, data) {
   let benchSnap = snapshotBenchResources(state);
 
   // 2) Start-of-round aura activation (promotes `delay: 1` auras from prior turn) + turnStart hooks
-  const xinPreRound = [state.sideState?.[0]?.xinMarkTurns ?? 0, state.sideState?.[1]?.xinMarkTurns ?? 0];
   const foeNoDmgPreRound = [state.sideState?.[0]?.foeNoDmgStatusTurns ?? 0, state.sideState?.[1]?.foeNoDmgStatusTurns ?? 0];
   for (const f of fs) {
     if (!f) continue;
@@ -5033,10 +5007,11 @@ export function replayObservedTurn(state, observedTurn, data) {
 
   // 7) Simulator's exact round-end trait/sideState/effect & guard timers tick
   endTraitTurn(fs.filter(f => f && f.hp > 0), state.round);
+  emitBattleEvent(state, BATTLE_EVENTS.TURN_END, { fighters: fs });
+  drainBattleEvents(state, { state, log: noopLog, data });
   for (const f of fs) clearRegisteredTurnState(f);
   for (let s = 0; s < 2; s++) {
     const ss = state.sideState?.[s];
-    if (ss?.xinMarkTurns > 0 && ss.xinMarkTurns <= xinPreRound[s]) ss.xinMarkTurns -= 1;
     if (ss?.foeNoDmgStatusTurns > 0 && ss.foeNoDmgStatusTurns <= foeNoDmgPreRound[s]) ss.foeNoDmgStatusTurns -= 1;
   }
   tickRoundEffects(fs, noopLog);

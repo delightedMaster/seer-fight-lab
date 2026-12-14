@@ -1342,8 +1342,8 @@ function normalizeSkillEffectDef(defOrFactory) {
 export function registerSkillEffect(id, defOrFactory, {shape, replace = false} = {}) {
   const numId = Number(id);
   if (!Number.isInteger(numId) || numId <= 0) throw Error(`技能效果 ID 无效: ${id}`);
-  const effectiveShape = shape ?? (typeof defOrFactory === 'object' && defOrFactory !== null ? defOrFactory.shape : undefined);
   const def = normalizeSkillEffectDef(defOrFactory);
+  const effectiveShape = shape ?? def.shape ?? (typeof defOrFactory === 'object' && defOrFactory !== null ? defOrFactory.shape : undefined);
   if (effectiveShape != null) {
     registerEffectShape(numId, effectiveShape);
     DYNAMIC_EFFECT_SHAPES.add(numId);

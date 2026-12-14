@@ -249,6 +249,7 @@ test('EventCenter: pure enqueue, FIFO drain waves, once/expiresRound, maxDepth c
 
 test('EventCenter: live stepBattle delivers all BATTLE_EVENTS cleanly without polluting cloneBattleState', () => {
   const data = makeMiniData();
+  const watchersBefore = listEventWatchers();
   const seen = [];
   const watcherIds = [];
   const track = evType => {
@@ -323,7 +324,7 @@ test('EventCenter: live stepBattle delivers all BATTLE_EVENTS cleanly without po
   } finally {
     delete PRIMITIVES[primOps];
     for (const [evType, id] of watcherIds) unregisterEventWatcher(evType, id);
-    assert.deepEqual(listEventWatchers(), {});
+    assert.deepEqual(listEventWatchers(), watchersBefore);
   }
 });
 
@@ -426,12 +427,15 @@ test('Priority & RuleCenter regressions: IGNORE_FOE_PRIORITY (SE #2142), preview
 });
 
 test('T1 migration: SpecOpRegistry, self-registered compilers/rules/onLeave, and SE #1647/#1885 DamageResult barrier vs immunity', () => {
-  // 1. Self-registered soul compilers preserve exact Batch 1-14 deterministic priority order
-  assert.deepEqual(listSoulCompilers(), [
+  // 1. Self-registered soul compilers preserve exact Batch 1-14 deterministic priority order, followed by spirit plugins
+  const compilers = listSoulCompilers();
+  assert.deepEqual(compilers.slice(0, 14), [
     'glory', 'meta-batch1', 'meta-batch2', 'meta-batch3', 'meta-batch4', 'meta-batch5',
     'meta-batch7', 'meta-batch8', 'meta-batch9', 'meta-batch10', 'meta-batch11',
     'meta-batch12', 'meta-batch13', 'meta-batch14',
   ]);
+  assert.ok(compilers.includes('spirit:3788:soul'));
+  assert.ok(compilers.includes('spirit:4762:soul'));
 
   // 2. Self-registered onLeave handlers include migrated b2a:wuxinWhiteScale and b14:mhwtOnLeave
   const leaveIds = listOnLeaveHandlers();

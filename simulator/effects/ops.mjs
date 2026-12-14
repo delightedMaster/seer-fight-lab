@@ -353,5 +353,20 @@ export function typeComponents(typeId, types) {
   return Array.isArray(rec?.en) ? rec.en : [];
 }
 
+/** Shared counter helpers for effectDes 292 「魔王咒怨」 (4762 咤克斯 & 4761 琉梦 SE #2305). */
+export function devilCurseLayers(f) {
+  return Math.max(0, f?.traitState?.['counter:devilCurse']?.n ?? 0);
+}
+
+export function addDevilCurse(f, delta, log) {
+  if (!(delta > 0)) return 0;
+  if (!f.traitState) f.traitState = {};
+  const rec = f.traitState['counter:devilCurse'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+  rec.n += delta;
+  f.traitState['counter:devilCurse'] = rec;
+  log?.(`${f.name} 获得 ${delta} 层「魔王咒怨」（当前 ${rec.n} 层）`);
+  return rec.n;
+}
+
 
 

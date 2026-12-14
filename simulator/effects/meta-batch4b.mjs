@@ -1,7 +1,8 @@
 // Meta Top 30 Batch 4B skill SideEffects:
 // 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, devilCurseLayers, addDevilCurse} from './ops.mjs';
+export {devilCurseLayers, addDevilCurse};
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
@@ -51,11 +52,6 @@ export const META_BATCH4B_SHAPES = {
   2422: '',
   2592: 'nn',
   2593: '',
-  // 湮灭之主·咤克斯 (4762)
-  698: 'cD',
-  803: 'cDftn',
-  2295: '',
-  2296: '',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
@@ -83,18 +79,6 @@ export function starDialTicks(f) {
 }
 export function isStarDialReturning(f) {
   return f?.traitState?.['star:returning']?.a === 1;
-}
-export function devilCurseLayers(f) {
-  return Math.max(0, f?.traitState?.['counter:devilCurse']?.n ?? 0);
-}
-export function addDevilCurse(f, delta, log) {
-  if (!(delta > 0)) return 0;
-  const st = ensureTs(f);
-  const rec = st['counter:devilCurse'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  rec.n += delta;
-  st['counter:devilCurse'] = rec;
-  log?.(`${f.name} 获得 ${delta} 层「魔王咒怨」（当前 ${rec.n} 层）`);
-  return rec.n;
 }
 
 function statByClientCode(f, code) {
@@ -458,58 +442,6 @@ export function buildMetaBatch4B(h) {
         putStatus(c, 'foe', 9, null); // 石化
       },
     },
-
-    // =================== 湮灭之主·咤克斯 (4762) ===================
-    698: after((c, a) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
-        const foeSide = c.state.fighters.indexOf(c.target);
-        if (foeSide >= 0) {
-          ensureSideState(c.state, foeSide).entryStatusChance = {chance: a[0], statusId: eng(a[1])};
-        }
-      }
-    }),
-    803: after((c, a) => {
-      const sid = eng(a[1]);
-      if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
-      h.skillHeal(c, c.self, Math.floor(c.self.maxHp / Math.max(1, a[2])));
-      h.grantTurn(c.self, 803, a[3], {spec: {op: 'incoming', kind: 'attack', cap: a[4]}});
-    }),
-    2295: {hooks: ['skillEffect'], apply(c) {
-      // 绝灭·万物哀鸣: 废除此技能、回满对手血、耗尽全部PP转为魔王咒怨；层数>5直接秒杀对手!
-      // engine.mjs 在 finally 中才扣除本次技能的 1 PP，此处 c.slot.pp 仍包含本次未扣的 PP，不再 +1
-      const pp = Math.max(0, c.slot?.pp ?? 0);
-      if (c.slot) { c.slot.pp = 0; c.slot.maxPp = 0; c.slot.locked = true; }
-      if (c.self) {
-        c.self.traitState ??= {};
-        c.self.traitState['zax:fifthLocked'] = {k: 'mark', a: 1, p: 0, l: 1, b: c.state?.round ?? 0, e: 0};
-      }
-      if (c.target.hp > 0) c.target.hp = c.target.maxHp;
-      const layers = pp ? addDevilCurse(c.self, pp, c.log) : devilCurseLayers(c.self);
-      if (layers > 5 && c.target.hp > 0) {
-        c.log(`${c.self.name} 魔王咒怨（${layers} 层 > 5）触发绝灭秒杀！`);
-        const killed = c.instantKill?.(c.target);
-        if (!killed && c.target.hp > 0 && c.strike) {
-          const team = c.state.teams?.[1 - c.side] ?? [c.target];
-          c.strike.fallbackFloor = team.reduce((sum, m) => sum + (m.vanished ? 0 : m.maxHp), 0);
-        }
-      }
-    }},
-    2296: after((c) => {
-      if (!c.state?.teams) return;
-      const foeSide = c.state.fighters.indexOf(c.target);
-      if (foeSide < 0) return;
-      const lowest = c.state.teams[foeSide].filter(m => m.hp > 0).sort((x, y) => x.maxHp - y.maxHp)[0];
-      if (lowest && lowest.maxHp < c.self.maxHp) {
-        const diff = c.self.maxHp - lowest.maxHp;
-        lowest.maxHp += diff;
-        lowest.hp += diff;
-        const cut = Math.min(50, diff);
-        for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) {
-          lowest.stats[k] = Math.max(1, lowest.stats[k] - cut);
-        }
-        c.log(`${c.self.name} 限界归无：${lowest.name} 体力上限同步 +${diff}，其余能力 -${cut}`);
-      }
-    }),
   };
 }
 

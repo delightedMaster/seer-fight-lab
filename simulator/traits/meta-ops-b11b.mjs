@@ -478,3 +478,5 @@ registerRule(RULE_CHANNELS.BLOCKS_SWITCH, 'b11b:yingzhengLock',
   ({ fighter, state }) => Boolean(state && yingzhengIsSelfSwitchBlocked(fighter, state)), { priority: 30 });
 registerRule(RULE_CHANNELS.CAP_FOE_PRIORITY_TO_SELF, 'b11b:yingzheng',
   ({ self, foe, state }) => yingzhengCapsFoePriority(self, foe, state), { priority: 10 });
+registerRule(RULE_CHANNELS.FORCE_CRIT, 'b11b:yingzhengJunlin',
+  ({ fighter, state }) => yingzhengHasJunlinMustHitCrit(fighter, state), { priority: 50 });

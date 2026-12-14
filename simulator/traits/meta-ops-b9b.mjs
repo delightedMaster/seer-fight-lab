@@ -703,3 +703,9 @@ registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b9b:xieyan',
   ({ fighter, battle, activeToxic }) => (battle?.boss ?? 0) === 0 && xieyanBlocksStatus(fighter, battle, { isActiveToxic: activeToxic }), { priority: 90 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b9b:xieyan',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && xieyanBlocksStatDown(fighter, battle), { priority: 80 });
+registerRule(RULE_CHANNELS.IMMUNE_PINK, 'b9b:xieyan',
+  ({ fighter, state, channel, log }) => {
+    if (!xieyanBlocksPink(fighter, state, channel)) return false;
+    log?.(`${fighter.name} 形态免疫了本次${channel === 'percent' ? '百分比' : '固定'}伤害`);
+    return true;
+  }, { priority: 20 });

@@ -580,3 +580,5 @@ registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b3b:lianzhu',
   ({ fighter, state }) => lianzhuBlocksHeal(state, fighter), { priority: 10 });
 registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b3b:leiyiAwakened',
   ({ self }) => Boolean(leiyiAwakenedOverrides(self)), { priority: 30 });
+registerRule(RULE_CHANNELS.FORCE_CRIT, 'b3b:leiyiAwaken',
+  ({ fighter }) => (fighter?.traitState?.['leiyi:awaken']?.l ?? 0) > 0, { priority: 20 });

@@ -14,16 +14,6 @@ export const META_BATCH2A_SHAPES = {
   2298: '',
   2299: '',
   2300: 'cD',
-  // 混元天尊 (3788)
-  1165: 'tt',
-  1215: 'd',
-  1256: 'nDnp',
-  1269: 'tf',
-  1328: 'cpcp',
-  1432: '',
-  1434: '',
-  1435: '',
-  1437: '',
   // 武心婵 (4500)
   1984: 'tp',
   1985: 'p',
@@ -76,16 +66,6 @@ export function evolveWudao(f, ctx) {
     ctx.log?.(`${f.name} 完成一次完整武道轨迹衍化，恢复全部 PP`);
   }
   return true;
-}
-
-// --- 混元天尊 辛 helpers ---
-export function isXinAlive(f) {
-  const rec = f?.traitState?.['xin:hp'];
-  return Boolean(rec && rec.a === 1 && rec.n > 0);
-}
-export function isXinDead(f) {
-  const rec = f?.traitState?.['xin:hp'];
-  return Boolean(rec && rec.a === 1 && rec.n <= 0);
 }
 
 // --- 武心婵 龙鳞 helpers ---
@@ -200,81 +180,6 @@ export function buildMetaBatch2A(h) {
       }
     }),
 
-    // --- 混元天尊 (3788) ---
-    1165: after((c, a) => {
-      h.grantTurn(c.self, 1165, a[0], {
-        spec: {op: 'onFoeAttackBlockStatus', blockTurns: a[1]},
-      });
-      c.log(`${c.self.name} ${a[0]} 回合内受攻击后令对手下 ${a[1]} 回合属性技能无效`);
-    }),
-    1215: after((c, a) => {
-      const cleared = c.clearShieldBarrier(c.target);
-      if ((cleared.shield + cleared.barrier) > 0) {
-        const mult = c.self.hp < c.target.hp ? 2 : 1;
-        h.buffAll(c, -a[0] * mult, c.target);
-      }
-    }),
-    1256: after((c, a) => {
-      if (c.dealt < a[0]) {
-        const sid = eng(a[1]);
-        if (sid && putStatus(c, 'foe', sid, null)) return true;
-      }
-      h.grantTurn(c.self, 1256, null, {
-        hits: a[2],
-        spec: {op: 'outgoingMul', a: 1 + a[3] / 100, attacksOnly: true, extra: true},
-      });
-      c.log(`${c.self.name} 下 ${a[2]} 次攻击技能伤害额外提升 ${a[3]}%`);
-    }),
-    1269: after((c, a) => {
-      h.grantTurn(c.self, 1269, a[0], {
-        spec: {op: 'onFoeAttackDrain', frac: a[1]},
-      });
-      c.log(`${c.self.name} ${a[0]} 回合内对手使用攻击技能时吸取其最大体力 1/${a[1]}`);
-    }),
-    1328: out((c, a) => {
-      const st = ensureTs(c.self);
-      const rec = st['counter:1328'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      const chance = Math.min(a[3], a[0] + rec.n * a[2]);
-      rec.n += 1;
-      st['counter:1328'] = rec;
-      if (roll(c, chance)) {
-        c.outgoingMul *= a[1];
-        c.log(`${c.self.name} 触发 ${chance}% 概率，本次伤害提升至 ${a[1]} 倍`);
-      }
-    }),
-    1432: after((c) => {
-      const chance = isXinDead(c.self) ? 100 : 50;
-      if (roll(c, chance)) {
-        const turns = c.movedFirst ? 2 : 3;
-        c.self.effects.push({id: 821, kind: 'round', turns, hits: null, shield: null, bind: 'self'});
-        c.log(`${c.self.name} 2 回合内回合类效果无法被消除`);
-      }
-    }),
-    1434: after((c) => {
-      if (isXinDead(c.self)) {
-        h.grantTurn(c.self, 1434, null, {hits: 1, spec: {op: 'incoming', kind: 'attack', pct: 50}});
-        c.log(`${c.self.name} 辛已死亡，下 1 次受到的攻击伤害减少 50%`);
-      }
-    }),
-    1435: after((c) => {
-      if (isXinAlive(c.self) && reverseSelfStatDown(c)) {
-        h.grantTurn(c.target, 1435, 2, {spec: {op: 'blockStatus', chance: 100}});
-        c.log(`${c.self.name} 反转成功，${c.target.name} 2 回合内属性技能无效`);
-      }
-    }),
-    1437: {
-      hooks: ['outgoing', 'afterAttack'],
-      apply(c) {
-        if (c.hook === 'outgoing') {
-          if (isXinDead(c.self)) applyOutgoingAmp(c, 50, true);
-        } else if (c.hook === 'afterAttack') {
-          if (isXinAlive(c.self) && c.dealt > 0 && c.self.hp > 0) {
-            const g = h.skillHeal(c, c.self, Math.floor(c.dealt * 0.5));
-            if (g > 0) c.log(`${c.self.name} 辛存活，将 50% 攻击伤害转化为 ${g} 点体力`);
-          }
-        }
-      },
-    },
 
     // --- 武心婵 (4500) ---
     1984: after((c, a) => {
