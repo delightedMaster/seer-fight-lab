@@ -675,6 +675,150 @@ console.log('AURA_EXPIRY_AND_SWITCH_OK');
         self.assertLess(max_pdiff, 1e-5)
         self.assertLess(abs(results[True]["search_win_prob"] - results[False]["search_win_prob"]), 1e-5)
 
+    def test_enemy_fainted_free_forced_switch_before_simultaneous_turn(self) -> None:
+        """When enemy active pet is KO'd (`hp<=0`) while ours is alive, MCTS & 1ply/2ply must
+        resolve enemy's FREE forced switch BEFORE the simultaneous battle turn (Loss #6 T29 regression).
+        """
+        import subprocess
+
+        js_code = r"""
+import assert from 'node:assert/strict';
+import {createTranslatorContext, translateLiveSnapshot} from './rl/translate.mjs';
+import {createSearchSession, hasPendingRootFoeForcedSwitch} from './rl/online_search.mjs';
+
+const ctx = createTranslatorContext();
+
+// Synthetic battle right after we KO'd enemy pet[0] (hp=0), while enemy still has living pet[1] & pet[2],
+// and we have a healthy active pet[0] + a 10 HP bench pet[1].
+const battle = {
+  battle_id: 99429,
+  be_challenged: 0,
+  players: {
+    player: {
+      suit: {id: 447, name: '晨曦之星战甲'},
+      pets: [
+        {pet_id: 3586, catch_time: 1001, name: '战之狂热·英卡洛斯', level: 100, hp: 1000, max_hp: 1110, skills: []},
+        {pet_id: 3577, catch_time: 1002, name: '光之惩戒·英卡洛斯', level: 100, hp: 10, max_hp: 881, skills: []},
+        {pet_id: 3711, catch_time: 1003, name: '圣光莫妮卡', level: 100, hp: 1032, max_hp: 1032, skills: []},
+      ],
+    },
+    enemy: {
+      suit: {id: 447, name: '晨曦之星战甲'},
+      pets: [
+        {pet_id: 4840, catch_time: 2001, name: '霞冠·星礼', level: 100, hp: 0, max_hp: 1100, skills: []},
+        {pet_id: 3541, catch_time: 2002, name: '魔灵王·斯摩亚蒂', level: 100, hp: 988, max_hp: 988, skills: []},
+        {pet_id: 4676, catch_time: 2003, name: '神觉·米斯蒂克', level: 100, hp: 1165, max_hp: 1165, skills: []},
+      ],
+    },
+  },
+  events: [{type: 'battle_start'}, {type: 'battle_begin', player_pet: 3586, enemy_pet: 4840}],
+  turns: [
+    {
+      turn: 1,
+      actions: [
+        {action_type: 'skill', side: 'player', attacker_pet_id: 3586, target_pet_id: 4840, skill_id: 38119, skill_name: '虐饕伏苍斩', damage: 1100, attacker_hp: 1000, target_hp: 0, target_fainted: true},
+      ],
+      hp: {
+        player: {pet_id: 3586, hp: 1000, max_hp: 1110},
+        enemy: {pet_id: 4840, hp: 0, max_hp: 1100},
+      },
+      state: {
+        player: {pet_id: 3586, hp: 1000, max_hp: 1110},
+        enemy: {pet_id: 4840, hp: 0, max_hp: 1100},
+      },
+    },
+  ],
+};
+
+translateLiveSnapshot(battle, ctx, {side: 'player', obsMode: 'live'});
+const {state, liveView} = ctx._lastLive;
+assert.equal(hasPendingRootFoeForcedSwitch(state, 0), true, 'enemy active hp=0 with alive bench must be detected');
+
+function uniformEval(obsList, switchPref = null) {
+  const probs = [];
+  const values = [];
+  for (const obs of obsList) {
+    const mask = obs.mask;
+    const p = new Array(mask.length).fill(0);
+    const legal = [];
+    for (let i = 0; i < mask.length; i++) if (mask[i]) legal.push(i);
+    if (switchPref && legal.every(a => a >= 7)) {
+      let s = 0;
+      for (const a of legal) { p[a] = switchPref[a] ?? 0.1; s += p[a]; }
+      for (const a of legal) p[a] /= (s || 1);
+    } else {
+      for (const a of legal) p[a] = 1 / Math.max(1, legal.length);
+    }
+    probs.push(p);
+    values.push(0.0);
+  }
+  return {probs, values};
+}
+
+// 1. MCTS mode: must first emit mcts_root_foe_switch_both, stratified-assign both enemy bench pets across 2 worlds,
+//    then evaluate opponent attacks in mcts_root_foe (so enemy attacks on the SAME turn!).
+const mctsSess = createSearchSession(state, liveView, 0, ctx, {
+  mode: 'mcts',
+  numWorlds: 2,
+  simulations: 32,
+  waveSize: 8,
+  maxDepth: 2,
+  seed: 42,
+});
+let step = mctsSess.start();
+assert.equal(step.done, false);
+assert.equal(step.stage, 'mcts_root_foe_switch_both');
+assert.equal(step.obs.length, 3, '1 self obs + 2 foe forced-switch obs');
+// Foe forced-switch obs masks must ONLY allow switch actions (>=7)
+for (const foeObs of step.obs.slice(1)) {
+  const foeLegal = foeObs.mask.map((ok, i) => (ok ? i : -1)).filter(i => i >= 0);
+  assert.ok(foeLegal.length >= 2 && foeLegal.every(a => a >= 7), `foe switch obs must only allow switch actions, got ${foeLegal}`);
+}
+// Give 60% to slot 1 (action 8: 魔灵王) and 40% to slot 2 (action 9: 米斯蒂克) -> stratified across 2 worlds picks BOTH!
+step = mctsSess.advance(uniformEval(step.obs, {8: 0.6, 9: 0.4}));
+assert.equal(step.done, false);
+assert.equal(step.stage, 'mcts_root_foe');
+assert.equal(step.obs.length, 2, '2 foe battle-phase obs after free forced switch');
+for (const foeBattleObs of step.obs) {
+  const foeLegal = foeBattleObs.mask.map((ok, i) => (ok ? i : -1)).filter(i => i >= 0);
+  assert.ok(foeLegal.some(a => a < 5), `after free forced switch, enemy must be able to attack on same turn! got ${foeLegal}`);
+}
+while (!step.done) {
+  step = mctsSess.advance(uniformEval(step.obs));
+}
+assert.equal(step.result.applied, true);
+assert.equal(step.result.stats.root_foe_forced_switch, true);
+assert.equal(step.result.foe_forced_switches.length, 2);
+assert.notEqual(step.result.foe_forced_switches[0], step.result.foe_forced_switches[1], 'stratified worlds must cover top-2 replacements');
+assert.ok(step.result.principal_variation[0]?.startsWith('敌死切:'), `PV must show enemy death-switch prefix: ${step.result.principal_variation}`);
+
+// 2. 1ply mode: must also run eval_root_foe_switch_both -> eval_root_foe -> eval_ply1 cleanly!
+const ply1Sess = createSearchSession(state, liveView, 0, ctx, {
+  mode: '1ply',
+  numWorlds: 2,
+  seed: 42,
+});
+step = ply1Sess.start();
+assert.equal(step.stage, 'eval_root_foe_switch_both');
+step = ply1Sess.advance(uniformEval(step.obs, {8: 0.6, 9: 0.4}));
+assert.equal(step.stage, 'eval_root_foe');
+while (!step.done) {
+  step = ply1Sess.advance(uniformEval(step.obs));
+}
+assert.equal(step.result.applied, true);
+console.log('ENEMY_FAINTED_FREE_FORCED_SWITCH_OK');
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", js_code],
+            cwd=str(RL_DIR.parent),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"JS enemy-fainted switch test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("ENEMY_FAINTED_FREE_FORCED_SWITCH_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

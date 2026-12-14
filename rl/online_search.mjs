@@ -22,8 +22,13 @@ import {
   isPlayableMonsterId,
   skillPools,
   getMoveById,
+  canUseMoveSlot,
 } from '../simulator/engine.mjs';
+import {STATUS_DEFS} from '../simulator/statuses.mjs';
 import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
+import {leiyiAwakenedOverrides} from '../simulator/traits/meta-ops-b3b.mjs';
+import {hasBafangZhenwudi, isDuelImmobilized} from '../simulator/traits/meta-ops-b4b.mjs';
+import {isWuweiSoul} from '../simulator/traits/meta-ops-b8.mjs';
 import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {
@@ -705,30 +710,215 @@ function terminalWinProb(result, sideIdx) {
   return 0.5;
 }
 
-function selectTopActions(probs, mask, maxK, {ensureDiversity = false, sim = null, sideIdx = 0} = {}) {
+// Spirits whose soul/trait may self-cleanse control statuses at turnStart/actionStart before move execution.
+const TURN_START_SELF_CLEANSE_IDS = new Set([
+  3432, // 柯尔霍德 (highMark turnStart)
+  3711, // 圣光莫妮卡
+  3741, // 上古魔尊·库贝萨 (turnStart)
+  4004, // 圣光格劳瑞 (glEntryAtkConvert)
+  4354, // 狂沙之主·萨特 (<1/2 HP turnStart)
+  4677, // 星辰万象·天启星魂 (performStarQi)
+  4797, // 帝弑001
+  4911, // 星光·艾欧丽娅
+  4920, // 光螳螂 (gtBlessArmedRound)
+  4950, // 帝皇之戎 (dihuangRole===0)
+  5000, // 圣灵谱尼
+]);
+
+// Spirits with meaningful <1/2 HP passives where keeping a 0-heal pass (a6) distinct from +250HP (a5) can matter.
+const LOW_HP_PASSIVE_SOUL_IDS = new Set([
+  3541, // 魔灵王·斯摩亚蒂
+  3577, // 光之惩戒·英卡洛斯
+  3741, // 上古魔尊·库贝萨
+  4354, // 狂沙之主·萨特
+  4903, // 帝戮
+  4950, // 帝皇之戎
+]);
+
+function getMoveSlotForAction(fighter, actionIdx) {
+  if (!fighter?.moves?.length || actionIdx < 0 || actionIdx > 4) return null;
+  if (actionIdx === 4) return fighter.moves.find(m => m.fifth) || null;
+  const reg = fighter.moves.filter(m => !m.fifth);
+  return reg[actionIdx] || null;
+}
+
+function getMoveCategoryForAction(fighter, actionIdx, moveById) {
+  const slot = getMoveSlotForAction(fighter, actionIdx);
+  if (!slot) return 0;
+  const mv = moveById?.get?.(slot.id);
+  return Number(mv?.Category ?? 0);
+}
+
+function hasGuaranteedControlSkip(self, foe) {
+  if (!self) return false;
+  if (TURN_START_SELF_CLEANSE_IDS.has(self.monsterId)) return false;
+  if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'starEmperorBlessing')) {
+    return false;
+  }
+  // Non-wakeable control statuses only (exclude id=8 睡眠 which wakes up on incoming attack hit!)
+  const hasNonWakeControl = (self.statuses || []).some(
+    s => s && (s.turns == null || s.turns > 0) && STATUS_DEFS[s.id]?.control && s.id !== 8,
+  );
+  if (hasNonWakeControl) return true;
+  const hasImmobilize = (self.effects || []).some(e => {
+    if (!e || e.delay || !(e.turns == null || e.turns > 0)) return false;
+    if (e.spec?.op === 'immobilize') return true;
+    if (e.spec?.op === 'immobilizeIfStatus') {
+      const sid = e.spec.statusId;
+      return sid != null && (self.statuses || []).some(s => s.id === sid && (s.turns == null || s.turns > 0));
+    }
+    return false;
+  });
+  if (hasImmobilize) return true;
+  return isDuelImmobilized(self, foe, canUseMoveSlot);
+}
+
+function hasNonConsumableRoundBlockStatus(self, foe, sim) {
+  if (!self) return false;
+  if (hasBafangZhenwudi(self) || leiyiAwakenedOverrides(self) || isWuweiSoul(self, sim)) return false;
+  const isPermRoundBlock = (e, expectFoe) => (
+    e && !e.delay && !e.countBased && e.hits == null
+    && (e.turns == null || e.turns > 0)
+    && e.spec?.op === 'blockStatus'
+    && (e.spec.chance ?? 100) >= 100
+    && e.spec.left == null
+    && (expectFoe ? e.spec.actsOn === 'foe' : e.spec.actsOn !== 'foe')
+  );
+  return (self.effects || []).some(e => isPermRoundBlock(e, false))
+    || (foe?.effects || []).some(e => isPermRoundBlock(e, true));
+}
+
+function isAllMovesFullPp(self, moveById) {
+  if (!self?.moves?.length) return false;
+  let checked = 0;
+  for (const slot of self.moves) {
+    if (!slot || slot.locked) continue;
+    const maxPp = slot.maxPp != null ? slot.maxPp : (moveById?.get?.(slot.id)?.MaxPP ?? 0);
+    if (maxPp <= 0) continue;
+    checked++;
+    if ((slot.pp ?? 0) < maxPp) return false;
+  }
+  return checked > 0;
+}
+
+/**
+ * Search-time Equivalence-Class Action Deduplication.
+ * Preserves RL `getLegalActionMask` untouched while collapsing deterministically equivalent
+ * or strictly dominated actions in search candidates so `maxK` slots cover distinct tactics
+ * (especially bench switches under control / duel / charm / round-blockStatus).
+ */
+export function selectTopActions(
+  probs,
+  mask,
+  maxK,
+  {ensureDiversity = false, sim = null, sideIdx = 0, moveById = null} = {},
+) {
   const legal = [];
   for (let a = 0; a < mask.length; a++) {
     if (mask[a]) legal.push(a);
   }
   if (legal.length <= 1) return legal;
   legal.sort((a, b) => (probs[b] ?? 0) - (probs[a] ?? 0));
-  if (legal.length <= maxK) return legal;
 
-  const picked = legal.slice(0, maxK);
+  let candidates = legal;
+  let collapsedControl = false;
+
+  if (sim && sim.phase === 'battle') {
+    const self = sim.fighters?.[sideIdx];
+    const foe = sim.fighters?.[1 - sideIdx];
+    if (self) {
+      candidates = [...legal];
+
+      // 1. Guaranteed control / immobilize / duel-immobilize -> all skills skip identically
+      const skillActs = candidates.filter(a => a < 5);
+      if (skillActs.length > 1 && hasGuaranteedControlSkip(self, foe)) {
+        collapsedControl = true;
+        if (foe?.monsterId === 3613 && moveById) {
+          // 3613 芳馨·茉蕊儿 branches on attack vs status move at turnStart: keep <=1 atk + <=1 status
+          const repAtk = skillActs.find(a => {
+            const cat = getMoveCategoryForAction(self, a, moveById);
+            return cat === 1 || cat === 2;
+          });
+          const repSt = skillActs.find(a => getMoveCategoryForAction(self, a, moveById) === 4);
+          const keep = new Set([repAtk, repSt].filter(x => x != null));
+          if (keep.size === 0) keep.add(skillActs[0]);
+          candidates = candidates.filter(a => a >= 5 || keep.has(a));
+        } else {
+          const rep = skillActs[0];
+          candidates = candidates.filter(a => a >= 5 || a === rep);
+        }
+      } else if (skillActs.length > 1) {
+        // 2a. 骑士决斗强制转第五 (aiou:duelConvertFifth): a0..a3 all become a4
+        if (self.traitState?.['aiou:duelConvertFifth']?.a === 1 && candidates.includes(4)) {
+          candidates = candidates.filter(a => a >= 4);
+        }
+        // 2b. 4808 米修莉入魅: all skills convert to 13749 摸摸 (keep 1 highest-PP slot to spare core PP)
+        else if (self.traitState?.mxCharmed && foe?.monsterId === 4808 && foe.hp > 0) {
+          let bestRep = skillActs[0];
+          let bestPp = getMoveSlotForAction(self, bestRep)?.pp ?? 0;
+          for (let k = 1; k < skillActs.length; k++) {
+            const pp = getMoveSlotForAction(self, skillActs[k])?.pp ?? 0;
+            if (pp > bestPp) {
+              bestPp = pp;
+              bestRep = skillActs[k];
+            }
+          }
+          candidates = candidates.filter(a => a >= 5 || a === bestRep);
+        }
+        // 3. Non-consumable 100% round blockStatus aura: collapse >=2 status moves to 1 rep & deprioritize if crowded
+        else if (moveById && hasNonConsumableRoundBlockStatus(self, foe, sim)) {
+          const statusActs = candidates.filter(a => a < 5 && getMoveCategoryForAction(self, a, moveById) === 4);
+          if (statusActs.length > 0) {
+            const repSt = statusActs[0];
+            if (statusActs.length > 1) {
+              candidates = candidates.filter(a => !statusActs.includes(a) || a === repSt);
+            }
+            // If there are enough non-blocked actions to fill maxK, push the blocked status rep to the back
+            const nonBlocked = candidates.filter(a => a !== repSt);
+            if (nonBlocked.length >= maxK) {
+              candidates = [...nonBlocked, repSt];
+            }
+          }
+        }
+      }
+
+      // 4. Strictly dominated redundant potions (a5 HP vs a6 PP share identical non-skill pass timing)
+      if (candidates.includes(5) && candidates.includes(6)) {
+        const fullHp = (self.maxHp ?? 0) > 0 && (self.hp ?? 0) >= self.maxHp;
+        const fullPp = isAllMovesFullPp(self, moveById);
+        if (fullHp && fullPp) {
+          // Both are identical 0-effect pass turns: keep the higher-prior one
+          const drop = (probs[5] ?? 0) >= (probs[6] ?? 0) ? 6 : 5;
+          candidates = candidates.filter(a => a !== drop);
+        } else if (fullHp && !fullPp) {
+          // a6 strictly dominates a5 (identical pass + restores PP, zero downside)
+          candidates = candidates.filter(a => a !== 5);
+        } else if (!fullHp && fullPp && !LOW_HP_PASSIVE_SOUL_IDS.has(self.monsterId)) {
+          // a5 strictly dominates a6 (identical pass + heals 250 HP; a6 restores 0 PP)
+          candidates = candidates.filter(a => a !== 6);
+        }
+      }
+    }
+  }
+
+  if (candidates.length <= maxK) return candidates;
+
+  const picked = candidates.slice(0, maxK);
   if (ensureDiversity && sim && sim.phase === 'battle') {
     const hasSkill = picked.some(a => a < 5);
     const hasSwitch = picked.some(a => a >= 7);
-    if (!hasSkill) {
-      const sk = legal.find(a => a < 5);
+    if (!hasSkill && !collapsedControl) {
+      const sk = candidates.find(a => a < 5);
       if (sk != null) picked[picked.length - 1] = sk;
     }
     if (!hasSwitch) {
-      const sw = legal.find(a => a >= 7 && (probs[a] ?? 0) >= 0.015);
+      const swThresh = collapsedControl ? 0.002 : 0.015;
+      const sw = candidates.find(a => a >= 7 && (probs[a] ?? 0) >= swThresh);
       if (sw != null) picked[picked.length - 1] = sw;
     }
     const f = sim.fighters?.[sideIdx];
     const lowPp = f && (f.moves || []).some(m => (m.pp ?? 0) <= 1);
-    if (lowPp && legal.includes(6) && !picked.includes(6) && (probs[6] ?? 0) >= 0.01) {
+    if (lowPp && candidates.includes(6) && !picked.includes(6) && (probs[6] ?? 0) >= 0.01) {
       picked[picked.length - 1] = 6;
     }
   }
@@ -754,6 +944,88 @@ function stepWorld(sim, mem, sideIdx, myActIdx, oppActIdx, data, moveById, seed,
     commitPostStepMemory(nextMem, preSnap, nextSim);
   }
   return {sim: nextSim, mem: nextMem};
+}
+
+/**
+ * True when our active pet is alive while the opponent's active pet has fainted (`hp <= 0`)
+ * and still has at least one living bench replacement.
+ *
+ * In Seer's live Peak 6v6 protocol, the server hides the opponent's forced replacement (`s2c 2407`)
+ * until both sides commit their turn actions (123/123 live captures). That replacement is FREE
+ * (does not consume the opponent's turn action), so search worlds must resolve the opponent's
+ * forced switch BEFORE simulating the simultaneous battle turn — otherwise `stepBattle` in
+ * `phase='battle'` treats the opponent's switch as a voluntary switch that skips their attack!
+ */
+export function hasPendingRootFoeForcedSwitch(state, sideIdx) {
+  const foeIdx = 1 - sideIdx;
+  if (!state || state.result || !isTeamBattle(state)) return false;
+  if (state.phase === 'switch' && state.pendingSwitch?.[sideIdx]) return false;
+  const selfF = state.fighters?.[sideIdx] ?? state.teams?.[sideIdx]?.[state.active?.[sideIdx]];
+  const foeF = state.fighters?.[foeIdx] ?? state.teams?.[foeIdx]?.[state.active?.[foeIdx]];
+  if (!selfF || selfF.hp <= 0 || !foeF || foeF.hp > 0) return false;
+  const foeTeam = state.teams?.[foeIdx] || [];
+  return foeTeam.some((m, idx) => idx !== state.active?.[foeIdx] && m && m.hp > 0);
+}
+
+/** Put sampled worlds into opponent-only forced-switch phase so the opponent NN evaluates bench replacements. */
+export function prepareWorldsForRootFoeSwitch(worlds, foeIdx) {
+  for (const wd of worlds) {
+    wd.sim.phase = 'switch';
+    wd.sim.pendingSwitch = [false, false];
+    wd.sim.pendingSwitch[foeIdx] = true;
+  }
+}
+
+/**
+ * Stratified deterministic assignment of opponent free forced-switch replacements across worlds,
+ * then execute the free `phase='switch'` transition so every world enters `phase='battle'` with
+ * a live opponent fighter ready to attack on the same turn.
+ */
+export function applyRootFoeForcedSwitches(worlds, foeSwitchProbsList, sideIdx, ctx, baseSeed, meanRoll) {
+  const foeIdx = 1 - sideIdx;
+  const W = worlds.length;
+  const chosenPets = [];
+  for (let w = 0; w < W; w++) {
+    const wd = worlds[w];
+    const probs = foeSwitchProbsList[w] || [];
+    const mask = getLegalActionMask(wd.sim, foeIdx);
+    const legal = [];
+    for (let a = 7; a < mask.length; a++) {
+      if (mask[a]) legal.push({a, p: Math.max(1e-6, Number(probs[a] ?? 0))});
+    }
+    if (!legal.length) {
+      wd.sim.phase = 'battle';
+      wd.sim.pendingSwitch = [false, false];
+      chosenPets.push('');
+      continue;
+    }
+    legal.sort((x, y) => y.p - x.p || x.a - y.a);
+    const totalP = legal.reduce((acc, x) => acc + x.p, 0) || 1;
+    const u = (w + 0.5) / Math.max(1, W);
+    let acc = 0;
+    let chosenAct = legal[0].a;
+    for (const item of legal) {
+      acc += item.p / totalP;
+      if (u <= acc + 1e-12) {
+        chosenAct = item.a;
+        break;
+      }
+    }
+    const stepSeed = (baseSeed + w * 13007 + chosenAct * 97 + 53) >>> 0;
+    const {sim: nextSim, mem: nextMem} = stepWorld(
+      wd.sim, wd.mem, sideIdx, -1, chosenAct, ctx.data, ctx.moveById, stepSeed, meanRoll, true,
+    );
+    const newFoeName = nextSim.fighters?.[foeIdx]?.name || '';
+    worlds[w] = {
+      sim: nextSim,
+      mem: nextMem,
+      seed: nextSim.rng,
+      foeForcedSwitch: chosenAct,
+      foeForcedPetName: newFoeName,
+    };
+    chosenPets.push(newFoeName);
+  }
+  return chosenPets;
 }
 
 function describeActionBrief(sim, sideIdx, actIdx, moveById) {
@@ -847,6 +1119,7 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
   let rootProbsSelf = options.rootProbsSelf ? Array.from(options.rootProbsSelf) : null;
   let rootVal = options.rootVal != null ? Number(options.rootVal) : null;
   let worlds = null;
+  let rootFoeForcedSwitch = false;
   let roots = [];
   let rootCandA = [];
   let pendingLeaves = []; // [{parent, i, j, wIdx, sim, mem, depth, paths: [path...], obsSelfIdx, obsFoeIdx}]
@@ -926,11 +1199,13 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
         ensureDiversity: isRoot,
         sim,
         sideIdx,
+        moveById: ctx.moveById,
       });
       candB = selectTopActions(pOpp, maskB, maxKB, {
         ensureDiversity: isRoot,
         sim,
         sideIdx: foeIdx,
+        moveById: ctx.moveById,
       });
     }
     if (!candA.length) candA = [-1];
@@ -1353,6 +1628,10 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
         bpOppPool: options.bpOppPool || null,
         seed: baseSeed,
       });
+      rootFoeForcedSwitch = hasPendingRootFoeForcedSwitch(state, sideIdx);
+      if (rootFoeForcedSwitch) {
+        prepareWorldsForRootFoeSwitch(worlds, foeIdx);
+      }
 
       const obsBatch = [];
       const needSelf = rootProbsSelf == null || rootVal == null;
@@ -1360,7 +1639,8 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
         const lvSelf = obsMode === 'live' ? liveView : null;
         obsBatch.push(encodeObservation(state, sideIdx, encCtx, lvSelf));
       }
-      const needFoeEval = !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
+      const needFoeEval = rootFoeForcedSwitch
+        || !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
       if (needFoeEval) {
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
@@ -1375,12 +1655,15 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
           ensureDiversity: state.phase === 'battle',
           sim: worlds[0].sim,
           sideIdx,
+          moveById: ctx.moveById,
         });
         roots = worlds.map(wd => createNode(wd.sim, wd.mem, rootProbsSelf, [], baseWp, 0, true, rootCandA));
         return collectNextWave();
       }
 
-      stage = needSelf ? 'mcts_root_both' : 'mcts_root_foe';
+      stage = rootFoeForcedSwitch
+        ? (needSelf ? 'mcts_root_foe_switch_both' : 'mcts_root_foe_switch')
+        : (needSelf ? 'mcts_root_both' : 'mcts_root_foe');
       stats.nn_batches++;
       stats.nn_states += obsBatch.length;
       return {done: false, stage, obs: obsBatch};
@@ -1389,6 +1672,32 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
     advance(evalBatch) {
       const probsList = evalBatch?.probs || [];
       const valuesList = evalBatch?.values || [];
+
+      if (stage === 'mcts_root_foe_switch_both' || stage === 'mcts_root_foe_switch') {
+        const tSim0 = performance.now();
+        let off = 0;
+        if (stage === 'mcts_root_foe_switch_both') {
+          rootProbsSelf = Array.from(probsList[0] || []);
+          rootVal = Number(valuesList[0] ?? 0);
+          off = 1;
+        }
+        const foeSwitchProbs = [];
+        for (let w = 0; w < worlds.length; w++) {
+          foeSwitchProbs.push(probsList[off + w] ? Array.from(probsList[off + w]) : []);
+        }
+        applyRootFoeForcedSwitches(worlds, foeSwitchProbs, sideIdx, ctx, baseSeed, meanRoll);
+        stats.sim_steps += worlds.length;
+        const obsBatch = [];
+        for (let w = 0; w < worlds.length; w++) {
+          const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
+          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+        }
+        stats.sim_ms += performance.now() - tSim0;
+        stage = 'mcts_root_foe';
+        stats.nn_batches++;
+        stats.nn_states += obsBatch.length;
+        return {done: false, stage, obs: obsBatch};
+      }
 
       if (stage === 'mcts_root_both' || stage === 'mcts_root_foe') {
         let off = 0;
@@ -1402,6 +1711,7 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
           ensureDiversity: state.phase === 'battle',
           sim: worlds[0].sim,
           sideIdx,
+          moveById: ctx.moveById,
         });
         roots = worlds.map((wd, w) => {
           const pOpp = probsList[off + w] ? Array.from(probsList[off + w]) : [];
@@ -1448,6 +1758,9 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         selectTopActions,
         stepWorld,
         describeActionBrief,
+        hasPendingRootFoeForcedSwitch,
+        prepareWorldsForRootFoeSwitch,
+        applyRootFoeForcedSwitches,
       },
       options,
     );
@@ -1508,6 +1821,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
   let rootProbsSelf = options.rootProbsSelf ? Array.from(options.rootProbsSelf) : null;
   let rootVal = options.rootVal != null ? Number(options.rootVal) : null;
   let worlds = null;
+  let rootFoeForcedSwitch = false;
   let candA = [];
   let candB = [];
   let rootOppProbs = new Array(numActions).fill(0);
@@ -1668,6 +1982,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       ensureDiversity: true,
       sim: worlds[0].sim,
       sideIdx,
+      moveById: ctx.moveById,
     });
 
     const needSelfSwitch = state.phase === 'switch' && Boolean(state.pendingSwitch?.[sideIdx]);
@@ -1687,6 +2002,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         ensureDiversity: state.phase === 'battle',
         sim: worlds[0].sim,
         sideIdx: foeIdx,
+        moveById: ctx.moveById,
       });
       if (candB.length === 0) candB = [-1];
     }
@@ -1849,8 +2165,18 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
           candB2 = selectTopActions(nd.p1Opp, maskB2, Math.min(2, ply2TopB));
         }
       } else {
-        candA2 = selectTopActions(nd.p1Self, maskA2, ply2TopA);
-        candB2 = selectTopActions(nd.p1Opp, maskB2, ply2TopB);
+        candA2 = selectTopActions(nd.p1Self, maskA2, ply2TopA, {
+          ensureDiversity: false,
+          sim: s1,
+          sideIdx,
+          moveById: ctx.moveById,
+        });
+        candB2 = selectTopActions(nd.p1Opp, maskB2, ply2TopB, {
+          ensureDiversity: false,
+          sim: s1,
+          sideIdx: foeIdx,
+          moveById: ctx.moveById,
+        });
       }
       if (!candA2.length || !candB2.length) continue;
 
@@ -1988,6 +2314,10 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         bpOppPool: options.bpOppPool || null,
         seed: baseSeed,
       });
+      rootFoeForcedSwitch = hasPendingRootFoeForcedSwitch(state, sideIdx);
+      if (rootFoeForcedSwitch) {
+        prepareWorldsForRootFoeSwitch(worlds, foeIdx);
+      }
 
       const obsBatch = [];
       const needSelf = rootProbsSelf == null || rootVal == null;
@@ -1996,7 +2326,8 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         obsBatch.push(encodeObservation(state, sideIdx, encCtx, lvSelf));
       }
       // Evaluate opponent root perspective across sampled worlds
-      const needFoeEval = !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
+      const needFoeEval = rootFoeForcedSwitch
+        || !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
       if (needFoeEval) {
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
@@ -2008,7 +2339,9 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       if (obsBatch.length === 0) {
         return buildPly1Batch();
       }
-      stage = needSelf ? 'eval_root_both' : 'eval_root_foe';
+      stage = rootFoeForcedSwitch
+        ? (needSelf ? 'eval_root_foe_switch_both' : 'eval_root_foe_switch')
+        : (needSelf ? 'eval_root_both' : 'eval_root_foe');
       stats.nn_batches++;
       stats.nn_states += obsBatch.length;
       return {done: false, stage, obs: obsBatch};
@@ -2017,6 +2350,32 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
     advance(evalBatch) {
       const probsList = evalBatch?.probs || [];
       const valuesList = evalBatch?.values || [];
+
+      if (stage === 'eval_root_foe_switch_both' || stage === 'eval_root_foe_switch') {
+        const tSim0 = performance.now();
+        let off = 0;
+        if (stage === 'eval_root_foe_switch_both') {
+          rootProbsSelf = Array.from(probsList[0] || []);
+          rootVal = Number(valuesList[0] ?? 0);
+          off = 1;
+        }
+        const foeSwitchProbs = [];
+        for (let w = 0; w < worlds.length; w++) {
+          foeSwitchProbs.push(probsList[off + w] ? Array.from(probsList[off + w]) : []);
+        }
+        applyRootFoeForcedSwitches(worlds, foeSwitchProbs, sideIdx, ctx, baseSeed, meanRoll);
+        stats.sim_steps += worlds.length;
+        const obsBatch = [];
+        for (let w = 0; w < worlds.length; w++) {
+          const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
+          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+        }
+        stats.sim_ms += performance.now() - tSim0;
+        stage = 'eval_root_foe';
+        stats.nn_batches++;
+        stats.nn_states += obsBatch.length;
+        return {done: false, stage, obs: obsBatch};
+      }
 
       if (stage === 'eval_root_both' || stage === 'eval_root_foe') {
         let off = 0;

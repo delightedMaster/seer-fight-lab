@@ -105,17 +105,17 @@ class SearchConfig:
             cfg = cls(
                 mode="mcts", preset_name="mcts_fast",
                 num_worlds=2, top_a=6, top_b=5,
-                simulations=96, wave_size=16, max_depth=4,
+                simulations=160, wave_size=20, max_depth=5,
                 internal_top_a=3, internal_top_b=3,
                 c_puct_root=0.65, c_puct=0.85,
                 prior_weight=0.22, temp=0.06, nash_weight=0.65, risk_weight=0.15,
-                time_budget_ms=1500.0,
+                time_budget_ms=1600.0,
             )
         elif key in ("mcts", "mcts_std"):
             cfg = cls(
                 mode="mcts", preset_name="mcts",
-                num_worlds=4, top_a=6, top_b=5,
-                simulations=160, wave_size=16, max_depth=5,
+                num_worlds=3, top_a=6, top_b=5,
+                simulations=288, wave_size=24, max_depth=6,
                 internal_top_a=3, internal_top_b=3,
                 c_puct_root=0.65, c_puct=0.85,
                 prior_weight=0.22, temp=0.06, nash_weight=0.65, risk_weight=0.15,
@@ -125,11 +125,11 @@ class SearchConfig:
             cfg = cls(
                 mode="mcts", preset_name="mcts_deep",
                 num_worlds=3, top_a=6, top_b=5,
-                simulations=216, wave_size=24, max_depth=5,
+                simulations=432, wave_size=24, max_depth=6,
                 internal_top_a=3, internal_top_b=3,
                 c_puct_root=0.65, c_puct=0.85,
                 prior_weight=0.22, temp=0.06, nash_weight=0.65, risk_weight=0.15,
-                time_budget_ms=4000.0,
+                time_budget_ms=4200.0,
             )
         else:
             raise ValueError(

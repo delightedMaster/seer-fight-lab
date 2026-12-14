@@ -931,10 +931,36 @@ function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAllMoves =
         fighter._serverClearedTraitKeys.add('wuxin:scales');
       }
     }
+    const prevZyLd = fighter.monsterId === 4421 ? Number(fighter.traitState?.['zy:ld']?.n ?? 0) : 0;
     for (const [tk, tv] of Object.entries(traitState)) {
       fighter.traitState[tk] = structuredClone(tv);
       fighter._serverTs[tk] = structuredClone(tv);
       fighter._serverClearedTraitKeys.delete(tk);
+    }
+    // 4421 赤胆游龙·赵云: gaining 龙胆 (Sign 24) grants 2-turn high-priority soul status immunity (`zy:ldImm`)
+    // at battlePhaseEnd; tick it down on turns without a Longdan gain and clear on faint.
+    if (fighter.monsterId === 4421) {
+      const curZyLd = Number(fighter.traitState?.['zy:ld']?.n ?? 0);
+      if ((fighter.hp ?? 0) <= 0) {
+        delete fighter.traitState['zy:ldImm'];
+        delete fighter._serverTs['zy:ldImm'];
+        fighter._serverClearedTraitKeys.add('zy:ldImm');
+      } else if (curZyLd > prevZyLd) {
+        const imm = {k: 'custom', a: 1, l: 2};
+        fighter.traitState['zy:ldImm'] = imm;
+        fighter._serverTs['zy:ldImm'] = {...imm};
+        fighter._serverClearedTraitKeys.delete('zy:ldImm');
+      } else if ((fighter.traitState?.['zy:ldImm']?.l ?? 0) > 0) {
+        const nextL = fighter.traitState['zy:ldImm'].l - 1;
+        if (nextL > 0) {
+          fighter.traitState['zy:ldImm'] = {k: 'custom', a: 1, l: nextL};
+          fighter._serverTs['zy:ldImm'] = {k: 'custom', a: 1, l: nextL};
+        } else {
+          delete fighter.traitState['zy:ldImm'];
+          delete fighter._serverTs['zy:ldImm'];
+          fighter._serverClearedTraitKeys.add('zy:ldImm');
+        }
+      }
     }
     // Sign 205 (辰律) is emitted on the active teammate while 4946 万霆神律·雷伊 is on bench;
     // mirror counter:chenlv onto the team's 4946 so replaySim tracks it across switches.
