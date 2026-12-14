@@ -1,7 +1,6 @@
-// Meta Batch 12B skill SideEffects (30 effects):
+// Meta Batch 12B skill SideEffects (28 effects; #4622 希拓 1287/2126 -> simulator/spirits/4622-xituo.mjs):
 // #4586 空元行者 (9; 2093 in 12A): 2086, 2087, 2088, 2089, 2090, 2092, 2094, 2095, 2097
 // #3407 格劳恩斯（觉醒） (11; 2093 in 12A): 1089, 1229, 2478, 2479, 2480, 2481, 2483, 2484, 2485, 2486, 2487
-// #4622 希拓 (2): 1287, 2126
 // #4761 琉梦 (8): 2200, 1687, 2173, 2158, 1785, 2302, 2304, 2305
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
@@ -22,9 +21,8 @@ import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {addDevilCurse} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS} from './meta-batch7a.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
-import {takeFoeUp} from './conditional-stage.mjs';
-import {hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
-import {effectiveMaxHpOf} from '../traits/meta-ops-b10a.mjs';
+import {isActiveEffect} from './spec-op-handlers.mjs';
+import {effectiveMaxHpOf} from './ops.mjs';
 import {
   gelaonsiAverageMarks,
   gelaonsiGroups,
@@ -64,9 +62,6 @@ export const META_BATCH12B_SHAPES = {
   2485: 'DD',
   2486: 'np',
   2487: '',
-  // #4622 希拓 (2)
-  1287: 'np',
-  2126: '',
   // #4761 琉梦 (8)
   2200: 'DD',
   1687: 't',
@@ -279,33 +274,6 @@ function clearFoeStatUpsSafe(c) {
     procStatUpClearedAuras(target, c.self, upKeys, safeStatusCtx(c));
   }
   return changed;
-}
-
-function stealFoeUpSafe(h, c) {
-  if (!c?.target || !c?.self) return false;
-  if (h?.applyStageVector) {
-    const got = takeFoeUp({...c, h});
-    return Object.keys(got).length > 0;
-  }
-  if (hasLockStatUp(c.target)) {
-    c.log?.(`${c.target.name} 的能力提升受到保护，无法被吸取`);
-    return false;
-  }
-  let stolenCount = 0;
-  for (const k of STAT_KEYS) {
-    const v = c.target.stages?.[k] ?? 0;
-    if (v > 0) {
-      c.target.stages[k] = 0;
-      if (!c.canStage || c.canStage(c.self, v)) addStage(c.self, k, v);
-      stolenCount += 1;
-    }
-  }
-  if (stolenCount > 0) {
-    c.log?.(`${c.self.name} 吸取了 ${c.target.name} 的能力提升`);
-    procStatUpClearedAuras(c.target, c.self, stolenCount, safeStatusCtx(c));
-    return true;
-  }
-  return false;
 }
 
 function clearFoeShieldAndBarrier(c) {
@@ -793,35 +761,6 @@ function createMetaBatch12BEffects(h = null) {
       gelaonsiAverageMarks(c.self, c.log);
       return true;
     }, '未击败平均九劫与百炼层数'),
-
-    // ==================== #4622 希拓 (2) ====================
-
-    // 1287: 吸取对手能力提升，吸取成功则下{0}次受到的攻击伤害减少{1}%
-    1287: after((c, a) => {
-      if (!c.self || !c.target) return false;
-      const [hits, reducePct] = a;
-      if (!stealFoeUpSafe(h, c)) return false;
-      grantTurnEffect(h, c.self, 1287, null, {
-        bind: 'self',
-        countBased: true,
-        spec: {op: 'incoming', kind: 'attack', pct: reducePct, left: hits},
-      });
-      c.log?.(`${c.self.name} 吸取能力提升成功，下 ${hits} 次受到的攻击伤害减少 ${reducePct}%`);
-      return true;
-    }, '吸强成功获次减攻伤'),
-
-    // 2126: 技能无效时，消除对手回合类效果、能力提升效果，令对手焚烬
-    2126: {
-      hooks: ['voided'],
-      label: '无效消回合消强并焚烬',
-      apply(c) {
-        if (!c.self || !c.target) return false;
-        clearFoeRoundEffects(c);
-        clearFoeStatUpsSafe(c);
-        if (c.target.hp > 0) safePutStatus(c, 'foe', 20, null); // 焚烬 (id 20)
-        return true;
-      },
-    },
 
     // ==================== #4761 琉梦 (8) ====================
 

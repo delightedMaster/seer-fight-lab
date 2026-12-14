@@ -1,6 +1,7 @@
 // Meta Batch 10A Core-4 soul primitives & helpers:
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {registerStayStateKeys} from './spirit-helpers.mjs';
+import {registerStayStateKeys, effectiveMaxHpOf} from './spirit-helpers.mjs';
+export {effectiveMaxHpOf};
 
 registerStayStateKeys([
   'puniElemNullFoe', 'puniXuwu', 'puniAlwaysFirstRound', 'puniSamsaraArmedRound', 'puni1240Charges', 'puni1240Denom',
@@ -439,10 +440,7 @@ function resolveTreeSeaOwner(state, allySide, entry) {
   return null;
 }
 
-/** 有效最大体力 = 基础 maxHp + 临时体力上限 tempMaxHp。 */
-export function effectiveMaxHpOf(fighter) {
-  return (fighter?.maxHp || 0) + (fighter?.tempMaxHp || 0);
-}
+
 
 /** 玛洛迪斯上回合技能伤害 <300 令本回合攻击必定致命一击。 */
 export function maluodisiHasNextCrit(attacker, state) {

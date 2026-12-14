@@ -7,7 +7,7 @@
  *   - Cross-spirit rules (`BLOCKS_STATUS_GLOBAL`, `BLOCKS_STAT_DOWN_GLOBAL`, `BLOCKS_STAT_DOWN`,
  *     `FULL_PINK_RESIST`, `IMMUNE_PINK`, `FORCE_CRIT`)
  *   - EventCenter watcher (`TURN_END` ticking `sideState.xinMarkTurns`)
- *   - All 11 skill SideEffects (`789`, `1165`, `1215`, `1256`, `1269`, `1328`, `1431`, `1432`, `1434`, `1435`, `1437`)
+ *   - Exclusive skill SideEffects (`789`, `1256`, `1269`, `1328`, `1431`, `1432`, `1434`, `1435`, `1437`; shared `1165`/`1215` live in `effects/meta-shared.mjs`)
  */
 import {
   RULE_CHANNELS,
@@ -307,25 +307,6 @@ export const hunyuanPlugin = defineSpirit({
           h.delayedAura(c, 789, a[0], { op: 'incoming', kind: 'attack', pct: -100 }, c.target);
           h.delayedAura(c, 789, a[0], { op: 'incoming', kind: 'pink', pct: -100 }, c.target);
           c.log(`${c.self.name} 断回合成功，${c.target.name} 下 ${a[0]} 回合受到的伤害翻倍`);
-        }
-      },
-    },
-    1165: {
-      shape: 'tt',
-      after(c, a, h) {
-        h.grantTurn(c.self, 1165, a[0], {
-          spec: { op: 'onFoeAttackBlockStatus', blockTurns: a[1] },
-        });
-        c.log(`${c.self.name} ${a[0]} 回合内受攻击后令对手下 ${a[1]} 回合属性技能无效`);
-      },
-    },
-    1215: {
-      shape: 'd',
-      after(c, a, h) {
-        const cleared = c.clearShieldBarrier(c.target);
-        if ((cleared.shield + cleared.barrier) > 0) {
-          const mult = c.self.hp < c.target.hp ? 2 : 1;
-          h.buffAll(c, -a[0] * mult, c.target);
         }
       },
     },

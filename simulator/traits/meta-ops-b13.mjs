@@ -1,61 +1,34 @@
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {applyChanneledDamage, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {applyStatusResult} from '../statuses.mjs';
-import {effectiveMaxHpOf} from './meta-ops-b10a.mjs';
+import {
+  effectiveMaxHpOf,
+  ensureTraitState as ensureTs,
+  isPvpBattle as isPvp,
+  isApprox,
+  getSelf,
+  getFoe,
+  getRound,
+  emitBattleLog as emitLog,
+  healSafe,
+  calcTypeEffectiveness,
+} from './spirit-helpers.mjs';
+export {
+  effectiveMaxHpOf, ensureTs, isPvp, isApprox, getSelf, getFoe, getRound, emitLog, healSafe, calcTypeEffectiveness,
+};
 
 // ---------------------------------------------------------------------------
 // Clean self-contained helpers
 // ---------------------------------------------------------------------------
 
-export function ensureTs(f) {
-  if (!f || typeof f !== 'object') return {};
-  if (!f.traitState || typeof f.traitState !== 'object') f.traitState = {};
-  return f.traitState;
-}
 
-export function isPvp(ctx) {
-  if (!ctx || typeof ctx !== 'object') return false;
-  return (ctx.state?.boss ?? 0) === 0;
-}
-
-export function isApprox(ctx) {
-  if (!ctx || typeof ctx !== 'object') return false;
-  if (typeof ctx.approx === 'boolean') return ctx.approx;
-  if (ctx.state && typeof ctx.state.approx === 'boolean') return ctx.state.approx;
-  return false;
-}
-
-export function getSelf(ctx) {
-  if (!ctx || typeof ctx !== 'object') return null;
-  return ctx.self ?? ctx.attacker ?? ctx.source ?? ctx.owner ?? ctx.fighter ?? null;
-}
-
-export function getFoe(ctx) {
-  if (!ctx || typeof ctx !== 'object') return null;
-  return ctx.foe ?? ctx.defender ?? ctx.target ?? ctx.opponent ?? null;
-}
-
-export function getRound(ctx) {
-  if (!ctx || typeof ctx !== 'object') return 0;
-  const r = ctx.round ?? ctx.turn ?? ctx.state?.round ?? ctx.state?.turn ?? ctx.state?.currentRound ?? 0;
-  return typeof r === 'number' && Number.isFinite(r) ? r : 0;
-}
 
 function roundFromState(state, fallback = 0) {
   const r = state?.round ?? state?.turn ?? state?.currentRound ?? fallback;
   return typeof r === 'number' && Number.isFinite(r) ? r : fallback;
 }
 
-export function emitLog(ctxOrLog, entry) {
-  const log = typeof ctxOrLog === 'function' || Array.isArray(ctxOrLog)
-    ? ctxOrLog
-    : (ctxOrLog?.log ?? ctxOrLog?.state?.log ?? null);
-  if (typeof log === 'function') {
-    try { log(entry); } catch { /* logging must never break battle flow */ }
-  } else if (Array.isArray(log)) {
-    log.push(entry);
-  }
-}
+
 
 export function hasTraitOp(f, op) {
   if (!f || typeof f !== 'object') return false;
@@ -97,27 +70,7 @@ export function parsePrimArgs(node, ctx) {
   return out;
 }
 
-export function healSafe(ctx, target, amt) {
-  if (!target || !(amt > 0)) return 0;
-  const healFn = ctx?.healSafe ?? ctx?.heal ?? ctx?.state?.heal ?? null;
-  if (typeof healFn === 'function') {
-    try {
-      const r = healFn(target, amt);
-      return typeof r === 'number' && Number.isFinite(r) ? r : amt;
-    } catch {
-      return 0;
-    }
-  }
-  // Fallback: direct hp restoration clamped to effective max hp.
-  try {
-    const max = effectiveMaxHpOf(target) || target.maxHp || 0;
-    const before = target.hp ?? 0;
-    target.hp = max > 0 ? Math.min(max, before + amt) : before + amt;
-    return Math.max(0, (target.hp ?? 0) - before);
-  } catch {
-    return 0;
-  }
-}
+
 
 function typeOf(f) {
   if (!f || typeof f !== 'object') return null;
@@ -130,66 +83,7 @@ function typeOf(f) {
   return null;
 }
 
-export function calcTypeEffectiveness(atkType, defType, data, ctx) {
-  // 1) Explicit effectiveness supplied by the engine context.
-  const eff = ctx?.effectiveness;
-  if (typeof eff === 'number' && Number.isFinite(eff)) return eff;
-  if (typeof eff === 'function') {
-    try {
-      const v = eff(atkType, defType, data);
-      if (typeof v === 'number' && Number.isFinite(v)) return v;
-    } catch { /* fall through */ }
-  }
-  if (!atkType || !defType) return 1;
 
-  // 2) Direct numeric tables on data.
-  const tables = [data?.effectiveness, data?.typeEffectiveness, data?.relations, data?.typeRelations];
-  for (const table of tables) {
-    if (!table || typeof table !== 'object') continue;
-    const row = table[atkType] ?? table[String(atkType)];
-    const v = row?.[defType] ?? row?.[String(defType)];
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (v && typeof v === 'object' && typeof v.multiplier === 'number') return v.multiplier;
-    if (v && typeof v === 'object' && typeof v.value === 'number') return v.value;
-  }
-
-  // 3) data.types[defType].relations style descriptors.
-  const types = data?.types;
-  if (types && typeof types === 'object') {
-    const defInfo = types[defType] ?? types[String(defType)];
-    const rel = defInfo?.relations ?? defInfo?.relation ?? null;
-    if (rel && typeof rel === 'object') {
-      const immune = rel.immuneTo ?? rel.immune ?? rel.noEffect ?? [];
-      const weak = rel.weakTo ?? rel.weaknesses ?? rel.weak ?? [];
-      const resist = rel.resistTo ?? rel.resistances ?? rel.resist ?? [];
-      const includes = (arr, x) => Array.isArray(arr) && arr.some((e) => String(e) === String(x));
-      if (includes(immune, atkType)) return 0;
-      if (includes(weak, atkType)) return 2;
-      if (includes(resist, atkType)) return 0.5;
-    }
-    const atkInfo = types[atkType] ?? types[String(atkType)];
-    const atkRel = atkInfo?.relations ?? atkInfo?.relation ?? null;
-    if (atkRel && typeof atkRel === 'object') {
-      const includes = (arr, x) => Array.isArray(arr) && arr.some((e) => String(e) === String(x));
-      if (includes(atkRel.immuneTo ?? atkRel.immune ?? [], defType)) return 0;
-      if (includes(atkRel.strongAgainst ?? atkRel.strong ?? atkRel.superEffectiveAgainst ?? [], defType)) return 2;
-      if (includes(atkRel.weakAgainst ?? atkRel.resistedBy ?? atkRel.notVeryEffectiveAgainst ?? [], defType)) return 0.5;
-    }
-    // Flat numeric entry: types[atk][def]
-    const flat = atkInfo?.[defType];
-    if (typeof flat === 'number' && Number.isFinite(flat)) return flat;
-  }
-
-  // 4) data.relations as a flat "Atk>Def" style map.
-  const relMap = data?.relations;
-  if (relMap && typeof relMap === 'object' && !Array.isArray(relMap)) {
-    const keys = [`${atkType}>${defType}`, `${atkType}:${defType}`, `${atkType}|${defType}`, `${atkType}_${defType}`];
-    for (const k of keys) {
-      if (typeof relMap[k] === 'number') return relMap[k];
-    }
-  }
-  return 1;
-}
 
 function hasStatus(f, id) {
   if (!f || typeof f !== 'object') return false;
@@ -231,141 +125,7 @@ function maxPpOf(move) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
-// ---------------------------------------------------------------------------
-// #4358 杰特洛 (effectIcon:1905)
-// ---------------------------------------------------------------------------
-
-export function jieteluoModifyIncoming(ctx) {
-  if (!isPvp(ctx)) return false;
-  const self = getSelf(ctx);
-  const foe = getFoe(ctx);
-  if (!self || !foe) return false;
-  const data = ctx.data ?? ctx.state?.data ?? null;
-  const eff = calcTypeEffectiveness(typeOf(self), typeOf(foe), data, ctx);
-  if (eff > 1) {
-    ctx.incomingMul = (ctx.incomingMul ?? 1) / Math.min(2, eff);
-    return true;
-  }
-  return false;
-}
-
-export function jieteluoModifyOutgoing(ctx) {
-  if (!isPvp(ctx)) return false;
-  const self = getSelf(ctx);
-  const foe = getFoe(ctx);
-  if (!self || !foe) return false;
-  const data = ctx.data ?? ctx.state?.data ?? null;
-  const eff = calcTypeEffectiveness(typeOf(foe), typeOf(self), data, ctx);
-  if (eff > 1) {
-    ctx.outgoingMul = (ctx.outgoingMul ?? 1) * Math.min(2, eff);
-    return true;
-  }
-  return false;
-}
-
-// 实机抓包验证（match_20261212_195807_01 T20-T21 艾夏拉 +1 双防未被降）：
-// 杰特洛魂印三项数值和比较使用的是面板能力值（不含能力等级倍率）。
-function effStat(f, k) {
-  return Math.floor(f?.stats?.[k] ?? 0);
-}
-
-function tryDropPair(foe, k1, k2, ctx) {
-  if (ctx.blocksStatDown?.(foe)) return false;
-  if (ctx.blocks?.(foe, 'statDown')) return false;
-  if ((foe.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && (e.id === 47 || e.spec?.op === 'immuneStatDown'))) return false;
-  const b1 = foe.stages?.[k1] ?? 0;
-  const b2 = foe.stages?.[k2] ?? 0;
-  addStage(foe, k1, -1);
-  addStage(foe, k2, -1);
-  return (foe.stages?.[k1] ?? 0) < b1 || (foe.stages?.[k2] ?? 0) < b2;
-}
-
-export function jieteluoTurnStart(ctx) {
-  if (!isPvp(ctx)) return false;
-  if (isApprox(ctx)) return false;
-  const self = getSelf(ctx);
-  const foe = getFoe(ctx);
-  if (!self || !foe) return false;
-  if (!(self.hp > 0) || !(foe.hp > 0)) return false;
-  const round = getRound(ctx);
-  const ts = ensureTs(self);
-
-  let failCount = 0;
-
-  // 实机抓包验证（185940 T4/T6、190607 T3 vs 3577 光螳螂；123451 T10-T12 vs 5000 圣灵谱尼，6/6 回合）：
-  // 强化魂印 1905 满足「低于对手」比较分支但被对手被动免弱挡掉时，不计入 failCount（不触发 3 项清回合/吸 PP）。
-  // (1) HP + SPD comparison -> drop foe SPD / accuracy
-  if ((effectiveMaxHpOf(self) + effStat(self, 'spd')) < (effectiveMaxHpOf(foe) + effStat(foe, 'spd'))) {
-    tryDropPair(foe, 'spd', 'accuracy', ctx);
-  } else {
-    failCount += 1;
-  }
-
-  // (2) ATK + SpAtk comparison -> drop foe ATK / SpAtk
-  if ((effStat(self, 'atk') + effStat(self, 'spAtk')) < (effStat(foe, 'atk') + effStat(foe, 'spAtk'))) {
-    tryDropPair(foe, 'atk', 'spAtk', ctx);
-  } else {
-    failCount += 1;
-  }
-
-  // (3) DEF + SpDef comparison -> drop foe DEF / SpDef
-  if ((effStat(self, 'def') + effStat(self, 'spDef')) < (effStat(foe, 'def') + effStat(foe, 'spDef'))) {
-    tryDropPair(foe, 'def', 'spDef', ctx);
-  } else {
-    failCount += 1;
-  }
-
-  ts.jieteluoRound = round;
-  ts.jieteluoFailCount = failCount;
-
-  if (failCount === 3) {
-    ctx.clearRound?.(foe);
-    let drained = 0;
-    for (const mv of movesOf(foe)) {
-      if (mv && typeof mv.pp === 'number' && mv.pp > 0) {
-        mv.pp -= 1;
-        drained += 1;
-      }
-    }
-    if (drained > 0) {
-      for (const mv of movesOf(self)) {
-        if (!mv || typeof mv.pp !== 'number') continue;
-        const maxPp = maxPpOf(mv);
-        if (maxPp == null || mv.pp < maxPp) mv.pp += 1;
-      }
-    }
-  }
-  return true;
-}
-
-export function jieteluoPriority(ctx) {
-  if (!isPvp(ctx)) return false;
-  const self = getSelf(ctx);
-  if (!self) return false;
-  const ts = ensureTs(self);
-  const round = getRound(ctx);
-  if (ts.jieteluoRound === round && ts.jieteluoFailCount >= 2) {
-    ctx.priorityAdd = (ctx.priorityAdd ?? 0) + ts.jieteluoFailCount;
-    return true;
-  }
-  return false;
-}
-
-export function jieteluoTurnEnd(ctx) {
-  if (!isPvp(ctx)) return false;
-  if (isApprox(ctx)) return false;
-  const self = getSelf(ctx);
-  if (!self || !(self.hp > 0)) return false;
-  const ts = ensureTs(self);
-  const round = getRound(ctx);
-  if (ts.jieteluoRound === round && ts.jieteluoFailCount >= 1) {
-    const amt = Math.floor(effectiveMaxHpOf(self) * 0.2 * ts.jieteluoFailCount);
-    ts.jieteluoRound = -1;
-    healSafe(ctx, self, amt);
-    return true;
-  }
-  return false;
-}
+// (#4358 杰特洛已迁移至 simulator/spirits/4358-jieteluo.mjs)
 
 // ---------------------------------------------------------------------------
 // #3886 冰魄·柯尔德 (effectIcon:1971)
@@ -692,12 +452,6 @@ export function cangyueyingPreSkill(state, self, foe, move, {log, random, damage
 const wrap = (fn) => (_node, ctx) => fn(ctx);
 
 export const META_B13_PRIMITIVES = {
-  jieteluoModifyIncoming: wrap(jieteluoModifyIncoming),
-  jieteluoModifyOutgoing: wrap(jieteluoModifyOutgoing),
-  jieteluoTurnStart: wrap(jieteluoTurnStart),
-  jieteluoPriority: wrap(jieteluoPriority),
-  jieteluoTurnEnd: wrap(jieteluoTurnEnd),
-
   keerdeTurnStart: wrap(keerdeTurnStart),
   keerdeModifyOutgoing: wrap(keerdeModifyOutgoing),
   keerdeModifyIncoming: wrap(keerdeModifyIncoming),

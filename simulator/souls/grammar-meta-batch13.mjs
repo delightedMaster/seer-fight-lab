@@ -1,25 +1,7 @@
 // Meta Batch 13 soul compiler (Sparring +3):
 import {registerSoulCompiler} from './compiler-registry.mjs';
-// 杰特洛 (4358 / effectIcon:1905), 冰魄·柯尔德 (3886 / effectIcon:1971),
-// 冥王·苍月影 (3507 / effectIcon:1718).
-
-function compileJieteluo4358(text) {
-  if (!text.includes('自身为对手天敌时') || !text.includes('除以m') || !text.includes('恢复自身最大体力的20%') || !text.includes('吸取对手所有技能1点PP值')) return null;
-  return {
-    supported: true,
-    families: ['meta-jieteluo-4358'],
-    assumptions: [
-      '杰特洛（1905）：自身为对手天敌时伤害额外除以m并恢复自身最大体力的20%，吸取对手所有技能1点PP值（boss无效）',
-    ],
-    rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'jieteluoTurnStart'}]},
-      {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'jieteluoPriority'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'jieteluoModifyOutgoing'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'jieteluoModifyIncoming'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'jieteluoTurnEnd'}]},
-    ],
-  };
-}
+// 冰魄·柯尔德 (3886 / effectIcon:1971), 冥王·苍月影 (3507 / effectIcon:1718).
+// (#4358 杰特洛 -> simulator/spirits/4358-jieteluo.mjs)
 
 function compileKeerde3886(text) {
   if (!text.includes('寂杀之魄') || !text.includes('肃霜之禁') || !text.includes('自身受到的技能伤害额外减少60%')) return null;
@@ -59,8 +41,7 @@ function compileCangyueying3507(text) {
 
 export function compileMetaBatch13Soul(text) {
   return (
-    compileJieteluo4358(text)
-    ?? compileKeerde3886(text)
+    compileKeerde3886(text)
     ?? compileCangyueying3507(text)
   );
 }

@@ -230,10 +230,12 @@ export function emitBattleLog(ctxOrLog, text, detail) {
   if (!text) return;
   const log = typeof ctxOrLog === 'function' || Array.isArray(ctxOrLog)
     ? ctxOrLog
-    : (ctxOrLog?.log ?? null);
+    : (ctxOrLog?.log ?? ctxOrLog?.state?.log ?? null);
   if (typeof log === 'function') {
-    if (detail !== undefined) log(text, detail);
-    else log(text);
+    try {
+      if (detail !== undefined) log(text, detail);
+      else log(text);
+    } catch { /* logging must never break battle flow */ }
   } else if (Array.isArray(log)) {
     log.push(detail ? { text, ...detail } : text);
   }
@@ -296,4 +298,148 @@ export function adjustAllMovePp(fighter, delta, data = null) {
     }
   }
   return changed;
+}
+
+/**
+ * Effective max HP including temporary max-HP buffs (e.g. 3739 玛洛迪斯 `tempMaxHp`).
+ * @param {Fighter | null | undefined} fighter
+ * @returns {number}
+ */
+export function effectiveMaxHpOf(fighter) {
+  return (fighter?.maxHp || 0) + (fighter?.tempMaxHp || 0);
+}
+
+/**
+ * True when executing inside a dry-run / heuristic approximation context.
+ * @param {TraitHookContext | Object | null | undefined} ctx
+ * @returns {boolean}
+ */
+export function isApprox(ctx) {
+  if (!ctx || typeof ctx !== 'object') return false;
+  if (typeof ctx.approx === 'boolean') return ctx.approx;
+  if (ctx.state && typeof ctx.state.approx === 'boolean') return ctx.state.approx;
+  return false;
+}
+
+/**
+ * Extract the acting/owner fighter from a hook context.
+ * @param {Object | null | undefined} ctx
+ * @returns {Fighter | null}
+ */
+export function getSelf(ctx) {
+  if (!ctx || typeof ctx !== 'object') return null;
+  return ctx.self ?? ctx.attacker ?? ctx.source ?? ctx.owner ?? ctx.fighter ?? null;
+}
+
+/**
+ * Extract the opposing fighter from a hook context.
+ * @param {Object | null | undefined} ctx
+ * @returns {Fighter | null}
+ */
+export function getFoe(ctx) {
+  if (!ctx || typeof ctx !== 'object') return null;
+  return ctx.foe ?? ctx.defender ?? ctx.target ?? ctx.opponent ?? null;
+}
+
+/**
+ * Flexible round accessor supporting both `ctx.round` and `ctx.state.round`.
+ * @param {Object | null | undefined} ctx
+ * @returns {number}
+ */
+export function getRound(ctx) {
+  if (!ctx || typeof ctx !== 'object') return 0;
+  const r = ctx.round ?? ctx.turn ?? ctx.state?.round ?? ctx.state?.turn ?? ctx.state?.currentRound ?? 0;
+  return typeof r === 'number' && Number.isFinite(r) ? r : 0;
+}
+
+/**
+ * Safe HP restoration via `ctx.heal`, falling back to clamping against `effectiveMaxHpOf(target)`.
+ * @param {Object | null | undefined} ctx
+ * @param {Fighter | null | undefined} target
+ * @param {number} amt
+ * @returns {number}
+ */
+export function healSafe(ctx, target, amt) {
+  if (!target || !(amt > 0)) return 0;
+  const healFn = ctx?.healSafe ?? ctx?.heal ?? ctx?.state?.heal ?? null;
+  if (typeof healFn === 'function') {
+    try {
+      const r = healFn(target, amt);
+      return typeof r === 'number' && Number.isFinite(r) ? r : amt;
+    } catch {
+      return 0;
+    }
+  }
+  try {
+    const max = effectiveMaxHpOf(target) || target.maxHp || 0;
+    const before = target.hp ?? 0;
+    target.hp = max > 0 ? Math.min(max, before + amt) : before + amt;
+    return Math.max(0, (target.hp ?? 0) - before);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Resolve type effectiveness multiplier from `ctx.effectiveness` or `data` type tables.
+ * @param {any} atkType
+ * @param {any} defType
+ * @param {Object | null | undefined} data
+ * @param {Object | null | undefined} ctx
+ * @returns {number}
+ */
+export function calcTypeEffectiveness(atkType, defType, data, ctx) {
+  const eff = ctx?.effectiveness;
+  if (typeof eff === 'number' && Number.isFinite(eff)) return eff;
+  if (typeof eff === 'function') {
+    try {
+      const v = eff(atkType, defType, data);
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+    } catch { /* fall through */ }
+  }
+  if (!atkType || !defType) return 1;
+
+  const tables = [data?.effectiveness, data?.typeEffectiveness, data?.relations, data?.typeRelations];
+  for (const table of tables) {
+    if (!table || typeof table !== 'object') continue;
+    const row = table[atkType] ?? table[String(atkType)];
+    const v = row?.[defType] ?? row?.[String(defType)];
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (v && typeof v === 'object' && typeof v.multiplier === 'number') return v.multiplier;
+    if (v && typeof v === 'object' && typeof v.value === 'number') return v.value;
+  }
+
+  const types = data?.types;
+  if (types && typeof types === 'object') {
+    const defInfo = types[defType] ?? types[String(defType)];
+    const rel = defInfo?.relations ?? defInfo?.relation ?? null;
+    if (rel && typeof rel === 'object') {
+      const immune = rel.immuneTo ?? rel.immune ?? rel.noEffect ?? [];
+      const weak = rel.weakTo ?? rel.weaknesses ?? rel.weak ?? [];
+      const resist = rel.resistTo ?? rel.resistances ?? rel.resist ?? [];
+      const includes = (arr, x) => Array.isArray(arr) && arr.some((e) => String(e) === String(x));
+      if (includes(immune, atkType)) return 0;
+      if (includes(weak, atkType)) return 2;
+      if (includes(resist, atkType)) return 0.5;
+    }
+    const atkInfo = types[atkType] ?? types[String(atkType)];
+    const atkRel = atkInfo?.relations ?? atkInfo?.relation ?? null;
+    if (atkRel && typeof atkRel === 'object') {
+      const includes = (arr, x) => Array.isArray(arr) && arr.some((e) => String(e) === String(x));
+      if (includes(atkRel.immuneTo ?? atkRel.immune ?? [], defType)) return 0;
+      if (includes(atkRel.strongAgainst ?? atkRel.strong ?? atkRel.superEffectiveAgainst ?? [], defType)) return 2;
+      if (includes(atkRel.weakAgainst ?? atkRel.resistedBy ?? atkRel.notVeryEffectiveAgainst ?? [], defType)) return 0.5;
+    }
+    const flat = atkInfo?.[defType];
+    if (typeof flat === 'number' && Number.isFinite(flat)) return flat;
+  }
+
+  const relMap = data?.relations;
+  if (relMap && typeof relMap === 'object' && !Array.isArray(relMap)) {
+    const keys = [`${atkType}>${defType}`, `${atkType}:${defType}`, `${atkType}|${defType}`, `${atkType}_${defType}`];
+    for (const k of keys) {
+      if (typeof relMap[k] === 'number') return relMap[k];
+    }
+  }
+  return 1;
 }

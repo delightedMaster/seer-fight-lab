@@ -1,11 +1,10 @@
 // Meta Batch 7B soul primitives: 黄月英 (4971 / effectIcon:2172).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {hasStatUp, hasStatDown, clearStageSign, typeComponents} from '../effects/ops.mjs';
-import {registerStayStateKeys} from './spirit-helpers.mjs';
+import {registerStayStateKeys, fighterSide as findSide} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['yueying:dongtianji', 'yueying:biantianji', 'yueying:xuntianji']);
 import {STATUS_DEFS} from '../statuses.mjs';
-import {findSide} from './meta-ops-b7a.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};

@@ -18,7 +18,6 @@ import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
 import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from './meta-batch3b.mjs';
 import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
-import {checkHealBlockPunish} from './meta-batch11b.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
 import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
@@ -36,6 +35,24 @@ function skillHealBlocked(fighter, ctx = null) {
   if ((fighter.effects || []).some(effect => (effect.spec?.op === 'healBlock' || effect.spec?.op === 'healBlockPunish' || (effect.spec?.op === 'healReduce' && (effect.spec.pct ?? 0) >= 100)) && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
   if ((ctx?.state?.boss ?? 0) === 0 && lianzhuLayers(fighter) > 0 && ctx?.state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) return true;
   return false;
+}
+
+function checkHealBlockPunish(fighter, attemptedAmount, ctx = null) {
+  if (!fighter?.effects?.length) return {blocked: false, punishDmg: 0, dealt: 0};
+  const fx = fighter.effects.find(e => e && !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healBlockPunish');
+  if (!fx) return {blocked: false, punishDmg: 0, dealt: 0};
+  const res = runRegisteredSpecOp(fx.spec, {
+    ...(ctx || {}),
+    self: fighter,
+    fighter,
+    amount: attemptedAmount,
+  });
+  return {
+    blocked: true,
+    punishDmg: res?.punishDmg ?? 0,
+    dealt: res?.dealt ?? 0,
+    denom: res?.denom ?? (fx.spec.denom ?? 3),
+  };
 }
 
 function skillHeal(ctx, fighter, amount) {

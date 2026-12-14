@@ -3,7 +3,9 @@
 import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
 import {createDamageResult} from '../damage-result.mjs';
-import {findFighterSide, hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
+import {fighterSide as findFighterSide, effectiveMaxHpOf} from '../traits/spirit-helpers.mjs';
+import {hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
+export {effectiveMaxHpOf};
 import {
   applyPinkOutgoingAmp,
   hasLockStatDown,
@@ -366,6 +368,19 @@ export function addDevilCurse(f, delta, log) {
   f.traitState['counter:devilCurse'] = rec;
   log?.(`${f.name} 获得 ${delta} 层「魔王咒怨」（当前 ${rec.n} 层）`);
   return rec.n;
+}
+
+/**
+ * Apply typed attribute-scaled soul/skill damage (scaled by type effectiveness, settled via percent channel).
+ */
+export function applyTypedSoulDamage(ctx, target, baseAmount, typeId, label) {
+  if (!target || target.hp <= 0 || baseAmount <= 0) return 0;
+  const mult = ctx.effectiveness ? ctx.effectiveness(typeId, target.type) : 1;
+  const raw = Math.floor(baseAmount * mult);
+  if (raw <= 0) return 0;
+  const dealt = ctx.damage(target, raw, {channel: 'percent', source: ctx.self});
+  ctx.log?.(`${ctx.self.name}「${label}」对 ${target.name} 造成 ${dealt} 点伤害（克制 ×${mult}）`);
+  return dealt;
 }
 
 

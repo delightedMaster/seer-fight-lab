@@ -20,7 +20,7 @@ import {grantImmuneStatusCharges, procStatUpClearedAuras} from './meta-batch1.mj
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {consumeEffectCharge, hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
 import {RANDOM_STATUS_IDS} from './meta-batch7a.mjs';
-import {effectiveMaxHpOf} from '../traits/meta-ops-b10a.mjs';
+import {effectiveMaxHpOf} from './ops.mjs';
 import {
   activateSishaGuiling,
   bailuoAddMissingGhostMark,

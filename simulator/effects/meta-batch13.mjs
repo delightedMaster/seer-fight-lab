@@ -1,18 +1,14 @@
-// Meta Batch 13 skill SideEffects (14 effects):
-// #4358 杰特洛 (6): 1140, 2349, 547, 1953, 1773, 1772
+// Meta Batch 13 skill SideEffects (8 effects; #4358 杰特洛 1140/2349/547/1953/1773/1772 -> simulator/spirits/4358-jieteluo.mjs):
 // #3886 冰魄·柯尔德 (7): 2265, 2268, 1482, 2143, 2266, 914, 1478
 // #3507 冥王·苍月影 (1): 1980
-import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
-  applyChanneledDamage,
-  applyOutgoingAmp,
 } from './ops.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
-import {hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
+import {hasLockStatUp} from './spec-op-handlers.mjs';
 import {
   keerdeAddSushuang,
   keerdeJishaLayers,
@@ -20,13 +16,6 @@ import {
 } from '../traits/meta-ops-b13.mjs';
 
 export const META_BATCH13_SHAPES = {
-  // #4358 杰特洛 (5 + 1772 for old fifth)
-  1140: 'tD',   // {0}回合内对手使用攻击技能则{1} (27933: [3, 0] -> 3t foe attack => 麻痹)
-  2349: '',     // 对手处于能力下降状态时先制+3 (38358)
-  547:  'Dt',   // 使敌我双方同时{0}{1}回合 (38358: [35, 4] -> 超频 4t)
-  1953: 'p',    // 对手处于能力下降状态则威力提升{0}% (38358: [60])
-  1773: 'n',    // 附加双方能力下降等级总和X{0}的固定伤害 (38358: [70])
-  1772: 'n',    // 附加对手能力下降等级总和X{0}的固定伤害 (35814: [50])
   // #3886 冰魄·柯尔德 (7)
   2265: '',     // 自身拥有1道寂杀之魄时无视自身能力下降，2道无视护盾，3道无视伤害限制 (37811)
   2268: 'nnn',  // 连续攻击对手{0}次，对手每有{1}点肃霜之禁额外攻击{2}次，自身处于能力提升状态时效果翻倍 (37809: [90, 50, 10])
@@ -86,22 +75,6 @@ function grantTurnEffect(h, fighter, id, turns, fields = {}) {
   return fallbackGrantTurn(fighter, id, turns, fields);
 }
 
-function applyChanneledDamageSafe(c, target, amount, channel) {
-  const amt = Math.max(0, Math.floor(amount));
-  if (!target || target.hp <= 0 || amt <= 0) return 0;
-  if (typeof c?.damage === 'function') {
-    const needPink = channel === 'fixed' || channel === 'percent';
-    const needTrue = channel === 'trueDamage';
-    if ((!needPink || typeof c.applyPink === 'function') && (!needTrue || typeof c.applyTrue === 'function')) {
-      return applyChanneledDamage(c, target, amt, channel);
-    }
-    return c.damage(target, amt, {channel, source: c.self});
-  }
-  const dealt = Math.min(target.hp, amt);
-  target.hp = Math.max(0, target.hp - dealt);
-  return dealt;
-}
-
 function stealFoeUpSafe(h, c) {
   if (!c?.target || !c?.self) return false;
   if (h?.applyStageVector) {
@@ -128,144 +101,16 @@ function stealFoeUpSafe(h, c) {
   return false;
 }
 
-function negativeStageTotal(fighter) {
-  if (!fighter) return 0;
-  let total = 0;
-  for (const k of STAT_KEYS) {
-    total += Math.max(0, -(fighter.stages?.[k] ?? 0));
-  }
-  return total;
-}
-
-function hasAnyStageDown(fighter) {
-  return STAT_KEYS.some((k) => (fighter?.stages?.[k] ?? 0) < 0);
-}
-
 function hasAnyStageUp(fighter) {
   return STAT_KEYS.some((k) => (fighter?.stages?.[k] ?? 0) > 0);
 }
 
-// ==================== Exported Spec-op Runner ====================
-
-/**
- * Runtime interpreter for Batch 13 spec.ops:
- * - `onFoeAttackInflictStatus` (1140): holder's foe uses an attack move -> inflict status on the foe.
- */
-export function runMetaBatch13SpecOp(spec, ctx, h = null) {
-  if (!spec || !ctx) return {handled: false};
-
-  if (spec.op === 'onFoeAttackInflictStatus') {
-    const holder = ctx.self;
-    const attacker = ctx.target ?? ctx.foe;
-    if (!holder || holder.hp <= 0 || !attacker || attacker.hp <= 0) {
-      return {handled: true, triggered: false, inflicted: 0};
-    }
-    const sid = spec.statusId ?? null;
-    const statusCtx = safeStatusCtx({...ctx, self: holder, target: attacker});
-    const inflicted = sid != null ? safePutStatus(statusCtx, 'foe', sid, null) : false;
-    if (inflicted) {
-      ctx.log?.(`${holder.name} 触发反制光环，令使用攻击技能的 ${attacker.name} 陷入异常状态`);
-    }
-    return {handled: true, triggered: inflicted, inflicted: inflicted ? 1 : 0};
-  }
-
-  return {handled: false};
-}
-
-/** Effect 1140: trigger `onFoeAttackInflictStatus` auras on `holder` after foe uses an attack move. */
-export function tryHandle1140OnFoeAttack(holder, attacker, ctx) {
-  if (!holder || holder.hp <= 0 || !holder.effects?.length) return false;
-  let fired = false;
-  for (const fx of [...holder.effects]) {
-    if (!isActiveEffect(fx) || fx.spec?.op !== 'onFoeAttackInflictStatus') continue;
-    const res = runMetaBatch13SpecOp(fx.spec, {
-      ...(ctx || {}),
-      self: holder,
-      target: attacker,
-      foe: attacker,
-    });
-    if (res.triggered) fired = true;
-  }
-  return fired;
-}
-
-// ==================== Effect Definitions (14 Effects) ====================
+// ==================== Effect Definitions (8 Effects) ====================
 
 function createMetaBatch13Effects(h = null) {
   const after = (apply, label) => (label ? {hooks: ['afterAttack'], label, apply} : {hooks: ['afterAttack'], apply});
 
   return {
-    // ==================== #4358 杰特洛 (6) ====================
-
-    // 1140: {0}回合内对手使用攻击技能则{1}
-    1140: after((c, a) => {
-      if (!c.self) return false;
-      const [turns, stIdx] = a;
-      grantTurnEffect(h, c.self, 1140, turns, {
-        bind: 'self',
-        spec: {op: 'onFoeAttackInflictStatus', statusId: eng(stIdx)},
-      });
-      c.log?.(`${c.self.name} ${turns} 回合内对手使用攻击技能则陷入异常状态`);
-      return true;
-    }, '敌攻后附异常光环'),
-
-    // 2349: 对手处于能力下降状态时先制+3
-    2349: {
-      hooks: ['priority'],
-      label: '敌能力下降时先制+3',
-      apply(c) {
-        if (!hasAnyStageDown(c.target)) return false;
-        c.priorityAdd = (c.priorityAdd ?? 0) + 3;
-        return true;
-      },
-    },
-
-    // 547: 使敌我双方同时{0}{1}回合
-    547: after((c, a) => {
-      if (!c.self || !c.target) return false;
-      const sid = eng(a[0]);
-      const turns = a[1];
-      if (sid == null) return false;
-      const selfOk = c.self.hp > 0 ? safePutStatus(c, 'self', sid, turns) : false;
-      const foeOk = c.target.hp > 0 ? safePutStatus(c, 'foe', sid, turns) : false;
-      return selfOk || foeOk;
-    }, '双方同时附异常'),
-
-    // 1953: 对手处于能力下降状态则威力提升{0}%
-    // Same hook as 1439 in conditional-stage.mjs: hooks ['outgoing'] + applyOutgoingAmp.
-    1953: {
-      hooks: ['outgoing'],
-      label: '敌能力下降时增伤',
-      apply(c, a) {
-        if (!hasAnyStageDown(c.target)) return false;
-        return applyOutgoingAmp(c, a[0]);
-      },
-    },
-
-    // 1773: 附加双方能力下降等级总和X{0}的固定伤害
-    1773: after((c, a) => {
-      if (c.hit === false || !c.target || c.target.hp <= 0) return false;
-      const total = negativeStageTotal(c.self) + negativeStageTotal(c.target);
-      if (total <= 0) return false;
-      const amt = total * a[0];
-      if (!(amt > 0)) return false;
-      const dealt = applyChanneledDamageSafe(c, c.target, amt, 'fixed');
-      c.log?.(`${c.self.name} 按双方能力下降等级总和 ${total} 附加 ${dealt} 点固定伤害`);
-      return dealt > 0;
-    }, '按双方能力下降总和附固定伤害'),
-
-    // 1772: 附加对手能力下降等级总和X{0}的固定伤害
-    1772: after((c, a) => {
-      if (c.hit === false || !c.target || c.target.hp <= 0) return false;
-      const total = negativeStageTotal(c.target);
-      if (total <= 0) return false;
-      const amt = total * a[0];
-      if (!(amt > 0)) return false;
-      const dealt = applyChanneledDamageSafe(c, c.target, amt, 'fixed');
-      c.log?.(`${c.self.name} 按对手能力下降等级总和 ${total} 附加 ${dealt} 点固定伤害`);
-      return dealt > 0;
-    }, '按对手能力下降总和附固定伤害'),
-
     // ==================== #3886 冰魄·柯尔德 (7) ====================
 
     // 2265: 自身拥有1道寂杀之魄时无视自身能力下降，2道无视护盾，3道无视伤害限制
@@ -386,7 +231,3 @@ export function buildMetaBatch13(h) {
 }
 
 export const META_BATCH13_EFFECTS = createMetaBatch13Effects(null);
-
-registerSpecOps([
-  ['onFoeAttackInflictStatus', [SPEC_OP_PHASES.FOE_ATTACK]],
-], runMetaBatch13SpecOp);

@@ -45,16 +45,18 @@ import {
   gelaonsiGroups,
   gelaonsiImmuneStatus,
   gelaonsiFoeStatusPriorityDelta,
-  xituoWillLayers,
-  xituoHasDestinyShelter,
-  xituoBlocksFoeHeal,
-  xituoPinkDamageScale,
   liumengCrisis,
   liumengHasHopeFlower,
   liumengHopeFlowerDestroyed,
   liumengHasHope,
   liumengOnInstantKillDefeat,
 } from '../../traits/meta-ops-b12b.mjs';
+import {
+  xituoWillLayers,
+  xituoHasDestinyShelter,
+  xituoBlocksFoeHeal,
+  xituoPinkDamageScale,
+} from '../../spirits/4622-xituo.mjs';
 import {has2479FoeLowHpPriorityBlock} from '../../effects/meta-batch12b.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 import {

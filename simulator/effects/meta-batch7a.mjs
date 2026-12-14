@@ -11,7 +11,6 @@ import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 export const META_BATCH7A_SHAPES = {
   // 萨瑞卡 (3637)
   1154: 'tnn',
-  1351: 'nn',
   502: 'tf',
   // 怒涛·沧岚 (3740)
   581: 'n',
@@ -41,12 +40,7 @@ export const META_BATCH7A_SHAPES = {
   785: '',
   1394: 'tn',
   1400: 'tpD',
-  2395: '',
   1978: 'pDf',
-  2393: 'tp',
-  2388: 'ppn',
-  2394: '',
-  1393: 'tnnf',
 };
 
 const eng = idx => engineStatusFromClient(idx);
@@ -109,16 +103,6 @@ export function buildMetaBatch7A(h) {
     1154: after((c, a) => h.skillGate(c, 1154, a[0], {
       op: 'fixedAura', a: a[1], dbl: 'selfLower', channel: a[2] === 1 ? 'percent' : 'fixed',
     })),
-
-    // 1351: 获得{0}点护罩，护罩消失时使对手下{1}次攻击技能无效
-    1351: after((c, a) => {
-      c.addBarrier(c.self, a[0]);
-      c.self.effects.push({
-        id: 1351, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self',
-        spec: {op: 'onBarrierBreakBlock', hits: a[1]},
-      });
-      return true;
-    }),
 
     // 502: {0}回合内所有直接攻击都将降低对手1/{1}的HP
     502: after((c, a) => {
@@ -405,9 +389,6 @@ export function buildMetaBatch7A(h) {
       return true;
     }),
 
-    // 2395: 携带此技能时，每次登场时移除自身专属特性中的“回合开始时”，之后自身的符文锁链效果改为符文咒印
-    2395: after(() => true),
-
     // 1978: 消除对手能力提升状态，消除成功则{0}%令对手{1}，未触发则附加自身最大体力1/{2}的百分比伤害
     1978: skillFx((c, a) => {
       if (!clearStageSign(c.target, 'up')) return false;
@@ -419,50 +400,5 @@ export function buildMetaBatch7A(h) {
       return n > 0;
     }),
 
-    // 2393: {0}回合内，双方每处于1种属性技能无效状态，自身造成的技能伤害额外提升{1}%
-    2393: {
-      hooks: ['afterAttack', 'outgoing'],
-      apply(c, a) {
-        if (c.hook === 'afterAttack') {
-          h.grantTurn(c.self, 2393, a[0], {spec: {op: 'statusBlockCountAmp', pct: a[1]}});
-          return true;
-        }
-        return false;
-      },
-    },
-
-    // 2388: 解除自身所处的异常状态并消耗自身当前体力的{0}%，本次技能附加自身最大体力值{1}%的{2}系属性伤害
-    2388: after((c, a) => {
-      if (c.self.statuses?.length) {
-        c.self.statuses = [];
-        c.log(`${c.self.name} 解除自身异常状态`);
-      }
-      const spend = Math.floor((c.self.hp * a[0]) / 100);
-      c.self.hp = Math.max(1, c.self.hp - spend);
-      const raw = Math.floor((c.self.maxHp * a[1]) / 100);
-      const mult = c.effectiveness ? c.effectiveness(a[2], c.target.type) : 1;
-      const amt = Math.floor(raw * mult);
-      const n = h.hurt(c, c.target, {fixed: amt}, 'attribute');
-      c.log(`${c.target.name} 受到 ${n} 点系别属性伤害（×${mult}）`);
-      return n > 0;
-    }),
-
-    // 2394: 技能无效时，触发1次符文锁链
-    2394: {
-      hooks: ['voided'],
-      apply(c) {
-        return installRuneChainOrCurse({
-          self: c.self,
-          grantTurn: (f, id, turns, opts) => h.grantTurn(f, id, turns, opts),
-          log: c.log,
-        }, 2);
-      },
-    },
-
-    // 1393: {0}回合内每回合使用技能则令对手防御-{1}、速度-{2}，未触发则附加对手最大体力1/{3}的百分比伤害
-    1393: after((c, a) => {
-      h.skillGate(c, 1393, a[0], {op: 'roundStatDownOrPercent', def: a[1], spd: a[2], frac: a[3]});
-      return true;
-    }),
   };
 }

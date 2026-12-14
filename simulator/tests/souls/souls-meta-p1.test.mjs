@@ -8,7 +8,7 @@ import {PRIMITIVES, traitHitModifiers, traitCritImmunity} from '../../traits/ind
 import {applyDamageResistance, effectiveCritResist, normalizeResistance} from '../../resistance.mjs';
 import {isShentuDivine, shentuSwitchLock} from '../../traits/meta-ops.mjs';
 import {shenhunFreeSlotAllowed} from '../../traits/meta-ops-b5.mjs';
-import {compileMetaBatch7Soul} from '../../souls/grammar-meta-batch7.mjs';
+import {compileSaruika} from '../../spirits/3637-saruika.mjs';
 import {clearMoveSlotsPp, isBenchProtected} from '../../effects/ops.mjs';
 import {getWudao, getScales} from '../../effects/meta-batch2a.mjs';
 import {qionghuaLayers, ningjieLayers} from '../../effects/meta-batch2b.mjs';
@@ -354,7 +354,7 @@ test('13311 圣光灵神SP(2162): 记录数 N → 下回合前 N 个号位（1 �
 test('3637 萨瑞卡(928/1474): 阈值 350/340 编译正确，边界=阈值不触发，>回满，<附加 50% 百分比伤害（非固伤）', () => {
   for (const [id, th] of [[928, 350], [1474, 340]]) {
     const text = `回合开始时令自身防御+1、特防+1、速度+1，令对手防御-1、特防-1、速度-1；|自身受到的攻击伤害大于${th}则恢复自身全部体力，自身受到的攻击伤害小于${th}则附加伤害50%的百分比伤害|（boss无效）`;
-    const compiled = compileMetaBatch7Soul(text);
+    const compiled = compileSaruika(text);
     assert.ok(compiled?.supported, `${id} compiles`);
     const node = compiled.rules.find(r => r.hook === 'onDamaged').then[0];
     assert.equal(node.threshold, th, `${id} threshold`);

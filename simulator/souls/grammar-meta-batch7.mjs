@@ -3,22 +3,6 @@ import {registerSoulCompiler} from './compiler-registry.mjs';
 // 萨瑞卡 (3637 / 928, 1474), 怒涛·沧岚 (3740 / 1014, 1932), 乌拉诺斯 (4126 / 1357),
 // 龙琰 (4712 / 1914), 上古魔尊·库贝萨 (3741 / 1016), 黄月英 (4971 / 2172).
 
-function compileSaruika(text) {
-  const m = text.match(/自身受到的攻击伤害大于(\d+)则恢复自身全部体力[，,;；\s]*自身受到的攻击伤害小于\1则(?:附加|反弹给对手造成)伤害50%的(?:百分比伤害|固定伤害)/);
-  if (!m || !text.includes('防御+1')) return null;
-  const threshold = Number(m[1]);
-  return {
-    supported: true,
-    families: ['meta-saruika'],
-    assumptions: [`萨瑞卡（${threshold}）：回合开始双防/速度各+1且对手各-1；按时点一览 §5.1 第 8 步 GUARD_DETECT（衰弱/坚硬后、强袭/魂印/套装/693 等增伤前基础红伤，可被穿挡伤/水王四泪跳过）判定阈值：存活受攻基础红伤>${threshold}全回复，<${threshold}附加伤害50%的百分比伤害（恰好等于${threshold}两支均不触发）`],
-    rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaTurnStart'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaDetect', threshold}]},
-      {hook: 'onDamaged', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'saruikaOnHit', threshold}]},
-    ],
-  };
-}
-
 function compileCanglan1932(text) {
   if (!text.includes('永恒之水') || !text.includes('蚀砚之泪')) return null;
   return {
@@ -83,24 +67,6 @@ function compileLongyan1914(text) {
   };
 }
 
-function compileKubesa1016(text) {
-  if (!(text.includes('残留1点体力') || text.includes('保留1点体力')) || !text.includes('200-400')) return null;
-  return {
-    supported: true,
-    families: ['meta-kubesa-1016'],
-    assumptions: ['上古魔尊·库贝萨（1016）：未带荒予咒缚(29246)按回合开始时判定异常死残1血解异常(boss无效)、高血+50%攻伤且附20%-40%已损百分比伤害(boss有效)、低血-50%受攻且战阶末回200-400体力(boss有效)；携带29246时移除“回合开始时”限制改为上述条件实时判定，并将符文锁链升级为3回合单次触发符文咒印'],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kubesaEntry'}]},
-      {hook: 'turnStart', op: 'kubesaTurnStart'},
-      {hook: 'surviveLethal', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kubesaSurviveLethal'}]},
-      {hook: 'modifyOutgoing', op: 'kubesaModifyOutgoing'},
-      {hook: 'modifyIncoming', op: 'kubesaModifyIncoming'},
-      {hook: 'afterSkill', op: 'kubesaAfterSkill'},
-      {hook: 'battlePhaseEnd', op: 'kubesaBattleEnd'},
-    ],
-  };
-}
-
 function compileHuangyueying2172(text) {
   if (!text.includes('洞天机') || !text.includes('循天机')) return null;
   return {
@@ -116,12 +82,10 @@ function compileHuangyueying2172(text) {
 }
 
 export function compileMetaBatch7Soul(text) {
-  return compileSaruika(text)
-    ?? compileCanglan1932(text)
+  return compileCanglan1932(text)
     ?? compileCanglan1014(text)
     ?? compileUranus1357(text)
     ?? compileLongyan1914(text)
-    ?? compileKubesa1016(text)
     ?? compileHuangyueying2172(text);
 }
 

@@ -1,8 +1,7 @@
-// Meta Batch 11B skill SideEffects (18 effects):
+// Meta Batch 11B skill SideEffects (15 effects; #4163 逆魂·佩特菲德 1641/1449/1617 -> simulator/spirits/4163-peitefeide.mjs):
 // #4468 始皇帝·嬴政 (10): 1899, 1900, 761, 1058, 1901, 1902, 1903, 1904, 1905, 1906
 // #4717 原始黑洞·尤纳斯 (5; 2240 in 11A): 1209, 2253, 2034, 2254, 1960
-// #4163 逆魂·佩特菲德 (3): 1641, 1449, 1617
-import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
+import {registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -14,7 +13,7 @@ import {engineStatusFromClient} from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {isActiveEffect} from './spec-op-handlers.mjs';
-import {effectiveMaxHpOf} from '../traits/meta-ops-b10a.mjs';
+import {effectiveMaxHpOf} from './ops.mjs';
 import {
   yingzhengAddSeals,
   yingzhengSeals,
@@ -40,10 +39,6 @@ export const META_BATCH11B_SHAPES = {
   2034: 'cDtp',
   2254: 'pnp',
   1960: 't',
-  // #4163 逆魂·佩特菲德 (3)
-  1641: 'pf',
-  1449: 'tf',
-  1617: 'tcDd',
 };
 
 const eng = idx => engineStatusFromClient(idx);
@@ -316,33 +311,9 @@ export function incomingMulFromSpecs(defender) {
 }
 
 /**
- * Effect 1449 (`healBlockPunish`): check whether `fighter` is blocked from skill-healing and
- * apply 1/denom of `attemptedAmount` as percent damage when active.
- */
-export function checkHealBlockPunish(fighter, attemptedAmount, ctx = null) {
-  if (!fighter?.effects?.length) return {blocked: false, punishDmg: 0, dealt: 0};
-  const fx = fighter.effects.find(e => isActiveEffect(e) && e.spec?.op === 'healBlockPunish');
-  if (!fx) return {blocked: false, punishDmg: 0, dealt: 0};
-  const res = runMetaBatch11BSpecOp(fx.spec, {
-    ...(ctx || {}),
-    self: fighter,
-    fighter,
-    amount: attemptedAmount,
-  });
-  return {
-    blocked: true,
-    punishDmg: res.punishDmg ?? 0,
-    dealt: res.dealt ?? 0,
-    denom: res.denom ?? (fx.spec.denom ?? 3),
-  };
-}
-
-/**
  * Runtime interpreter for Batch 11B spec.ops:
  * - `healReduce` (761)
  * - `incomingMul` (2034)
- * - `healBlockPunish` (1449)
- * - `onHitStatusOrAllUp` (1617)
  */
 export function runMetaBatch11BSpecOp(spec, ctx) {
   if (!spec || !ctx) return {handled: false};
@@ -364,64 +335,7 @@ export function runMetaBatch11BSpecOp(spec, ctx) {
     return {handled: true, mul, pct};
   }
 
-  if (spec.op === 'healBlockPunish') {
-    const holder = ctx.self ?? ctx.fighter;
-    const attempted = Math.max(0, Math.floor(ctx.amount ?? ctx.healAmount ?? 0));
-    const denom = Math.max(1, spec.denom ?? 3);
-    const punishAmt = Math.floor(attempted / denom);
-    let dealt = 0;
-    if (holder && holder.hp > 0 && punishAmt > 0) {
-      const source = (ctx.target && ctx.target !== holder)
-        ? ctx.target
-        : (ctx.foe && ctx.foe !== holder)
-          ? ctx.foe
-          : (ctx.state?.fighters?.find(f => f && f !== holder) ?? null);
-      const dmgCtx = {...ctx, self: source ?? ctx.self, target: holder};
-      dealt = applyChanneledDamageSafe(dmgCtx, holder, punishAmt, 'percent');
-    }
-    ctx.log?.(`${holder?.name ?? '目标'} 无法通过自身技能恢复体力，受到 ${dealt} 点百分比伤害`);
-    return {handled: true, blocked: true, punishDmg: punishAmt, dealt, denom};
-  }
-
-  if (spec.op === 'onHitStatusOrAllUp') {
-    const holder = ctx.self;
-    const attacker = ctx.target ?? ctx.foe;
-    if (!holder || holder.hp <= 0) {
-      return {handled: true, triggered: false, inflicted: false, buffed: false};
-    }
-    const hitCtx = safeStatusCtx({...ctx, self: holder, target: attacker});
-    const chance = spec.chance ?? 100;
-    const sid = eng(spec.status);
-    let inflicted = false;
-    if (attacker && attacker.hp > 0 && sid != null && safeRollStatusChance(hitCtx, chance)) {
-      inflicted = safePutStatus(hitCtx, 'foe', sid, null);
-    }
-    if (inflicted) {
-      return {handled: true, triggered: true, inflicted: true, buffed: false};
-    }
-    const delta = spec.delta ?? 1;
-    const buffed = buffAllStats(null, hitCtx, delta, holder);
-    return {handled: true, triggered: true, inflicted: false, buffed};
-  }
-
   return {handled: false};
-}
-
-/** Effect 1617: trigger `onHitStatusOrAllUp` auras on `defender` after being hit by an attack. */
-export function tryHandle1617OnHit(defender, attacker, ctx) {
-  if (!defender || defender.hp <= 0 || !defender.effects?.length) return false;
-  let fired = false;
-  for (const fx of [...defender.effects]) {
-    if (!isActiveEffect(fx) || fx.spec?.op !== 'onHitStatusOrAllUp') continue;
-    const res = runMetaBatch11BSpecOp(fx.spec, {
-      ...(ctx || {}),
-      self: defender,
-      target: attacker,
-      foe: attacker,
-    });
-    if (res.triggered) fired = true;
-  }
-  return fired;
 }
 
 // ==================== Effect Definitions (18 Effects) ====================
@@ -644,47 +558,6 @@ function createMetaBatch11BEffects(h = null) {
       c.log?.(`${c.self.name} 击败对手，${turns} 回合内自身能力提升状态无法被消除或吸取`);
       return true;
     }, '击败锁定能力提升'),
-
-    // ==================== #4163 逆魂·佩特菲德 (3) ====================
-
-    // 1641: 自身处于能力提升状态时造成伤害的{0}%恢复自身体力值，当前体力低于最大体力的1/{1}时附加等量百分比伤害
-    1641: after((c, a) => {
-      if (!c.self || c.self.hp <= 0 || !hasStatUp(c.self)) return false;
-      const [pct, hpDenom] = a;
-      const amt = Math.floor(((c.dealt ?? 0) * pct) / 100);
-      if (amt <= 0) return false;
-      const belowHalf = c.self.hp < c.self.maxHp / hpDenom;
-      const gained = skillHealSafe(h, c, c.self, amt);
-      c.log?.(`${c.self.name} 处于能力提升状态，恢复 ${gained} 点体力`);
-      if (belowHalf && c.target && c.target.hp > 0) {
-        const dealt = applyChanneledDamageSafe(c, c.target, amt, 'percent');
-        c.log?.(`${c.self.name} 体力低于最大体力的 1/${hpDenom}，额外对 ${c.target.name} 附加 ${dealt} 点百分比伤害`);
-      }
-      return true;
-    }, '强化吸血低血补粉伤'),
-
-    // 1449: {0}回合内对手无法通过自身技能恢复体力且受到原本恢复量1/{1}的百分比伤害
-    1449: after((c, a) => {
-      if (!c.target) return false;
-      const [turns, dmgDenom] = a;
-      grantTurnEffect(h, c.target, 1449, turns, {
-        bind: 'foe',
-        spec: {op: 'healBlockPunish', denom: dmgDenom},
-      });
-      c.log?.(`${c.target.name} ${turns} 回合内无法通过自身技能恢复体力，否则受到原恢复量 1/${dmgDenom} 的百分比伤害`);
-      return true;
-    }, '禁疗并按原恢复量比例反伤'),
-
-    // 1617: {0}回合内受到攻击后{1}%使对手{2}，未触发则自身全属性+{3}
-    1617: after((c, a) => {
-      const [turns, chance, st, delta] = a;
-      grantTurnEffect(h, c.self, 1617, turns, {
-        bind: 'self',
-        spec: {op: 'onHitStatusOrAllUp', chance, status: st, delta},
-      });
-      c.log?.(`${c.self.name} ${turns} 回合内受到攻击后 ${chance}% 使对手陷入异常，未触发则自身全属性 +${delta}`);
-      return true;
-    }, '受击概率异常否则全属性强化'),
   };
 }
 
@@ -697,6 +570,4 @@ export const META_BATCH11B_EFFECTS = createMetaBatch11BEffects(null);
 registerSpecOps([
   'healReduce',
   'incomingMul',
-  'healBlockPunish',
-  ['onHitStatusOrAllUp', [SPEC_OP_PHASES.HIT, SPEC_OP_PHASES.RUN_SPEC]],
 ], runMetaBatch11BSpecOp);

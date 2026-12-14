@@ -1,7 +1,8 @@
 // Meta Batch 5 soul primitives: 圣光灵神SP (13311 / effectIcon:2162) — 神魂之器.
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {hasStatusImmunity} from '../statuses.mjs';
-import {registerStayStateKeys} from './spirit-helpers.mjs';
+import {registerStayStateKeys, fighterSide as findFighterSide} from './spirit-helpers.mjs';
+export {findFighterSide};
 
 export const SHENHUN_INITIAL_ITEMS = Object.freeze(['status', 'statDown', 'percent', 'fixed']);
 export const SHENHUN_LABELS = Object.freeze({
@@ -16,17 +17,7 @@ function ensureTs(f) {
   return f.traitState;
 }
 
-export function findFighterSide(state, fighter) {
-  if (!state || !fighter) return -1;
-  const activeIdx = state.fighters?.indexOf(fighter) ?? -1;
-  if (activeIdx >= 0) return activeIdx;
-  if (Array.isArray(state.teams)) {
-    for (let s = 0; s < 2; s++) {
-      if (state.teams[s]?.includes(fighter)) return s;
-    }
-  }
-  return -1;
-}
+
 
 export function getShenhunState(state, side) {
   if (side < 0 || !state?.sideState?.[side]) return null;
