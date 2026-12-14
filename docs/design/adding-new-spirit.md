@@ -7,7 +7,7 @@
 - **单文件自治（零侵入中心文件）**：1 只精灵的全部魂印匹配、时点逻辑、状态生命周期、跨精灵规则（`RuleCenter`）、事件响应（`EventCenter`）、专属技能 `SideEffect` 与 `spec.op` 全部收在 **1 个插件文件** `simulator/spirits/<id>-<slug>.mjs` 中，并在 `simulator/spirits/index.mjs` 加一行导入。**不再修改 `engine.mjs`、`traits/primitives.mjs`、`souls/compile.mjs`、`effects/conditional.mjs`**。
 - **共性通道借机迁移**：若新精灵引入或扩充了跨精灵共享的内核通道或新时点，**应在同一次改动中把 `engine.mjs` 里同语义的老精灵硬编码一并迁入该通道**，杜绝“新精灵走新通道、老精灵留旧硬编码”的双轨冲突；但老精灵模块内私有逻辑无 bug 则不扩面重写。
 - **规则对齐先行**：动代码前先核对 [docs/mechanics-reference/](../mechanics-reference/README.md) 中的《时点一览》与《术语一览一～十》，确保伤害管线、免疫判定、穿盔、回血续航与实机规则一致。
-- **门禁兜底**：所有新精灵必须通过 `npm run audit:static`、`npm run audit:meta` 和 `npm test`（含全量 6v6 fuzz 与 `cloneBattleState === structuredClone` 强约束）。
+- **门禁兜底**：所有新精灵与精灵改动必须通过 `npm run audit:static`、`npm run audit:meta`、`npm run audit:live`（实机对拍零回归）和 `npm test`（含全量 6v6 fuzz 与 `cloneBattleState === structuredClone` 强约束），**不再手写冗长的单精灵回归测试**。
 
 > **生产样板参考**（已完整迁移并通过 1,212 项单测与 167 场实机录像零回归校验）：
 > - [simulator/spirits/4762-zhakesi.mjs](../../simulator/spirits/4762-zhakesi.mjs) — 涵盖开局扫描、多时点魂印、全局免控与背包防秒杀转层（`IMMUNE_INSTANT_KILL`）、`INSTANT_KILL_RESOLVED` 事件联动、技能 `SideEffect` 注册。
@@ -21,7 +21,7 @@
 flowchart TD
     A["1. 核对 data/ 与机制手册"] --> B["2. 登记 simulator/meta-top20.json"]
     B --> C["3. 新建单精灵插件<br/>simulator/spirits/ID-slug.mjs<br/>并在 spirits/index.mjs 加 1 行 import"]
-    C --> D["4. 编写单测 & 跑齐全部门禁<br/>audit:static / audit:meta / npm test"]
+    C --> D["4. 跑齐自动化门禁 & 实机对拍<br/>audit:static / audit:meta / audit:live / npm test"]
     D --> E["5. 可选：接入 RL & 实机 HUD<br/>rl/builds.mjs · encoder.mjs · translate.mjs"]
 ```
 
@@ -32,7 +32,7 @@ flowchart TD
 | 名录 | `simulator/meta-top20.json` | **必选** | 登记精灵 ID、魂印 `effectIcon`、核心技能 `coreMoveIds`、限池与角色 |
 | 单精灵插件 | `simulator/spirits/<id>-<slug>.mjs` | **必选** | 用 `defineSpirit` + `registerSpiritPlugin` 收拢该精灵全部逻辑 |
 | 插件入口 | `simulator/spirits/index.mjs` | **必选** | 追加 1 行 `import './<id>-<slug>.mjs';` |
-| 单元测试 | `simulator/tests/spirits/<id>-<slug>.test.mjs` | **必选** | 覆盖魂印全分支、核心技能、跨回合/离场清理与 PVE 边界 |
+| 实机对拍与门禁 | `npm run audit:live` / `audit:static` / `audit:meta` | **必选** | 用实机抓包对拍与 6v6 fuzz 替代单精灵手写回归测试（见 [testing-policy.md](testing-policy.md)） |
 | RL / 实机 HUD | `rl/builds.mjs`、`rl/encoder.mjs`、`rl/translate.mjs` | 可选 | 若该精灵进入 RL 训练池或实机对拍，补充配装、FOW 观测与实机 `buff_id` 翻译 |
 
 ---
@@ -103,7 +103,7 @@ flowchart TD
 
 - **开局与进出**：`onBattleStart`、`onDeploy`、`onEntry`、`onSwitchOut`
 - **回合与先手**：`turnStart`、`turnOrder`、`priority`、`speed`、`stageCheck`
-- **行动细分**：`actionStart` → `beforeFoeSkill` / `beforeSkill` / `hitCheck` / `defendHit` → `onSkillHit`（带 `ctx.initialDamage` 初伤值）→ `modifyOutgoing` / `modifyIncoming` / `modifyDamage` / `surviveLethal` → `afterAttackDamage` → `afterAttack` / `afterSkill` / `afterHit` / `onDamaged` / `afterDamage` / `foeMiss` → `actionEnd` → `afterFoeAction`
+- **行动细分**：`actionStart` → `beforeFoeSkill` / `beforeSkill` / `hitCheck` / `defendHit` → `onSkillHit`（带 `ctx.initialDamage` 初伤值）→ `modifyOutgoing` / `modifyIncoming`（仅攻伤）/ `modifyDamage`（粉伤与非攻伤，同时带抗前 `damageAmount` 与当前 `incoming`）/ `surviveLethal` → `afterAttackDamage` → `afterAttack` / `afterSkill` / `afterHit` / `onDamaged` / `afterDamage` / `foeMiss` → `actionEnd` → `extraAction`（额外行动，被控亦触发，早于机盖弹伤与死亡结算）→ `afterFoeAction`
 - **回合末与死亡**：`battlePhaseEnd`、`turnEnd`、`roundEndBeforeTick`（扣减前）、`roundEndAfterTick`（扣减后）、`unbeatenEnd`、`onKo`、`onDefeated`
 
 > **语法糖说明**：`timings` 内的方法签名均为 `(ctx, node) => ...`（`ctx` 在前）；除 `priority` / `speed` / `modifyOutgoing` / `modifyIncoming` 默认允许 `ctx.approx` 外，其余时点默认自动忽略 `ctx.approx`，也可写成 `{ approx: true, fn(ctx) { ... } }` 显式覆盖。
@@ -238,13 +238,9 @@ import './4999-demo.mjs';
 
 ---
 
-### Step 5：编写单元测试 & 跑齐全部门禁
+### Step 5：跑齐自动化门禁与实机对拍
 
-1. 新建 `simulator/tests/spirits/<id>-<slug>.test.mjs`：
-   - 覆盖魂印每个子句（正常触发、未触发补偿、跨回合/离场清理、PVE 失效边界）；
-   - 覆盖核心技能 `SideEffect`（先手/后手、免疫 vs 护罩吸收、`cloneBattleState === structuredClone`）；
-   - 注意：`stepBattle(state, actions, data)` **返回克隆后的新状态**，测试务必接收返回值 `state = stepBattle(state, ...)`。
-2. 依次运行全部自动化门禁（缺一不可）：
+遵循 [项目精简测试规范](testing-policy.md)：**接入或修改精灵不再手写单精灵回归单测**，统一用「静态门禁 + 元环境审计 + 实机对拍 + 全量 6v6 Fuzz」验证：
 
 ```powershell
 # 1. 静态不变式审计（死 spec.op / 裸字段泄漏 / .ts 别名 / 名录合法性）
@@ -253,11 +249,15 @@ npm run audit:static
 # 2. 元环境就绪度审计（确认新精灵显示 [READY] 且魂印/核心技能全覆盖）
 npm run audit:meta
 
-# 3. 全量单元测试（含全精灵 6v6 fuzz 与 cloneBattleState === structuredClone 校验）
+# 3. 实机录像对拍门禁（全量真实对局零崩溃 + 先后手/能力等级/系别零回归）
+npm run audit:live
+# （排查单只精灵时可用：node simulator/audit-live.mjs --spirit <id> --verbose）
+
+# 4. 核心引擎测试 + 全量 6v6 fuzz 与 cloneBattleState === structuredClone 校验
 npm test
 ```
 
-若改动触及公共机制或老精灵，再补跑实机抓包对拍，确保既有对局零回归。
+仅当本次改动新增或修改了**公共引擎公式 / 内核通道（`RuleCenter`/`EventCenter`）**且实机对拍无法直接隔离覆盖时，才在 `simulator/tests/core/` 补写 1 条极简机制单测。
 
 ---
 
@@ -293,7 +293,10 @@ npm test
 | 裸挂临时字段到 `fighter` | `f._myTemp = 1` 且无清理 | 放入 `f.traitState` 并在插件 `state: { skill/turn/stay }` 声明 | `audit:static` |
 | 混淆「护罩吸收」与「免疫」 | `if (damage(...) === 0)` 当成免疫 | 用 `applyChanneledDamageResult` + `wasDamagePreventedOrResisted(res)` | `damage-result` 语义约束 |
 | 死 `spec.op` | 技能塞了 `{ spec: { op: 'myOp' } }` 但没消费方 | 复用已有 `spec.op` 或在插件 `specOps` 同文件注册 | `audit:static` |
-| 吸血回血量算错 | 按 `dealt`（扣血量）给自身回血 | 按技能标称吸取量独立结算回血（`skillDrain` / `术语一览·一`） | 机制审查 / 单测 |
+| 吸血回血量算错 | 按 `dealt`（扣血量）给自身回血 | 统一调用 `drainFrom(ctx, target, amt, 'percent' \| 'fixed')` 或 `h.skillDrain`（按标称吸取量独立结算回血，不因抗性/护罩/免粉缩水；《术语一览·一》） | 机制审查 / 单测 |
+| 吸取体力绕过抗性或子通道写反 | 直接 `target.hp -= amt` 或走 `'direct'`，或整数点数误走 `'percent'` | 除明确实机证实的「汲取/真伤」（统一走 `'trueDamage'`）外，整数点数走 `'fixed'`、比例/分数走 `'percent'`，统一经 `drainFrom` / `skillDrain` 走完整粉伤抗性管线 | 机制审查 / 单测 |
+| 粉伤减免错挂 `modifyIncoming` 或读错金额 | 在 `modifyIncoming` 中判断 `fixed`/`percent`（死代码），或在 `modifyDamage` 中把 `damageAmount`（抗前原值）当分担基数 | 粉伤减免统一注册 `RULE_CHANNELS.PINK_INCOMING_SCALE` 或挂 `modifyDamage`；`modifyDamage` 中分担/比例减伤读 `ctx.incoming`（抗后当前值），反弹原值读 `ctx.damageAmount` | 机制审查 / 单测 |
+| 自动额外行动硬编码进 `engine.mjs` | 在 `engine.mjs` 顶部 `import` 精灵函数并在战阶循环末尾插桩 | 在插件中声明标准 `extraAction` 时点，与《时点一览》对齐且零新增 `engine.mjs` 耦合 | 架构审查 |
 | 满层不消的状态错用 `stay` | 把条件保留字段写进 `state.stay` | 改用 `state.onLeave` 按条件清理 | 单测 |
 | 忘记 PVE / Boss 边界 | 魂印未判断 `isPvpBattle(state)` | 默认 PVP 魂印均用 `isPvpBattle(state)` 守卫 | 单测 |
 | 遗漏接收 `stepBattle` 返回值 | `stepBattle(s, [m0, m1], data)` 后断言旧 `s` | `s = stepBattle(s, [m0, m1], data)` | 单测 |

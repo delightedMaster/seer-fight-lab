@@ -41,6 +41,7 @@ docs/
 ## 2. 模拟器与策略架构设计（`design/`）
 
 - [新精灵接入技术指南（Batch 15+）](design/adding-new-spirit.md) — 基于内核注册表接入新精灵的端到端流程、代码模板、门禁与踩坑清单
+- [项目精简测试规范](design/testing-policy.md) — 保留的最小核心门禁、禁止再编写的冗余测试清单与精简要求
 - [基础战斗实验室说明](design/simulator.md) — 规则边界、药品限制与效果覆盖总清单
 - [回合类效果绑定与消除](design/round-binding.md) — 回合类/次数类绑定归属与消除规则
 - [异常状态目录](design/status-catalog.md) — 49 种异常状态分类与默认回合

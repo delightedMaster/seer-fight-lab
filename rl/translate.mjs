@@ -1545,7 +1545,7 @@ export function createTranslatorContext({monsterVocabOverride = null, moveVocabO
  * Reconstruct decision-point observations sequentially across all turns of a captured battle.
  * Returns `{steps: [{round, phase, obs, labels, taken_action, taken_label, revealed_slots, active_pets}], team_size, obs_mode}`.
  */
-export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = 'live'} = {}) {
+export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = 'live', onTurnAudit = null, skipEncode = false} = {}) {
   const sideIdx = side === 'enemy' ? 1 : 0;
   const foeIdx = 1 - sideIdx;
   const pInfo = battle?.players?.player || {};
@@ -1664,19 +1664,21 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
       if (selfActive) selfActive.hp = 0;
       state.phase = 'switch';
       state.pendingSwitch[sideIdx] = true;
-      const obsSwitch = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
-      const swIdx = resolveActionIndex(selfTeam, state.active[sideIdx], switchAct, ctx.moveById);
-      const labelsSw = buildLabels();
-      steps.push({
-        round: Number(turnRec.turn ?? ti + 1),
-        phase: 'switch',
-        obs: obsSwitch,
-        labels: labelsSw,
-        taken_action: swIdx,
-        taken_label: swIdx != null ? labelsSw[swIdx] : null,
-        revealed_slots: [...liveView.revealed],
-        active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
-      });
+      if (!skipEncode) {
+        const obsSwitch = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
+        const swIdx = resolveActionIndex(selfTeam, state.active[sideIdx], switchAct, ctx.moveById);
+        const labelsSw = buildLabels();
+        steps.push({
+          round: Number(turnRec.turn ?? ti + 1),
+          phase: 'switch',
+          obs: obsSwitch,
+          labels: labelsSw,
+          taken_action: swIdx,
+          taken_label: swIdx != null ? labelsSw[swIdx] : null,
+          revealed_slots: [...liveView.revealed],
+          active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
+        });
+      }
       // Apply the switch immediately before encoding the battle decision for this turn
       const toSlot = findPetSlot(selfTeam, {
         catchTime: Number(switchAct.to_catch_time ?? 0),
@@ -1707,19 +1709,21 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
     if (nonForcedAct || (selfTeam[state.active[sideIdx]]?.hp > 0 && sideActs.length === 0)) {
       state.phase = 'battle';
       state.pendingSwitch[sideIdx] = false;
-      const obs = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
-      const taken = nonForcedAct ? resolveActionIndex(selfTeam, state.active[sideIdx], nonForcedAct, ctx.moveById) : null;
-      const labels = buildLabels();
-      steps.push({
-        round: Number(turnRec.turn ?? ti + 1),
-        phase: 'battle',
-        obs,
-        labels,
-        taken_action: taken,
-        taken_label: taken != null ? labels[taken] : null,
-        revealed_slots: [...liveView.revealed],
-        active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
-      });
+      if (!skipEncode) {
+        const obs = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
+        const taken = nonForcedAct ? resolveActionIndex(selfTeam, state.active[sideIdx], nonForcedAct, ctx.moveById) : null;
+        const labels = buildLabels();
+        steps.push({
+          round: Number(turnRec.turn ?? ti + 1),
+          phase: 'battle',
+          obs,
+          labels,
+          taken_action: taken,
+          taken_label: taken != null ? labels[taken] : null,
+          revealed_slots: [...liveView.revealed],
+          active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
+        });
+      }
     }
 
     // Advance state to end-of-turn for Turn `turnRec.turn`
@@ -1816,7 +1820,11 @@ export function translateBattleReplay(battle, ctx, {side = 'player', obsMode = '
 
     state.round = Number(turnRec.turn ?? ti + 1);
     if (replaySim) {
-      replayObservedTurn(replaySim, buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx), ctx.data);
+      const obsInput = buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx);
+      if (onTurnAudit) {
+        onTurnAudit({turnRec, replaySim, liveState: state, obsInput, activeBefore, hpBefore, ctx});
+      }
+      replayObservedTurn(replaySim, obsInput, ctx.data);
       syncReplayStateToLiveState(replaySim, state);
     }
     updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx, side);
