@@ -8,7 +8,7 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['star:dialGuard', 'star:nextStarQiRound']);
 import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
-import {starDialTicks, isStarDialReturning, addDevilCurse, devilCurseLayers} from '../effects/meta-batch4b.mjs';
+import {starDialTicks, isStarDialReturning} from '../effects/meta-batch4b.mjs';
 import {liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
 
 function ensureTs(f) {
@@ -276,23 +276,6 @@ export function interceptInstantKill(state, attacker, target, log) {
   return queryRuleAny(RULE_CHANNELS.IMMUNE_INSTANT_KILL, { state, attacker, target, tgtSide, log });
 }
 
-export function applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn = null) {
-  if (!state || (state.boss ?? 0) !== 0 || !attacker || !(origHp > 0)) return 0;
-  if (devilCurseLayers(attacker) < 1) return 0;
-  const tgtSide = findSide(state, target);
-  if (tgtSide < 0 || !Array.isArray(state.teams?.[tgtSide])) return 0;
-  let extra = 0;
-  for (const mate of state.teams[tgtSide]) {
-    if (mate && mate !== target && mate.hp > 0 && mate.hp === origHp) {
-      mate.hp = 0;
-      extra += 1;
-      log?.(`${attacker.name}「魔王咒怨」触发，额外秒杀同体力（${origHp}）的 ${mate.name}！`);
-    }
-  }
-  if (extra > 0) syncTeamCountsFn?.(state);
-  return extra;
-}
-
 export function executeInstantKill(state, attacker, target, log, {syncTeamCountsFn = null, noteKoFn = null} = {}) {
   if (!target || target.hp <= 0) return 0;
   const tgtSide = findSide(state, target);
@@ -307,7 +290,6 @@ export function executeInstantKill(state, attacker, target, log, {syncTeamCounts
   if ((state?.boss ?? 0) === 0 && tgtSide >= 0) {
     liumengOnInstantKillDefeat(state, tgtSide, attacker, log);
   }
-  applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn);
   syncTeamCountsFn?.(state);
   emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker, target, origHp, tgtSide, blocked: false });
   return origHp;
@@ -340,9 +322,6 @@ export function metaBatch4BBlocks(holder, kind, statusId) {
     if (hasXingci && hasXingzhe && STATUS_DEFS[statusId]?.control) return true;
     if (hasXingci && statusId === 6) return true; // 疲惫
     if (hasXingzhe && statusId === 7) return true; // 害怕
-  }
-  if (kind === 'status' && devilCurseLayers(holder) >= 10 && STATUS_DEFS[statusId]?.control) {
-    return true; // 魔王咒怨 ≥10 层免疫控制类异常（咤克斯 / 琉梦 SE 2305 通用）
   }
   return false;
 }
@@ -693,88 +672,6 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
     xuanwuAfterAttack(node, ctx) {
       return PRIMITIVES.xuanwuAfterSkill(node, ctx);
     },
-
-    // =================== 湮灭之主·咤克斯 (1973) ===================
-    zhakesiBattleStart(_node, ctx) {
-      if (ctx.approx || !ctx.state) return false;
-      const st = ensureTs(ctx.self);
-      if (st['once:zhakesiShunshaScan']) return false;
-      st['once:zhakesiShunshaScan'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      const mySide = ctx.side >= 0 ? ctx.side : findSide(ctx.state, ctx.self);
-      if (mySide < 0) return false;
-      const foeTeam = teamOf(ctx.state, 1 - mySide);
-      let cnt = 0;
-      for (const m of foeTeam) {
-        if (m && m.characteristic === 'shunsha') cnt += 1;
-      }
-      if (cnt > 0) {
-        addDevilCurse(ctx.self, cnt, ctx.log);
-      }
-      return cnt > 0;
-    },
-    zhakesiOutgoing(_node, ctx) {
-      const layers = devilCurseLayers(ctx.self);
-      if (layers <= 0) return false;
-      applyOutgoingAmp(ctx, layers * 5, {extra: false});
-      if (!ctx.approx && ctx.foe && ctx.random() * 100 < layers * 3) {
-        // 新保底伤害时点（时点一览 §5.1 第 10 步）：晚于大部分增伤、早于减伤
-        ctx.preReduceFloor = Math.max(ctx.preReduceFloor ?? 0, ctx.foe.maxHp);
-      }
-      return true;
-    },
-
-    zhakesiIncoming(_node, ctx) {
-      const layers = devilCurseLayers(ctx.self);
-      if (layers <= 0) return false;
-      ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + layers * 5;
-      return true;
-    },
-
-    zhakesiAfterHit(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      if (ctx.self.hp >= ctx.self.maxHp) {
-        ctx.clearRound?.(ctx.foe);
-        clearStageSign(ctx.foe, 'up');
-      } else {
-        const half = Math.floor((ctx.self.maxHp - ctx.self.hp) * 0.5);
-        if (half > 0) {
-          replenishGuards(ctx, 1973, half, half);
-        }
-      }
-      return true;
-    },
-
-    zhakesiAfterAttack(_node, ctx) {
-      if (ctx.approx || ctx.koEffectsBlocked) return false;
-      if (ctx.foe && ctx.foe.hp <= 0) {
-        for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) ctx.self.stats[k] += 35;
-        ctx.self.maxHp += 35;
-        ctx.self.hp += 35;
-        addDevilCurse(ctx.self, 2, ctx.log);
-        return true;
-      }
-      return false;
-    },
-
-    zhakesiTurnEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      if (ctx.foe?._usedSkillRound !== ctx.state.round) return false;
-      const tot = (ctx.self.shield ?? 0) + (ctx.self.barrier ?? 0);
-      if (tot > 0 && ctx.self.hp < ctx.self.maxHp) {
-        ctx.heal(ctx.self, tot);
-        return true;
-      }
-        return false;
-    },
-
-    zhakesiOnKo(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
-      const cut = Math.floor(ctx.foe.maxHp * 0.35);
-      ctx.foe.maxHp = Math.max(1, ctx.foe.maxHp - cut);
-      ctx.foe.hp = Math.min(ctx.foe.hp, ctx.foe.maxHp);
-      ctx.log(`${ctx.self.name} 阵亡反噬，削减 ${ctx.foe.name} 35%（-${cut}）体力上限`);
-      return true;
-    },
   });
 }
 
@@ -788,18 +685,3 @@ registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:xuanwuImmuneKill',
     log?.(`${target.name} 当回合免疫秒杀！`);
     return true;
   }, { priority: 10 });
-registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:zhakesiConvertKill',
-  ({ state, attacker, target, tgtSide, log }) => {
-    if ((state?.boss ?? 0) !== 0 || tgtSide < 0) return false;
-    const attSide = attacker ? findSide(state, attacker) : 1 - tgtSide;
-    if (attSide === tgtSide) return false;
-    const bagZhakesi = teamOf(state, tgtSide).filter(
-      f => f && f.monsterId === 4762 && !f.vanished && hasSoulOp(f, 'zhakesiOutgoing'),
-    );
-    if (bagZhakesi.length === 0) return false;
-    for (const z of bagZhakesi) {
-      addDevilCurse(z, 1, log);
-      log?.(`${z.name} 位于出战背包，将对手的秒杀效果改为自身获得 1 层「魔王咒怨」`);
-    }
-    return true;
-  }, { priority: 30 });

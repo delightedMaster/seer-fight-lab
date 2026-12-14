@@ -15,7 +15,8 @@ import {
 } from '../simulator/statuses.mjs';
 import {mirrorCount} from '../simulator/effects/meta-batch1.mjs';
 import {shentuLayers, nimingLayers, huangguLayers} from '../simulator/effects/meta-batch1b.mjs';
-import {getWudao, isXinAlive, isXinDead, getScales} from '../simulator/effects/meta-batch2a.mjs';
+import {getWudao, getScales} from '../simulator/effects/meta-batch2a.mjs';
+import {isXinAlive, isXinDead} from '../simulator/spirits/3788-hunyuan-tianzun.mjs';
 import {ningjieLayers} from '../simulator/effects/meta-batch2b.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns} from '../simulator/effects/meta-batch3a.mjs';
 import {starDialTicks, isStarDialReturning, devilCurseLayers} from '../simulator/effects/meta-batch4b.mjs';

@@ -161,24 +161,6 @@ function compileXuanwu2144(text) {
   };
 }
 
-function compileZhakesi1973(text) {
-  if (!text.includes('魔王咒怨') || !text.includes('令对手的体力上限减少35%')) return null;
-  return {
-    supported: true,
-    families: ['meta-zhakesi-1973'],
-    assumptions: ['湮灭之主·咤克斯（1973）：开局对方每有1只瞬杀特性精灵获1层魔王咒怨；在包内对方秒杀改使自身获1层；触发秒杀额外选中对方所有同体力精灵；受击满血消对手回合与强化，残血获已损血 50% 护盾护罩且回合末回等量血；击败全能力+35 并获 2 层魔王咒怨；阵亡削对手 35% 体力上限。'],
-    rules: [
-      {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiBattleStart'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'zhakesiOutgoing'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiIncoming'}]},
-      {hook: 'beforeFoeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiAfterHit'}]},
-      {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiAfterAttack'}]},
-      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiTurnEnd'}]},
-      {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'zhakesiOnKo'}]},
-    ],
-  };
-}
-
 export function compileMetaBatch4Soul(text) {
   return compileDilu2090(text)
     || compileEmperorArmor2125(text)
@@ -188,8 +170,7 @@ export function compileMetaBatch4Soul(text) {
     || compileTianqi849(text)
     || compileAiou2097(text)
     || compileStarSoul1879(text)
-    || compileXuanwu2144(text)
-    || compileZhakesi1973(text);
+    || compileXuanwu2144(text);
 }
 
 registerSoulCompiler('meta-batch4', compileMetaBatch4Soul, {priority: 50});

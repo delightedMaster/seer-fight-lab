@@ -46,7 +46,19 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   const killIds = listRules(RULE_CHANNELS.IMMUNE_INSTANT_KILL);
   assert.ok(killIds.includes('b4b:xuanwuImmuneKill'));
   assert.ok(killIds.includes('b12b:liumengHope'));
-  assert.ok(killIds.includes('b4b:zhakesiConvertKill'));
+  assert.ok(killIds.includes('spirit:4762:rule:immuneInstantKill'));
+
+  assert.ok(listRules(RULE_CHANNELS.FULL_PINK_RESIST).includes('b12a:xinghuang'));
+  assert.ok(listRules(RULE_CHANNELS.FULL_PINK_RESIST).includes('spirit:3788:rule:fullPinkResist'));
+  assert.ok(listRules(RULE_CHANNELS.IMMUNE_PINK).includes('b9b:xieyan'));
+  assert.ok(listRules(RULE_CHANNELS.IMMUNE_PINK).includes('spirit:3788:rule:immunePink'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3788:rule:forceCrit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b3b:leiyiAwaken'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:guangtangNextCrit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:maluodisiNextCrit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b11b:yingzhengJunlin'));
+  assert.ok(listSpiritPlugins().some(p => p.id === 3788));
+  assert.ok(listSpiritPlugins().some(p => p.id === 4762));
 });
 
 test('defineSpirit + registerSpiritPlugin: single-file plugin wires timings, rules, events, sideEffects, specOps, state, and cleanly unmounts', () => {

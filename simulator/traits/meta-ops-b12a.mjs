@@ -1241,3 +1241,9 @@ registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b12a:kenzhate',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatDown(fighter, battle), { priority: 100 });
 registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12a:akeFixed',
   ({ fighter, channel, state, benchBypass }) => (!benchBypass && channel === 'fixed' ? akeFixedDamageScale(fighter, state) : 1), { priority: 20 });
+registerRule(RULE_CHANNELS.FULL_PINK_RESIST, 'b12a:xinghuang',
+  ({ fighter, state, meta, log }) => {
+    if (meta?._xinghuangFuryBypass || !xinghuangImmuneFixedPercent(fighter, state)) return false;
+    log?.(`${fighter.name} 免疫固定与百分比伤害（抗性视为 100%）`);
+    return true;
+  }, { priority: 10 });

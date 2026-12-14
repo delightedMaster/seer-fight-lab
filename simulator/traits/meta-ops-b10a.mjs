@@ -1012,3 +1012,7 @@ registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:puniSamsara',
   ({ fighter, state, foeActed, log }) => puniTrySamsaraSurvive(fighter, state, foeActed, log), { priority: 10 });
 registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:guangtangHolyBlessing',
   ({ fighter, state, log }) => guangtangTryHolyBlessingSurvive(fighter, state, true, log), { priority: 20 });
+registerRule(RULE_CHANNELS.FORCE_CRIT, 'b10a:guangtangNextCrit',
+  ({ fighter, state }) => guangtangHasNextCrit(fighter, state), { priority: 30 });
+registerRule(RULE_CHANNELS.FORCE_CRIT, 'b10a:maluodisiNextCrit',
+  ({ fighter, state }) => maluodisiHasNextCrit(fighter, state), { priority: 40 });
