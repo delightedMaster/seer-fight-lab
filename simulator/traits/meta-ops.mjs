@@ -5,7 +5,6 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['qiao:clearRoundAtk', 'qiao:lastCat', 'mark:qiaoFirst', 'mark:qiaoSamePrio']);
 import {STATUS_DEFS, applyStatus, applyStatusResult, hasOverclock, hasStatusImmunity} from '../statuses.mjs';
-import {mirrorCount} from '../effects/meta-batch1.mjs';
 import {shentuLayers, nimingLayers, gainNimingLayers, gainHuangguLayers} from '../effects/meta-batch1b.mjs';
 
 export const META_PASSIVE_OPS = new Set([
@@ -18,24 +17,6 @@ export const META_PASSIVE_OPS = new Set([
 function ensureState(fighter) {
   if (!fighter.traitState) fighter.traitState = {};
   return fighter.traitState;
-}
-
-function addMirrorProgress(fighter, points, log) {
-  if (!(points > 0)) return 0;
-  const st = ensureState(fighter);
-  const pool = st['counter:mirrorPool'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  const mir = st['counter:mirror'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  pool.n = (pool.n ?? 0) + Math.floor(points);
-  let gained = 0;
-  while (pool.n >= 500 && (mir.n ?? 0) < 4) {
-    pool.n -= 500;
-    mir.n = (mir.n ?? 0) + 1;
-    gained++;
-  }
-  st['counter:mirrorPool'] = pool;
-  st['counter:mirror'] = mir;
-  if (gained > 0) log?.(`${fighter.name} 获得 ${gained} 面弥沦之镜（当前 ${mir.n} 面）`);
-  return gained;
 }
 
 /** Check if fighter has active 伽玛星魂 crit guard (blocks first crit + passive statDown immunity until triggered). */
@@ -84,6 +65,7 @@ export function isEvolvingStatusDef(def) {
 }
 
 /** Effective stage with 弥沦之镜 (柯尔霍德 2150) and 逆命之威 (乔列尼德 2005). */
+/** Effective stage with 弥沦之镜 (柯尔霍德 2150) and 逆命之威 (乔列尼德 2005). */
 export function mirrorEffectiveStage(fighter, foe, key, rawStage) {
   if (!fighter) return rawStage;
   let stage = rawStage;
@@ -93,7 +75,7 @@ export function mirrorEffectiveStage(fighter, foe, key, rawStage) {
     stage = Math.min(6, Math.max(-stage, niming));
   }
   if (!foe) return stage;
-  const mirrors = mirrorCount(fighter);
+  const mirrors = Math.max(0, Math.min(4, fighter?.traitState?.['counter:mirror']?.n ?? 0));
   if (mirrors <= 0) return stage;
   const foeStage = foe.stages?.[key] ?? 0;
   if (!(stage < foeStage)) return stage;
@@ -120,7 +102,6 @@ export function validateMetaPredicate(node) {
 export function installMetaPrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, {
     gammaCritGuardPassive() { return false; },
-    korhodeMirrorPassive() { return false; },
     inkalosTypeCapPassive() { return false; },
     qiaolienideNimingPassive() { return false; },
 
@@ -386,33 +367,6 @@ export function installMetaPrimitives(PRIMITIVES) {
       return false;
     },
 
-    // 圣甲·盖亚 (410): 死亡时反弹当回合所受技能伤害的真伤，若击杀对手则恢复 1 点体力
-    gaiaDeathReflect(_node, ctx) {
-      if (ctx.approx) return false;
-      const self = ctx.self;
-      const foe = ctx.foe;
-      if (self.hp > 0 || (self.level ?? 100) < 100 || !foe || foe.hp <= 0) return false;
-      // 原文「自身于战斗阶段内受到致死伤害且死亡时」：回合开始/回合结束阶段的死亡不触发
-      if (ctx.state && ctx.state.inBattlePhase === false) return false;
-      // 战斗阶段行动中按时点一览 §5.1 (L380) 延后至「机盖弹伤」节点（晚于行动后/行动结束时、早于死亡结算时点），
-      // 避免攻击方后续 afterAttack 固伤在机盖回 1 血后错误补刀。
-      if (ctx.state?._deferGaiaReflect) {
-        ctx.state._pendingGaiaReflect ??= [];
-        if (!ctx.state._pendingGaiaReflect.includes(self)) ctx.state._pendingGaiaReflect.push(self);
-        return false;
-      }
-      const roundNum = ctx.state?.round ?? ctx.round ?? 0;
-      const dmg = self.roundSkillDmg?.r === roundNum ? self.roundSkillDmg.n : (self.roundDmg?.r === roundNum ? self.roundDmg.n : 0);
-      if (!(dmg > 0)) return false;
-      const dealt = applyChanneledDamage(ctx, foe, dmg, 'trueDamage');
-      ctx.log(`${self.name} 死亡反击，附加 ${dealt} 点真实伤害`);
-      if (foe.hp <= 0) {
-        self.hp = 1;
-        ctx.log(`${self.name} 反击击败对手，主动恢复 1 点体力`);
-      }
-      return true;
-    },
-
     // 艾夏拉 (959) 常之惩：死亡回合战斗阶段末消除对手回合类效果和能力提升，消除任一项成功则令对手睡眠
     aishalaDeathPunish(_node, ctx) {
       if (ctx.approx || ctx.self.hp > 0) return false;
@@ -481,106 +435,6 @@ export function installMetaPrimitives(PRIMITIVES) {
       return true;
     },
 
-    // 柯尔霍德 (2150) 受伤按占当前体力百分比减伤（上限50%），累计减伤每500获1面弥沦之镜
-    korhodeIncomingReduce(_node, ctx) {
-      if (ctx.approx) return false;
-      const base = ctx.incoming ?? ctx.incomingBase ?? ctx.strikeDamage ?? 0;
-      const hp = Math.max(1, ctx.self.hp);
-      if (!(base > 0)) return false;
-      const pct = Math.min(50, Math.floor((base * 100) / hp));
-      if (pct <= 0) return false;
-      ctx.incomingMul *= (100 - pct) / 100;
-      const reduced = Math.floor((base * pct) / 100);
-      ctx.log(`${ctx.self.name} 魂印减伤 ${pct}%（减少 ${reduced} 点）`);
-      addMirrorProgress(ctx.self, reduced, ctx.log);
-      return true;
-    },
-
-    // 柯尔霍德 (2150) 造伤按占自身体力百分比回血（上限50%），累计回血每500获1面弥沦之镜
-    korhodeOutgoingHeal(_node, ctx) {
-      if (ctx.approx) return false;
-      const dealt = ctx.dealt ?? 0;
-      const hp = Math.max(1, ctx.self.hp);
-      if (!(dealt > 0)) return false;
-      const pct = Math.min(50, Math.floor((dealt * 100) / hp));
-      if (pct <= 0) return false;
-      const amount = Math.floor((dealt * pct) / 100);
-      const gained = ctx.heal(ctx.self, amount);
-      if (gained > 0) {
-        ctx.log(`${ctx.self.name} 魂印按 ${pct}% 恢复 ${gained} 点体力`);
-        addMirrorProgress(ctx.self, gained, ctx.log);
-      }
-      return gained > 0;
-    },
-
-    // 柯尔霍德 (2150) 战斗阶段结束：解除/转移对手附属类异常，以及高血时反附加异常与没夜之月
-    korhodeTurnEnd(_node, ctx) {
-      if (ctx.approx) return false;
-      const self = ctx.self;
-      const foe = ctx.foe;
-      if (self.hp <= 0 || !foe || foe.hp <= 0) return false;
-
-      // 1. 附属类异常（tab === 3）解除或按弥沦之镜面数转移
-      const foeAff = (foe.statuses || []).filter(s => STATUS_DEFS[s.id]?.tab === 3);
-      const mirrors = mirrorCount(self);
-      if (foeAff.length) {
-        if (mirrors <= 0) {
-          foe.statuses = foe.statuses.filter(s => STATUS_DEFS[s.id]?.tab !== 3);
-          ctx.log(`${self.name} 解除了 ${foe.name} 的全部附属类异常状态`);
-        } else {
-          const pool = foeAff.slice();
-          const take = Math.min(mirrors, pool.length);
-          const picked = [];
-          for (let i = 0; i < take; i++) {
-            const j = Math.floor(ctx.random() * pool.length);
-            picked.push(pool.splice(j, 1)[0]);
-          }
-          foe.statuses = foe.statuses.filter(s => STATUS_DEFS[s.id]?.tab !== 3);
-          for (const st of picked) {
-            self.statuses = (self.statuses || []).filter(s => s.id !== st.id);
-            self.statuses.push({...st});
-            const gained = ctx.heal(self, Math.floor(self.maxHp * 0.3));
-            for (const slot of self.moves || []) slot.pp = Math.min(slot.maxPp, slot.pp + 1);
-            ctx.log(`${self.name} 转移了 ${STATUS_DEFS[st.id]?.name}，恢复 ${gained} 点体力并全技能 PP+1`);
-          }
-        }
-      }
-
-      // 2. 若回合开始时自身体力高于 1/2：附加对手当回合执行过的异常，再比较异常数差并挂没夜之月
-      const st = ensureState(self);
-      const highMark = st['mark:korhodeHigh'];
-      const roundNum = ctx.state?.round ?? ctx.round ?? 0;
-      if (highMark?.a === 1 && highMark.b === roundNum) {
-        const attempted = Array.isArray(foe.roundInflictIds) ? [...foe.roundInflictIds] : [];
-        for (const sid of attempted) {
-          const def = STATUS_DEFS[sid];
-          if (!def) continue;
-          const ignoreImmunity = Boolean(self?._shenhunIgnoreStatus);
-          if (ignoreImmunity || !ctx.blocksStatus?.(foe, sid)) {
-            applyStatusResult(foe, sid, null, ctx.log, self, ctx.random, {ignoreImmunity});
-          }
-        }
-        const selfCount = self.statuses?.length ?? 0;
-        const foeCount = foe.statuses?.length ?? 0;
-        if (selfCount !== foeCount && selfCount > 0) {
-          const cleared = selfCount;
-          self.statuses = [];
-          const moonTurns = cleared * 2;
-          const existing = (foe.effects || []).find(e => e.spec?.op === 'moonNight');
-          if (existing) {
-            existing.turns = (existing.turns ?? 0) + moonTurns;
-            existing.spec.ownerId = self.monsterId;
-          } else {
-            foe.effects.push({
-              id: 2579, kind: 'turn', turns: moonTurns, hits: null, shield: null, bind: 'target',
-              spec: {op: 'moonNight', celestialKind: 'moon', ownerId: self.monsterId},
-            });
-          }
-          ctx.log(`${self.name} 解除自身 ${cleared} 种异常状态，为 ${foe.name} 附加 ${moonTurns} 回合没夜之月`);
-        }
-      }
-      return true;
-    },
   });
 }
 

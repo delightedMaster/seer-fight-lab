@@ -4,11 +4,7 @@ import {RULE_CHANNELS, registerRule, queryRuleAny} from '../kernel/rule-center.m
 import {BATTLE_EVENTS, emitBattleEvent} from '../kernel/event-center.mjs';
 import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
-import {registerStayStateKeys} from './spirit-helpers.mjs';
-
-registerStayStateKeys(['star:dialGuard', 'star:nextStarQiRound']);
 import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
-import {starDialTicks, isStarDialReturning} from '../effects/meta-batch4b.mjs';
 import {liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
 
 function ensureTs(f) {
@@ -295,34 +291,10 @@ export function executeInstantKill(state, attacker, target, log, {syncTeamCounts
   return origHp;
 }
 
-function performStarQi(self, statusEndRound, log, random) {
-  const st = ensureTs(self);
-  if ((self.statuses?.length ?? 0) > 0) {
-    self.statuses = [];
-    st['star:statusEndedRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: statusEndRound, e: 0};
-    log?.(`${self.name} 星启解除自身异常状态`);
-  }
-  const atk = self.stats?.atk ?? 300;
-  const spAtk = self.stats?.spAtk ?? 300;
-  if (atk > spAtk) {
-    applyStatus(self, 29, 2, log, self, false, random, {convert: true});
-  } else if (spAtk > atk) {
-    applyStatus(self, 33, 2, log, self, false, random, {convert: true});
-  }
-  // 双攻相等（atk === spAtk）时星启不附加星赐或星哲
-}
-
 /** Check if Batch 4B souls block status (天启帝君 / 天启星魂星赐星哲). */
 export function metaBatch4BBlocks(holder, kind, statusId) {
   if (!holder) return false;
   if (holder.monsterId === 3550 && kind === 'status') return true; // 帝君之御：免疫异常状态
-  if (holder.monsterId === 4677 && kind === 'status') {
-    const hasXingci = (holder.statuses || []).some(s => s.id === 29);
-    const hasXingzhe = (holder.statuses || []).some(s => s.id === 33);
-    if (hasXingci && hasXingzhe && STATUS_DEFS[statusId]?.control) return true;
-    if (hasXingci && statusId === 6) return true; // 疲惫
-    if (hasXingzhe && statusId === 7) return true; // 害怕
-  }
   return false;
 }
 
@@ -501,105 +473,6 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       ctx.surviveKeep = Math.max(ctx.surviveKeep ?? 0, 1);
       ctx.log(`${ctx.self.name} 最后存活触发不屈，牺牲 170 速度保留 1 点体力（剩余速度 ${ctx.self.stats.spd}）`);
       return true;
-    },
-
-    // =================== 星辰万象·天启星魂 (1879) ===================
-    starSoulEntry(_node, ctx) {
-      if (ctx.approx) return false;
-      // 每次登场进行星启：先解除自身异常（若清除成功记录当/下回合异常结束），再依双攻大小获 2 回合星赐(29)或星哲(33)（双攻相等不附加）
-      const curRound = ctx.state?.round ?? 0;
-      const targetRound = (curRound === 0 || ctx.state?.phase === 'switch') ? curRound + 1 : curRound;
-      performStarQi(ctx.self, targetRound, ctx.log, ctx.random);
-      return true;
-    },
-
-    starSoulPrio(_node, ctx) {
-      if (!ctx.move) return false;
-      let effCat = Number(ctx.move.Category);
-      if (ctx.move.SideEffect?.includes(2210) || ctx.move.ID === 28810) {
-        const hasXingci = (ctx.self?.statuses || []).some(s => s.id === 29);
-        const hasXingzhe = (ctx.self?.statuses || []).some(s => s.id === 33);
-        if (hasXingzhe && !hasXingci) effCat = 2;
-        else if (hasXingci && !hasXingzhe) effCat = 1;
-      }
-      if (effCat === 2) {
-        ctx.priorityAdd += 1;
-        return true;
-      }
-      return false;
-    },
-
-    starSoulOutgoing(_node, ctx) {
-      // 计算攻击伤害时双攻视为二者之和
-      const a = ctx.self.stats?.atk ?? 300;
-      const sa = ctx.self.stats?.spAtk ?? 300;
-      const effCat = Number(ctx.overrideCategory ?? ctx.move?.Category);
-      const used = effCat === 2 ? sa : a;
-      if (used > 0) {
-        ctx.outgoingMul *= (a + sa) / used;
-        return true;
-      }
-      return false;
-    },
-
-    starSoulAfterAttack(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
-      if (!ctx.move) return false;
-      let effCat = Number(ctx.move.Category);
-      if (ctx.move.SideEffect?.includes(2210) || ctx.move.ID === 28810) {
-        const hasXingci = (ctx.self?.statuses || []).some(s => s.id === 29);
-        const hasXingzhe = (ctx.self?.statuses || []).some(s => s.id === 33);
-        if (hasXingci && !hasXingzhe) effCat = 1;
-        else if (hasXingzhe && !hasXingci) effCat = 2;
-      }
-      if (effCat === 1) {
-        const amt = Math.floor(((ctx.foe.stats.def + ctx.foe.stats.spDef) * 30) / 100);
-        const d = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
-        if (d > 0) ctx.heal(ctx.self, d);
-        return true;
-      }
-      return false;
-    },
-
-    starSoulTurnEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const round = ctx.state?.round ?? 0;
-      const dial = st['counter:starDial'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      if (isStarDialReturning(ctx.self)) {
-        // 回返期间：免疫对手攻击 + 每回合触发覆宙星回（effectDes 438：附加 120 点神秘·轮回系(123)伤害并令星盘回返 1 个刻度）
-        ctx.grantAttackImmune?.(ctx.self, {turns: 1});
-        if (ctx.foe?.hp > 0) {
-          const eff = ctx.effectiveness ? ctx.effectiveness(123, ctx.foe.type) : 1;
-          const raw = Math.floor(120 * eff);
-          const dealt = raw > 0 ? ctx.damage(ctx.foe, raw, {channel: 'direct', source: ctx.self}) : 0;
-          ctx.log?.(`${ctx.self.name} 触发「覆宙星回」，对 ${ctx.foe.name} 造成 ${dealt} 点神秘·轮回系伤害（克制 ×${eff}）`);
-        }
-        dial.n = Math.max(0, dial.n - 1);
-        st['counter:starDial'] = dial;
-        if (dial.n <= 0) st['star:returning'].a = 0;
-        return true;
-      }
-      // 上回合转动星盘预约的「下回合末星启」：先执行星启（若清除残余星赐/星哲则立即触发当回合异常结束）
-      if (st['star:nextStarQiRound']?.b === round) {
-        st['star:nextStarQiRound'].b = -1;
-        performStarQi(ctx.self, round, ctx.log, ctx.random);
-      }
-      // 本回合有异常状态结束（自然到期 / 2207 / 星启解除砥砺或残余星赐星哲）-> 转动星盘 1 刻
-      if (st['star:statusEndedRound']?.b === round) {
-        dial.n = Math.min(12, dial.n + 1);
-        st['counter:starDial'] = dial;
-        // 下回合伤害额外减少 99%（红/固/粉伤）+ 战斗阶段末随机清对手 1 技能 PP + 下回合末再次星启
-        st['star:dialGuard'] = {k: 'counter', a: 1, p: 0, l: 1, b: round, e: 0};
-        st['star:nextStarQiRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0};
-        ctx.log(`${ctx.self.name} 星盘转动至第 ${dial.n} 刻（下回合伤害额外减少 99% 且预约下回合末星启）`);
-        if (dial.n >= 12) {
-          st['star:returning'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-          ctx.log(`${ctx.self.name} 星盘满 12 刻，进入回返期！`);
-        }
-        return true;
-      }
-        return false;
     },
 
     // =================== 镇世神岳·玄武 (2144) ===================

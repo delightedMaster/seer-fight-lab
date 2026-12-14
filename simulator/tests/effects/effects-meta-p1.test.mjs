@@ -17,7 +17,7 @@ import {lianzhuLayers, gainLianzhu, notifyBenchTargetedActive, chenlvCount, leic
 import {isHealBlocked} from '../../traits/engine-ops.mjs';
 import {yanjiuCount, yanjiuBonusDamage} from '../../effects/meta-batch4a.mjs';
 import {initOscarBlessings, procOscarBlessingsEntry, procOscarBlessingsTurnEnd} from '../../spirits/3425-oscar.mjs';
-import {ivTierPower, resolveTianwuCategory} from '../../effects/meta-batch4b.mjs';
+import {ivTierPower, resolveTianwuCategory} from '../../spirits/4677-starsoul.mjs';
 import {countStatusSkillBlocks} from '../../effects/meta-batch7a.mjs';
 
 describe('skills-deadops-core', () => {

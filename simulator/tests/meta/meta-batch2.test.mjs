@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import {loadData} from '../../data.mjs';
 import {createBattle, stepBattle, cloneBattleState, support, canUseMoveSlot} from '../../engine.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
-import {getWudao, getScales} from '../../effects/meta-batch2a.mjs';
+import {getScales} from '../../effects/meta-batch2a.mjs';
+import {getWudao} from '../../spirits/4766-miezhan-gaia.mjs';
 import {isXinAlive, isXinDead} from '../../spirits/3788-hunyuan-tianzun.mjs';
-import {chiyongLayers, hasComputeLimit, ningjieLayers} from '../../effects/meta-batch2b.mjs';
+import {chiyongLayers, ningjieLayers} from '../../effects/meta-batch2b.mjs';
+import {hasComputeLimit} from '../../spirits/4797-ds001.mjs';
 
 describe('meta-batch2a', () => {
 const data = loadData();

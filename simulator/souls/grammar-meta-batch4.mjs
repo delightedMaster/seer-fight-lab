@@ -3,24 +3,6 @@ import {registerSoulCompiler} from './compiler-registry.mjs';
 // 4A: 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847) (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
 // 4B: 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973)
 
-function compileDilu2090(text) {
-  if (!text.includes('根据本场战斗自身的出战次数') || !text.includes('2回合内自身受到的技能伤害不超过自身最大体力的25%')) return null;
-  return {
-    supported: true,
-    families: ['meta-dilu-2090'],
-    assumptions: ['帝录天锋（2090）：按出场次数依次叠加 1~6 阶 2 回合登场增益（含第 6 阶固/粉伤 +30%，触发满 6 次锁登场、回合初未降弱可突破）；高血回合初降攻速（未触发重触登场+解异），低血先+1威力翻倍与0伤反吸；攻伤>300吸1/3，否则回合末特攻速度+1。'],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluEntry'}]},
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluTurnStart'}]},
-      {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluPrio'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'diluPower'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluIncoming'}]},
-      {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluAfterAttack'}]},
-      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'diluTurnEnd'}]},
-    ],
-  };
-}
-
 function compileEmperorArmor2125(text) {
   if (!text.includes('金之肃革') || !text.includes('木之伸曲')) return null;
   return {
@@ -49,21 +31,6 @@ function compileHundi1620(text) {
       {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterAttack'}]},
       {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterSkill'}]},
       {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterHit'}]},
-    ],
-  };
-}
-
-function compileMoling847(text) {
-  if (!text.includes('首次出战登场时，自身无效对手下次攻击技能') || !text.includes('以回合类效果的形式使自身当回合回合类效果无法被消除')) return null;
-  return {
-    supported: true,
-    families: ['meta-moling-847'],
-    assumptions: ['魔灵王·斯摩亚蒂（847）：首次登场挡下 1 次攻击+消回合（成功害怕）；高血回合初回合效果锁防消，低血先+1且回合末回 1/3 体力。'],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingEntry'}]},
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingTurnStart'}]},
-      {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingPrio'}]},
-      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'molingTurnEnd'}]},
     ],
   };
 }
@@ -102,22 +69,6 @@ function compileAiou2097(text) {
   };
 }
 
-function compileStarSoul1879(text) {
-  if (!text.includes('天启星魂每次登场时进行星启') || !text.includes('转动星盘1刻')) return null;
-  return {
-    supported: true,
-    families: ['meta-starsoul-1879'],
-    assumptions: ['星辰万象·天启星魂（1879）：双攻合并计算，特攻先+1，物攻后吸对手双防 30%；登场星启（星赐免疲惫/星哲免害怕/双持免控）；异常流转转动星盘，12 刻进入回返免攻并每回合触发覆宙星回（120 神秘·轮回系伤害）。'],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulEntry'}]},
-      {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulPrio'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'starSoulOutgoing'}]},
-      {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulAfterAttack'}]},
-      {hook: 'unbeatenEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'starSoulTurnEnd'}]},
-    ],
-  };
-}
-
 function compileXuanwu2144(text) {
   if (!text.includes('自身双防值的15%提升至速度外的能力值') || !text.includes('八方真武帝')) return null;
   return {
@@ -137,13 +88,10 @@ function compileXuanwu2144(text) {
 }
 
 export function compileMetaBatch4Soul(text) {
-  return compileDilu2090(text)
-    || compileEmperorArmor2125(text)
+  return compileEmperorArmor2125(text)
     || compileHundi1620(text)
-    || compileMoling847(text)
     || compileTianqi849(text)
     || compileAiou2097(text)
-    || compileStarSoul1879(text)
     || compileXuanwu2144(text);
 }
 

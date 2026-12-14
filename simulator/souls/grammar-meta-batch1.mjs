@@ -9,20 +9,6 @@ export const INKALOS_879_ASSUMPTION = '战之狂热·英卡洛斯（879）：出
 export const LINGSHEN_638_ASSUMPTION = '圣光灵神（638）：攻击结束附加自身上次受击伤害一半的固伤；首次死亡复活并消强消回合（成功免疫下 1 次异常）且 2 回合技能威力翻倍；携带神途之熠复活时解异常并转化为神灵系（双方无法主动切换精灵、固伤/粉伤转真伤、技能不受 PP 限制且不耗 PP、回合开始层数减半）。';
 export const QIAOLIENIDE_2005_ASSUMPTION = '乔列尼德（2005 觉醒）：1v1 默认己方存活 1 只、阵亡 0 只（6v6 读 teamAlive/teamDead）；登场六档：每活 1 只 100 护盾、每活 2 只 1 次必暴+消回合、每活 3 只 1 次抵挡致命一击并消除自身回合类效果、每死 1 只攻击伤害 +10%、每死 2 只 1 次被攻击当回合非真伤减半、每死 3 只荒古之慑 +1 层；每满足 2 项 1 次进入衍化类异常（冰封/焚烬/诅咒/感染/空定）后立即结束之（正常转化）；按所选技能类型与上次同/不同触发先制+1/回血+粉伤及逆命之威/荒古之慑。';
 
-function compileGaia410(text) {
-  if (!text.includes('自身于战斗阶段内') || !text.includes('恢复1点体力') || !text.includes('最大体力的1/3')) return null;
-  const rules = [
-    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}, {op: 'minLevel', level: 100}], then: [
-      {op: 'gaiaDeathReflect'},
-    ]},
-    {hook: 'afterSkill', op: 'flagSet', key: 'gaiaActed'},
-    {hook: 'turnEnd', if: [{op: 'flag', key: 'gaiaActed'}], then: [
-      {hook: 'turnEnd', op: 'heal', fraction: 3},
-    ]},
-  ];
-  return {supported: true, rules, families: ['meta-gaia-410'], assumptions: [GAIA_410_ASSUMPTION]};
-}
-
 function compileAishala959(text) {
   if (!text.includes('常之罚') || !text.includes('常之劫') || !text.includes('常之惩')) return null;
   const rules = [
@@ -74,28 +60,6 @@ function compileGamma1959(text) {
   return {supported: true, rules, families: ['meta-gamma-1959'], assumptions: [GAMMA_1959_ASSUMPTION]};
 }
 
-function compileKorhode2150(text) {
-  if (!text.includes('弥沦之镜') || !text.includes('没夜之月')) return null;
-  const rules = [
-    {op: 'korhodeMirrorPassive'},
-    {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'korhodeIncomingReduce'}]},
-    {hook: 'afterAttackDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'korhodeOutgoingHeal'}]},
-    {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [
-      {if: [{op: 'hpBelow', fraction: 2, rel: 'lt'}], then: [
-        {duration: 'thisTurn', actions: [
-          {hook: 'priority', op: 'addPriority', n: 1},
-          {hook: 'modifyOutgoing', op: 'mulOutgoing', pct: 100},
-        ]},
-      ]},
-      {if: [{op: 'hpBelow', fraction: 2, rel: 'gt'}], then: [
-        {op: 'markRound', key: 'korhodeHigh'},
-      ]},
-    ]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'korhodeTurnEnd'}]},
-  ];
-  return {supported: true, rules, families: ['meta-korhode-2150'], assumptions: [KORHODE_2150_ASSUMPTION]};
-}
-
 function compileInkalos879(text) {
   if (!text.includes('战之狂热形态') || !text.includes('圣战祝福')) return null;
   const rules = [
@@ -136,10 +100,8 @@ function compileQiaolienide2005(text) {
 }
 
 export function compileMetaBatch1Soul(text) {
-  return compileGaia410(text)
-    || compileAishala959(text)
+  return compileAishala959(text)
     || compileGamma1959(text)
-    || compileKorhode2150(text)
     || compileInkalos879(text)
     || compileLingshen638(text)
     || compileQiaolienide2005(text);

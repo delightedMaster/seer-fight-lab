@@ -7,7 +7,7 @@ import {defaultRegularMoveIds} from '../../default-moves.mjs';
 import {createBattle, stepBattle, cloneBattleState, support} from '../../engine.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
 import {hasOverclock, hasSubjugated} from '../../statuses.mjs';
-import {mirrorCount} from '../../effects/meta-batch1.mjs';
+import {mirrorCount} from '../../spirits/3432-keerhuode.mjs';
 import {shentuLayers, nimingLayers, huangguLayers} from '../../effects/meta-batch1b.mjs';
 
 describe('meta-batch1a', () => {

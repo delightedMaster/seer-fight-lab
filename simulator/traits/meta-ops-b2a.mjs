@@ -4,8 +4,7 @@ import {registerOnLeaveHandler} from './spirit-helpers.mjs';
 import {applyChanneledDamage, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, STAT_KEYS, isBenchProtected} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
-import {getWudao, evolveWudao, getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
-import {resolveGaia4947ShengzhidaoBlock} from './meta-ops-b8.mjs';
+import {getScales, grantTriScales} from '../effects/meta-batch2a.mjs';
 
 export {isBenchProtected};
 
@@ -105,42 +104,6 @@ export function clearWuxinWhiteScaleOnSwitchOut(f, foe, {clearRound, clearShield
   return true;
 }
 
-/**
- * 灭战神决·盖亚 (1967 / effectDes 446-449, 555): 规范挡伤时点 (Phase 9 BLOCK) 结算武道挡伤与逆转轨迹弹伤。
- * - 正转：抵挡本次攻击伤害（归零），累计正转抵挡伤害供 2292 战·日月逆行反馈，并正序衍化（血→邪→天→血）。
- * - 逆转：抵挡行为改为以 100% 百分比伤害反弹当次攻击伤害（实机仍保留条件挡伤，不累计正转存伤），并逆序衍化（血→天→邪→血）。
- */
-export function resolveGaiaWudaoBlock(target, attacker, amount, {state, crit = false, canReflect = true, log, ctx}) {
-  if ((state?.boss ?? 0) !== 0 || !(amount > 0)) return {blocked: false};
-  if (target?.monsterId === 4947) return resolveGaia4947ShengzhidaoBlock(target, attacker, amount, {state, log});
-  if (!target?.traits?.length || target.monsterId !== 4766) return {blocked: false};
-  const wd = getWudao(target);
-  if (!wd) return {blocked: false};
-  const st = ensureTs(target);
-  const totalRounds = st['wudao:totalRounds']?.n ?? target.turnsOnField ?? 1;
-  const shouldBlock =
-    (wd.path === 0 && totalRounds <= 10) ||
-    (wd.path === 1 && (attacker?.turnsOnField ?? 1) > 2) ||
-    (wd.path === 2 && !crit);
-  if (!shouldBlock) return {blocked: false};
-
-  const dmgAmt = Math.floor(amount);
-  if (wd.reversed) {
-    // 逆转轨迹：挡伤并反弹当次攻击伤害 100% 的百分比伤害（不计入正转抵挡存伤）
-    if (canReflect && attacker && attacker.hp > 0 && ctx) {
-      const ref = applyChanneledDamage(ctx, attacker, dmgAmt, 'percent', {reflected: true});
-      log?.(`${target.name} 武道逆转轨迹触发，抵挡并反弹 ${ref} 点百分比伤害`);
-    } else {
-      log?.(`${target.name} 武道逆转轨迹触发，抵挡本次 ${dmgAmt} 点攻击伤害`);
-    }
-  } else {
-    st['wudao:state'].l = (st['wudao:state'].l ?? 0) + dmgAmt;
-    log?.(`${target.name} 武道抵挡本次 ${dmgAmt} 点攻击伤害`);
-  }
-  evolveWudao(target, ctx || {log});
-  return {blocked: true};
-}
-
 function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
   return state.sideState[side];
@@ -199,56 +162,6 @@ export function metaBatch2ABlocks(holder, kind, ctxLog) {
 export function installMetaB2APrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, {
     wuxinDragonStabPassive() { return false; },
-
-    // =================== 灭战神决·盖亚 (1967) ===================
-    gaia1967Entry(_node, ctx) {
-      if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      // 每次登场均重新开启武道并初始化为血之道（正转），累计在场回合数 wudao:totalRounds 跨登场保留
-      st['wudao:state'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      ctx.log(`${ctx.self.name} 开启武道，初始为「血之道」`);
-      return true;
-    },
-
-    gaia1967TurnStart(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const rec = st['wudao:totalRounds'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      rec.n += 1;
-      st['wudao:totalRounds'] = rec;
-      return true;
-    },
-
-    gaia1967Outgoing(_node, ctx) {
-      const wd = getWudao(ctx.self);
-      const pct = wd && wd.path === 2 ? 100 : 50; // 天之道翻倍至 +100%（常规增伤）
-      applyOutgoingAmp(ctx, pct, {extra: false});
-      return true;
-    },
-
-    gaia1967AfterSkill(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
-      const wd = getWudao(ctx.self);
-      const frac = wd && wd.path === 1 ? 3 : 6; // 邪之道 1/3，常驻 1/6
-      const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / frac), 'percent');
-      if (dealt > 0) ctx.log(`${ctx.self.name} 武道附加 ${dealt} 点百分比伤害`);
-      return dealt > 0;
-    },
-
-    gaia1967TurnEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const wd = getWudao(ctx.self);
-      const frac = wd && wd.path === 0 ? 3 : 6; // 血之道 1/3，常驻 1/6
-      const gained = ctx.heal(ctx.self, Math.floor(ctx.self.maxHp / frac));
-      if (gained > 0) ctx.log(`${ctx.self.name} 武道恢复 ${gained} 点体力`);
-      return gained > 0;
-    },
-
-    gaia1967Incoming() {
-      // 武道挡伤与逆转轨迹弹伤统一在 damage-pipeline Phase 9 (BLOCK) 由 resolveGaiaWudaoBlock 结算
-      return false;
-    },
-
 
     // =================== 武心婵 (1724) ===================
     wuxinEntry(_node, ctx) {

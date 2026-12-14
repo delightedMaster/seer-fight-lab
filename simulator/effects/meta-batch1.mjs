@@ -10,10 +10,6 @@ import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mj
 import {takeFoeUp, clearSelfDown} from './conditional-stage.mjs';
 
 export const META_BATCH1_SHAPES = {
-  // 圣甲·盖亚 (3056)
-  859: 'f',
-  826: 'n',
-  901: 'vvvvvv',
   // 艾夏拉 (3673) & 共享高复用原语
   928: 'n',
   1440: 'n',
@@ -26,50 +22,18 @@ export const META_BATCH1_SHAPES = {
   1474: 'tn',
   1242: 'cpcp',
   1470: '',
-  // 柯尔霍德 (3432)
-  1231: 'cDf',
+  // 共享 SE (3432/3637/4444)
   871: 'tn',
-  2001: 'cSt',
-  2504: '',
-  2578: '',
-  2579: 'ncDcD',
-  2577: 'DDn',
-  2590: 'pp',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
 const eng = idx => engineStatusFromClient(idx);
 const RANDOM_STATUS_IDS = STATUS_LISTS[176].names.map(name => eng(CLIENT_STATUS_NAMES.indexOf(name)));
 
-export function mirrorCount(fighter) {
-  return Math.max(0, Math.min(4, fighter?.traitState?.['counter:mirror']?.n ?? 0));
-}
-
 export function grantImmuneStatusCharges(h, c, fighter, id, count) {
   if (!(count > 0)) return false;
   h.grantTurn(fighter, id, null, {spec: {op: 'immuneStatusCharges', left: count}});
   c.log(`${fighter.name} 免疫下 ${count} 次受到的异常状态`);
-  return true;
-}
-
-export function grantMoonNight(h, c, target, owner, turns) {
-  if (!(turns > 0)) return false;
-  const existing = (target.effects || []).find(e => e.spec?.op === 'moonNight');
-  if (existing) {
-    existing.turns = Math.max(existing.turns ?? 0, turns);
-    existing.spec.ownerId = owner.monsterId;
-  } else {
-    target.effects.push({
-      id: 2579,
-      kind: 'turn',
-      turns,
-      hits: null,
-      shield: null,
-      bind: 'target',
-      spec: {op: 'moonNight', celestialKind: 'moon', ownerId: owner.monsterId},
-    });
-  }
-  c.log(`${target.name} 被附加 ${turns} 回合没夜之月`);
   return true;
 }
 
@@ -133,35 +97,6 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
 export function buildMetaBatch1(h, {clearedRound}) {
   const defs = new Map();
   const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
-
-  // ---- 圣甲·盖亚 (3056) ----
-  def(859, '吸取能力提升，成功则扣减最大体力百分比', ['afterAttack'], (c, a) => {
-    const got = takeFoeUp({...c, h});
-    const removedCount = Object.keys(got).length;
-    if (!removedCount) return false;
-    procStatUpClearedAuras(c.target, c.self, removedCount, c);
-    const n = h.applyPink(c, c.target, c.target.maxHp / a[0]);
-    c.log(`${c.target.name} 失去 ${n} 点体力`);
-    return true;
-  });
-
-  def(826, '击败对手时为下只出战精灵随机附加异常', ['afterAttack'], (c, a) => {
-    if (!(c.targetHpBefore > 0 && c.target.hp <= 0)) return false;
-    const count = Math.max(1, Math.min(RANDOM_STATUS_IDS.length, a[0]));
-    const picks = h.pickSome(RANDOM_STATUS_IDS, count, c.random);
-    if (c.state) {
-      if (!c.state.pendingNextEntryStatuses) c.state.pendingNextEntryStatuses = [];
-      c.state.pendingNextEntryStatuses.push({targetSide: 1 - c.side, statusIds: picks});
-    }
-    const names = picks.map(id => STATUS_DEFS[id]?.name ?? `异常${id}`).join('、');
-    c.log(`击败对手，对方下只出战精灵将陷入${names}（单挑对局已结束）`);
-    return true;
-  });
-
-  def(901, '消除回合类效果，成功则提升自身能力', ['skillEffect'], (c, a) => {
-    if (!clearedRound(c)) return false;
-    return h.applyStageVector(c, c.self, a.slice(0, 6));
-  });
 
   // ---- 艾夏拉 (3673) & 共享高复用原语 ----
   def(928, '消除回合类效果，成功则免疫下N次异常', ['skillEffect'], (c, a) => {
@@ -253,79 +188,11 @@ export function buildMetaBatch1(h, {clearedRound}) {
     return true;
   });
 
-  // ---- 柯尔霍德 (3432) ----
-  def(1231, '概率异常，未触发则附加最大体力百分比伤害', ['afterAttack'], (c, a) => {
-    if (rollStatusChance(c, a[0]) && putStatus(c, 'foe', eng(a[1]))) return true;
-    const n = h.applyPink(c, c.target, c.target.maxHp / a[2]);
-    c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
-    return n > 0;
-  });
-
+  // ---- 共享 SE (871) ----
   def(871, '下N回合攻击伤害不低于保底值', ['afterAttack'], (c, a) => {
     return h.delayedAura(c, 871, a[0], {op: 'damageFloor', floor: a[1]}, c.self);
-  });
-
-  def(2001, '对手强化时消除回合类效果并概率附加指定回合异常', ['skillEffect'], (c, a) => {
-    if (!hasStatUp(c.target)) return false;
-    clearedRound(c);
-    if (!rollStatusChance(c, a[0])) return false;
-    return putStatus(c, 'foe', eng(a[1]), a[2]);
-  });
-
-  def(2504, '无视对手正先制，命中后本次在场失效', ['afterAttack'], (c) => {
-    if (!c.self.traitState) c.self.traitState = {};
-    c.self.traitState['used:2504'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-    return true;
-  });
-
-  def(2578, '将对方的月类星体转移至己方', ['afterAttack'], (c) => {
-    const moons = (c.target.effects || []).filter(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.celestialKind === 'moon');
-    if (!moons.length) return false;
-    c.target.effects = c.target.effects.filter(e => !moons.includes(e));
-    for (const moon of moons) {
-      c.self.effects.push({...moon, bind: 'self', spec: {...moon.spec}});
-    }
-    c.log(`${c.self.name} 将对方的月类星体转移至己方`);
-    return true;
-  });
-
-  def(2579, '双方异常回合减N并触发异常或没夜之月', ['afterAttack'], (c, a) => {
-    const endCtx = {damage: c.damage, random: c.random, log: c.log, canStage: c.canStage};
-    const selfReduced = reduceStatusTurns(c.self, a[0], endCtx);
-    const foeReduced = reduceStatusTurns(c.target, a[0], endCtx);
-    let applied = false;
-    if (selfReduced && rollStatusChance(c, a[1])) applied = putStatus(c, 'foe', eng(a[2])) || applied;
-    if (foeReduced && rollStatusChance(c, a[3])) applied = putStatus(c, 'foe', eng(a[4])) || applied;
-    if (!selfReduced && !foeReduced) {
-      const turns = 1 + mirrorCount(c.self);
-      applied = grantMoonNight(h, c, c.target, c.self, turns) || applied;
-    }
-    return selfReduced || foeReduced || applied;
-  });
-
-  def(2577, '对手处于指定状态时监控另一状态结束归零体力', ['afterAttack'], (c, a) => {
-    const reqId = eng(a[0]);
-    const watchId = eng(a[1]);
-    if (!(c.target.statuses || []).some(s => s.id === reqId)) return false;
-    h.grantTurn(c.target, 2577, 5, {spec: {op: 'statusExpireKill', statusId: watchId, targetHp: a[2]}});
-    c.log(`${c.target.name} 在 5 回合内若${STATUS_DEFS[watchId]?.name}结束，体力值将归 ${a[2]}`);
-    return true;
-  });
-
-  def(2590, '按弥沦之镜吸取对手体力并等比增伤', ['outgoing', 'afterAttack'], (c, a) => {
-    const pct = a[0] + mirrorCount(c.self) * a[1];
-    if (c.hook === 'outgoing') {
-      return applyOutgoingAmp(c, pct, {extra: true});
-    }
-    const amount = Math.floor((c.target.maxHp * pct) / 100);
-    const {removed, gained} = h.skillDrain(c, c.target, amount);
-    h.logDrain(c, removed, gained);
-    return removed > 0 || gained > 0;
   });
 
   return defs;
 }
 
-registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b1:effect2504',
-  ({ self, move, foePriority }) => Boolean(move?.SideEffect?.includes(2504) && !self?.traitState?.['used:2504']?.a && foePriority > 0),
-  { priority: 10 });

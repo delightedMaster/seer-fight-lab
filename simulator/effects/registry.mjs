@@ -1310,6 +1310,8 @@ const SHORTHAND_HOOK_MAP = {
   after: 'afterAttack',
   afterAttack: 'afterAttack',
   priority: 'priority',
+  outgoing: 'outgoing',
+  onUse: 'onUse',
   skillEffect: 'skillEffect',
   power: 'power',
   crit: 'crit',

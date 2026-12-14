@@ -10,7 +10,7 @@ import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {createBattle, stepBattle} from '../../engine.mjs';
 import {metaBatch4BBlocks} from '../../traits/meta-ops-b4b.mjs';
-import {resolveTianwuCategory} from '../../effects/meta-batch4b.mjs';
+import {resolveTianwuCategory, starSoulBlocksStatus} from '../../spirits/4677-starsoul.mjs';
 import {defaultCharacteristicFor} from '../../equipment/index.mjs';
 import {FIGHTER_DIM} from '../../../rl/encoder.mjs';
 import {MINTMARKS_HOLY_WAR_ALPHA, MINTMARKS_SPECIAL_ALPHA, MINTMARKS, mintmarkById, buildPresetStats, PEAK_ACCOUNT_BONUS} from '../../stat-presets.mjs';
@@ -608,7 +608,7 @@ test('3. 4677 星辰万象·天启星魂 3 套专属流派在晨曦与影翼下�
     assert.ok(fPure.statuses.some(s => s.id === 33), `star_pure_bulk (${suit}) entry must grant 星哲(33)`);
     assert.equal(fPure.statuses.some(s => s.id === 29), false, `star_pure_bulk (${suit}) entry must NOT grant 星赐(29)`);
     assert.equal(resolveTianwuCategory(fPure), 2, `star_pure_bulk (${suit}) fifth move 28810 converts to Special(2)`);
-    assert.equal(metaBatch4BBlocks(fPure, 'status', 7), true, `star_pure_bulk (${suit}) 星哲 must block 害怕(7)`);
+    assert.equal(starSoulBlocksStatus(fPure, 7), true, `star_pure_bulk (${suit}) 星哲 must block 害怕(7)`);
     bPure.fighters[1].stats.spd = 999;
     bPure.fighters[0].stats.spd = 100;
     const bPure1 = stepBattle(bPure, [28810, foePrio0Move], data, undefined, {meanRoll: true});
