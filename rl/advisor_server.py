@@ -171,8 +171,8 @@ def main() -> None:
     p.add_argument("--rule-mode", default="sports", choices=["sports", "wild"])
     p.add_argument(
         "--search",
-        default="1ply",
-        choices=["off", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide"],
+        default="mcts_fast",
+        choices=["off", "1ply_wide", "mcts_fast", "mcts", "mcts_deep", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide"],
     )
     p.add_argument("--search-worlds", type=int, default=0)
     p.add_argument("--search-budget-ms", type=float, default=0.0)
