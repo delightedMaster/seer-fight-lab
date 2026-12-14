@@ -971,3 +971,122 @@ test('Batch 14 visible buffs expose cleanly to RL live FOW and MCTS determinizat
   assert.equal(wSim.fighters[0].traitState?.['weiyue:yongjun']?.a, 1, 'MCTS preserves 4510 拥君之盾');
   assert.equal(wSim.fighters[0].traitState?.['weiyue:jueyuan']?.a, 1, 'MCTS preserves 4510 绝缘之罩');
 });
+
+test('selectTopActions equivalence-class deduplication frees switch slots safely without pruning valid tactics', async () => {
+  const {selectTopActions} = await import('./online_search.mjs');
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {data, roster} = loadReadyRoster();
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const rosterById = new Map(roster.map(r => [r.id, r]));
+
+  const mkTeam = (ids) => ids.map(id => structuredClone(rosterById.get(id).config));
+  const mkBattle = (ids0, ids1, seed) => createBattle({seed, mode: 'experimental', teams: [mkTeam(ids0), mkTeam(ids1)]}, data);
+  const fullMask = [true, true, true, true, true, true, true, false, true, true, true, true, true];
+  // Skills dominate prior, switches sit at lower priors (like Loss #2 T15 / Loss #6 T22)
+  const probs = [0.18, 0.17, 0.16, 0.15, 0.14, 0.08, 0.04, 0, 0.03, 0.025, 0.015, 0.008, 0.002];
+
+  // 1. Guaranteed non-wake control (害怕 id=7 on 4766 盖亚) collapses 5 blocked skills -> 1 rep and pulls in bench switches!
+  const stFear = mkBattle([4766, 3711, 3847, 4950, 3673, 3788], [4421, 3788, 3740, 4510, 4840, 3586], 11);
+  stFear.fighters[0].hp = 850;
+  stFear.fighters[0].statuses = [{id: 7, turns: 1}]; // 害怕
+  const candFear = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stFear, sideIdx: 0, moveById});
+  assert.equal(candFear.filter(a => a < 5).length, 1, `Feared 4766 must collapse 5 skills to 1 rep, got ${candFear}`);
+  assert.ok(candFear.includes(10), `Feared 4766 must expose bench switch a10 (帝皇之戎), got ${candFear}`);
+  assert.ok(!candFear.includes(6), `Non-full HP + full PP 4766 must drop strictly dominated a6, got ${candFear}`);
+
+  // 1b. Pure 睡眠 (id=8) MUST NOT collapse skills (can wake up mid-turn on attack hit!)
+  stFear.fighters[0].statuses = [{id: 8, turns: 2}]; // 睡眠
+  const candSleep = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stFear, sideIdx: 0, moveById});
+  assert.ok(candSleep.filter(a => a < 5).length >= 4, `Sleeping pet can wake on hit and must NOT collapse skills, got ${candSleep}`);
+
+  // 1c. Turn-start self-cleanse spirit (5000 圣灵谱尼) MUST NOT collapse under fear
+  const stCleanse = mkBattle([5000, 3711, 3847, 4950, 3673, 3788], [4421, 3788, 3740, 4510, 4840, 3586], 12);
+  stCleanse.fighters[0].statuses = [{id: 7, turns: 1}];
+  const candCleanse = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stCleanse, sideIdx: 0, moveById});
+  assert.ok(candCleanse.filter(a => a < 5).length >= 4, `Self-cleanse spirit 5000 must NOT collapse skills, got ${candCleanse}`);
+
+  // 2a. 骑士决斗 (aiou:duelConvertFifth) collapses a0..a3 into a4
+  const stDuel = mkBattle([4766, 3711, 3847, 4950, 3673, 3788], [4911, 3788, 3740, 4510, 4840, 3586], 13);
+  stDuel.fighters[0].traitState = {'aiou:duelConvertFifth': {k: 'mark', a: 1}};
+  const candDuel = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stDuel, sideIdx: 0, moveById});
+  assert.deepEqual(candDuel.filter(a => a < 5), [4], `Knight duel must collapse a0..a3 into a4, got ${candDuel}`);
+
+  // 2b. 4808 米修莉入魅 collapses 5 skills to 1 highest-PP slot
+  const stCharm = mkBattle([4766, 3711, 3847, 4950, 3673, 3788], [4808, 3788, 3740, 4510, 4840, 3586], 14);
+  stCharm.fighters[0].traitState = {mxCharmed: true};
+  const candCharm = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stCharm, sideIdx: 0, moveById});
+  assert.equal(candCharm.filter(a => a < 5).length, 1, `Charmed vs 4808 must collapse skills to 1 rep, got ${candCharm}`);
+
+  // 3. Permanent round blockStatus collapses >=2 status moves to 1, while count-based blockStatus does NOT
+  const stBlk = mkBattle([4766, 3711, 3847, 4950, 3673, 3788], [4421, 3788, 3740, 4510, 4840, 3586], 15);
+  stBlk.fighters[0].effects.push({id: 985, kind: 'turn', turns: 2, hits: null, spec: {op: 'blockStatus', chance: 100}});
+  const statusSlots = [0, 1, 2, 3, 4].filter(a => {
+    const reg = stBlk.fighters[0].moves.filter(m => !m.fifth);
+    const sl = a < 4 ? reg[a] : stBlk.fighters[0].moves.find(m => m.fifth);
+    return sl && Number(moveById.get(sl.id)?.Category) === 4;
+  });
+  assert.ok(statusSlots.length >= 2, '4766 fixture should have >=2 status moves');
+  const candBlk = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stBlk, sideIdx: 0, moveById});
+  assert.ok(candBlk.filter(a => statusSlots.includes(a)).length <= 1, `Permanent round blockStatus must collapse status moves to <=1, got ${candBlk}`);
+
+  // Count-based blockStatus MUST keep both status moves available
+  stBlk.fighters[0].effects = [{id: 1756, kind: 'turn', turns: null, hits: 1, countBased: true, spec: {op: 'blockStatus', chance: 100}}];
+  const candCntBlk = selectTopActions(probs, fullMask, 6, {ensureDiversity: true, sim: stBlk, sideIdx: 0, moveById});
+  assert.equal(candCntBlk.filter(a => statusSlots.includes(a)).length, statusSlots.length, `Count-based blockStatus must NOT collapse status moves, got ${candCntBlk}`);
+
+  // 4. Redundant potion dominance: full HP + missing PP drops a5; full HP + full PP keeps only 1 potion; low-HP soul (3541) keeps a6
+  const stPot = mkBattle([4766, 3711, 3847, 4950, 3673, 3788], [4421, 3788, 3740, 4510, 4840, 3586], 16);
+  const potProbs = [0.05, 0.05, 0.05, 0.05, 0.05, 0.40, 0.30, 0, 0.01, 0.01, 0.01, 0.01, 0.01];
+  // 4a. Full HP + full PP -> keep only higher-prior potion (a5), drop a6
+  const candFullBoth = selectTopActions(potProbs, fullMask, 8, {ensureDiversity: false, sim: stPot, sideIdx: 0, moveById});
+  assert.ok(candFullBoth.includes(5) && !candFullBoth.includes(6), `Full HP + full PP must collapse a5/a6 to 1 pass, got ${candFullBoth}`);
+  // 4b. Full HP + missing PP -> a6 strictly dominates a5
+  stPot.fighters[0].moves[0].pp = Math.max(0, stPot.fighters[0].moves[0].pp - 1);
+  const candFullHpMissPp = selectTopActions(potProbs, fullMask, 8, {ensureDiversity: false, sim: stPot, sideIdx: 0, moveById});
+  assert.ok(!candFullHpMissPp.includes(5) && candFullHpMissPp.includes(6), `Full HP + missing PP must drop a5 in favor of a6, got ${candFullHpMissPp}`);
+  // 4c. Low-HP passive soul (3541 魔灵王) with <maxHp & full PP retains a6 as 0-heal pass
+  const stLowHp = mkBattle([3541, 3711, 3847, 4950, 3673, 3788], [4421, 3788, 3740, 4510, 4840, 3586], 17);
+  stLowHp.fighters[0].hp = 400;
+  const candLowHp = selectTopActions(potProbs, fullMask, 8, {ensureDiversity: false, sim: stLowHp, sideIdx: 0, moveById});
+  assert.ok(candLowHp.includes(5) && candLowHp.includes(6), `Low-HP soul 3541 must retain a6 pass option, got ${candLowHp}`);
+});
+
+test('translateLiveSnapshot infers 4421 Zhao Yun zy:ldImm when Sign 24 Longdan rises and ticks down', async () => {
+  const {createTranslatorContext, translateLiveSnapshot} = await import('./translate.mjs');
+  const ctx = createTranslatorContext();
+  const mkSnap = (ldLv, turnNum) => ({
+    battle_id: 'zy_ldimm_test',
+    players: {
+      player: {
+        user_id: 1,
+        pets: [{pet_id: 4766, name: '灭战神决·盖亚', catch_time: 101, hp: 1000, max_hp: 1000, skills: [{id: 37909, pp: 20}, {id: 29045, pp: 5}, {id: 29046, pp: 5}, {id: 37910, pp: 5}, {id: 37911, pp: 5}]}],
+      },
+      enemy: {
+        user_id: 2,
+        pets: [{pet_id: 4421, name: '赤胆游龙·赵云', catch_time: 201, hp: 950, max_hp: 950, skills: [{id: 36130, pp: 20}, {id: 36131, pp: 5}, {id: 28088, pp: 5}, {id: 28089, pp: 5}, {id: 36132, pp: 5}]}],
+      },
+    },
+    turns: Array.from({length: turnNum}, (_, idx) => ({
+      turn: idx + 1,
+      actions: [],
+      hp: {player: {pet_id: 4766, hp: 1000, max_hp: 1000}, enemy: {pet_id: 4421, hp: 950, max_hp: 950}},
+      state: {
+        player: {pet_id: 4766, hp: 1000, max_hp: 1000, statuses: [], signs: []},
+        enemy: {pet_id: 4421, hp: 950, max_hp: 950, statuses: [], signs: [{id: 24, lv: ldLv[idx], rounds: 0, sp_value: 0, name: '龙胆'}]},
+      },
+    })),
+  });
+
+  // T1: Longdan 0 -> 1 => zy:ldImm = 2
+  translateLiveSnapshot(mkSnap([1], 1), ctx, {side: 'player', obsMode: 'live'});
+  assert.equal(ctx._lastLive.state.fighters[1].traitState['zy:ld']?.n, 1);
+  assert.equal(ctx._lastLive.state.fighters[1].traitState['zy:ldImm']?.l, 2, 'Longdan gain 0->1 grants 2-turn zy:ldImm');
+
+  // T2: Longdan stays 1 -> 1 => zy:ldImm ticks 2 -> 1
+  translateLiveSnapshot(mkSnap([1, 1], 2), ctx, {side: 'player', obsMode: 'live'});
+  assert.equal(ctx._lastLive.state.fighters[1].traitState['zy:ldImm']?.l, 1, 'No Longdan gain ticks zy:ldImm 2->1');
+
+  // T3: Longdan stays 1 -> 1 => zy:ldImm expires
+  translateLiveSnapshot(mkSnap([1, 1, 1], 3), ctx, {side: 'player', obsMode: 'live'});
+  assert.equal(ctx._lastLive.state.fighters[1].traitState['zy:ldImm'], undefined, 'zy:ldImm expires after 2 turns without gain');
+});

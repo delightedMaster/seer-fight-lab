@@ -41,6 +41,9 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     selectTopActions,
     stepWorld,
     describeActionBrief,
+    hasPendingRootFoeForcedSwitch,
+    prepareWorldsForRootFoeSwitch,
+    applyRootFoeForcedSwitches,
   } = helpers;
 
   const startedMs = performance.now();
@@ -109,6 +112,9 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   let rootVal = options.rootVal != null ? Number(options.rootVal) : null;
   let rootOppProbsAvg = new Array(numActions).fill(0);
   let singleSideSwitch = false;
+  let rootFoeForcedSwitch = false;
+  let rootFoeForcedPets = [];
+  let rootOppProbsByWorld = [];
   let worlds = null;
   let roots = [];
   let rootCandA = [];
@@ -168,8 +174,10 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
     const maskA = getLegalActionMask(sim, sideIdx);
     const maskB = getLegalActionMask(sim, foeIdx);
-    const maxKA = isRoot ? topA : internalTopA;
-    const maxKB = isRoot ? topB : internalTopB;
+    // Progressive internal narrowing: full (topA x topB) at root, (internalTopA x internalTopB) at depth 1,
+    // and focused (2 x 2) at depth >= 2 so 160-384 sims reliably penetrate 5-6 plies within ~1.2-1.6s.
+    const maxKA = isRoot ? topA : (depth >= 2 ? Math.min(2, internalTopA) : internalTopA);
+    const maxKB = isRoot ? topB : (depth >= 2 ? Math.min(2, internalTopB) : internalTopB);
 
     let candA = forcedCandA;
     let candB = forcedCandB;
@@ -192,11 +200,13 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
           ensureDiversity: isRoot,
           sim,
           sideIdx,
+          moveById: ctx.moveById,
         });
         candB = candB || selectTopActions(pOpp, maskB, maxKB, {
           ensureDiversity: isRoot,
           sim,
           sideIdx: foeIdx,
+          moveById: ctx.moveById,
         });
       }
     }
@@ -399,21 +409,82 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     return {qMat, nMat};
   }
 
+  function evaluateSingleWorldRoot(root, pOppWorld, baseWp, solveIters) {
+    const nA = rootCandA.length;
+    if (!root || !root.jointVisits || root.terminal != null) {
+      const fill = root?.terminal != null ? root.terminal : baseWp;
+      return {
+        qByIdx: new Array(nA).fill(fill),
+        nashVal: fill,
+        oppWeights: [1.0],
+        qMat: Array.from({length: nA}, () => [fill]),
+        visitsByIdx: new Array(nA).fill(0),
+      };
+    }
+    const candB = root.candB || [-1];
+    const nB = candB.length;
+    const qMat = Array.from({length: nA}, (_, i) =>
+      Array.from({length: nB}, (__, j) =>
+        root.jointVisits[i][j] > 0 ? root.jointValueSum[i][j] / root.jointVisits[i][j] : baseWp,
+      ),
+    );
+    const visitsByIdx = Array.from({length: nA}, (_, i) => {
+      let s = 0;
+      for (let j = 0; j < nB; j++) s += root.jointVisits[i][j];
+      return s;
+    });
+    if (nB === 1) {
+      const qByIdx = qMat.map(row => row[0]);
+      return {qByIdx, nashVal: Math.max(...qByIdx), oppWeights: [1.0], qMat, visitsByIdx};
+    }
+    const sol = solveMatrix(qMat, solveIters);
+    const pOppSub = candB.map(b => Math.max(1e-4, pOppWorld?.[b] ?? 0));
+    const pOppSum = pOppSub.reduce((x, y) => x + y, 0) || 1;
+    const pOppNorm = pOppSub.map(x => x / pOppSum);
+    const oppWeights = candB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
+    const qByIdx = new Array(nA).fill(baseWp);
+    for (let i = 0; i < nA; i++) {
+      let ev = 0;
+      let worstPlausible = Infinity;
+      for (let j = 0; j < nB; j++) {
+        const v = qMat[i][j];
+        ev += v * oppWeights[j];
+        if (oppWeights[j] >= 0.12 || pOppNorm[j] >= 0.12) {
+          if (v < worstPlausible) worstPlausible = v;
+        }
+      }
+      if (!Number.isFinite(worstPlausible)) worstPlausible = Math.min(...qMat[i]);
+      qByIdx[i] = (1 - riskWeight) * ev + riskWeight * worstPlausible;
+    }
+    return {qByIdx, nashVal: sol.value, oppWeights, qMat, visitsByIdx};
+  }
+
   function shouldEarlyStop() {
     if (!earlyStop || stats.deep_simulations < Math.max(48, Math.floor(maxSims * 0.35))) return false;
     const nA = rootCandA.length;
     if (nA <= 1) return true;
-    const {qMat} = computeAggregatedRootMatrix();
-    const nB = rootCandB.length;
     const evs = new Array(nA).fill(0);
-    if (singleSideSwitch || nB === 1) {
-      for (let i = 0; i < nA; i++) evs[i] = qMat[i][0];
+    if (rootFoeForcedSwitch) {
+      const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
+      const activeRoots = roots.filter(Boolean);
+      if (!activeRoots.length) return false;
+      for (let w = 0; w < roots.length; w++) {
+        if (!roots[w]) continue;
+        const wr = evaluateSingleWorldRoot(roots[w], rootOppProbsByWorld[w], baseWp, 200);
+        for (let i = 0; i < nA; i++) evs[i] += wr.qByIdx[i] / activeRoots.length;
+      }
     } else {
-      const sol = solveMatrix(qMat, 250);
-      for (let i = 0; i < nA; i++) {
-        let ev = 0;
-        for (let j = 0; j < nB; j++) ev += qMat[i][j] * sol.b[j];
-        evs[i] = ev;
+      const {qMat} = computeAggregatedRootMatrix();
+      const nB = rootCandB.length;
+      if (singleSideSwitch || nB === 1) {
+        for (let i = 0; i < nA; i++) evs[i] = qMat[i][0];
+      } else {
+        const sol = solveMatrix(qMat, 250);
+        for (let i = 0; i < nA; i++) {
+          let ev = 0;
+          for (let j = 0; j < nB; j++) ev += qMat[i][j] * sol.b[j];
+          evs[i] = ev;
+        }
       }
     }
     const sorted = [...evs].sort((a, b) => b - a);
@@ -424,7 +495,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     const pv = [];
     if (!rootNode || rootNode.terminal != null) return pv;
     let node = rootNode;
-    for (let step = 0; step < 3; step++) {
+    for (let step = 0; step < Math.min(5, maxDepth); step++) {
       if (!node || node.terminal != null || !node.candA?.length) break;
       let bi = 0;
       if (step === 0) {
@@ -448,7 +519,10 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       const aStr = describeActionBrief(node.sim, sideIdx, a, ctx.moveById);
       const bStr = describeActionBrief(node.sim, foeIdx, b, ctx.moveById);
       if (step === 0) {
-        pv.push(b < 0 ? `我:${aStr}` : `我:${aStr} vs 敌:${bStr}`);
+        const foePrefix = rootFoeForcedSwitch && rootFoeForcedPets[0]
+          ? `敌死切:${rootFoeForcedPets[0]} → `
+          : '';
+        pv.push(b < 0 ? `${foePrefix}我:${aStr}` : `${foePrefix}我:${aStr} vs 敌:${bStr}`);
       } else {
         const prefix = step === 1 ? '次' : `R+${step}`;
         pv.push(b < 0 ? `${prefix}:${aStr}` : (a < 0 ? `${prefix}:敌${bStr}` : `${prefix}:${aStr}/${bStr}`));
@@ -467,44 +541,72 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
   function finalizeMcts() {
     const nA = rootCandA.length;
-    const nB = rootCandB.length;
     const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
-    const {qMat, nMat} = computeAggregatedRootMatrix();
 
     const qByAction = {};
-    let oppWeights;
-    let nashVal = baseWp;
-    if (singleSideSwitch || nB === 1) {
-      oppWeights = [1.0];
-      for (let i = 0; i < nA; i++) qByAction[rootCandA[i]] = qMat[i][0];
-      nashVal = Math.max(...rootCandA.map(a => qByAction[a]));
-    } else {
-      const sol = solveMatrix(qMat, 800);
-      nashVal = sol.value;
-      const pOppSub = rootCandB.map(b => Math.max(1e-4, rootOppProbsAvg[b] ?? 0));
-      const pOppSum = pOppSub.reduce((x, y) => x + y, 0) || 1;
-      const pOppNorm = pOppSub.map(x => x / pOppSum);
-      oppWeights = rootCandB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
-      for (let i = 0; i < nA; i++) {
-        let ev = 0;
-        let worstPlausible = Infinity;
-        for (let j = 0; j < nB; j++) {
-          const v = qMat[i][j];
-          ev += v * oppWeights[j];
-          if (oppWeights[j] >= 0.12 || pOppNorm[j] >= 0.12) {
-            if (v < worstPlausible) worstPlausible = v;
-          }
-        }
-        if (!Number.isFinite(worstPlausible)) worstPlausible = Math.min(...qMat[i]);
-        qByAction[rootCandA[i]] = (1 - riskWeight) * ev + riskWeight * worstPlausible;
-      }
-    }
-
     const visitsMap = {};
-    for (let i = 0; i < nA; i++) {
-      let s = 0;
-      for (let j = 0; j < nB; j++) s += nMat[i][j];
-      visitsMap[String(rootCandA[i])] = Math.round(s);
+    let oppWeights = [1.0];
+    let nashVal = baseWp;
+    let qMatForReport = [];
+    let reportCandB = rootCandB;
+
+    if (rootFoeForcedSwitch) {
+      const worldResults = [];
+      const sumQ = new Array(nA).fill(0);
+      const sumV = new Array(nA).fill(0);
+      let sumNash = 0;
+      for (let w = 0; w < roots.length; w++) {
+        const wr = evaluateSingleWorldRoot(roots[w], rootOppProbsByWorld[w], baseWp, 600);
+        worldResults.push(wr);
+        sumNash += wr.nashVal;
+        for (let i = 0; i < nA; i++) {
+          sumQ[i] += wr.qByIdx[i];
+          sumV[i] += wr.visitsByIdx[i];
+        }
+      }
+      const wCnt = Math.max(1, worldResults.length);
+      for (let i = 0; i < nA; i++) {
+        qByAction[rootCandA[i]] = sumQ[i] / wCnt;
+        visitsMap[String(rootCandA[i])] = Math.round(sumV[i]);
+      }
+      nashVal = sumNash / wCnt;
+      oppWeights = worldResults[0]?.oppWeights || [1.0];
+      qMatForReport = worldResults[0]?.qMat || [];
+      reportCandB = roots[0]?.candB || rootCandB;
+    } else {
+      const nB = rootCandB.length;
+      const {qMat, nMat} = computeAggregatedRootMatrix();
+      qMatForReport = qMat;
+      if (singleSideSwitch || nB === 1) {
+        oppWeights = [1.0];
+        for (let i = 0; i < nA; i++) qByAction[rootCandA[i]] = qMat[i][0];
+        nashVal = Math.max(...rootCandA.map(a => qByAction[a]));
+      } else {
+        const sol = solveMatrix(qMat, 800);
+        nashVal = sol.value;
+        const pOppSub = rootCandB.map(b => Math.max(1e-4, rootOppProbsAvg[b] ?? 0));
+        const pOppSum = pOppSub.reduce((x, y) => x + y, 0) || 1;
+        const pOppNorm = pOppSub.map(x => x / pOppSum);
+        oppWeights = rootCandB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
+        for (let i = 0; i < nA; i++) {
+          let ev = 0;
+          let worstPlausible = Infinity;
+          for (let j = 0; j < nB; j++) {
+            const v = qMat[i][j];
+            ev += v * oppWeights[j];
+            if (oppWeights[j] >= 0.12 || pOppNorm[j] >= 0.12) {
+              if (v < worstPlausible) worstPlausible = v;
+            }
+          }
+          if (!Number.isFinite(worstPlausible)) worstPlausible = Math.min(...qMat[i]);
+          qByAction[rootCandA[i]] = (1 - riskWeight) * ev + riskWeight * worstPlausible;
+        }
+      }
+      for (let i = 0; i < nA; i++) {
+        let s = 0;
+        for (let j = 0; j < nB; j++) s += nMat[i][j];
+        visitsMap[String(rootCandA[i])] = Math.round(s);
+      }
     }
 
     const effTemp = temp / Math.max(0.15, simTrust);
@@ -548,14 +650,16 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       raw_top1: rawTop1,
       changed_top1: chosenAction !== rawTop1,
       cand_a: rootCandA,
-      cand_b: rootCandB,
+      cand_b: reportCandB,
       q_values: Object.fromEntries(rootCandA.map(a => [String(a), Number((qByAction[a] ?? baseWp).toFixed(4))])),
-      q_matrix: qMat.map(row => row.map(v => Number(v.toFixed(4)))),
+      q_matrix: qMatForReport.map(row => row.map(v => Number(v.toFixed(4)))),
       opp_weights: oppWeights.map(v => Number(v.toFixed(4))),
       root_visits: visitsMap,
       principal_variation: pv,
+      ...(rootFoeForcedSwitch ? {foe_forced_switches: rootFoeForcedPets} : {}),
       stats: {
         ...stats,
+        ...(rootFoeForcedSwitch ? {root_foe_forced_switch: true} : {}),
         elapsed_ms: Number((performance.now() - startedMs).toFixed(2)),
       },
     };
@@ -568,17 +672,20 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
     for (let wIdx = 0; wIdx < roots.length; wIdx++) {
       const root = roots[wIdx];
+      if (!root || root.terminal != null) continue;
+      const candBW = root.candB || rootCandB;
+      const pOppW = rootOppProbsByWorld[wIdx] || rootOppProbsAvg;
       const oppMaskW = getLegalActionMask(root.sim, foeIdx);
       for (let i = 0; i < rootCandA.length; i++) {
         const a = rootCandA[i];
-        for (let j = 0; j < rootCandB.length; j++) {
-          let effB = rootCandB[j];
+        for (let j = 0; j < candBW.length; j++) {
+          let effB = candBW[j];
           if (effB >= 0 && !oppMaskW[effB]) {
             let bestAlt = -1;
             let bestP = -1;
             for (let k = 0; k < oppMaskW.length; k++) {
-              if (oppMaskW[k] && (rootOppProbsAvg[k] ?? 0) > bestP) {
-                bestP = rootOppProbsAvg[k] ?? 0;
+              if (oppMaskW[k] && (pOppW[k] ?? 0) > bestP) {
+                bestP = pOppW[k] ?? 0;
                 bestAlt = k;
               }
             }
@@ -777,6 +884,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
   function initRootsAndSeed(oppProbsList) {
     const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
+    rootOppProbsByWorld = oppProbsList.map(pr => Array.from(pr || []));
     rootOppProbsAvg = new Array(numActions).fill(0);
     if (oppProbsList.length > 0) {
       for (const pr of oppProbsList) {
@@ -790,12 +898,34 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       ensureDiversity: state.phase === 'battle',
       sim: worlds[0].sim,
       sideIdx,
+      moveById: ctx.moveById,
     });
     const needSelfSwitch = state.phase === 'switch' && Boolean(state.pendingSwitch?.[sideIdx]);
     const needFoeSwitch = state.phase === 'switch' && Boolean(state.pendingSwitch?.[foeIdx]);
     if (needSelfSwitch && !needFoeSwitch) {
       singleSideSwitch = true;
       rootCandB = [-1];
+      roots = worlds.map((wd, w) => {
+        const pOpp = oppProbsList[w] || rootOppProbsAvg;
+        return createNode(wd.sim, wd.mem, rootProbsSelf, pOpp, baseWp, 0, true, rootCandA, rootCandB);
+      });
+    } else if (rootFoeForcedSwitch) {
+      // Each world switched in a distinct opponent replacement pet, so each world selects its OWN
+      // tailored opponent candidate list `candB` and solves its own Nash matrix before averaging Q(a).
+      singleSideSwitch = false;
+      roots = worlds.map((wd, w) => {
+        const pOpp = oppProbsList[w] || rootOppProbsAvg;
+        const wm = getLegalActionMask(wd.sim, foeIdx);
+        let candBW = selectTopActions(pOpp, wm, topB, {
+          ensureDiversity: wd.sim.phase === 'battle',
+          sim: wd.sim,
+          sideIdx: foeIdx,
+          moveById: ctx.moveById,
+        });
+        if (!candBW.length) candBW = [-1];
+        return createNode(wd.sim, wd.mem, rootProbsSelf, pOpp, baseWp, 0, true, rootCandA, candBW);
+      });
+      rootCandB = roots[0]?.candB || [-1];
     } else {
       singleSideSwitch = false;
       const oppMask = new Array(numActions).fill(false);
@@ -807,14 +937,14 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         ensureDiversity: state.phase === 'battle',
         sim: worlds[0].sim,
         sideIdx: foeIdx,
+        moveById: ctx.moveById,
       });
       if (!rootCandB.length) rootCandB = [-1];
+      roots = worlds.map((wd, w) => {
+        const pOpp = oppProbsList[w] || rootOppProbsAvg;
+        return createNode(wd.sim, wd.mem, rootProbsSelf, pOpp, baseWp, 0, true, rootCandA, rootCandB);
+      });
     }
-
-    roots = worlds.map((wd, w) => {
-      const pOpp = oppProbsList[w] || rootOppProbsAvg;
-      return createNode(wd.sim, wd.mem, rootProbsSelf, pOpp, baseWp, 0, true, rootCandA, rootCandB);
-    });
     return buildRootSeedWave();
   }
 
@@ -842,6 +972,10 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         bpOppPool: options.bpOppPool || null,
         seed: baseSeed,
       });
+      rootFoeForcedSwitch = Boolean(hasPendingRootFoeForcedSwitch?.(state, sideIdx));
+      if (rootFoeForcedSwitch) {
+        prepareWorldsForRootFoeSwitch(worlds, foeIdx);
+      }
 
       const obsBatch = [];
       const needSelf = rootProbsSelf == null || rootVal == null;
@@ -849,7 +983,8 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         const lvSelf = obsMode === 'live' ? liveView : null;
         obsBatch.push(encodeObservation(state, sideIdx, encCtx, lvSelf));
       }
-      const needFoeEval = !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
+      const needFoeEval = rootFoeForcedSwitch
+        || !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
       if (needFoeEval) {
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
@@ -862,7 +997,9 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         return initRootsAndSeed([]);
       }
 
-      stage = needSelf ? 'mcts_root_both' : 'mcts_root_foe';
+      stage = rootFoeForcedSwitch
+        ? (needSelf ? 'mcts_root_foe_switch_both' : 'mcts_root_foe_switch')
+        : (needSelf ? 'mcts_root_both' : 'mcts_root_foe');
       stats.nn_batches++;
       stats.nn_states += obsBatch.length;
       return {done: false, stage, obs: obsBatch};
@@ -871,6 +1008,32 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     advance(evalBatch) {
       const probsList = evalBatch?.probs || [];
       const valuesList = evalBatch?.values || [];
+
+      if (stage === 'mcts_root_foe_switch_both' || stage === 'mcts_root_foe_switch') {
+        const tSim0 = performance.now();
+        let off = 0;
+        if (stage === 'mcts_root_foe_switch_both') {
+          rootProbsSelf = Array.from(probsList[0] || []);
+          rootVal = Number(valuesList[0] ?? 0);
+          off = 1;
+        }
+        const foeSwitchProbs = [];
+        for (let w = 0; w < worlds.length; w++) {
+          foeSwitchProbs.push(probsList[off + w] ? Array.from(probsList[off + w]) : []);
+        }
+        rootFoeForcedPets = applyRootFoeForcedSwitches(worlds, foeSwitchProbs, sideIdx, ctx, baseSeed, meanRoll);
+        stats.sim_steps += worlds.length;
+        const obsBatch = [];
+        for (let w = 0; w < worlds.length; w++) {
+          const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
+          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+        }
+        stats.sim_ms += performance.now() - tSim0;
+        stage = 'mcts_root_foe';
+        stats.nn_batches++;
+        stats.nn_states += obsBatch.length;
+        return {done: false, stage, obs: obsBatch};
+      }
 
       if (stage === 'mcts_root_both' || stage === 'mcts_root_foe') {
         let off = 0;
