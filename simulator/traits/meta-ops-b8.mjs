@@ -7,7 +7,6 @@ registerStayStateKeys([
   'gaia4947:shengzhidao', 'gaia4947:dmgRed', 'gaia4947:bpeHeal', 'gaia4947:dmgRec', 'gaia4947:nextAtkPrio',
 ]);
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
-import {getWudao} from '../effects/meta-batch2a.mjs';
 import {isOffFieldTargetBlocked} from '../effects/meta-batch3b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
@@ -50,7 +49,7 @@ export function buwuPoints(state, side) {
 
 export function fighterHasAnyWudao(fighter, state) {
   if (!fighter) return false;
-  if (getWudao(fighter) != null) return true;
+  if (fighter?.traitState?.['wudao:state'] != null) return true;
   if (hasShengzhidao(fighter)) return true;
   const s = findSide(state, fighter);
   return s >= 0 && buwuPoints(state, s) > 0;

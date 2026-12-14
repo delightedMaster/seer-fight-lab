@@ -10,7 +10,7 @@ import {buildPeakFighterConfig} from '../../../rl/builds.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
 import {applyStatus, addWeaknessLayer, hasStatusImmunity, STATUS_DEFS} from '../../statuses.mjs';
 import {longyanIgnoresShield} from '../../traits/meta-ops-b7a.mjs';
-import {hasComputeLimit} from '../../effects/meta-batch2b.mjs';
+import {hasComputeLimit} from '../../spirits/4797-ds001.mjs';
 import {dihuangRole} from '../../effects/meta-batch3b.mjs';
 import {hasDs001ResonanceMatch, isDs001ComputeLimited, effectiveCharacteristicChance} from '../../equipment/characteristics.mjs';
 

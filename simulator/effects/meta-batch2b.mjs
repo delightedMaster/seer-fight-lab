@@ -28,13 +28,10 @@ export const META_BATCH2B_SHAPES = {
   // 极渊DS-001 (4797)
   886: 'p',
   1808: 'p',
-  1814: 'tcDf',
   2117: 'DD',
   2245: 'nn',
   2303: 'fDfn',
   2320: 'tvvvvvvt',
-  2321: 'nt',
-  2322: '',
   // 圣光莫妮卡 (3711)
   738: 'tt',
   1047: 'cDf',
@@ -49,14 +46,8 @@ export const META_BATCH2B_SHAPES = {
   // 蓓丽安特 (4643)
   931: 'n',
   1314: 'n',
-  1654: 'n',
   1702: 'n',
-  1908: 'cfcf',
   2067: 'tcn f'.replace(' ', ''),
-  2102: 'tcn',
-  2167: 'ft',
-  2168: 'tn',
-  2169: 'dt',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
@@ -84,20 +75,12 @@ export function addChiyongLock(target, count, log) {
   return overflow;
 }
 
-export function hasComputeLimit(f) {
-  return f?.traitState?.['ds:limit']?.a === 1;
-}
-
 export function ningjieLayers(f) {
   return Math.max(0, Math.min(5, f?.traitState?.['counter:ningjie']?.n ?? 0));
 }
 
 export function qionghuaLayers(f) {
   return Math.max(0, Math.min(4, f?.traitState?.['counter:qionghua']?.n ?? 0));
-}
-
-export function starRecordedStatus(state, side) {
-  return state?.sideState?.[side]?.starKeeper?.recordedStatusId ?? 8; // 默认记录睡眠 (id 8, 控制类)
 }
 
 function reverseSelfStatDown(c) {
@@ -224,12 +207,6 @@ export function buildMetaBatch2B(h) {
         }
       },
     },
-    1814: after((c, a) => {
-      h.grantTurn(c.self, 1814, a[0], {
-        spec: {op: 'customSkillAura', kind: 'statusOrDrain', chance: a[1], statusIdx: a[2], frac: a[3]},
-      });
-      c.log(`${c.self.name} ${a[0]} 回合内使用技能 ${a[1]}% 附加异常，未触发则吸取 1/${a[3]}`);
-    }),
     2117: after((c, a) => {
       const fromId = eng(a[0]);
       const toId = eng(a[1]);
@@ -275,29 +252,6 @@ export function buildMetaBatch2B(h) {
         }
       }
     }),
-    2321: after((c, a) => {
-      if (c.dealt < a[0] && c.target.hp > 0) {
-        h.grantTurn(c.target, 2321, a[1], {spec: {op: 'blockStatus', chance: 100}});
-        c.log(`${c.self.name} 攻击伤害低于 ${a[0]}，${c.target.name} ${a[1]} 回合内属性技能无效`);
-      }
-    }),
-    2322: {
-      hooks: ['onUse', 'outgoing'],
-      apply(c) {
-        if (c.hook === 'onUse') {
-          if (c.self.statuses?.length) {
-            c.self.statuses = [];
-            c.log(`${c.self.name} 使用技能解除了自身异常状态`);
-          }
-        } else if (c.hook === 'outgoing') {
-          if (hasComputeLimit(c.self)) {
-            c.computeLimitZero = true;
-            c.log(`${c.self.name} 处于算力限制，本次攻击无法造成攻击伤害`);
-          }
-        }
-      },
-    },
-
     // =================== 圣光莫妮卡 (3711) ===================
     738: after((c, a) => {
       h.grantTurn(c.self, 738, a[0], {spec: {op: 'onFoeStatusBlockAtk', blockTurns: a[1]}});
@@ -391,70 +345,13 @@ export function buildMetaBatch2B(h) {
       h.grantTurn(c.self, 1314, null, {hits: a[0], spec: {op: 'convertAttackDamage'}});
       c.log(`${c.self.name} 下 ${a[0]} 次受到的攻击伤害转化为体力`);
     }),
-    1654: after((c, a) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
-        const side = c.side ?? c.state.fighters.indexOf(c.self);
-        if (side >= 0) {
-          ensureSideState(c.state, side).foeNextNoEffect = a[0];
-          c.log(`${c.self.name} 击败对手，对手下只登场精灵首次技能附加效果失效`);
-        }
-      }
-    }),
     1702: after((c, a) => {
       c.self.pendingSwitchHeal = (c.self.pendingSwitchHeal ?? 0) + a[0];
       c.log(`${c.self.name} 标记主动切换支援：下只登场精灵将恢复 ${a[0]} 点体力`);
     }),
-    1908: after((c, a) => {
-      if (roll(c, a[0])) {
-        const lost = c.damage(c.self, Math.floor(c.self.maxHp / a[1]), {channel: 'percent', source: c.self});
-        c.log(`${c.self.name} 承受自身最大体力 1/${a[1]}（${lost} 点）百分比伤害`);
-      } else {
-        const dealt = h.applyPink(c, c.target, Math.floor(c.self.maxHp / a[3]));
-        c.log(`${c.target.name} 受到 ${dealt} 点百分比伤害`);
-      }
-    }),
     2067: after((c, a) => {
       h.grantTurn(c.self, 2067, a[0], {spec: {op: 'evade', dodge: a[1], endPp: a[2], endHealFrac: a[3]}});
       c.log(`${c.self.name} ${a[0]} 回合内 ${a[1]}% 闪避对手攻击`);
-    }),
-    2102: after((c, a) => {
-      h.grantTurn(c.self, 2102, a[0], {
-        spec: {op: 'customSkillAura', kind: 'randomWeakStatus', chance: a[1], count: a[2]},
-      });
-      c.log(`${c.self.name} ${a[0]} 回合内使用技能后 ${a[1]}% 随机附加 ${a[2]} 种弱化类异常`);
-    }),
-    2167: after((c, a) => {
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? 0;
-      const recId = starRecordedStatus(c.state, side);
-      const recDef = STATUS_DEFS[recId];
-      if (c.target.statuses?.length && recDef) {
-        c.target.statuses = [];
-        applyStatus(c.target, recId, 2, c.log, c.self, false, c.random, {convert: true});
-      }
-      if (recDef?.control) {
-        const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
-        h.logDrain(c, removed, gained);
-      } else {
-        h.grantTurn(c.target, 2167, a[1], {spec: {op: 'blockStatus', chance: 100}});
-        c.log(`${c.target.name} ${a[1]} 回合内属性技能无效`);
-      }
-    }),
-    2168: after((c, a) => {
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? 0;
-      const isCtrl = Boolean(STATUS_DEFS[starRecordedStatus(c.state, side)]?.control);
-      h.grantTurn(c.self, 2168, a[0], {
-        spec: {op: 'customSkillAura', kind: isCtrl ? 'fixedAndHeal' : 'trueDmg', amount: a[1]},
-      });
-      c.log(`${c.self.name} ${a[0]} 回合内附加 ${a[1]} 点${isCtrl ? '固定伤害并等量回血' : '真实伤害'}`);
-    }),
-    2169: after((c, a) => {
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? 0;
-      const isCtrl = Boolean(STATUS_DEFS[starRecordedStatus(c.state, side)]?.control);
-      h.buffAll(c, isCtrl ? a[0] * 2 : a[0], c.self);
-      if (!isCtrl) {
-        c.self.effects.push({id: 821, kind: 'round', turns: a[1], hits: null, shield: null, bind: 'self'});
-        h.grantTurn(c.self, 2169, a[1], {spec: {op: 'lockStatUp'}});
-      }
     }),
   };
 }

@@ -11,10 +11,6 @@ export const META_BATCH4A_SHAPES = {
   1469: 'tp',
   1655: 'tbn',
   1959: 'cD',
-  2231: 'tf',
-  2269: '',
-  2476: 'nDDDDDDnt',
-  2477: 'nnn',
   // 帝皇铠甲 (4930)
   1027: 'tn',
   1303: '',
@@ -46,11 +42,7 @@ export const META_BATCH4A_SHAPES = {
   1164: '',
   // 魔灵王·斯摩亚蒂 (3541)
   571: 'tn',
-  944: 'tp',
   1115: 'n',
-  1162: 'tcDnnn',
-  2458: '',
-  2459: 'np',
 };
 
 const roll = (c, p) => c.random() * 100 < p;
@@ -217,58 +209,6 @@ export function buildMetaBatch4A(h) {
         return true;
       },
     },
-    2231: after((c, a) => {
-      h.delayedAura(c, 2231, a[0], {op: 'onHitSelfHpPink', frac: a[1], attacksOnly: true});
-    }),
-    2269: {
-      hooks: ['voided'],
-      apply(c) {
-        c.clearRound(c.target);
-        c.grantAttackImmune(c.self, {hits: 1});
-        c.log(`${c.self.name} 技能失效反制，消除对手回合效果并免疫下次攻击`);
-      },
-    },
-    2476: {
-      hooks: ['priority', 'skillEffect'],
-      apply(c, a) {
-        const selfFifthPp = c.self.moves?.find(m => m.fifth)?.pp ?? 0;
-        const foeFifthPp = c.target.moves?.find(m => m.fifth)?.pp ?? 0;
-        const extra = a[0] > 0 ? Math.max(0, Math.floor((selfFifthPp - foeFifthPp) / a[0])) : 0;
-        if (c.hook === 'priority') {
-          if (extra > 0) c.priorityAdd += extra;
-          return extra > 0;
-        }
-        if (extra <= 0) return false;
-        const pool = a.slice(1, 7).map(eng).filter(Boolean);
-        const totalPicks = extra * Math.max(1, a[7]);
-        const baseTurns = Math.max(1, selfFifthPp - foeFifthPp);
-        let any = false;
-        if (pool.length) {
-          const distinctCount = Math.min(pool.length, totalPicks);
-          const chosen = h.pickSome(pool, distinctCount, c.random);
-          for (const sid of chosen) {
-            if (putStatus(c, 'foe', sid, baseTurns)) {
-              any = true;
-            }
-          }
-        }
-        if (!any) c.clearRound(c.target);
-        return true;
-      },
-    },
-    2477: after((c, a) => {
-      const totalTurns = (c.target.statuses || []).reduce((s, st) => s + (st.turns ?? 1), 0);
-      if (totalTurns > 0 && c.target.hp > 0) {
-        const prioNow = (c.move?.Priority ?? 0) + (c.priorityAdd ?? 0);
-        const mult = prioNow > a[2] ? 2 : 1;
-        const amt = Math.floor(totalTurns / Math.max(1, a[0])) * a[1] * mult;
-        if (amt > 0) {
-          const {removed, gained} = h.skillDrain(c, c.target, amt);
-          h.logDrain(c, removed, gained);
-        }
-      }
-    }),
-
     // =================== 帝皇铠甲 (4930) ===================
     1027: after((c, a) => {
       h.grantTurn(c.self, 1027, a[0], {spec: {op: 'customSkillAura', kind: 'noUpFixedDmg', amount: a[1]}});
@@ -538,33 +478,10 @@ export function buildMetaBatch4A(h) {
       h.grantTurn(c.target, 571, a[0], {spec: {op: 'delayedFixedBomb', amount: a[1], sourceSide: c.side}});
       return true;
     }),
-    944: after((c, a) => {
-      h.grantTurn(c.self, 944, a[0], {spec: {op: 'onFoeAttackDefPink', pct: a[1]}});
-    }),
     1115: after((c, a) => {
       if (clearStageSign(c.self, 'down')) {
         h.grantTurn(c.target, 1115, null, {hits: a[0], spec: {op: 'blockAttack'}});
       }
-    }),
-    1162: after((c, a) => {
-      h.grantTurn(c.self, 1162, a[0], {
-        spec: {op: 'hitStatusOrFlatGuard', chance: a[1], statusId: eng(a[2]), hits: a[4], reduce: a[5]},
-      });
-    }),
-    2458: out((c) => {
-      if ((c.rawFactor ?? 1) < 1) {
-        const boost = Math.round((1 - (c.rawFactor ?? 1)) * 100);
-        h.grantTurn(c.self, 2458, 1, {spec: {op: 'pinkOutgoingAmp', pct: boost}});
-      }
-    }),
-    2459: after((c, a) => {
-      for (const k of STAT_KEYS) {
-        const sv = c.self.stages[k] ?? 0;
-        const fv = c.target.stages[k] ?? 0;
-        if (sv < fv) { c.self.stages[k] = fv; c.target.stages[k] = sv; }
-      }
-      if (hasStatDown(c.target)) h.grantTurn(c.self, 2459, null, {countBased: true, spec: {op: 'blockAttack', actsOn: 'foe', chance: 100, left: a[0]}});
-      if (hasStatUp(c.self)) h.delayedAura(c, 2459, 1, {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true});
     }),
   };
 }

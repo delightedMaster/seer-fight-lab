@@ -28,17 +28,9 @@ export const META_BATCH4B_SHAPES = {
   2247: '',
   2503: '',
   2505: 'Dnnn',
-  // 星辰万象·天启星魂 (4677)
-  802: 't',
-  976: 'n',
+  // 共享 SE (1056/1674)
   1056: 't',
-  1060: 't',
   1674: 'tfn',
-  2207: 'n',
-  2208: 'n',
-  2209: 'n',
-  2210: '',
-  2218: 'tDd',
   // 镇世神岳·玄武 (4995)
   165: 'td',
   1119: 'tn',
@@ -74,37 +66,11 @@ export function isBenchHpLockedByWuxin(state) {
   return [0, 1].some(s => (state.teams?.[s] || [state.fighters?.[s]]).some(m => m?.monsterId === 4500));
 }
 
-export function starDialTicks(f) {
-  return Math.max(0, Math.min(12, f?.traitState?.['counter:starDial']?.n ?? 0));
-}
-export function isStarDialReturning(f) {
-  return f?.traitState?.['star:returning']?.a === 1;
-}
-
 function statByClientCode(f, code) {
   // Client stat index: 0=atk, 1=def, 2=spAtk, 3=spDef, 4=spd, 5=hp
   const map = ['atk', 'def', 'spAtk', 'spDef', 'spd', 'hp'];
   const k = map[code] ?? 'spd';
   return k === 'hp' ? f.maxHp : (f.stats?.[k] ?? 300);
-}
-
-/** 实机 id1470 / id2210 天赋分级威力表（0~10:100, 11~20:120, 21~25:140, 26~30:160, 31:180）。 */
-export function ivTierPower(iv) {
-  const v = Number.isInteger(iv) ? iv : 31;
-  if (v <= 10) return 100;
-  if (v <= 20) return 120;
-  if (v <= 25) return 140;
-  if (v <= 30) return 160;
-  return 180;
-}
-
-/** id2210 魂·天忤太虚：单持星赐(29)转物攻(1)，单持星哲(33)转特攻(2)，双持或均无时不转化(null)。 */
-export function resolveTianwuCategory(self) {
-  const hasXingci = (self?.statuses || []).some(s => s.id === 29);
-  const hasXingzhe = (self?.statuses || []).some(s => s.id === 33);
-  if (hasXingci && !hasXingzhe) return 1;
-  if (hasXingzhe && !hasXingci) return 2;
-  return null;
 }
 
 export function buildMetaBatch4B(h) {
@@ -241,27 +207,11 @@ export function buildMetaBatch4B(h) {
       return false;
     }),
 
-    // =================== 星辰万象·天启星魂 (4677) ===================
-    802: after((c, a) => {
-      h.grantTurn(c.self, 802, a[0], {spec: {op: 'immuneControl'}});
-      c.log(`${c.self.name} ${a[0]} 回合内免疫控制类异常状态`);
-    }),
-    976: {hooks: ['skillEffect'], apply(c, a) {
-      const res = c.clearRound(c.target);
-      if (!res.blocked && res.cleared > 0) {
-        h.grantTurn(c.target, 976, null, {hits: a[0], spec: {op: 'blockStatus', chance: 100}});
-      }
-    }},
+    // =================== 共享 SE (1056/1674) ===================
     1056: after((c, a) => {
       const flipped = reverseSelfDown({...c, h});
       if (Object.keys(flipped).length > 0) {
         h.grantTurn(c.target, 1056, a[0], {spec: {op: 'blockStatus', chance: 100}});
-      }
-    }),
-    1060: after((c, a) => {
-      const took = takeFoeUp({...c, h});
-      if (Object.keys(took).length > 0) {
-        h.delayedAura(c, 1060, a[0], {op: 'blockAttack'}, c.target);
       }
     }),
     1674: after((c, a) => {
@@ -269,79 +219,6 @@ export function buildMetaBatch4B(h) {
         spec: {op: 'customSkillAura', kind: 'drainOrTrue', frac: a[1], thresh: 1, trueDmg: a[2]},
       });
     }),
-    2207: after((c, a) => {
-      if (!c.self.statuses?.length) return;
-      for (const s of c.self.statuses) {
-        if (s.turns != null && s.turns > 1) {
-          // 宙始星刻：使自身所处异常状态剩余回合数-1（最多减少至 1）
-          s.turns = Math.max(1, s.turns - a[0]);
-        }
-      }
-    }),
-    2208: pow((c, a) => {
-      const ticks = starDialTicks(c.self);
-      if (ticks > 0) c.power += ticks * a[0] * (isStarDialReturning(c.self) ? 2 : 1);
-    }),
-    2209: after((c, a) => {
-      const ticks = starDialTicks(c.self);
-      if (ticks > 0 && c.target.hp > 0) {
-        const amt = ticks * a[0];
-        if (isStarDialReturning(c.self)) {
-          const dealt = c.damage(c.target, amt, {channel: 'trueDamage', source: c.self});
-          if (dealt > 0) h.skillHeal(c, c.self, dealt);
-        } else {
-          const {removed, gained} = h.skillDrain(c, c.target, amt, 'fixed');
-          h.logDrain(c, removed, gained);
-        }
-      }
-    }),
-    2210: {
-      hooks: ['power', 'afterAttack'],
-      apply(c) {
-        const cat = resolveTianwuCategory(c.self);
-        if (cat == null) return false;
-        const powVal = ivTierPower(c.self.iv);
-        if (c.hook === 'power') {
-          c.overrideCategory = cat;
-          c.overrideMoveType = c.self.type;
-          c.power = powVal;
-          return true;
-        }
-        // 兜底：若当前 engine 尚未消费 overrideCategory（Cat 4 未进入攻击伤害管线），按实机攻伤公式结算；
-        // 若 engine 已按 overrideCategory 结算并置 c._convertedAttackResolved = true，则跳过避免重复伤害。
-        if (c.hook === 'afterAttack' && Number(c.move?.Category) === 4 && !c._convertedAttackResolved && c.target.hp > 0) {
-          const stageMul = n => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
-          const atkKey = cat === 1 ? 'atk' : 'spAtk';
-          const defKey = cat === 1 ? 'def' : 'spDef';
-          const baseAtk = c.self.monsterId === 4677
-            ? ((c.self.stats?.atk ?? 300) + (c.self.stats?.spAtk ?? 300))
-            : (c.self.stats?.[atkKey] ?? 300);
-          const atk = baseAtk * stageMul(c.self.stages?.[atkKey] ?? 0);
-          const def = Math.max(1, (c.target.stats?.[defKey] ?? 300) * stageMul(c.target.stages?.[defKey] ?? 0));
-          const factor = c.effectiveness ? c.effectiveness(c.self.type, c.target.type) : 1;
-          if (factor <= 0) return false;
-          const lv = c.self.level ?? 100;
-          const base = ((lv * 0.4 + 2) * powVal * atk) / def / 50 + 2;
-          const typed = Math.floor(base * factor * 1.5); // 转化后系别与自身相同 -> 1.5 倍本系加成
-          const r = 217 + Math.floor(c.random() * 39);
-          const dmg = Math.max(1, Math.floor((typed * r) / 255));
-          const dealt = c.damage(c.target, dmg, {channel: 'attack', source: c.self});
-          c.log(`${c.self.name}「魂·天忤太虚」转化为${cat === 1 ? '物理' : '特殊'}攻击（威力 ${powVal}），造成 ${dealt} 点伤害`);
-          return dealt > 0;
-        }
-        return false;
-      },
-    },
-    2218: after((c, a) => {
-      const sid = eng(a[1]);
-      if (!sid) return;
-      if ((c.self.statuses || []).some(s => s.id === sid)) {
-        h.buffAll(c, a[2], c.self);
-      } else {
-        putStatus(c, 'self', sid, a[0], {convert: true});
-      }
-    }),
-
     // =================== 镇世神岳·玄武 (4995) ===================
     165: after((c, a) => {
       h.grantTurn(c.self, 165, a[0], {spec: {op: 'turnEndDefBuff', delta: a[1]}});

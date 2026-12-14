@@ -4,16 +4,8 @@ import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statu
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 
 export const META_BATCH2A_SHAPES = {
-  // 灭战神决·盖亚 (4766)
+  // 共享 SE (733)
   733: 'D',
-  1693: 'tfn',
-  2291: 'ttp',
-  2292: 'p',
-  2293: 'n',
-  2294: '',
-  2298: '',
-  2299: '',
-  2300: 'cD',
   // 武心婵 (4500)
   1984: 'tp',
   1985: 'p',
@@ -36,36 +28,6 @@ const CTRL_RANDOM_IDS = ALL_RANDOM_IDS.filter(id => STATUS_DEFS[id]?.control);
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
   return f.traitState;
-}
-
-// --- 灭战神决·盖亚 武道 helpers ---
-// wudaoPath: 0 = 血之道, 1 = 邪之道, 2 = 天之道
-export function getWudao(f) {
-  const st = f?.traitState?.['wudao:state'];
-  return st ? {path: st.n ?? 0, reversed: st.p === 1, blockedDmg: st.l ?? 0, buffNext: st.b ?? 0} : null;
-}
-
-export function evolveWudao(f, ctx) {
-  const st = ensureTs(f);
-  const rec = st['wudao:state'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  const names = ['血之道', '邪之道', '天之道'];
-  const nextPath = rec.p === 1 ? ((rec.n ?? 0) + 2) % 3 : ((rec.n ?? 0) + 1) % 3;
-  rec.n = nextPath;
-  st['wudao:state'] = rec;
-  ctx.log?.(`${f.name} 的武道衍化为「${names[nextPath]}」`);
-  if (rec.b > 0) {
-    rec.b -= 1;
-    for (const k of STAT_KEYS) f.stages[k] = Math.min(6, (f.stages[k] ?? 0) + 1);
-    ctx.log?.(`${f.name} 衍化武道触发全属性+1`);
-  }
-  rec.steps = ((rec.steps ?? 0) + 1) % 3;
-  if (rec.steps === 0) {
-    for (const slot of f.moves || []) {
-      if ((slot.maxPp ?? 0) > 0) slot.pp = slot.maxPp;
-    }
-    ctx.log?.(`${f.name} 完成一次完整武道轨迹衍化，恢复全部 PP`);
-  }
-  return true;
 }
 
 // --- 武心婵 龙鳞 helpers ---
@@ -114,73 +76,6 @@ export function buildMetaBatch2A(h) {
       const sid = eng(a[0]);
       if (sid) putStatus(c, 'foe', sid, null);
     }),
-    1693: after((c, a) => {
-      h.grantTurn(c.self, 1693, a[0], {
-        spec: {op: 'customSkillAura', kind: 'gaiaPinkOrTrue', frac: a[1], trueDmg: a[2]},
-      });
-      c.log(`${c.self.name} ${a[0]} 回合内使用技能附加对手最大体力 1/${a[1]} 百分比伤害`);
-    }),
-    2291: after((c, a) => {
-      const wd = getWudao(c.self);
-      if (wd?.reversed) {
-        h.grantTurn(c.self, 2291, a[1], {spec: {op: 'incoming', kind: 'attack', pct: a[2]}});
-        c.log(`${c.self.name} 武道逆转，${a[1]} 回合内 ${c.target.name} 攻击伤害减少 ${a[2]}%`);
-      } else {
-        h.grantTurn(c.target, 2291, a[0], {bind: 'foe', spec: {op: 'healBlock'}});
-        c.log(`${c.self.name} 武道正转，${a[0]} 回合内 ${c.target.name} 无法通过技能恢复体力`);
-      }
-    }),
-    2292: after((c, a) => {
-      const st = ensureTs(c.self);
-      const rec = st['wudao:state'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      if (rec.p !== 1) rec.steps = 0;
-      rec.p = 1; // 逆转轨迹
-      const cap = Math.floor((c.self.maxHp * a[0]) / 100);
-      const feedback = Math.min(cap, rec.l ?? 0);
-      rec.l = 0;
-      st['wudao:state'] = rec;
-      c.log(`${c.self.name} 将武道轨迹改为逆转`);
-      if (feedback > 0 && c.target.hp > 0) {
-        const dealt = h.hurt(c, c.target, {fixed: feedback}, 'fixed');
-        c.log(`${c.self.name} 反馈武道正转期间抵挡的 ${dealt} 点固定伤害`);
-      }
-    }),
-    2293: after((c, a) => {
-      const st = ensureTs(c.self);
-      const rec = st['wudao:state'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      if (rec.p !== 0) rec.steps = 0;
-      rec.p = 0; // 复原为正转
-      rec.b = (rec.b ?? 0) + a[0];
-      st['wudao:state'] = rec;
-      c.log(`${c.self.name} 复原武道轨迹为正转，下 ${a[0]} 次衍化武道时全属性+1`);
-    }),
-    2294: {hooks: ['onUse'], apply(c) { evolveWudao(c.self, c); }},
-    2298: prio((c) => {
-      if (!hasStatUp(c.self)) c.priorityAdd += 2;
-    }),
-    2299: {hooks: ['skillEffect'], apply(c) {
-      const res = c.clearRound(c.target);
-      if (!res.blocked && res.cleared > 0) {
-        const atkSlots = (c.target.moves || []).filter(m => {
-          const mv = c.state?.data?.moves?.find?.(x => x.ID === m.id);
-          return !mv || [1, 2].includes(Number(mv.Category));
-        });
-        const targetSlots = atkSlots.length ? atkSlots : c.target.moves;
-        const ppBefore = targetSlots.filter(m => (m.pp ?? 0) > 0).length;
-        clearMoveSlotsPp(c.target, targetSlots, c);
-        const zeroed = Math.max(0, ppBefore - targetSlots.filter(m => (m.pp ?? 0) > 0).length);
-        c.log(`${c.self.name} 消除回合类效果成功，令 ${c.target.name} ${zeroed} 个攻击技能 PP 归零`);
-      }
-    }},
-    2300: after((c, a) => {
-      // 攻击伤害被限制（被免疫/抵挡/护盾吸收导致实际扣血为0或低于预期）
-      if (c.hit && c.damageCapped && c.target.hp > 0 && rollStatusChance(c, a[0])) {
-        const sid = eng(a[1]);
-        if (sid) putStatus(c, 'foe', sid, null);
-      }
-    }),
-
-
     // --- 武心婵 (4500) ---
     1984: after((c, a) => {
       h.grantTurn(c.self, 1984, a[0], {spec: {op: 'incoming', kind: 'attack', pct: a[1]}});

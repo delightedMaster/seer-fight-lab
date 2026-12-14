@@ -11,7 +11,6 @@ registerOnLeaveHandler('b2b:ningjie', (f) => {
 });
 import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
 import {addChiyongLock, chiyongLayers, ningjieLayers, qionghuaLayers} from '../effects/meta-batch2b.mjs';
-import {hasDs001ResonanceMatch, hasDs001Turbulence} from '../equipment/characteristics.mjs';
 
 export {qionghuaLayers, ningjieLayers};
 
@@ -221,80 +220,6 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       return false;
     },
 
-    // =================== 极渊DS-001 (1987) ===================
-    ds001Entry(_node, ctx) {
-      if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      // 算力共振临时体力上限直到下场；若上次离场未清则重新登场时回退
-      const prevRes = st['ds:resonance'];
-      if (prevRes?.a === 1 && prevRes.n > 0) {
-        ctx.self.maxHp = Math.max(1, ctx.self.maxHp - prevRes.n);
-        ctx.self.hp = Math.min(ctx.self.hp, ctx.self.maxHp);
-      }
-      delete st['ds:resonance'];
-      st['ds:compute'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 100};
-      st['ds:limit'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      ctx.log(`${ctx.self.name} 登场获得 100 点算力并进入算力限制`);
-      return true;
-    },
-
-    ds001TurnStart(_node, ctx) {
-      if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      const comp = st['ds:compute'];
-      if (!comp || comp.n < 50) return false;
-      comp.n -= 50;
-      st['ds:turbulence'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
-      ctx.log(`${ctx.self.name} 消耗 50 点算力触发「算力乱流」（剩余 ${comp.n} 点）`);
-      // 算力共振（effectDes 295）：若对方与自身均拥有算力限制中的同一特性（瞬杀/回神/顽强），
-      // 本次在场解除自身的算力限制并增加最大体力 10% 的临时体力上限直到下场
-      if (st['ds:resonance']?.a !== 1 && hasDs001ResonanceMatch(ctx.self, ctx.state, ctx.side)) {
-        st['ds:limit'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
-        const bonus = Math.floor(ctx.self.maxHp * 0.1);
-        if (bonus > 0) ctx.self.maxHp += bonus;
-        st['ds:resonance'] = {k: 'counter', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0, n: bonus};
-        ctx.log(`${ctx.self.name} 触发「算力共振」：解除算力限制并增加 ${bonus} 点临时体力上限`);
-      }
-      return true;
-    },
-
-    ds001TurnEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const chance = hasDs001Turbulence(ctx.self, ctx.state) ? 100 : 20;
-      let anyHit = false;
-      if (ctx.random() * 100 < chance) {
-        ctx.self.statuses = [];
-        anyHit = true;
-      }
-      if (ctx.random() * 100 < chance) {
-        for (const sl of ctx.self.moves || []) if ((sl.maxPp ?? 0) > 0) sl.pp = Math.min(sl.maxPp, sl.pp + 1);
-        anyHit = true;
-      }
-      if (ctx.random() * 100 < chance && ctx.foe?.moves?.length) {
-        for (const sl of ctx.foe.moves) sl.pp = Math.max(0, sl.pp - 1);
-        anyHit = true;
-      }
-      if (ctx.random() * 100 < chance) {
-        for (const k of STAT_KEYS) addStage(ctx.self, k, 1);
-        anyHit = true;
-      }
-      if (ctx.random() * 100 < chance) {
-        const g = ctx.heal(ctx.self, 200);
-        if (g > 0 && ctx.foe?.hp > 0) applyChanneledDamage(ctx, ctx.foe, g, 'percent');
-        anyHit = true;
-      }
-      if (anyHit) {
-        ctx.log(`${ctx.self.name} 回合结束触发算力五重收益（${chance}%）`);
-      } else {
-        const comp = st['ds:compute'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-        comp.n += 20;
-        st['ds:compute'] = comp;
-        ctx.log(`${ctx.self.name} 未触发收益，获得 20 点算力（当前 ${comp.n}）`);
-      }
-      return true;
-    },
-
     // =================== 圣光莫妮卡 (2072) ===================
     monicaEntry(_node, ctx) {
       if (ctx.approx) return false;
@@ -370,42 +295,6 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       return true;
     },
 
-    // =================== 蓓丽安特 (1844) ===================
-    belianteEntry(_node, ctx) {
-      if (ctx.approx || !ctx.state) return false;
-      const side = ctx.side ?? ctx.state.fighters.indexOf(ctx.self);
-      if (side < 0) return false;
-      const ss = ensureSideState(ctx.state, side);
-      if (!ss.starKeeper) {
-        // 战斗开始记录自身最高控制类异常抗性项（读取 resistance.primary，默认睡眠 id 8）
-        let recId = 8;
-        const primName = ctx.self.resistance?.primary;
-        if (primName) {
-          const found = Object.entries(STATUS_DEFS).find(([, def]) => def?.name === primName);
-          if (found) recId = Number(found[0]);
-        }
-        ss.starKeeper = {active: false, recordedStatusId: recId, energy: 0};
-        ctx.self._starConvertStatus = recId;
-        ctx.log(`${ctx.self.name} 战斗开始开启「星执」（记录控制类异常：${STATUS_DEFS[recId]?.name ?? '睡眠'}）`);
-      }
-      return true;
-    },
-
-    belianteOnKo(_node, ctx) {
-      if (ctx.approx || ctx.self.hp > 0 || !ctx.state) return false;
-      const side = ctx.state.fighters.indexOf(ctx.self);
-      if (side < 0) return false;
-      const ss = ensureSideState(ctx.state, side);
-      const energy = ctx.self.maxHp;
-      ctx.self.vanished = true;
-      ss.starKeeper = {
-        active: true,
-        recordedStatusId: ss.starKeeper?.recordedStatusId ?? 8,
-        energy,
-      };
-      ctx.log(`${ctx.self.name} 被击败，解放星执化身为「星执者」（初始能量 ${energy}）`);
-      return true;
-    },
   });
 }
 

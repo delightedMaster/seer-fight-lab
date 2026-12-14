@@ -8,19 +8,6 @@ export const DS001_1987_ASSUMPTION = '极渊DS-001（1987）：登场获得 100 
 export const MONICA_2072_ASSUMPTION = '圣光莫妮卡（2072 觉醒）：出战获得 4 道宁界之律（每道 25% 免控与免非同系攻击、受攻加算减伤 8%、攻击先制+1，且无视 PP 限制选技；5 道锁层且下场保留，己方在场按最优系别、场下免扣血扣 PP），并替上只存活精灵补满 0-PP 技能挂琼华之庇（清 PP 保 1/层并锁对手先制至下回合末，每 0-PP 技增攻伤 8%、减受攻伤 4%）。';
 export const BELIANTE_1844_ASSUMPTION = '蓓丽安特（1844）：战斗开始开启星执（默认记录睡眠转 3 回合星赐）；阵亡化身为星执者（初始能量=最大体力，队友阵亡+300，技能后耗 15% 至少 150 造真伤，回合末耗 15% 至少 150 回血，异常全转星赐）。';
 
-function compileGaia1967(text) {
-  if (!text.includes('武道') || !text.includes('血之道') || !text.includes('邪之道')) return null;
-  const rules = [
-    {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967Entry'}]},
-    {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967TurnStart'}]},
-    {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967Outgoing'}]},
-    {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967Incoming'}]},
-    {hook: 'beforeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967AfterSkill'}]},
-    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gaia1967TurnEnd'}]},
-  ];
-  return {supported: true, rules, families: ['meta-gaia-1967'], assumptions: [GAIA_1967_ASSUMPTION]};
-}
-
 function compileWuxin1724(text) {
   if (!text.includes('红色龙鳞') || !text.includes('白色龙鳞')) return null;
   const rules = [
@@ -46,16 +33,6 @@ function compileMystic1878(text) {
   return {supported: true, rules, families: ['meta-mystic-1878'], assumptions: [MYSTIC_1878_ASSUMPTION]};
 }
 
-function compileDs0011987(text) {
-  if (!text.includes('算力乱流') || !text.includes('算力共振')) return null;
-  const rules = [
-    {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001Entry'}]},
-    {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001TurnStart'}]},
-    {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'ds001TurnEnd'}]},
-  ];
-  return {supported: true, rules, families: ['meta-ds001-1987'], assumptions: [DS001_1987_ASSUMPTION]};
-}
-
 function compileMonica2072(text) {
   if (!text.includes('宁界之律') || !text.includes('琼华之庇')) return null;
   const rules = [
@@ -67,22 +44,10 @@ function compileMonica2072(text) {
   return {supported: true, rules, families: ['meta-monica-2072'], assumptions: [MONICA_2072_ASSUMPTION]};
 }
 
-function compileBeliante1844(text) {
-  if (!text.includes('星执者') || !text.includes('解放星执')) return null;
-  const rules = [
-    {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'belianteEntry'}]},
-    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'belianteOnKo'}]},
-  ];
-  return {supported: true, rules, families: ['meta-beliante-1844'], assumptions: [BELIANTE_1844_ASSUMPTION]};
-}
-
 export function compileMetaBatch2Soul(text) {
-  return compileGaia1967(text)
-    || compileWuxin1724(text)
+  return compileWuxin1724(text)
     || compileMystic1878(text)
-    || compileDs0011987(text)
-    || compileMonica2072(text)
-    || compileBeliante1844(text);
+    || compileMonica2072(text);
 }
 
 registerSoulCompiler('meta-batch2', compileMetaBatch2Soul, {priority: 30});

@@ -10,7 +10,7 @@ import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTyp
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
-import {resolveGaiaWudaoBlock} from './traits/meta-ops-b2a.mjs';
+import {resolveGaiaWudaoBlock} from './spirits/4766-miezhan-gaia.mjs';
 import {qionghuaOutgoingMul, qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
 import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
