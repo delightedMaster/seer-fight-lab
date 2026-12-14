@@ -94,20 +94,6 @@ function compileYingzheng4468(text) {
   };
 }
 
-function compileYounasi4717(text) {
-  if (!text.includes('免疫对手的攻击技能') || !text.includes('提升1%的体力上限') || !text.includes('减少自身10%的体力上限')) return null;
-  return {
-    supported: true,
-    families: ['meta-younasi-4717'],
-    assumptions: [
-      '原始黑洞·尤纳斯（1919）：免疫对手攻击技能与体力上限增减相关魂印（boss无效）',
-    ],
-    rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'younasiTurnStart'}]},
-    ],
-  };
-}
-
 export function compileMetaBatch11Soul(text) {
   return (
     compileBailuo4444(text)
@@ -115,7 +101,6 @@ export function compileMetaBatch11Soul(text) {
     ?? compileKeleifude4644(text)
     ?? compileTiantang4921(text)
     ?? compileYingzheng4468(text)
-    ?? compileYounasi4717(text)
   );
 }
 

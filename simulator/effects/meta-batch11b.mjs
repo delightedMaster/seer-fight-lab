@@ -1,16 +1,13 @@
-// Meta Batch 11B skill SideEffects (15 effects; #4163 逆魂·佩特菲德 1641/1449/1617 -> simulator/spirits/4163-peitefeide.mjs):
+// Meta Batch 11B skill SideEffects (10 effects; #4163 -> simulator/spirits/4163-peitefeide.mjs, #4717 -> simulator/spirits/4717-younasi.mjs):
 // #4468 始皇帝·嬴政 (10): 1899, 1900, 761, 1058, 1901, 1902, 1903, 1904, 1905, 1906
-// #4717 原始黑洞·尤纳斯 (5; 2240 in 11A): 1209, 2253, 2034, 2254, 1960
 import {registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
   addStage,
   applyChanneledDamage,
-  clearStageSign,
   hasStatUp,
 } from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
-import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {isActiveEffect} from './spec-op-handlers.mjs';
 import {effectiveMaxHpOf} from './ops.mjs';
@@ -33,12 +30,6 @@ export const META_BATCH11B_SHAPES = {
   1904: '',
   1905: 'np',
   1906: '',
-  // #4717 原始黑洞·尤纳斯 (5; 2240 在 11a 注册)
-  1209: 'n',
-  2253: 'pn',
-  2034: 'cDtp',
-  2254: 'pnp',
-  1960: 't',
 };
 
 const eng = idx => engineStatusFromClient(idx);
@@ -46,10 +37,6 @@ const eng = idx => engineStatusFromClient(idx);
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
   return f.traitState;
-}
-
-function isKo(c) {
-  return !c.koEffectsBlocked && (c.targetHpBefore ?? 1) > 0 && c.target?.hp <= 0;
 }
 
 function safeStatusCtx(c) {
@@ -255,32 +242,7 @@ function clearFoeShieldAndBarrier(c) {
   return cleared;
 }
 
-function clearBothStageSignsAndCount(fighter) {
-  if (!fighter?.stages) return {totalStages: 0, upKeys: 0};
-  const before = {};
-  for (const k of STAT_KEYS) before[k] = fighter.stages[k] ?? 0;
-  clearStageSign(fighter, 'up');
-  clearStageSign(fighter, 'down');
-  let totalStages = 0;
-  let upKeys = 0;
-  for (const k of STAT_KEYS) {
-    const afterVal = fighter.stages[k] ?? 0;
-    const diff = Math.abs(before[k] - afterVal);
-    if (diff > 0) {
-      totalStages += diff;
-      if (before[k] > 0 && afterVal === 0) upKeys += 1;
-    }
-  }
-  return {totalStages, upKeys};
-}
-
 // ==================== Exported Engine / Pipeline Helpers ====================
-
-/** Effect 2254: cumulative permanent outgoing attack damage multiplier from max-HP sacrifice. */
-export function younasi2254OutgoingMul(attacker) {
-  const pct = attacker?.traitState?.younasi2254AmpPct ?? 0;
-  return pct > 0 ? 1 + pct / 100 : 1;
-}
 
 /** Effect 761: apply active `healReduce` effects on a fighter to a heal amount. */
 export function applyHealReduce(fighter, amount) {
@@ -475,89 +437,6 @@ function createMetaBatch11BEffects(h = null) {
       c.log?.(`${c.self.name} 发动「八方无人来朝」：消除对手回合/护盾/护罩，恢复全部体力与 PP，永昌玺置满 6 方并进入七回合锁定`);
       return true;
     }, '八方无人来朝'),
-
-    // ==================== #4717 原始黑洞·尤纳斯 (5) ====================
-
-    // 1209: 消除双方能力上升、下降状态，消除成功则附加消除总段数乘以{0}的固定伤害
-    1209: after((c, a) => {
-      const [perStage] = a;
-      const selfRes = clearBothStageSignsAndCount(c.self);
-      const foeRes = clearBothStageSignsAndCount(c.target);
-      if (foeRes.upKeys > 0 && c.target) {
-        procStatUpClearedAuras(c.target, c.self, foeRes.upKeys, safeStatusCtx(c));
-      }
-      const totalStages = selfRes.totalStages + foeRes.totalStages;
-      if (totalStages <= 0) return false;
-      const dmg = totalStages * perStage;
-      let dealt = 0;
-      if (dmg > 0 && c.target && c.target.hp > 0) {
-        dealt = applyChanneledDamageSafe(c, c.target, dmg, 'fixed');
-      }
-      c.log?.(`${c.self.name} 清除双方共 ${totalStages} 段能力变化，对 ${c.target?.name ?? '对手'} 附加 ${dealt} 点固定伤害`);
-      return true;
-    }, '消双方能力按段数固伤'),
-
-    // 2253: 附加双方体力值之差{0}%的{1}系伤害
-    2253: after((c, a) => {
-      if (!c.self || !c.target || c.target.hp <= 0) return false;
-      const [pct, typeId] = a;
-      const diff = Math.abs((c.self.hp ?? 0) - (c.target.hp ?? 0));
-      if (diff <= 0) return false;
-      const foeType = c.target.type ?? c.target.typeId;
-      const mult = calcTypeEffectiveness(typeId, foeType, c.data ?? c.state?.data, c);
-      const dmg = Math.floor(diff * (pct / 100) * mult);
-      if (dmg <= 0) return false;
-      const dealt = applyChanneledDamageSafe(c, c.target, dmg, 'attribute');
-      c.log?.(`${c.self.name} 附加双方体力差 ${diff} × ${pct}% × 克制 ${mult} = ${dealt} 点属性伤害`);
-      return true;
-    }, '双方体力差系别固伤'),
-
-    // 2034: 消除对手回合类效果，消除成功则{0}%令对手{1}，未触发则{2}回合内自身受到的攻击伤害减少{3}%
-    2034: skillFx((c, a) => {
-      const [chance, st, turns, reducePct] = a;
-      const {cleared} = clearFoeRoundEffects(c);
-      if (!cleared) return false;
-      let inflicted = false;
-      if (cleared && c.target && c.target.hp > 0) {
-        const sid = eng(st);
-        if (sid != null && safeRollStatusChance(c, chance)) {
-          inflicted = safePutStatus(c, 'foe', sid, null);
-        }
-      }
-      if (cleared && inflicted) return true;
-      grantTurnEffect(h, c.self, 2034, turns, {
-        bind: 'self',
-        spec: {op: 'incomingMul', pct: -reducePct},
-      });
-      c.log?.(`${c.self.name} 异常未触发，${turns} 回合内自身受到的攻击伤害减少 ${reducePct}%`);
-      return true;
-    }, '消回合概率异常否则受攻减伤'),
-
-    // 2254: 消耗自身体力上限的{0}%，每消耗{1}点本场战斗自身造成的攻击伤害提升{2}%
-    2254: after((c, a) => {
-      if (!c.self || c.self.hp <= 0) return false;
-      const [consumePct, perHp, ampPct] = a;
-      const loss = Math.max(1, Math.floor((c.self.maxHp * consumePct) / 100));
-      c.self.maxHp = Math.max(1, c.self.maxHp - loss);
-      c.self.hp = Math.min(c.self.hp, c.self.maxHp);
-      const gainPct = Math.floor(loss / Math.max(1, perHp)) * ampPct;
-      const ts = ensureTs(c.self);
-      ts.younasi2254AmpPct = (ts.younasi2254AmpPct ?? 0) + gainPct;
-      c.log?.(`${c.self.name} 消耗 ${loss} 点体力上限（当前上限 ${c.self.maxHp}），本场战斗攻击伤害额外提升 +${gainPct}%（累计 +${ts.younasi2254AmpPct}%）`);
-      return true;
-    }, '耗体力上限永久增伤'),
-
-    // 1960: 击败对手则令自身{0}回合内的能力提升状态无法被消除或吸取
-    1960: after((c, a) => {
-      if (!isKo(c) || !c.self || c.self.hp <= 0) return false;
-      const [turns] = a;
-      grantTurnEffect(h, c.self, 1960, turns, {
-        bind: 'self',
-        spec: {op: 'lockStatUp'},
-      });
-      c.log?.(`${c.self.name} 击败对手，${turns} 回合内自身能力提升状态无法被消除或吸取`);
-      return true;
-    }, '击败锁定能力提升'),
   };
 }
 

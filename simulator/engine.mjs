@@ -116,7 +116,6 @@ import {
 import {
   isYingzhengFighter, yingzhengHasJunlinMustHitCrit,
   yingzhengRecordFoeVoluntarySwitch, yingzhengOnKo,
-  younasiOnSkillDamaged,
 } from './traits/meta-ops-b11b.mjs';
 import {
   consumeKeleifude1600SwitchWatch, consumeNullFoeFirstAttack, consumeBlockAnySkill,
@@ -2602,9 +2601,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     const survivedLethal = Boolean((needsSurvive || hpFloor > 0) && finalAmt < amount);
     const dealt = loseHp(f, finalAmt);
-    if (dealt > 0 && meta?.source && meta.source !== f) {
-      younasiOnSkillDamaged(f, dealt, state, log);
-    }
     if (dealt > 0 && channel === 'trueDamage') {
       state.roundTrueDmg = (state.roundTrueDmg ?? 0) + dealt;
       if (keerdeOnTrueDamageTaken(f, dealt, state, log)) {
@@ -3823,9 +3819,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       procTriggers(target, hitDefCtx, 'hit');
       runRegisteredSpecOpsForPhase(target, SPEC_OP_PHASES.HIT, hitDefCtx);
       tryHandle817OnAttacked(target, self, move, hitDefCtx);
-    }
-    if (attackResolved && [1, 2].includes(move.Category) && dealt > 0) {
-      younasiOnSkillDamaged(target, dealt, state, log);
     }
     if (self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(Number(move.Category))) {
       const on = Number(move.Category) === 4 ? 'foeStatus' : 'foeAttack';

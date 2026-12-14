@@ -18,6 +18,7 @@ import './4358-jieteluo.mjs';
 import './4622-xituo.mjs';
 import './4643-beiliante.mjs';
 import './4677-starsoul.mjs';
+import './4717-younasi.mjs';
 import './4762-zhakesi.mjs';
 import './4766-miezhan-gaia.mjs';
 import './4797-ds001.mjs';

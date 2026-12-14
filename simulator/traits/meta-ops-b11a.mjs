@@ -371,6 +371,7 @@ function foeHasTraitDamageImmunity(foe) {
   try {
     return Boolean(
       hasTraitOp(foe, 'puniOnDamaged')
+      || hasTraitOp(foe, 'spirit:4717:turnStart')
       || hasTraitOp(foe, 'younasiTurnStart')
       || (foe.traits || []).some((t) => { try { const s = JSON.stringify(t); return s.includes('attackImmune') || s.includes('shield'); } catch { return false; } })
       || (foe.effects || []).some((e) => !e.delay && ['immuneAttack', 'blockAttack', 'immuneFixed', 'immunePercent'].includes(e.spec?.op))
