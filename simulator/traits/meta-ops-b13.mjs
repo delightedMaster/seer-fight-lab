@@ -1,5 +1,5 @@
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {applyChanneledDamage, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, drainFrom, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {applyStatusResult} from '../statuses.mjs';
 import {
   effectiveMaxHpOf,
@@ -434,11 +434,9 @@ export function cangyueyingPreSkill(state, self, foe, move, {log, random, damage
         if (dealt > 0) emitLog(log, `${self.name} 魂印触发，对冰封的 ${foe.name} 附加 ${dealt} 点百分比伤害`);
       } else if (typeof damage === 'function') {
         // 实机抓包验证（match_20261212_211750_10 T1 咤克斯 35% 粉抗）：
-        // 吸取对手最大体力 1/3 走 percent 通道（受百分比伤害抗性与护罩影响），与 skillDrain 一致。
-        const d = applyChanneledDamage({damage, self, foe, log, state}, foe, amt, 'percent');
-        let gained = 0;
-        if (d > 0 && self.hp > 0 && typeof heal === 'function') gained = heal(self, d) ?? 0;
-        if (d > 0) emitLog(log, `${self.name} 魂印吸取 ${foe.name} ${d} 点体力（恢复 ${gained} 点）`);
+        // 吸取对手最大体力 1/3 走 percent 通道（受百分比伤害抗性与护罩影响），回复量按原始值 amt 独立结算。
+        const {removed: d, gained} = drainFrom({damage, heal, self, foe, log, state}, foe, amt, 'percent');
+        if (d > 0 || gained > 0) emitLog(log, `${self.name} 魂印吸取 ${foe.name} ${d} 点体力（恢复 ${gained} 点）`);
       }
     }
   }

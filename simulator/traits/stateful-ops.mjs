@@ -50,7 +50,7 @@ export function installStatefulPrimitives(PRIMITIVES) {
     // Absorbs counter/div of the foe's max HP (the counter counts steps of 1/div).
     counterDrain(node, ctx) {
       const flat = Math.floor((ctx.foe.maxHp * counterOf(ctx.self, node.key)) / node.div);
-      return PRIMITIVES.drain({op: 'drain', flat}, ctx);
+      return PRIMITIVES.drain({op: 'drain', flat, channel: 'percent'}, ctx);
     },
     // Multiplies outgoing (dir 'out') or incoming (dir 'in') damage by per% for each counter step.
     counterMul(node, ctx) {

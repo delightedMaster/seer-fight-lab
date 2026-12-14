@@ -222,8 +222,10 @@ export const PRIMITIVES = {
   },
   drain(node, ctx) {
     if (ctx.approx) return false;
-    const amount = node.flat != null ? node.flat : ctx.foe.maxHp / node.fraction;
-    const {removed, gained} = drainFrom(ctx, ctx.foe, amount);
+    const isFlat = node.flat != null;
+    const amount = isFlat ? node.flat : ctx.foe.maxHp / node.fraction;
+    const channel = node.channel ?? (isFlat ? 'fixed' : 'percent');
+    const {removed, gained} = drainFrom(ctx, ctx.foe, amount, channel);
     if (removed || gained) ctx.log(`${ctx.self.name} 吸取 ${removed} 点体力，恢复 ${gained}`);
     return removed > 0 || gained > 0;
   },
@@ -457,7 +459,10 @@ export function validatePrimitive(node) {
     amount(['flat','fraction','percentMax','full','ofDamage','ofRoundDamage']);
     if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('恢复概率无效');
   }
-  if (node.op==='drain') amount(['flat','fraction']);
+  if (node.op==='drain') {
+    amount(['flat','fraction']);
+    if (node.channel!=null&&!['fixed','percent','direct'].includes(node.channel)) throw Error('吸取伤害类型无效');
+  }
   if (node.op==='mulPower') {
     finite(node.pct,-100);
     if(node.chance!=null&&(!Number.isFinite(node.chance)||node.chance<=0||node.chance>100)) throw Error('威力概率无效');

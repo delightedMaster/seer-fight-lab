@@ -208,16 +208,7 @@ export const xituo4622 = defineSpirit({
       return true;
     },
 
-    modifyIncoming(ctx) {
-      const { self } = ctx;
-      if (!self || self.hp <= 0 || !isPvpBattle(ctx)) return false;
-      // 战意仅减固定伤害与百分比伤害，不减红伤
-      if (ctx.channel !== 'fixed' && ctx.channel !== 'percent') return false;
-      const layers = xituoWillLayers(self);
-      if (layers <= 0) return false;
-      ctx.incomingMul = (ctx.incomingMul ?? 1) * Math.max(0, 1 - 0.04 * layers);
-      return true;
-    },
+    // 战意固/粉伤减免由下方 RULE_CHANNELS.PINK_INCOMING_SCALE 统一结算（粉伤管线不派发 modifyIncoming）
 
     turnEnd(ctx) {
       const { self } = ctx;

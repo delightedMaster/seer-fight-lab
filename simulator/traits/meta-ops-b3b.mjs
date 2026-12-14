@@ -1,20 +1,15 @@
-// Meta BP Batch 3B soul primitives: 帝皇之戎 (2149), 薇尔诗 (2098), 万霆神律·雷伊 (2146).
+// Meta BP Batch 3B soul primitives: 帝皇之戎 (2149), 薇尔诗 (2098). (4946 万霆神律·雷伊 migrated to spirits/4946-leiyi.mjs)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clearStageSign, STAT_KEYS} from '../effects/ops.mjs';
-import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
-import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, finalizeStatusChance, hasSubjugated} from '../statuses.mjs';
+import {applyChanneledDamage, applyOutgoingAmp} from '../effects/ops.mjs';
+import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
-import {
-  dihuangRole, hasTao, lianzhuLayers, isOffFieldTargetBlocked, isLeiyiAwakened, ownLeichen, chenlvPoints, leichenShaped,
-  lightLeichen, resetLeichen, grantChenlv,
-} from '../effects/meta-batch3b.mjs';
+import {dihuangRole, hasTao, lianzhuLayers, isOffFieldTargetBlocked} from '../effects/meta-batch3b.mjs';
 
 const eng = idx => engineStatusFromClient(idx);
 const CTRL_IDS = STATUS_LISTS[176].names
   .map(name => eng(CLIENT_STATUS_NAMES.indexOf(name)))
   .filter(id => id && STATUS_DEFS[id]?.control && !STATUS_DEFS[id]?.restricted);
 
-const PARALYSIS = 5;
 const STAR_EMPEROR_ID = 3291; // 瀚宇星皇（魂印 622：星皇之赐 / 星皇之佑）
 
 function ensureTs(f) {
@@ -31,10 +26,9 @@ function teamOf(state, side, fallback) {
   return fallback ? [fallback] : [];
 }
 
-/** Check if Batch 3B souls block status or statDown (薇尔诗 / 雷伊觉醒 / 帝皇之戎·星皇之佑). */
+/** Check if Batch 3B souls block status or statDown (薇尔诗 / 帝皇之戎·星皇之佑; 雷伊觉醒由 spirits/4946-leiyi.mjs 注册). */
 export function metaBatch3BBlocks(holder, kind, state = null) {
   if (!holder?.traitState) return false;
-  if (isLeiyiAwakened(holder) && (kind === 'status' || kind === 'statDown')) return true;
   // 星皇之佑（effectDes 408）：免疫异常与能力下降；帝皇之戎在队时只能指定帝皇之戎且回合数不会减少
   if (holder.monsterId === 4950 && holder.traitState['dihuang:xhYou']?.a === 1 && (kind === 'status' || kind === 'statDown')) return true;
   if (holder.monsterId === 4000) {
@@ -149,78 +143,6 @@ export function dihuangTaoBenchTarget(state, side, source, log) {
     n++;
   }
   return n;
-}
-
-// =================== 万霆神律·雷伊 helpers ===================
-
-const moveNameCache = new WeakMap();
-function moveNameOf(state, slot) {
-  const data = state?.data;
-  if (data?.moves) {
-    let map = moveNameCache.get(data);
-    if (!map) { map = new Map(data.moves.map(m => [m.ID, m.Name])); moveNameCache.set(data, map); }
-    const name = map.get(slot.id);
-    if (name) return String(name);
-  }
-  return String(slot?.name ?? '');
-}
-
-/** 2146：自身所有技能均以“雷”冠名（技能名以「雷」开头，如「雷·裂阳圣耀」）。 */
-export function leiyiAllLeiNamed(f, state) {
-  if (!f?.moves?.length) return false;
-  return f.moves.every(slot => moveNameOf(state, slot).startsWith('雷'));
-}
-
-function hasLeiyiSoul(f) {
-  return f?.monsterId === 4946 && f.soul?.id === 'effectIcon:2146' && f.traits?.length > 0;
-}
-
-/**
- * 2146 场下条款：自身存活于场下且所有技能均以“雷”冠名时，对方每次执行概率低于自身体力百分比的异常状态附加效果时，
- * 己方获得 1 点辰律。由 statuses.finalizeStatusChance 的观察者在每次概率异常附加时调用（`chance` 为效果概率）。
- */
-export function leiyiObserveFoeStatusChance(state, attacker, chance, log) {
-  if (!state?.fighters || (state.boss ?? 0) !== 0 || !Array.isArray(state.teams)) return 0;
-  const aSide = state.fighters.indexOf(attacker);
-  if (aSide < 0) return 0;
-  const side = 1 - aSide;
-  for (const m of state.teams[side] || []) {
-    if (!m || m === state.fighters[side] || m.hp <= 0 || !hasLeiyiSoul(m)) continue;
-    const hpPct = Math.floor((m.hp * 100) / Math.max(1, m.maxHp));
-    if (!(chance < hpPct) || !leiyiAllLeiNamed(m, state)) continue;
-    return grantChenlv(m, 1, state.round ?? 0, log);
-  }
-  return 0;
-}
-
-/**
- * 辰律（effectDes 568）：己方获得辰律的当回合结束后，消除对手的回合类效果、能力提升状态并令其麻痹。
- * engine 在回合结束时调用，`makeCtx(self, foe)` 返回 effectContext。
- */
-export function resolveChenlvTurnEnd(state, makeCtx) {
-  if (!state?.fighters || (state.boss ?? 0) !== 0) return 0;
-  let resolved = 0;
-  for (let side = 0; side < 2; side++) {
-    const team = teamOf(state, side, state.fighters[side]);
-    const holder = team.find(m => m?.traitState?.['leiyi:chenlvGain']?.a === 1 && m.traitState['leiyi:chenlvGain'].b === (state.round ?? 0));
-    if (!holder) continue;
-    holder.traitState['leiyi:chenlvGain'].a = 0;
-    const self = state.fighters[side];
-    const foe = state.fighters[1 - side];
-    if (!self || !foe || foe.hp <= 0) continue;
-    const ctx = makeCtx(self, foe);
-    ctx.clearRound?.(foe);
-    clearStageSign(foe, 'up');
-    if (!ctx.blocksStatus?.(foe, PARALYSIS)) applyStatusResult(foe, PARALYSIS, null, ctx.log, self, ctx.random);
-    ctx.log(`辰律生效：消除 ${foe.name} 的回合类效果与能力提升并令其麻痹`);
-    resolved++;
-  }
-  return resolved;
-}
-
-/** 觉醒状态（effectDes 445）：无视对手先制等级、技能必定命中且命中效果强制生效。 */
-export function leiyiAwakenedOverrides(f) {
-  return f?.monsterId === 4946 && isLeiyiAwakened(f);
 }
 
 export function installMetaB3BPrimitives(PRIMITIVES) {
@@ -427,148 +349,6 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
       return false;
     },
 
-    // =================== 万霆神律·雷伊 (2146) ===================
-    leiyiTurnStart(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      const roundNum = ctx.state?.round ?? 0;
-      const foeUpCount = STAT_KEYS.filter(k => (ctx.foe?.stages?.[k] ?? 0) > 0).length;
-      if (foeUpCount > 0) {
-        st['leiyi:upFixed'] = {k: 'counter', a: 1, p: 0, l: 0, b: roundNum, e: 0, n: foeUpCount * 70};
-      } else {
-        st['leiyi:noUpBoost'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
-      }
-      // 场上存在点亮的雷辰（己方辰律额外视为点亮的雷辰）则转化为自身的雷辰并尽可能以“ㄣ”形连接
-      const cl = chenlvPoints(ctx.self);
-      if (cl > 0 && ownLeichen(ctx.self) < 4) {
-        const moved = lightLeichen(ctx.self, cl, {shaped: true});
-        if (moved > 0) {
-          st['counter:chenlv'].n -= moved;
-          ctx.log(`${ctx.self.name} 将 ${moved} 点辰律转化为自身点亮的雷辰（以“ㄣ”形连接，当前 ${ownLeichen(ctx.self)}/4）`);
-        }
-      }
-      return true;
-    },
-
-    leiyiPrio(_node, ctx) {
-      let add = 0;
-      if (isLeiyiAwakened(ctx.self)) add += 1;
-      const roundNum = ctx.state?.round ?? 0;
-      if (ctx.self.traitState?.['leiyi:noUpBoost']?.b === roundNum && ctx.move && [1, 2].includes(Number(ctx.move.Category))) {
-        add += 1;
-      }
-      if (add > 0) { ctx.priorityAdd += add; return true; }
-      return false;
-    },
-
-    leiyiOutgoing(_node, ctx) {
-      // 回合开始时对手不处于能力提升状态：当回合自身攻击技能令对手的伤害减少效果比例不超过 30%
-      const roundNum = ctx.state?.round ?? 0;
-      if (ctx.self.traitState?.['leiyi:noUpBoost']?.b === roundNum && ctx.move && [1, 2].includes(Number(ctx.move.Category))) {
-        ctx.foeReduceCapPct = Math.min(ctx.foeReduceCapPct ?? 100, 30);
-        return true;
-      }
-      return false;
-    },
-
-    leiyiAfterAttack(_node, ctx) {
-      if (ctx.approx || !ctx.foe) return false;
-      const st = ensureTs(ctx.self);
-      // 觉醒状态：造成的技能伤害额外恢复至自身体力（击杀对手同样触发，effectDes:445）
-      if (isLeiyiAwakened(ctx.self) && ctx.dealt > 0 && ctx.self.hp > 0) {
-        ctx.heal(ctx.self, ctx.dealt);
-      }
-      if (ctx.foe.hp <= 0) return true;
-      // 2571 秒杀对象：下次对秒杀对象使用攻击技能直接秒杀!
-      if (st['leiyi:executeTarget']?.n === ctx.foe.monsterId && ctx.move?.ID !== 38537) {
-        st['leiyi:executeTarget'].n = 0;
-        const kill = ctx.foe.hp;
-        ctx.damage(ctx.foe, kill, {channel: 'trueDamage', source: ctx.self});
-        ctx.log(`${ctx.self.name} 对已声明的秒杀对象 ${ctx.foe.name} 触发必杀！`);
-        return true;
-      }
-      // 回合开始对手有强化：附加 70 × 强化项数 固定伤害
-      const upFix = st['leiyi:upFixed'];
-      if (upFix?.b === (ctx.state?.round ?? 0) && upFix.n > 0) {
-        applyChanneledDamage(ctx, ctx.foe, upFix.n, 'fixed');
-      }
-      if (ctx.foe.hp <= 0 || ctx.self.hp <= 0) return true;
-      // 自身存活于场上且所有技能均以“雷”冠名：攻击后有自身体力百分比的概率令对手麻痹，未触发则吸取对手 70% 的体力
-      if (!leiyiAllLeiNamed(ctx.self, ctx.state)) return true;
-      const hpPct = Math.floor((ctx.self.hp * 100) / Math.max(1, ctx.self.maxHp));
-      const chance = finalizeStatusChance(ctx.self, hpPct, ctx.log);
-      let para = false;
-      if (chance > 0 && ctx.random() * 100 < chance) {
-        if (ctx.blocksStatus?.(ctx.foe, PARALYSIS)) ctx.log(`${ctx.foe.name} 免疫异常，麻痹未生效`);
-        else para = applyStatusResult(ctx.foe, PARALYSIS, null, ctx.log, ctx.self, ctx.random).succeeded === true;
-      }
-      if (!para && ctx.foe.hp > 0) {
-        const amt = Math.floor(ctx.foe.hp * 0.7);
-        const res = applyChanneledDamageResult(ctx, ctx.foe, amt, 'percent');
-        let removed = res.hpLoss;
-        let verb = '吸取';
-        // 对手免疫百分比伤害（非护罩吸收、非自身臣服）则改为汲取：直接扣除对手对应体力
-        if (amt > 0 && wasDamagePreventedOrResisted(res) && res.reason !== 'subjugated') {
-          removed = applyChanneledDamage(ctx, ctx.foe, amt, 'direct');
-          verb = '汲取';
-        }
-        const g = removed > 0 ? ctx.heal(ctx.self, removed) : 0;
-        ctx.log(`${ctx.self.name} 麻痹未触发，${verb} ${ctx.foe.name} ${removed} 点体力（恢复 ${g}）`);
-      }
-      return true;
-    },
-
-    leiyiBattlePhaseEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      // 每场限 1 次：战斗阶段结束时体力 < 1/3 -> 恢复所有体力、消除对手回合类效果和护盾、获得 4 颗点亮的雷辰并尽可能以“ㄣ”形连接
-      if (!st['once:leiyiAwaken'] && ctx.self.hp * 3 < ctx.self.maxHp) {
-        st['once:leiyiAwaken'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-        ctx.self.hp = ctx.self.maxHp;
-        if (ctx.foe?.hp > 0) {
-          ctx.clearRound?.(ctx.foe);
-          // 官方/DD/SBL 口径：仅消除对手护盾效果，不消除护罩
-          if ((ctx.foe.shield ?? 0) > 0) {
-            const sh = ctx.foe.shield;
-            ctx.foe.shieldLostThisRound = (ctx.foe.shieldLostThisRound ?? 0) + sh;
-            ctx.foe.shield = 0;
-            ctx.log?.(`${ctx.foe.name} 的护盾被消除（${sh} 点）`);
-          }
-        }
-        resetLeichen(ctx.self);
-        lightLeichen(ctx.self, 4, {shaped: true});
-        ctx.log(`${ctx.self.name} 血量低于 1/3，回满体力、消除对手回合与护盾，点亮 4 颗以“ㄣ”形连接的雷辰！`);
-        return true;
-      }
-      return false;
-    },
-
-    leiyiTurnEnd(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      const st = ensureTs(ctx.self);
-      // 觉醒状态递减；效果结束时重置自身的雷辰进度
-      if (st['leiyi:awaken']?.l > 0) {
-        st['leiyi:awaken'].l -= 1;
-        if (st['leiyi:awaken'].l <= 0) {
-          resetLeichen(ctx.self);
-          ctx.log(`${ctx.self.name} 的觉醒状态结束，雷辰进度重置`);
-        }
-        return true;
-      }
-      // 雷辰（effectDes 444）：点亮四颗雷辰时，“ㄣ”形 -> 回合结束后解除异常与能力下降并进入 3 回合觉醒状态；否则回满体力并重置雷辰进度
-      if (ownLeichen(ctx.self) < 4) return false;
-      if (leichenShaped(ctx.self)) {
-        ctx.self.statuses = [];
-        for (const k of STAT_KEYS) if ((ctx.self.stages[k] ?? 0) < 0) ctx.self.stages[k] = 0;
-        st['leiyi:awaken'] = {k: 'counter', a: 1, p: 0, l: 3, b: ctx.state?.round ?? 0, e: 0};
-        ctx.log(`${ctx.self.name} 四颗雷辰呈“ㄣ”形相连，解除异常与能力下降并进入 3 回合觉醒状态！`);
-      } else {
-        const g = ctx.heal(ctx.self, ctx.self.maxHp - ctx.self.hp);
-        resetLeichen(ctx.self);
-        ctx.log(`${ctx.self.name} 四颗雷辰未呈“ㄣ”形相连，恢复 ${g} 点体力并重置雷辰进度`);
-      }
-      return true;
-    },
   });
 }
 
@@ -578,7 +358,3 @@ registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b3b:blocks',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'statDown', battle), { priority: 40 });
 registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b3b:lianzhu',
   ({ fighter, state }) => lianzhuBlocksHeal(state, fighter), { priority: 10 });
-registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b3b:leiyiAwakened',
-  ({ self }) => Boolean(leiyiAwakenedOverrides(self)), { priority: 30 });
-registerRule(RULE_CHANNELS.FORCE_CRIT, 'b3b:leiyiAwaken',
-  ({ fighter }) => (fighter?.traitState?.['leiyi:awaken']?.l ?? 0) > 0, { priority: 20 });

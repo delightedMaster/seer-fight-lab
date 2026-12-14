@@ -532,7 +532,7 @@ export function procTimedSpecEffects(fighter, ctx, timing) {
       if (!tookAttackHit && ctx.target?.hp > 0) {
         const amt = effect.spec.amount ?? 0;
         if (amt > 0) {
-          const {removed, gained} = drainFrom(ctx, ctx.target, amt);
+          const {removed, gained} = drainFrom(ctx, ctx.target, amt, 'fixed');
           ctx.log?.(`${fighter.name} 当回合未受到攻击伤害，吸取 ${ctx.target.name} ${removed} 点体力并恢复 ${gained} 点体力`);
         }
       }

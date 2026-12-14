@@ -12,7 +12,7 @@ import {
   tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
-  blindCancelsAttack, shishenCancelsStatusMove,
+  blindCancelsAttack, shishenCancelsStatusMove, registerStatusDrainHandler,
 } from './statuses.mjs';
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage} from './effects/ops.mjs';
 export {GAME_STAT_NAMES};
@@ -45,7 +45,8 @@ import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentu
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {qiao2028FlushPendingPink, liuhunGuOnHeal} from './traits/meta-ops-b3a.mjs';
-import {dihuangTaoBenchTarget, leiyiObserveFoeStatusChance, resolveChenlvTurnEnd, leiyiAwakenedOverrides, onFoeSkillCompleteWeiershi} from './traits/meta-ops-b3b.mjs';
+import {dihuangTaoBenchTarget, onFoeSkillCompleteWeiershi} from './traits/meta-ops-b3b.mjs';
+import {leiyiObserveFoeStatusChance, resolveChenlvTurnEnd, leiyiAwakenedOverrides} from './spirits/4946-leiyi.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import {
   snapshotBenchResources, syncBenchGuard,
@@ -888,28 +889,325 @@ export function applyIncomingAttack(target, amount, moveCategory, log, options =
 }
 
 /**
- * 粉伤独立助手（供单测直接调用）：支持可选抗性 channel，严格按 抗性 → 免疫 → 免减 → 锁粉 → 护罩 结算。
- * 局内完整粉伤管线由 damage(f, n, {channel: 'fixed'|'percent'}) 统一执行。
+ * 粉伤独立助手（供单测直接调用）：支持可选抗性 channel 与 RuleCenter，
+ * 严格按 抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 结算。
+ * 局内完整粉伤管线由 `createBattleDamageSystem` (`damageDetailed`) 统一执行。
  */
-export function applyPinkDamage(target, amount, log, {ignoreImmunity = false, channel = null, ignoreResistance = false} = {}) {
+export function applyPinkDamage(target, amount, log, {ignoreImmunity = false, channel = null, ignoreResistance = false, state = null, source = null, fSide = -1} = {}) {
   ensureGuardFields(target);
   let cur = Math.max(0, Math.floor(amount));
   if (cur <= 0) return 0;
+  const resolvedSide = fSide >= 0 ? fSide : (state?.fighters ? state.fighters.indexOf(target) : -1);
   if (!ignoreResistance && (channel === 'fixed' || channel === 'percent')) {
+    if (queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, {fighter: target, source, channel, state, fSide: resolvedSide, meta: {channel, source}, log})) {
+      return 0;
+    }
     cur = applyDamageResistance(target, cur, channel);
     if (cur <= 0) return 0;
   }
   if (!ignoreImmunity) {
+    if ((channel === 'fixed' || channel === 'percent') && queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, {fighter: target, source, channel, state, fSide: resolvedSide, log})) {
+      return 0;
+    }
     if (hasImmuneReflectPink(target)) return cur;
     if (hasImmunePink(target)) {
       log?.(`${target.name} 免疫了本次粉伤伤害`);
       return 0;
     }
   }
-  const adjusted = incomingAdjust(target, {kind: 'pink', amount: cur, log, ignoreImmunity});
+  let adjusted = incomingAdjust(target, {kind: 'pink', amount: cur, log, ignoreImmunity});
+  if (adjusted > 0 && (channel === 'fixed' || channel === 'percent')) {
+    adjusted = applyRuleMultipliers(RULE_CHANNELS.PINK_INCOMING_SCALE, {fighter: target, source, channel, state, fSide: resolvedSide, benchBypass: ignoreImmunity}, adjusted);
+    adjusted = applyRuleMultipliers(RULE_CHANNELS.PINK_OUTGOING_SCALE, {source, fighter: target, channel, state}, adjusted);
+  }
   const reduced = ignoreImmunity ? adjusted : canglanShieldCapPink(target, adjusted, log);
   return absorbResource(target, 'barrier', reduced, '护罩', log);
 }
+
+/** Active stepBattle state stack (for module-level hooks that do not receive `state`) & WeakMap delegate to the live `damageDetailed`. */
+const activeStepStates = [];
+const ACTIVE_STEP_DAMAGE = new WeakMap();
+
+/**
+ * Unified non-attack damage resolver (fixed / percent / trueDamage / attribute / direct).
+ * Single source of truth shared by `stepBattle` and out-of-closure callers (e.g. switch-in 2481, status-immunity drain 2059).
+ */
+function createBattleDamageSystem(state, log, data = null, {
+  loseHp = null,
+  soulSurvive = null,
+  getActiveActor = () => -1,
+  onQiaoXuanyuanExecute = null,
+} = {}) {
+  const fs = state?.fighters ?? [];
+  const emitLog = typeof log === 'function' ? log : noopLog;
+  const loseHpFn = loseHp ?? ((f, amt) => {
+    const actual = hurt(f, amt);
+    if (actual > 0 && state && f.traits?.length) {
+      f.hpLostRound = state.round;
+      const prev = f.roundDmg?.r === state.round ? f.roundDmg.n : 0;
+      f.roundDmg = {r: state.round, n: prev + actual};
+    }
+    return actual;
+  });
+
+  function damageDetailed(f, n, meta) {
+    const m = meta || {};
+    let channel = m.channel ?? 'direct';
+    const rawDamage = Math.max(0, Math.floor(n ?? 0));
+    let amount = n;
+    let preShieldAmount = rawDamage;
+    let barrierAbsorbed = 0;
+    if (isBlockedOffFieldToOnField(state, m.source, f)) {
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'off_field_blocked'});
+    }
+    const fSide = fs.indexOf(f);
+    // 敌向粉伤公共前置规则（统一沉入内核，避免直调 ctx.damage({channel}) 绕过）：
+    //   1. 臣服状态禁止造成固定/百分比伤害；
+    //   2. 神灵系（type 223 + counter:shentu）固定/百分比伤害转为真实伤害。
+    const isEnemyPink = !m.extraAction && (channel === 'fixed' || channel === 'percent') && Boolean(m.source) && m.source !== f;
+    if (isEnemyPink && hasSubjugated(m.source)) {
+      emitLog(`${m.source.name} 处于臣服状态，无法造成固定/百分比伤害`);
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'subjugated'});
+    }
+    if (isEnemyPink && m.source.type === 223 && (m.source.traitState?.['counter:shentu']?.n ?? 0) > 0) {
+      channel = 'trueDamage';
+    }
+    const isPink = channel === 'fixed' || channel === 'percent';
+    if (isPink && fSide >= 0 && !m.ignoreImmunity && state?.sideState?.[fSide]?.armorPinkUntil >= state?.round) {
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'armor_pink'});
+    }
+    const srcSide = m.source ? fs.indexOf(m.source) : (fSide >= 0 ? 1 - fSide : -1);
+    const shenhunBypass = isPink && Boolean(m.source) && m.source !== f
+      && srcSide >= 0 && state && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, srcSide, channel);
+    const benchBypass = isPink && Boolean(m.source) && m.source !== f
+      && (Boolean(m.ignoreImmunity) || shenhunBypass);
+    if (fSide >= 0 && (state?.sideState?.[fSide]?.foeNoDmgStatusTurns ?? 0) > 0 && m.source === fs[1 - fSide]) {
+      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'foe_no_dmg'});
+    }
+    if (isPink) {
+      amount = Math.max(0, Math.floor(amount));
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage: 0, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'zero'});
+      }
+      // ── 粉伤独立管线（官方顺序）：抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 ──
+      // 1. 抗性免减 (RESIST)
+      if (!shenhunBypass && !m.ignoreResistance) {
+        if (queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, {fighter: f, source: m.source ?? null, channel, state, fSide, meta: m, log: emitLog})) {
+          return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
+        }
+        amount = applyDamageResistance(f, amount, channel);
+      }
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
+      }
+      // 2. 免疫粉伤 / 免疫并反弹 (IMMUNE)
+      if (!benchBypass && queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, {fighter: f, source: m.source ?? null, channel, state, fSide, log: emitLog})) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
+      }
+      if (!benchBypass && handleImmunePinkOrReflect(f, amount, m, damage, null, emitLog)) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
+      }
+      if (!benchBypass && !m._shenhunRecoil && state && shenhunChannelImmune(f, state, channel)) {
+        emitLog(`${f.name} 处于神灵系，神魂之器免疫了${channel === 'percent' ? '百分比' : '固定'}伤害`);
+        shenhunApplyRecoil(state, f, amount, damage, emitLog);
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
+      }
+      // 3. 百分比免减 (REDUCE_EXTRA：技能/状态/装备/魂印乘算连乘)
+      amount = incomingAdjust(f, {kind: 'pink', amount, log: emitLog, ignoreImmunity: benchBypass});
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'reduced_to_zero'});
+      }
+      if (m.source && (m.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
+        amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
+      }
+      if (m.source && !m._zhoubianApplied) {
+        const zhoubian = m.source.traitState?.leoZhoubian ?? 0;
+        if (zhoubian > 0) {
+          const entryR = m.source.traitState.leoZhoubianEntryRound ?? state?.round ?? 0;
+          if (((state?.round ?? 0) - entryR) < zhoubian) {
+            amount = Math.floor(amount * 0.5); // 4125 宙变之殢：在场前 N 回合非真实伤害减半
+          }
+        }
+      }
+      const yyRed = f.traitState?.['yingyi:pinkReduce'];
+      if (state && yyRed?.a === 1 && yyRed.b === state.round && yyRed.n > 0) {
+        amount = Math.floor((amount * (100 - yyRed.n)) / 100);
+      }
+      const dialGuard = f.traitState?.['star:dialGuard'];
+      if (!benchBypass && dialGuard?.a === 1 && dialGuard.l > 0) {
+        amount = Math.floor(amount * 0.01); // 天启星魂星盘转动：固/粉伤额外减少 99%
+      }
+      if (amount > 0) {
+        amount = applyRuleMultipliers(RULE_CHANNELS.PINK_INCOMING_SCALE, {fighter: f, source: m.source ?? null, channel, state, fSide, benchBypass}, amount);
+      }
+      let modDamageCap = null;
+      let modPrevented = false;
+      if (f.traits?.length && amount > 0) {
+        const foeF = fSide >= 0 ? fs[1 - fSide] : (m.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
+        const mod = effectContext(state, emitLog, damage, f, foeF, {
+          channel,
+          source: m.source ?? null,
+          damageAmount: n,
+          incoming: amount,
+          reflected: Boolean(m.reflected),
+          ignoreImmunity: benchBypass,
+        }, data);
+        emit('modifyDamage', mod, f.traits);
+        if (mod.incomingMul === 0) modPrevented = true;
+        if (mod.incomingMul !== 1) amount = Math.max(0, Math.floor(amount * mod.incomingMul));
+        if (mod.damageCap != null) modDamageCap = Math.max(0, Math.floor(mod.damageCap));
+      }
+      if (amount <= 0) {
+        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: modPrevented, reason: 'reduced_to_zero'});
+      }
+      // 4. 粉伤提升 (AMP：排在所有免减之后、锁粉与护罩之前)
+      if (!m._pinkAmped) amount = applyPinkOutgoingAmp(m.source, amount);
+      amount = applyRuleMultipliers(RULE_CHANNELS.PINK_OUTGOING_SCALE, {source: m.source ?? null, fighter: f, channel, state}, amount);
+      if (m.source && hasXingzhe(m.source)) {
+        amount = Math.floor(amount * 1.3); // 星哲：增粉 30%（乘算）
+      }
+      // 5. 锁粉 / 上限 (CAP)
+      if (!benchBypass && amount > 0) {
+        amount = canglanShieldCapPink(f, amount, emitLog);
+      }
+      if (modDamageCap != null && amount > modDamageCap) {
+        amount = modDamageCap;
+      }
+      preShieldAmount = amount;
+      // 6. 护罩吸收 (HOOD：最后消费护罩，全额吸收则不落到本体；护罩吸收 ≠ 免疫粉伤)
+      if (amount > 0 && !m.ignoreBarrier) {
+        ensureGuardFields(f);
+        const beforeB = f.barrier ?? 0;
+        const beforeBarrierAmt = amount;
+        amount = absorbResource(f, 'barrier', amount, '护罩', emitLog);
+        barrierAbsorbed = Math.max(0, beforeBarrierAmt - amount);
+        if (beforeB > 0 && f.barrier === 0 && fSide >= 0) {
+          procBarrierBreakAuras(f, fs[1 - fSide], emitLog);
+          if (state) emitBattleEvent(state, BATTLE_EVENTS.BARRIER_BROKEN, {target: f, foe: fs[1 - fSide], side: fSide});
+        }
+      }
+      if (amount <= 0) {
+        return createDamageResult({
+          channel, rawDamage, preShieldAmount, dealtDamage: 0, hpLoss: 0, barrierAbsorbed,
+          prevented: false, resisted: false, reason: barrierAbsorbed > 0 ? 'barrier_absorbed' : 'zero',
+        });
+      }
+    }
+    if (channel === 'attribute' && amount > 0 && m.source) {
+      const attrEff = state?.data && m.moveType != null ? effectiveness(m.moveType, f.type, state.data) : 1;
+      amount = sateDamageCapAndHeal(f, m.source, null, amount, attrEff, {
+        state, data: state?.data ?? data, ignoreDamageCap: false,
+        healFn: (who, amt) => (state ? restoreWithTraits(state, who, amt) : restore(who, amt)),
+        log: emitLog,
+      });
+    }
+    if (!isPink && f.traits?.length && n > 0) {
+      const foeF = fSide >= 0 ? fs[1 - fSide] : (m.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
+      const mod = effectContext(state, emitLog, damage, f, foeF, {
+        channel: m.channel ?? null,
+        source: m.source ?? null,
+        damageAmount: n,
+        incoming: amount,
+        reflected: Boolean(m.reflected),
+        ignoreImmunity: benchBypass,
+        extraAction: Boolean(m.extraAction),
+        nonSkillDamage: Boolean(m.nonSkillDamage),
+      }, data);
+      emit('modifyDamage', mod, f.traits);
+      if (mod.incomingMul !== 1) amount = Math.max(0, Math.floor(amount * mod.incomingMul));
+      if (mod.damageCap != null && amount > mod.damageCap) amount = Math.max(0, Math.floor(mod.damageCap));
+    }
+    if (!isPink) preShieldAmount = Math.max(0, Math.floor(amount));
+    const curActor = getActiveActor();
+    if (amount > 0 && curActor >= 0 && f === fs[1 - curActor] && m.source === fs[curActor] && state) {
+      const prevSkill = f.roundSkillDmg?.r === state.round ? f.roundSkillDmg.n : 0;
+      f.roundSkillDmg = {r: state.round, n: prevSkill + Math.floor(amount)};
+    }
+    const hpBefore = f.hp;
+    const spTreatAsLethal = queryRuleAny(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, {
+      fighter: f, source: m.source ?? null, channel, amount, state, meta: m,
+    });
+    const needsSurvive = Boolean(soulSurvive) && hpBefore > 0 && (
+      queryRuleAny(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, {
+        fighter: f, source: m.source ?? null, channel, amount, hpBefore, state, meta: m,
+      })
+      || (spTreatAsLethal && f.traits?.length)
+    );
+    let finalAmt = needsSurvive
+      ? soulSurvive(f, m.source ?? fs[1 - Math.max(0, fSide)], amount, 0, null, Math.max(0, 1 - fSide), amount)
+      : amount;
+    const hpFloor = hpBefore > 0 && finalAmt > 0
+      ? queryRuleMax(RULE_CHANNELS.HP_FLOOR, {
+          fighter: f, source: m.source ?? null, channel, amount: finalAmt, hpBefore, state, meta: m,
+        })
+      : 0;
+    if (hpFloor > 0 && hpBefore - finalAmt < hpFloor) {
+      const keep = Math.min(hpFloor, hpBefore);
+      finalAmt = Math.max(0, hpBefore - keep);
+      emitLog(`${f.name} 触发锁血效果，体力最低保留 ${keep} 点`);
+      if (state) emitBattleEvent(state, BATTLE_EVENTS.HP_FLOOR_TRIGGERED, {fighter: f, source: m.source ?? null, channel, floor: keep});
+    }
+    const survivedLethal = Boolean((needsSurvive || hpFloor > 0) && finalAmt < amount);
+    const dealt = loseHpFn(f, finalAmt);
+    if (dealt > 0 && channel === 'fixed' && state) {
+      state.roundFixedDmg = (state.roundFixedDmg ?? 0) + dealt;
+    }
+    if (dealt > 0 && channel === 'trueDamage') {
+      if (state) state.roundTrueDmg = (state.roundTrueDmg ?? 0) + dealt;
+      if (state && keerdeOnTrueDamageTaken(f, dealt, state, emitLog)) {
+        m._keerdeCounted = true;
+      }
+      if (state && fSide >= 0 && f.hp > 0 && fs[1 - fSide]?.hp > 0) {
+        maluodisiTreeSeaOnAllyTrueDmg(state, fSide, fs[1 - fSide], t => clearRoundEffects(t), emitLog);
+      }
+    }
+    if (dealt > 0 && f.hp > 0 && m.source && onQiaoXuanyuanExecute) {
+      onQiaoXuanyuanExecute(m.source, f, dealt);
+    }
+    if (spTreatAsLethal && amount >= hpBefore && hpBefore > 0) {
+      grantAttackImmune(m.source, {hits: 1}, emitLog);
+    }
+    // 砥砺 (id 31)：受到真实伤害后若本回合未执行过附加异常状态的效果则增加此伤害值 80% 的体力（不受减疗/封回血）
+    if (dealt > 0 && f.hp > 0 && channel === 'trueDamage' && hasDili(f) && !(f.roundInflictIds?.length)) {
+      const addHp = Math.floor(dealt * 0.8);
+      if (addHp > 0) {
+        const g = restore(f, addHp);
+        if (g > 0) emitLog(`${f.name} 触发砥砺，增加 ${g} 点体力`);
+      }
+    }
+    const dmgRes = createDamageResult({
+      channel, rawDamage, preShieldAmount, dealtDamage: amount, hpLoss: dealt,
+      barrierAbsorbed, survivedLethal,
+      reason: dealt > 0 ? 'ok' : (survivedLethal ? 'survived_lethal' : 'zero'),
+    });
+    if (state) emitBattleEvent(state, BATTLE_EVENTS.DAMAGE_COMMITTED, {target: f, source: m.source ?? null, result: dmgRes});
+    return dmgRes;
+  }
+
+  function damage(f, n, meta) {
+    return damageDetailed(f, n, meta).hpLoss;
+  }
+  damage.detailed = damageDetailed;
+  return {damage, damageDetailed};
+}
+
+registerStatusDrainHandler((fighter, source, rawDrain, channel, log) => {
+  const st = activeStepStates[activeStepStates.length - 1] ?? null;
+  const raw = Math.max(0, Math.floor(rawDrain ?? 0));
+  let drained = 0;
+  if (source && source !== fighter && source.hp > 0 && raw > 0) {
+    const dmgFn = (st && ACTIVE_STEP_DAMAGE.get(st))
+      ?? (st ? createBattleDamageSystem(st, log, st.data).damageDetailed : null);
+    drained = dmgFn
+      ? dmgFn(source, raw, {channel, source: fighter}).hpLoss
+      : hurt(source, applyPinkDamage(source, raw, log, {channel, source: fighter}));
+  }
+  let gained = 0;
+  if (fighter && fighter.hp > 0 && raw > 0) {
+    gained = st ? restoreWithTraits(st, fighter, raw) : restore(fighter, raw);
+  }
+  return {drained, gained};
+});
 
 /** 真实伤害：无视护盾、护罩与攻击类免疫。 */
 export function applyTrueDamage(_target, amount) {
@@ -1121,7 +1419,11 @@ function applySideEntryHandoffs(state, side, log) {
   }
   if (ss?.nextEntryIceCurse > 0) applyNextEntryIceCurse(f, state, side, log);
   gelaonsiApplyInheritedMarksOnEntry(f, state, side, log);
-  gelaonsiOnFoeSwitchIn(state, side, f, state.data, log, () => battleRandom(state));
+  const entryDamage = ACTIVE_STEP_DAMAGE.get(state) ?? createBattleDamageSystem(state, log, state.data).damageDetailed;
+  gelaonsiOnFoeSwitchIn(state, side, f, state.data, log, () => battleRandom(state), {
+    damagePink: (tgt, amt, ch, src) => entryDamage(tgt, amt, {channel: ch, source: src}).hpLoss,
+    heal: (who, amt) => restoreWithTraits(state, who, amt),
+  });
   if (ss) {
     if (ss.nextShield > 0) { addShield(f, ss.nextShield, log); ss.nextShield = 0; }
     if (ss.nextBarrier > 0) { addBarrier(f, ss.nextBarrier, log); ss.nextBarrier = 0; }
@@ -2068,6 +2370,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   const state=clone(previous),fs=state.fighters;
   if (!state.data && data) Object.defineProperty(state, 'data', {value: data, enumerable: false, writable: true, configurable: true});
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
+  activeStepStates.push(state);
+  try {
 
   // Forced replacement phase (阵亡切宠): does not advance state.round; resolves switch-in + onEntry.
   if(state.phase==='switch') {
@@ -2418,224 +2722,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     return false;
   }
-  // Every other HP loss (fixed, percent, status ticks, recoil) passes the holder's modifyDamage hook first.
-  function damageDetailed(f,n,meta){
-    const channel = meta?.channel ?? 'direct';
-    const rawDamage = Math.max(0, Math.floor(n ?? 0));
-    let amount = n;
-    let preShieldAmount = rawDamage;
-    let barrierAbsorbed = 0;
-    if (isBlockedOffFieldToOnField(state, meta?.source, f)) {
-      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'off_field_blocked'});
-    }
-    const fSide = fs.indexOf(f);
-    const isPink = channel === 'fixed' || channel === 'percent';
-    if (isPink && fSide >= 0 && !meta.ignoreImmunity && state.sideState?.[fSide]?.armorPinkUntil >= state.round) {
-      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'armor_pink'});
-    }
-    const srcSide = meta?.source ? fs.indexOf(meta.source) : (fSide >= 0 ? 1 - fSide : -1);
-    const shenhunBypass = isPink && Boolean(meta?.source) && meta.source !== f
-      && srcSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, srcSide, channel);
-    const benchBypass = isPink && Boolean(meta?.source) && meta.source !== f
-      && (Boolean(meta?.ignoreImmunity) || shenhunBypass);
-    if (fSide >= 0 && (state.sideState?.[fSide]?.foeNoDmgStatusTurns ?? 0) > 0 && meta?.source === fs[1 - fSide]) {
-      return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'foe_no_dmg'});
-    }
-    if (isPink) {
-      amount = Math.max(0, Math.floor(amount));
-      if (amount <= 0) {
-        return createDamageResult({channel, rawDamage: 0, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'zero'});
-      }
-      // ── 粉伤独立管线（官方顺序）：抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩 ──
-      // 1. 抗性免减 (RESIST)
-      if (!shenhunBypass && !meta?.ignoreResistance) {
-        if (queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, { fighter: f, source: meta?.source ?? null, channel, state, fSide, meta, log })) {
-          return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
-        }
-        amount = applyDamageResistance(f, amount, channel);
-      }
-      if (amount <= 0) {
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, resisted: true, reason: 'resisted'});
-      }
-      // 2. 免疫粉伤 / 免疫并反弹 (IMMUNE)
-      if (!benchBypass && queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, { fighter: f, source: meta?.source ?? null, channel, state, fSide, log })) {
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
-      }
-      if (!benchBypass && handleImmunePinkOrReflect(f, amount, meta, damage, null, log)) {
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
-      }
-      if (!benchBypass && !meta?._shenhunRecoil && shenhunChannelImmune(f, state, channel)) {
-        log(`${f.name} 处于神灵系，神魂之器免疫了${channel === 'percent' ? '百分比' : '固定'}伤害`);
-        shenhunApplyRecoil(state, f, amount, damage, log);
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'immune'});
-      }
-      // 3. 百分比免减 (REDUCE_EXTRA：技能/状态/装备/魂印乘算连乘)
-      amount = incomingAdjust(f, {kind: 'pink', amount, log, ignoreImmunity: benchBypass});
-      if (amount <= 0) {
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: true, reason: 'reduced_to_zero'});
-      }
-      if (meta?.source && (meta.source.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
-        amount = Math.floor(amount * 0.4); // 威怯：非真实伤害额外减少 60%
-      }
-      if (meta?.source && !meta?._zhoubianApplied) {
-        const zhoubian = meta.source.traitState?.leoZhoubian ?? 0;
-        if (zhoubian > 0) {
-          const entryR = meta.source.traitState.leoZhoubianEntryRound ?? state.round ?? 0;
-          if (((state.round ?? 0) - entryR) < zhoubian) {
-            amount = Math.floor(amount * 0.5); // 4125 宙变之殢：在场前 N 回合非真实伤害减半
-          }
-        }
-      }
-      const yyRed = f.traitState?.['yingyi:pinkReduce'];
-      if (yyRed?.a === 1 && yyRed.b === state.round && yyRed.n > 0) {
-        amount = Math.floor((amount * (100 - yyRed.n)) / 100);
-      }
-      const dialGuard = f.traitState?.['star:dialGuard'];
-      if (!benchBypass && dialGuard?.a === 1 && dialGuard.l > 0) {
-        amount = Math.floor(amount * 0.01); // 天启星魂星盘转动：固/粉伤额外减少 99%
-      }
-      if (amount > 0) {
-        amount = applyRuleMultipliers(RULE_CHANNELS.PINK_INCOMING_SCALE, {fighter: f, source: meta?.source ?? null, channel, state, fSide, benchBypass}, amount);
-      }
-      let modDamageCap = null;
-      let modPrevented = false;
-      if (f.traits?.length && amount > 0) {
-        const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
-        const mod = effectContext(state, log, damage, f, foeF, {
-          channel,
-          source: meta?.source ?? null,
-          damageAmount: n,
-          reflected: Boolean(meta?.reflected),
-          ignoreImmunity: benchBypass,
-        });
-        emit('modifyDamage', mod, f.traits);
-        if (mod.incomingMul === 0) modPrevented = true;
-        if (mod.incomingMul !== 1) amount = Math.max(0, Math.floor(amount * mod.incomingMul));
-        if (mod.damageCap != null) modDamageCap = Math.max(0, Math.floor(mod.damageCap));
-      }
-      if (amount <= 0) {
-        return createDamageResult({channel, rawDamage, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, prevented: modPrevented, reason: 'reduced_to_zero'});
-      }
-      // 4. 粉伤提升 (AMP：排在所有免减之后、锁粉与护罩之前)
-      if (!meta?._pinkAmped) amount = applyPinkOutgoingAmp(meta?.source, amount);
-      amount = applyRuleMultipliers(RULE_CHANNELS.PINK_OUTGOING_SCALE, {source: meta?.source ?? null, fighter: f, channel, state}, amount);
-      if (meta?.source && hasXingzhe(meta.source)) {
-        amount = Math.floor(amount * 1.3); // 星哲：增粉 30%（乘算）
-      }
-      // 5. 锁粉 / 上限 (CAP)
-      if (!benchBypass && amount > 0) {
-        amount = canglanShieldCapPink(f, amount, log);
-      }
-      if (modDamageCap != null && amount > modDamageCap) {
-        amount = modDamageCap;
-      }
-      preShieldAmount = amount;
-      // 6. 护罩吸收 (HOOD：最后消费护罩，全额吸收则不落到本体；护罩吸收 ≠ 免疫粉伤)
-      if (amount > 0 && !meta?.ignoreBarrier) {
-        ensureGuardFields(f);
-        const beforeB = f.barrier ?? 0;
-        const beforeBarrierAmt = amount;
-        amount = absorbResource(f, 'barrier', amount, '护罩', log);
-        barrierAbsorbed = Math.max(0, beforeBarrierAmt - amount);
-        if (beforeB > 0 && f.barrier === 0 && fSide >= 0) {
-          procBarrierBreakAuras(f, fs[1 - fSide], log);
-          emitBattleEvent(state, BATTLE_EVENTS.BARRIER_BROKEN, {target: f, foe: fs[1 - fSide], side: fSide});
-        }
-      }
-      if (amount <= 0) {
-        return createDamageResult({
-          channel, rawDamage, preShieldAmount, dealtDamage: 0, hpLoss: 0, barrierAbsorbed,
-          prevented: false, resisted: false, reason: barrierAbsorbed > 0 ? 'barrier_absorbed' : 'zero',
-        });
-      }
-    }
-    if (channel === 'attribute' && amount > 0 && meta?.source) {
-      const attrEff = state.data && meta.moveType != null ? effectiveness(meta.moveType, f.type, state.data) : 1;
-      amount = sateDamageCapAndHeal(f, meta.source, null, amount, attrEff, {
-        state, data: state.data, ignoreDamageCap: false,
-        healFn: (who, amt) => restoreWithTraits(state, who, amt),
-        log,
-      });
-    }
-    if(!isPink && f.traits?.length&&n>0){
-      const foeF = fSide >= 0 ? fs[1 - fSide] : (meta?.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
-      const mod=effectContext(state,log,damage,f,foeF,{
-        channel: meta?.channel ?? null,
-        source: meta?.source ?? null,
-        damageAmount: n,
-        reflected: Boolean(meta?.reflected),
-        ignoreImmunity: benchBypass,
-      });
-      emit('modifyDamage',mod,f.traits);
-      if(mod.incomingMul!==1) amount=Math.max(0,Math.floor(amount*mod.incomingMul));
-      if(mod.damageCap!=null && amount>mod.damageCap) amount=Math.max(0,Math.floor(mod.damageCap));
-    }
-    if (!isPink) preShieldAmount = Math.max(0, Math.floor(amount));
-    if (amount > 0 && activeActor >= 0 && f === fs[1 - activeActor] && meta?.source === fs[activeActor]) {
-      const prevSkill = f.roundSkillDmg?.r === state.round ? f.roundSkillDmg.n : 0;
-      f.roundSkillDmg = {r: state.round, n: prevSkill + Math.floor(amount)};
-    }
-    const hpBefore = f.hp;
-    const spTreatAsLethal = queryRuleAny(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, {
-      fighter: f, source: meta?.source ?? null, channel, amount, state, meta,
-    });
-    const needsSurvive = hpBefore > 0 && (
-      queryRuleAny(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, {
-        fighter: f, source: meta?.source ?? null, channel, amount, hpBefore, state, meta,
-      })
-      || (spTreatAsLethal && f.traits?.length)
-    );
-    let finalAmt = needsSurvive
-      ? soulSurvive(f, meta?.source ?? fs[1 - Math.max(0, fSide)], amount, 0, null, Math.max(0, 1 - fSide), amount)
-      : amount;
-    const hpFloor = hpBefore > 0 && finalAmt > 0
-      ? queryRuleMax(RULE_CHANNELS.HP_FLOOR, {
-          fighter: f, source: meta?.source ?? null, channel, amount: finalAmt, hpBefore, state, meta,
-        })
-      : 0;
-    if (hpFloor > 0 && hpBefore - finalAmt < hpFloor) {
-      const keep = Math.min(hpFloor, hpBefore);
-      finalAmt = Math.max(0, hpBefore - keep);
-      log(`${f.name} 触发锁血效果，体力最低保留 ${keep} 点`);
-      emitBattleEvent(state, BATTLE_EVENTS.HP_FLOOR_TRIGGERED, { fighter: f, source: meta?.source ?? null, channel, floor: keep });
-    }
-    const survivedLethal = Boolean((needsSurvive || hpFloor > 0) && finalAmt < amount);
-    const dealt = loseHp(f, finalAmt);
-    if (dealt > 0 && channel === 'trueDamage') {
-      state.roundTrueDmg = (state.roundTrueDmg ?? 0) + dealt;
-      if (keerdeOnTrueDamageTaken(f, dealt, state, log)) {
-        meta._keerdeCounted = true;
-      }
-      if (fSide >= 0 && f.hp > 0 && fs[1 - fSide]?.hp > 0) {
-        maluodisiTreeSeaOnAllyTrueDmg(state, fSide, fs[1 - fSide], t => clearRoundEffects(t), log);
-      }
-    }
-    if (dealt > 0 && f.hp > 0 && meta?.source) {
-      tryQiaoXuanyuanExecute(meta.source, f, dealt);
-    }
-    if (spTreatAsLethal && amount >= hpBefore && hpBefore > 0) {
-      grantAttackImmune(meta.source, {hits: 1}, log);
-    }
-    // 砥砺 (id 31)：受到真实伤害后若本回合未执行过附加异常状态的效果则增加此伤害值 80% 的体力（不受减疗/封回血）
-    if (dealt > 0 && f.hp > 0 && channel === 'trueDamage' && hasDili(f) && !(f.roundInflictIds?.length)) {
-      const addHp = Math.floor(dealt * 0.8);
-      if (addHp > 0) {
-        const g = restore(f, addHp);
-        if (g > 0) log(`${f.name} 触发砥砺，增加 ${g} 点体力`);
-      }
-    }
-    const dmgRes = createDamageResult({
-      channel, rawDamage, preShieldAmount, dealtDamage: amount, hpLoss: dealt,
-      barrierAbsorbed, survivedLethal,
-      reason: dealt > 0 ? 'ok' : (survivedLethal ? 'survived_lethal' : 'zero'),
-    });
-    emitBattleEvent(state, BATTLE_EVENTS.DAMAGE_COMMITTED, {target: f, source: meta?.source ?? null, result: dmgRes});
-    return dmgRes;
-  }
-  function damage(f,n,meta){
-    return damageDetailed(f,n,meta).hpLoss;
-  }
-  damage.detailed = damageDetailed;
+  // Every other HP loss (fixed, percent, status ticks, recoil) routes through the unified battle damage system.
+  const {damage, damageDetailed} = createBattleDamageSystem(state, log, data, {
+    loseHp,
+    soulSurvive,
+    getActiveActor: () => activeActor,
+    onQiaoXuanyuanExecute: (attacker, victim, dealtAmt) => tryQiaoXuanyuanExecute(attacker, victim, dealtAmt),
+  });
+  ACTIVE_STEP_DAMAGE.set(state, damageDetailed);
   // 镇世·乔特鲁德 玄源之㡣：造成任意非致死伤害后，若自身最大体力 20% > 对手当前体力，
   // 牺牲玄源以体力消耗方式将对手体力归 0（可穿常规免死），并仅提升自身 20% 体力上限（不回血）
   function tryQiaoXuanyuanExecute(attacker, victim, dealtAmt) {
@@ -2820,6 +2914,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if(self.hp<=0||target.hp<=0) break;
     delete self.lastDamageDealt;
     activeActor=i;
+    try {
     if(!move) {log(`${self.name} 的技能 PP 已耗尽，本回合等待`);continue;}
     if(move.switch!=null) continue;
     if(move.item==='hp') {log(`${self.name} 使用体力药，恢复 ${heal(self,250)} HP（本回合不出招）`,{side:i,item:'hp'});continue;}
@@ -4040,11 +4135,24 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (self.hp > 0) {
         applyXinghuangBlessingHeal(self, state, effectContext(state, log, damage, self, target, {side: i}, data), log);
       }
+    }
+    } finally {
+      // 额外行动时点（时点一览 §5.1 / §5.2）：晚于行动结束后，早于机盖弹伤与死亡结算；被控跳过出手流程也会触发自动额外行动。
+      if (self.hp > 0 && target.hp > 0 && self.traits?.length) {
+        emit('extraAction', effectContext(state, log, damage, self, target, {
+          turnIndex: turn,
+          side: i,
+          choseSkill: Boolean(state._roundChoseSkill?.[i]),
+          acted: Boolean(state._roundActed?.[i]),
+          switched: Boolean(move?.switch != null),
+          hasFirstPriority: hasFirstPrio,
+        }, data), self.traits);
+      }
       flushPendingGaiaReflect();
       resolveDeathCheckpoint(i);
       benchSnap = syncBenchGuard(state, benchSnap, log);
+      if ((turn === 0 || i === firstSide) && (fs[0].hp <= 0 || fs[1].hp <= 0)) state._firstActorKilled = true;
     }
-    if ((turn === 0 || i === firstSide) && (fs[0].hp <= 0 || fs[1].hp <= 0)) state._firstActorKilled = true;
   }
   } finally { state.inBattlePhase = false; }
   // 4644 克雷弗德 德莱赫默追击（行动阶段结束后：选择了技能且无法行动的回合执行额外行动）
@@ -4319,6 +4427,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   if(state.result) log(state.result==='draw'?'对局结束：战平':`对局结束：${state.result} 方获胜`);
   if(silent) state.events=[]; else state.events.push(...events);
   return state;
+  } finally {
+    ACTIVE_STEP_DAMAGE.delete(state);
+    activeStepStates.pop();
+  }
 }
 
 function resolveSubmittedActions(state, fs, actions, data) {

@@ -100,4 +100,5 @@ export {
 
 export {
   applyTypedSoulDamage,
+  drainFrom,
 } from '../effects/ops.mjs';

@@ -148,15 +148,15 @@ function skillHealSafe(h, c, fighter, amount) {
   return Math.max(0, fighter.hp - before);
 }
 
-function drainPercent(h, c, target, amount) {
+function drainPercent(h, c, target, amount, channel = 'percent') {
   const amt = Math.max(0, Math.floor(amount));
   if (!target || target.hp <= 0 || amt <= 0) return {removed: 0, gained: 0};
   if (h?.skillDrain) {
-    const res = h.skillDrain(c, target, amt, 'percent');
+    const res = h.skillDrain(c, target, amt, channel);
     h.logDrain?.(c, res.removed, res.gained);
     return res;
   }
-  const removed = applyChanneledDamageSafe(c, target, amt, 'percent');
+  const removed = applyChanneledDamageSafe(c, target, amt, channel);
   const gained = skillHealSafe(null, c, c.self, amt);
   c.log?.(`${c.self.name} 吸取 ${target.name} ${removed} 点体力（恢复 ${gained} 点）`);
   return {removed, gained};
@@ -387,7 +387,7 @@ function createMetaBatch11BEffects(h = null) {
       if (times <= 0) return false;
       const total = times * drainAmt;
       if (total <= 0) return false;
-      drainPercent(h, c, c.target, total);
+      drainPercent(h, c, c.target, total, 'fixed');
       return true;
     }, '按永昌玺吸取体力'),
 

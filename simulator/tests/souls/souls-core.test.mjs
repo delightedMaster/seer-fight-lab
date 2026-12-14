@@ -741,10 +741,10 @@ test('critical-chance pattern uses one maximum probability, not a second roll la
   assert.ok(critical>540&&critical<660,`30% model: ${critical}/2000`);
 });
 
-test('timed drains restore actual HP lost and preserve stat-up and BOSS conditions',()=>{
+test('timed drains heal nominal drain amount independently and preserve stat-up and BOSS conditions',()=>{
   const flat=fixture(entry(411),{hp:700});flat.state.fighters[1].hp=80;
   const end=stepBattle(flat.state,[3,3],flat.data);
-  assert.equal(end.fighters[0].hp,780);assert.equal(end.fighters[1].hp,0);assert.equal(end.result,'A');
+  assert.equal(end.fighters[0].hp,850);assert.equal(end.fighters[1].hp,0);assert.equal(end.result,'A');
   const conditional=fixture(entry(573),{hp:500});
   conditional.state.fighters[1].stages.atk=1;
   assert.equal(stepBattle(conditional.state,[3,3],conditional.data).fighters[0].hp,500);

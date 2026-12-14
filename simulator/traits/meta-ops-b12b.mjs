@@ -7,6 +7,7 @@ import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   applyChanneledDamage,
 } from '../effects/ops.mjs';
+import {applyDamageResistance} from '../resistance.mjs';
 import {
   STATUS_DEFS,
   applyStatus,
@@ -714,7 +715,7 @@ export function gelaonsiApplyInheritedMarksOnEntry(fighter, state, side, log = n
  * SE 2481：格劳恩斯击败对手后，对手下只精灵出战时按组数 k=1..3 依次附加束缚(14)/麻痹(5)/焚烬(20)
  * 并吸取其最大体力的 10% × k。
  */
-export function gelaonsiOnFoeSwitchIn(state, side, newActive, _data = null, log = null, random = null) {
+export function gelaonsiOnFoeSwitchIn(state, side, newActive, _data = null, log = null, random = null, ops = null) {
   if (!state || !isPvp(null, state) || !newActive || newActive.hp <= 0) return false;
   const ss = state.sideState?.[side];
   const k = Math.max(0, Math.min(3, ss?.gl2481EntryGroups ?? 0));
@@ -729,14 +730,29 @@ export function gelaonsiOnFoeSwitchIn(state, side, newActive, _data = null, log 
   }
   const drainAmt = Math.floor((newActive.maxHp ?? 0) * 0.1 * k);
   if (drainAmt > 0 && newActive.hp > 0) {
-    const removed = Math.min(newActive.hp, drainAmt);
-    newActive.hp = Math.max(0, newActive.hp - removed);
+    let removed = 0;
+    if (typeof ops?.damagePink === 'function') {
+      removed = ops.damagePink(newActive, drainAmt, 'percent', opp);
+    } else {
+      let amt = applyDamageResistance(newActive, drainAmt, 'percent');
+      if (newActive.barrier > 0 && amt > 0) {
+        const ab = Math.min(newActive.barrier, amt);
+        newActive.barrier -= ab;
+        amt -= ab;
+      }
+      removed = Math.min(newActive.hp, Math.max(0, Math.floor(amt)));
+      newActive.hp = Math.max(0, newActive.hp - removed);
+    }
     let gained = 0;
     if (opp && opp.hp > 0) {
-      const cap = effectiveMaxHpOf(opp) ?? opp.maxHp ?? opp.hp;
-      const before = opp.hp;
-      opp.hp = Math.min(cap, opp.hp + drainAmt);
-      gained = Math.max(0, opp.hp - before);
+      if (typeof ops?.heal === 'function') {
+        gained = ops.heal(opp, drainAmt);
+      } else {
+        const cap = effectiveMaxHpOf(opp) ?? opp.maxHp ?? opp.hp;
+        const before = opp.hp;
+        opp.hp = Math.min(cap, opp.hp + drainAmt);
+        gained = Math.max(0, opp.hp - before);
+      }
     }
     emitLog(log, `「王·焚罡九虺」(${k} 组)：对 ${newActive.name} 施加前 ${k} 种异常并吸取 ${removed} 点体力（恢复 ${gained} 点）`);
   }

@@ -176,8 +176,8 @@ export function buildConditional(h) {
   };
   const healFull = (c, a) => heal(c2 => c2.self.maxHp - c2.self.hp)(c, a);
   const chanceFull = chance => (c, a) => (miss(c, a, chance) ? fail(c, '恢复') : healFull(c, a));
-  const drain = amount => (c, a) => {
-    const {removed, gained} = h.skillDrain(c, c.target, amount(c, a));
+  const drain = (amount, channel = 'percent') => (c, a) => {
+    const {removed, gained} = h.skillDrain(c, c.target, amount(c, a), channel);
     h.logDrain(c, removed, gained);
     return removed > 0 || gained > 0;
   };
@@ -249,13 +249,14 @@ export function buildConditional(h) {
     984: [noko, priority('self', ONE, A(0))],
     820: [noko, priority('self', A(0), A(1))], 1218: [noko, priority('self', A(0), A(1))],
     1082: [below(0), pink((c, a) => c.self.maxHp * a[1] / 100)],
-    // 「恢复自身等量体力」: heal what the percent damage actually removed (after barrier).
+    // 「恢复自身等量体力」: 吐月亮伤害与回血按标称值独立结算，不因对手抗性/护罩/免粉削减回复量。
     1709: [always, (c, a) => {
-      const n = h.applyPink(c, c.target, foeMaxFrac(0)(c, a));
+      const raw = foeMaxFrac(0)(c, a);
+      const n = h.applyPink(c, c.target, raw);
       c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
-      if (!noko(c) || n <= 0) return n > 0;
-      heal(() => n)(c, a);
-      return true;
+      if (!noko(c)) return n > 0;
+      const healed = heal(() => raw)(c, a);
+      return n > 0 || healed;
     }],
     1066: [below(0), fixed((c, a) => a[1] + (first(c) ? a[2] : 0))],
     66: [ko, heal(selfMaxFrac(0))],
@@ -300,14 +301,14 @@ export function buildConditional(h) {
     1008: [above(0), shield(A(1))], 1120: [below(0), shield(A(1))],
     1088: [above(0), drain(foeMaxFrac(1))],
     947: [below(0), drain(foeMaxFrac(1))], 1104: [below(0), drain(foeMaxFrac(1))],
-    1189: [last, drain((c, a) => a[0])], 1362: [first, drain((c, a) => a[0])],
+    1189: [last, drain((c, a) => a[0], 'fixed')], 1362: [first, drain((c, a) => a[0], 'fixed')],
     458: [first, heal((c, a) => c.dealt * a[0] / 100)],
     172: [last, heal((c, a) => c.dealt / a[0])],
     632: [dirDealt, critTurns(A(2))],
     633: [dirDealt, heal((c, a) => c.dealt * a[2] / 100)],
     1522: [always, fixed((c, a) => a[0] * (c.dealt > a[1] ? 2 : 1))],
     989: [below(0), fixed((c, a) => a[1] * (c.self.hp < c.target.hp ? 2 : 1))],
-    1613: [notSelfUp, drain((c, a) => a[0] + (first(c) ? a[1] : 0))],
+    1613: [notSelfUp, drain((c, a) => a[0] + (first(c) ? a[1] : 0), 'fixed')],
     483: [always, vecOf('foe', 0, {x2: 'neg'}), last],
     2085: [always, vecOf('self', 0, {x2: true}), (c, a) => c.dealt > a[6]],
     562: [always, vecOf('self', 0, {x2: true}), foeHasStatus(6)],

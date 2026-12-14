@@ -1,6 +1,6 @@
 // Meta Top 30 Batch 4A soul primitives:
 // 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847). (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
-import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, addStage} from '../effects/ops.mjs';
+import {applyChanneledDamage, drainFrom, applyOutgoingAmp, clearStageSign, addStage} from '../effects/ops.mjs';
 import {applyStatusResult} from '../statuses.mjs';
 import {
   wuxingMarkCount, grantWuxingMark,
@@ -272,8 +272,7 @@ export function installMetaB4APrimitives(PRIMITIVES) {
       if (ctx.approx || !ctx.hit || !ctx.foe || ctx.foe.hp <= 0) return false;
       const round = ctx.state?.round ?? 0;
       if (ctx.self.traitState?.['hundi:foeStatusDrain']?.b === round) {
-        const d = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / 3), 'percent');
-        if (d > 0) ctx.heal(ctx.self, d);
+        const {removed: d} = drainFrom(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / 3), 'percent');
         ctx.log(`${ctx.self.name} 命中异常对手，吸取 ${d} 点体力`);
         return true;
       }

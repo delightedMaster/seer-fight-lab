@@ -19,7 +19,7 @@ import {
   ensureTraitState,
 } from '../kernel/index.mjs';
 import {
-  applyChanneledDamage,
+  drainFrom,
   addStage,
 } from '../effects/ops.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
@@ -195,11 +195,10 @@ export const dilu4903 = defineSpirit({
       if (ctx.dealt > 300) {
         st['dilu:highDmg'] = { k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0 };
         const amt = Math.floor(ctx.foe.maxHp / 3);
-        const d = applyChanneledDamage(ctx, ctx.foe, amt, 'percent');
-        if (d > 0) ctx.heal(ctx.self, d);
+        drainFrom(ctx, ctx.foe, amt, 'percent');
       } else if (ctx.dealt === 0 && ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp) {
-        const d = applyChanneledDamage(ctx, ctx.foe, ctx.foe.hp, 'percent');
-        if (d > 0) ctx.heal(ctx.self, d);
+        const foeHp = ctx.foe.hp;
+        const { removed: d } = drainFrom(ctx, ctx.foe, foeHp, 'percent');
         ctx.log(`${ctx.self.name} 低血 0 攻伤触发反吸对手当前体力 100%（造成 ${d} 点百分比伤害）`);
       }
       return true;
@@ -296,7 +295,7 @@ export const dilu4903 = defineSpirit({
           const mult = prioNow > a[2] ? 2 : 1;
           const amt = Math.floor(totalTurns / Math.max(1, a[0])) * a[1] * mult;
           if (amt > 0) {
-            const { removed, gained } = h.skillDrain(c, c.target, amt);
+            const { removed, gained } = h.skillDrain(c, c.target, amt, 'fixed');
             h.logDrain(c, removed, gained);
           }
         }

@@ -1,7 +1,7 @@
 // Meta Top 20 Batch 1B skill SideEffects (战之狂热·英卡洛斯 3586, 圣光灵神 3311, 乔列尼德 3524).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
-  STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage,
+  STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage, drainFrom,
 } from './ops.mjs';
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient,
@@ -129,8 +129,7 @@ export function procShieldBreakAuras(fighter, foe, ctx) {
   if (drainBreaks.length) {
     fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'onShieldBreakDrainPp');
     for (const fx of drainBreaks) {
-      const lost = ctx.damage(foe, ctx.applyPink(foe, fx.spec.drain), {channel: 'percent', source: fighter});
-      if (lost > 0) ctx.heal?.(fighter, lost);
+      const {removed: lost} = drainFrom({...ctx, self: fighter}, foe, fx.spec.drain, 'fixed');
       const avail = (foe.moves || []).filter(m => m.pp > 0);
       for (let i = 0; i < fx.spec.ppZero && avail.length; i++) {
         const j = Math.floor(ctx.random() * avail.length);

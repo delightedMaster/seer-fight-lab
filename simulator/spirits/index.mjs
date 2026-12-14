@@ -23,5 +23,6 @@ import './4762-zhakesi.mjs';
 import './4766-miezhan-gaia.mjs';
 import './4797-ds001.mjs';
 import './4903-dilu.mjs';
+import './4946-leiyi.mjs';
 
 export { listSpiritPlugins, getSpiritPlugin } from '../kernel/spirit-plugin.mjs';

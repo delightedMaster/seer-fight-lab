@@ -133,7 +133,7 @@ export const jieteluo4358 = defineSpirit({
   soulTextIncludes: ['自身为对手天敌时', '除以m', '恢复自身最大体力的20%', '吸取对手所有技能1点PP值'],
   families: ['meta-jieteluo-4358'],
   assumptions: [
-    '杰特洛（1905）：自身为对手天敌时伤害额外除以m并恢复自身最大体力的20%，吸取对手所有技能1点PP值（boss无效）',
+    '杰特洛（1905）：天敌互克减/增伤（除以 m / 乘以 n，上限 2）；回合初按体力+速度、双攻、双防三项和低于对手施加对应双项 -1，每有 1 项未满足战阶末恢复 20% 最大体力，≥2 项每项当回合先制 +1，3 项全未满足则消回合且吸取对手全技能 1 点 PP（boss 无效）',
   ],
 
   timings: {
@@ -149,7 +149,8 @@ export const jieteluo4358 = defineSpirit({
       let failCount = 0;
 
       // 实机抓包验证（185940 T4/T6、190607 T3 vs 3577 光螳螂；123451 T10-T12 vs 5000 圣灵谱尼，6/6 回合）：
-      // 强化魂印 1905 满足「低于对手」比较分支但被对手被动免弱挡掉时，不计入 failCount（不触发 3 项清回合/吸 PP）。
+      // 虽然魂印原文写「未满足条件或未触发」，但实机在强化魂印 1905 满足「低于对手」比较分支、
+      // 仅被对手被动免弱挡掉弱化时，并不计入 failCount（不触发 3 项清回合/吸 PP）。除非新录包反证，否则以实机为准。
       // (1) HP + SPD comparison -> drop foe SPD / accuracy
       if ((effectiveMaxHpOf(self) + effStat(self, 'spd')) < (effectiveMaxHpOf(foe) + effStat(foe, 'spd'))) {
         tryDropPair(foe, 'spd', 'accuracy', ctx);

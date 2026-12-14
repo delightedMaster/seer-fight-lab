@@ -228,12 +228,13 @@ test('heal, drain, percent damage and shield actions', () => {
   assert.equal(plain(LAST).next.fighters[1].hp - foe(pair).hp, 150);
   const sustain = run({hp: [100, 300]}, fx(1709, [3]));
   assert.equal(plain({hp: [100, 300]}).next.fighters[1].hp - foe(sustain).hp, 100);
-  // 1709 heals what the percent damage removed: a barrier on the foe shrinks both.
+  // 1709 (吐月亮): a barrier on the foe absorbs percent damage without shrinking self's heal.
   const guarded = lab({hp: [100, 300], moves: [fx(1709, [3])]});
   guarded.state.fighters[1].barrier = 60;
   const afterBarrier = stepBattle(guarded.state, [1, 2], guarded.data);
   const healedPlain = self(sustain).hp - 100;
-  assert.equal(afterBarrier.fighters[0].hp - 100, healedPlain - 60);
+  assert.equal(afterBarrier.fighters[1].hp - foe(sustain).hp, 60);
+  assert.equal(afterBarrier.fighters[0].hp - 100, healedPlain);
 });
 
 test('per-round auras and random stat picks', () => {
