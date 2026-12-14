@@ -33,6 +33,16 @@ export const RULE_CHANNELS = Object.freeze({
   CAP_FOE_PRIORITY_TO_SELF: 'capFoePriorityToSelf',
   /** Zeroes opponent priority (e.g. SE #2142, #2504, #2603, Leiyi Awakened, Keerde Jisha). */
   IGNORE_FOE_PRIORITY: 'ignoreFoePriority',
+  /** Pre-commit minimum HP floor (locks HP >= floor uniformly across red & pink/true/direct damage). */
+  HP_FLOOR: 'hpFloor',
+  /** Ordered zero-HP lethal-survive / revive interceptors invoked right after HP hits 0. */
+  LETHAL_SURVIVE: 'lethalSurvive',
+  /** Returns true when non-red (pink/true/direct) lethal damage should also run `surviveLethal` soul hook. */
+  NON_RED_SOUL_SURVIVE: 'nonRedSoulSurvive',
+  /** Returns true when attacker's hit should be treated as lethal for `surviveLethal` / endure probes (e.g. 13311 SP). */
+  TREAT_DAMAGE_AS_LETHAL: 'treatDamageAsLethal',
+  /** Unified instant-kill / `forceHpToZero` immunity & conversion interceptors. */
+  IMMUNE_INSTANT_KILL: 'immuneInstantKill',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -97,6 +107,26 @@ export function queryRuleAny(channel, query) {
     if (list[i].fn(query)) return true;
   }
   return false;
+}
+
+/**
+ * Return the maximum positive finite integer returned by registered rules on `channel` (0 if none).
+ * Used by `RULE_CHANNELS.HP_FLOOR` so multiple HP-lock sources take the highest retained HP.
+ * @param {string} channel
+ * @param {Object} query
+ * @returns {number}
+ */
+export function queryRuleMax(channel, query) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0) return 0;
+  let best = 0;
+  for (let i = 0; i < list.length; i++) {
+    const val = list[i].fn(query);
+    if (typeof val === 'number' && Number.isFinite(val) && val > best) {
+      best = Math.floor(val);
+    }
+  }
+  return best;
 }
 
 /**

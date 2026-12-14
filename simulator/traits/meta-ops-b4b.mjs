@@ -1,6 +1,7 @@
 // Meta Top 30 Batch 4B soul primitives:
 // 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973).
-import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, registerRule, queryRuleAny} from '../kernel/rule-center.mjs';
+import {BATTLE_EVENTS, emitBattleEvent} from '../kernel/event-center.mjs';
 import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
@@ -8,7 +9,7 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 registerStayStateKeys(['star:dialGuard', 'star:nextStarQiRound']);
 import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
 import {starDialTicks, isStarDialReturning, addDevilCurse, devilCurseLayers} from '../effects/meta-batch4b.mjs';
-import {liumengHasHope, liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
+import {liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -271,38 +272,8 @@ export function tickDuelDefeatDurations(state, log) {
 
 export function interceptInstantKill(state, attacker, target, log) {
   if (!target || target.hp <= 0) return true;
-  const pvp = (state?.boss ?? 0) === 0;
   const tgtSide = findSide(state, target);
-
-  // 1. 玄武 (2144) 无强化回合初：自身当回合免疫秒杀
-  if (pvp && target.traitState?.['xuanwu:immuneKill']?.b === (state?.round ?? -1)) {
-    log?.(`${target.name} 当回合免疫秒杀！`);
-    return true;
-  }
-
-  // 1b. 琉梦 (1972) 团队永久「希望」：己方精灵免疫秒杀
-  if (pvp && tgtSide >= 0 && liumengHasHope(state, tgtSide)) {
-    log?.(`${target.name} 受己方「希望」保护，免疫秒杀！`);
-    return true;
-  }
-
-  // 2. 湮灭之主·咤克斯 (1973) 位于出战背包时：对方的秒杀效果改为使自身获得 1 层魔王咒怨
-  if (pvp && tgtSide >= 0) {
-    const attSide = attacker ? findSide(state, attacker) : 1 - tgtSide;
-    if (attSide !== tgtSide) {
-      const bagZhakesi = teamOf(state, tgtSide).filter(
-        f => f && f.monsterId === 4762 && !f.vanished && hasSoulOp(f, 'zhakesiOutgoing'),
-      );
-      if (bagZhakesi.length > 0) {
-        for (const z of bagZhakesi) {
-          addDevilCurse(z, 1, log);
-          log?.(`${z.name} 位于出战背包，将对手的秒杀效果改为自身获得 1 层「魔王咒怨」`);
-        }
-        return true;
-      }
-    }
-  }
-  return false;
+  return queryRuleAny(RULE_CHANNELS.IMMUNE_INSTANT_KILL, { state, attacker, target, tgtSide, log });
 }
 
 export function applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn = null) {
@@ -324,23 +295,21 @@ export function applyDevilCurseSameHpKill(state, attacker, target, origHp, log, 
 
 export function executeInstantKill(state, attacker, target, log, {syncTeamCountsFn = null, noteKoFn = null} = {}) {
   if (!target || target.hp <= 0) return 0;
-  if (interceptInstantKill(state, attacker, target, log)) return 0;
-
-  // 3. 正式执行秒杀（将目标体力降为 0）
-  const origHp = target.hp;
   const tgtSide = findSide(state, target);
+  if (interceptInstantKill(state, attacker, target, log)) {
+    emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker, target, origHp: target.hp, tgtSide, blocked: true });
+    return 0;
+  }
+  const origHp = target.hp;
   target.hp = 0;
   log?.(`${target.name} 被秒杀（体力归 0）`);
   noteKoFn?.(target);
-
-  // 3b. 琉梦 (1972) 希望之花被秒杀摧毁：己方存在希望之花时有己方精灵被秒杀击败 -> 摧毁并清对手全技能 PP
   if ((state?.boss ?? 0) === 0 && tgtSide >= 0) {
     liumengOnInstantKillDefeat(state, tgtSide, attacker, log);
   }
-
-  // 4. 魔王咒怨 (effectDes 292)：自身触发秒杀时，额外选择对方所有当前体力与原秒杀目标相等的精灵为目标
   applyDevilCurseSameHpKill(state, attacker, target, origHp, log, syncTeamCountsFn);
   syncTeamCountsFn?.(state);
+  emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker, target, origHp, tgtSide, blocked: false });
   return origHp;
 }
 
@@ -813,3 +782,24 @@ registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b4b:blocks',
   ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, 'status', id), { priority: 40 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b4b:blocks',
   ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, 'statDown', id), { priority: 50 });
+registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:xuanwuImmuneKill',
+  ({ state, target, log }) => {
+    if ((state?.boss ?? 0) !== 0 || target.traitState?.['xuanwu:immuneKill']?.b !== (state?.round ?? -1)) return false;
+    log?.(`${target.name} 当回合免疫秒杀！`);
+    return true;
+  }, { priority: 10 });
+registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:zhakesiConvertKill',
+  ({ state, attacker, target, tgtSide, log }) => {
+    if ((state?.boss ?? 0) !== 0 || tgtSide < 0) return false;
+    const attSide = attacker ? findSide(state, attacker) : 1 - tgtSide;
+    if (attSide === tgtSide) return false;
+    const bagZhakesi = teamOf(state, tgtSide).filter(
+      f => f && f.monsterId === 4762 && !f.vanished && hasSoulOp(f, 'zhakesiOutgoing'),
+    );
+    if (bagZhakesi.length === 0) return false;
+    for (const z of bagZhakesi) {
+      addDevilCurse(z, 1, log);
+      log?.(`${z.name} 位于出战背包，将对手的秒杀效果改为自身获得 1 层「魔王咒怨」`);
+    }
+    return true;
+  }, { priority: 30 });

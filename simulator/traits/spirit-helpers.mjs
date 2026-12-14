@@ -88,6 +88,15 @@ export function registerOnLeaveHandler(id, handler) {
 }
 
 /**
+ * Unregister a custom on-leave handler by id (for plugin teardown / isolated tests).
+ * @param {string} id
+ * @returns {boolean}
+ */
+export function unregisterOnLeaveHandler(id) {
+  return ON_LEAVE_HANDLERS.delete(id);
+}
+
+/**
  * List currently registered on-leave handler ids (for audit & diagnostics).
  * @returns {string[]}
  */

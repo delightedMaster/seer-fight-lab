@@ -215,3 +215,7 @@ registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b5:blocks',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, 'status', battle), { priority: 50 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b5:blocks',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch5Blocks(fighter, 'statDown', battle), { priority: 60 });
+registerRule(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, 'b5:shenling13311',
+  ({ fighter, amount, hpBefore, meta }) => fighter?.monsterId === 13311 && fighter.type !== 223 && !meta?._shenhunRecoil && amount >= hpBefore, { priority: 20 });
+registerRule(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, 'b5:shenling13311Probe',
+  ({ source, amount, state, meta }) => (state?.boss ?? 0) === 0 && source?.monsterId === 13311 && source.hp > 0 && !meta?._shenhunRecoil && amount > 0, { priority: 10 });

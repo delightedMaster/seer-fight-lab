@@ -1008,3 +1008,7 @@ registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:puni',
   ({ fighter }) => puniBlocksStatDown(fighter), { priority: 110 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:qiling',
   ({ fighter, battle }) => qilingBlocksStatDown(fighter, battle), { priority: 120 });
+registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:puniSamsara',
+  ({ fighter, state, foeActed, log }) => puniTrySamsaraSurvive(fighter, state, foeActed, log), { priority: 10 });
+registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:guangtangHolyBlessing',
+  ({ fighter, state, log }) => guangtangTryHolyBlessingSurvive(fighter, state, true, log), { priority: 20 });

@@ -35,9 +35,10 @@ import {createDamageResult} from './damage-result.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredTurnState, clearRegisteredSkillState} from './traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny, applyRuleMultipliers} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleMax, applyRuleMultipliers} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
+import './spirits/index.mjs';
 registerStayStatePrefixes(['se906:']);
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
 import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentuDivine, hasQiaoCritGuard, consumeQiaoCritGuard} from './traits/meta-ops.mjs';
@@ -58,7 +59,7 @@ import {
 } from './traits/meta-ops-b5.mjs';
 import {
   canglanShieldCapPink, hasShiyanNoShield, hasShiyanNoImmune, isCanglanUnshielded,
-  clearShiyanTearsIfCanglanDead, longyanIgnoresShield, applyTypedSoulDamage, runLongyanCurse, kubesaCanEndureLethal,
+  clearShiyanTearsIfCanglanDead, longyanIgnoresShield, applyTypedSoulDamage, runLongyanCurse,
 } from './traits/meta-ops-b7a.mjs';
 import {
   yueyingGrantTianjiOnFoeEntry, yueyingRecordFoeStatus, isHuangyueyingActive,
@@ -81,8 +82,8 @@ import {
 } from './traits/meta-ops-b9b.mjs';
 import {
   puniHasSoulAlwaysFirst, puniConsumeElemNullFoe,
-  puniCaptureActionSnapshot, puniTrySamsaraSurvive, puniResolveSamsaraTurnEnd,
-  guangtangMinTypeMultiplier, guangtangTryHolyBlessingSurvive, guangtangFoeStatusBlocked,
+  puniCaptureActionSnapshot, puniResolveSamsaraTurnEnd,
+  guangtangMinTypeMultiplier, guangtangFoeStatusBlocked,
   guangtangHasNextCrit,
   isQilingFighter, qilingApplyInitialShields, qilingOnFoeVoluntarySwitch,
   qilingTriggerSacredMarkBattleEnd, qilingIsBanished, qilingClearBanishOnLeave,
@@ -138,7 +139,7 @@ import {
   ake2569AccuracyBonus, ake2569ShouldSavePp,
 } from './effects/meta-batch12a.mjs';
 import {
-  kongyuanIgnoresPpForMove, kongyuanOnLethal, kongyuanOnBenchDeathVanish,
+  kongyuanIgnoresPpForMove, kongyuanOnBenchDeathVanish,
   gelaonsiFoeStatusPriorityDelta, gelaonsiConsumeFoeStatusDebuff,
   gelaonsiApplyInheritedMarksOnEntry, gelaonsiOnFoeSwitchIn,
 
@@ -156,7 +157,7 @@ import {
   isMhwt2038, mhwtHasBao, mhwtObserveFoeStatusChance, mhwtOnAfterSkill, mhwtOnAttackDamaged,
   mhwtOnSelfRoundCleared, mhwtTryPoAnChuanQiong,
   archangelTriggerJiefa, archangelTriggerKuanshu, archangelHasZeroAtk,
-  hasStarSeaMark, lusiwangAfterAttackAttempt, procStarSeaOnAttackDamage, lusiwangTryLethalRevive,
+  hasStarSeaMark, lusiwangAfterAttackAttempt, procStarSeaOnAttackDamage,
 } from './traits/meta-ops-b14.mjs';
 import {
   tryHandle1975OnAttackHit, tryHandle1311OnFoeStatusMove, tryHandle1372OnFoeAttack, tryHandle1793HighSkillDmgHeal,
@@ -1912,7 +1913,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     get usedHealSkill() { return extra.usedHealSkill ?? activeSkillHealTracker.get(state)?.used ?? false; },
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:'turnIndex' in extra ? extra.turnIndex : 0,
-    move:extra.move??null, slot:extra.slot??null, ppBefore:extra.ppBefore, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, hit:extra.hit??false, crit:extra.crit??false,
+    move:extra.move??null, slot:extra.slot??null, ppBefore:extra.ppBefore, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, initialDamage:extra.initialDamage??0, hit:extra.hit??false, crit:extra.crit??false,
     targetHpBefore:extra.targetHpBefore,
     strike:extra.strike,
     damageCapped: Boolean(extra.damageCapped),
@@ -2369,10 +2370,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (actual > 0 && f.hp <= 0 && state.inBattlePhase && !f.killedByXinghuangFury) {
       const fIdx = fs.indexOf(f);
       const foeActed = fIdx >= 0 && state._roundChoiceKinds?.[1 - fIdx] !== 'none';
-      if (puniTrySamsaraSurvive(f, state, foeActed, log)) return actual;
-      if (guangtangTryHolyBlessingSurvive(f, state, true, log)) return actual;
-      if (kongyuanOnLethal(f, state, log)) return actual;
-      if (lusiwangTryLethalRevive(f, state, log, t => clearRoundEffects(t), data)) return actual;
+      if (queryRuleAny(RULE_CHANNELS.LETHAL_SURVIVE, { fighter: f, state, foeActed, log, clearRound: t => clearRoundEffects(t), data })) return actual;
     }
     // 反同归于尽暂缓：若对手已归零且非嵌套在 onKo（如机盖死亡弹伤）内，行动方因反伤/反弹归零时暂缓复活与死亡结算，
     // 留待死亡结算时点保留 1 点体力，避免误消耗复活或触发死亡效果。
@@ -2592,17 +2590,30 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       f.roundSkillDmg = {r: state.round, n: prevSkill + Math.floor(amount)};
     }
     const hpBefore = f.hp;
-    const spTreatAsLethal = (state.boss ?? 0) === 0 && meta?.source?.monsterId === 13311 && meta.source.hp > 0 && !meta?._shenhunRecoil && amount > 0;
+    const spTreatAsLethal = queryRuleAny(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, {
+      fighter: f, source: meta?.source ?? null, channel, amount, state, meta,
+    });
     const needsSurvive = hpBefore > 0 && (
-      (f.monsterId === 4186 && amount >= hpBefore)
-      || (f.monsterId === 13311 && f.type !== 223 && !meta?._shenhunRecoil && amount >= hpBefore)
-      || (f.monsterId === 3741 && kubesaCanEndureLethal(f, state) && amount >= hpBefore)
+      queryRuleAny(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, {
+        fighter: f, source: meta?.source ?? null, channel, amount, hpBefore, state, meta,
+      })
       || (spTreatAsLethal && f.traits?.length)
     );
-    const finalAmt = needsSurvive
+    let finalAmt = needsSurvive
       ? soulSurvive(f, meta?.source ?? fs[1 - Math.max(0, fSide)], amount, 0, null, Math.max(0, 1 - fSide), amount)
       : amount;
-    const survivedLethal = Boolean(needsSurvive && finalAmt < amount);
+    const hpFloor = hpBefore > 0 && finalAmt > 0
+      ? queryRuleMax(RULE_CHANNELS.HP_FLOOR, {
+          fighter: f, source: meta?.source ?? null, channel, amount: finalAmt, hpBefore, state, meta,
+        })
+      : 0;
+    if (hpFloor > 0 && hpBefore - finalAmt < hpFloor) {
+      const keep = Math.min(hpFloor, hpBefore);
+      finalAmt = Math.max(0, hpBefore - keep);
+      log(`${f.name} 触发锁血效果，体力最低保留 ${keep} 点`);
+      emitBattleEvent(state, BATTLE_EVENTS.HP_FLOOR_TRIGGERED, { fighter: f, source: meta?.source ?? null, channel, floor: keep });
+    }
+    const survivedLethal = Boolean((needsSurvive || hpFloor > 0) && finalAmt < amount);
     const dealt = loseHp(f, finalAmt);
     if (dealt > 0 && meta?.source && meta.source !== f) {
       younasiOnSkillDamaged(f, dealt, state, log);
@@ -2669,7 +2680,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   let firstSide=challengerOf(state);
   // Batch 5: a lethal red hit may leave a soul-granted HP remainder. Runs after shields and skill endure (68/506...).
   function soulSurvive(target, attacker, amount, turn, move, i, totalHitAmount = amount) {
-    const treatAsLethal = (state.boss ?? 0) === 0 && attacker?.monsterId === 13311 && attacker.hp > 0 && amount > 0;
+    const treatAsLethal = queryRuleAny(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, { fighter: target, source: attacker, channel: 'attack', amount, state });
     if (!target.traits?.length || target.hp <= 0 || (!(amount >= target.hp) && !treatAsLethal)) return amount;
     // Effect 2610 (圣光灵神 神诏之诀别): 受到致死伤害时获得 1 层神途之熠（含被 13311 视为致死伤害的非致死命中）
     if (treatAsLethal && amount < target.hp && target.moves?.some(sl => getMoveById(data, sl.id)?.SideEffect?.includes(2610))) {
@@ -2817,6 +2828,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     activeActor=-1;
     if(self.hp<=0||target.hp<=0) break;
     if(stageHolders.some(Boolean)){stageCheckpoint(lastActor);lastActor=i;}
+    if (self.traits?.length) {
+      emit('actionStart', effectContext(state, log, damage, self, target, {turnIndex: turn, move, side: i, hasFirstPriority: hasFirstPrio}, data), self.traits);
+      if (self.hp <= 0 || target.hp <= 0) { resolveDeathCheckpoint(i); break; }
+    }
     // 「对手行动开始时」：当前行动者是对方的对手，先结算对方身上的毒/烧等。
     tickStatusesOnOpponentActionStart(target, self, {damage, heal, random:()=>battleRandom(state), log});
     resolveDeathCheckpoint(i);
@@ -3576,6 +3591,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       strike.critReflectAmount = critReflectAmount;
       strike.critHit = critHit && (!foeCritImmune || critSuppressed);
     }
+    if (self.hp > 0 && target.hp > 0 && self.traits?.length) {
+      emit('onSkillHit', effectContext(state, log, damage, self, target, {
+        turnIndex: moveTurnIndex, move, side: i, hit: true, crit: critHit,
+        initialDamage: incoming, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio,
+        slot, ppBefore, strike,
+      }, data), self.traits);
+    }
     // ！技能效果时点！（时点一览 §5.1）：位于技能命中时（初伤公式）之后、增减伤/锁伤/挡伤/护盾/终伤之前。
     // 即时断回合等技能命中效果在此结算，回合类效果在生效前被断则当次不再生效；被封效果时同时屏蔽 skillEffect 与 afterAttack。
     const disableHitFx = !wuweiForceExec && (self.effects || []).find(e =>
@@ -3701,9 +3723,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           const prevSkill = target.roundSkillDmg?.r === state.round ? target.roundSkillDmg.n : 0;
           target.roundSkillDmg = {r: state.round, n: prevSkill + effectivePipeAmt};
         }
-        const spTreatAsLethal = (state.boss ?? 0) === 0 && self.monsterId === 13311 && self.hp > 0 && effectivePipeAmt > 0;
+        const spTreatAsLethal = queryRuleAny(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, { fighter: target, source: self, channel: 'red', amount: effectivePipeAmt, state });
         const totalHitAmount = effectivePipeAmt + Math.max(0, shieldBeforePipe - (target.shield ?? 0));
-        const piped = soulSurvive(target, self, enduresLethal(target, effectivePipeAmt, {attackerEndure: strike.enduresFoe === true, treatAsLethal: spTreatAsLethal, log}), turn, move, i, totalHitAmount);
+        let piped = soulSurvive(target, self, enduresLethal(target, effectivePipeAmt, {attackerEndure: strike.enduresFoe === true, treatAsLethal: spTreatAsLethal, log}), turn, move, i, totalHitAmount);
+        const redHpFloor = target.hp > 0 && piped > 0
+          ? queryRuleMax(RULE_CHANNELS.HP_FLOOR, { fighter: target, source: self, channel: 'red', amount: piped, hpBefore: target.hp, state, move })
+          : 0;
+        if (redHpFloor > 0 && target.hp - piped < redHpFloor) {
+          const keep = Math.min(redHpFloor, target.hp);
+          piped = Math.max(0, target.hp - keep);
+          log(`${target.name} 触发锁血效果，体力最低保留 ${keep} 点`);
+          emitBattleEvent(state, BATTLE_EVENTS.HP_FLOOR_TRIGGERED, { fighter: target, source: self, channel: 'red', floor: keep });
+        }
         strikeDamage += effectivePipeAmt;
         dealt = loseHp(target, piped);
         const survivedRedLethal = effectivePipeAmt > 0 && piped < effectivePipeAmt;
@@ -3913,6 +3944,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     if (self.hp > 0) {
       dispatchCarriedSkillHook('actionEnd', self, actx, data, getMoveById, parseEffects, SKILL_EFFECTS);
+      if (self.traits?.length) emit('actionEnd', actx, self.traits);
     }
     if (target && target._statUpClearedCount > 0) flushSpecStatUpCleared(target, self, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}));
     self._statUpClearedCount = 0;
@@ -4191,6 +4223,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   tickWuxingTurns(state, wuxingPreRound, log);
   tickDuelDefeatDurations(state, log);
   // 7.③ end 通用时点（时点一览 §7.③ & 官方 idx=59）：先执行异常回合结算与到期衍化转化，再扣减回合类效果与护卫计时器（依挑战方机制，startOrder）。
+  for (const f of startOrder) {
+    if (f.hp > 0 && f.traits?.length) {
+      const fSide = fs.indexOf(f);
+      emit('roundEndBeforeTick', effectContext(state, log, damage, f, fs[1 - fSide], {side: fSide}, data), f.traits);
+    }
+  }
   const applyEndPink = (_who, amt) => Math.max(0, Math.floor(amt));
   tickStatusesOnRoundEnd(startOrder, {damage, heal, applyPink: applyEndPink, log});
   tickStatusDurations(startOrder, {damage, heal, applyPink: applyEndPink, round: state.round, random: () => battleRandom(state), log,
@@ -4212,6 +4250,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }});
   tickRoundEffects(startOrder, log);
   tickGuardTimers(startOrder, log);
+  for (const f of startOrder) {
+    if (f.hp > 0 && f.traits?.length) {
+      const fSide = fs.indexOf(f);
+      emit('roundEndAfterTick', effectContext(state, log, damage, f, fs[1 - fSide], {side: fSide}, data), f.traits);
+    }
+  }
   syncShenhunStatusFlags(state);
   // 星盘 1 回合 99% 减伤护盾到期递减（在未击败/星盘新转盘前先扣减旧的）
   for (const f of endOrder) {
@@ -4579,9 +4623,7 @@ function syncObservedSnapshotToFighter(f, snap, {syncEffects = false} = {}) {
 function triggerObservedLethalSurvive(state, victim, attacker, data) {
   if (!victim || victim.hp <= 0) return;
   const foeActed = true;
-  if (puniTrySamsaraSurvive(victim, state, foeActed, noopLog)) return;
-  if (guangtangTryHolyBlessingSurvive(victim, state, true, noopLog)) return;
-  if (kongyuanOnLethal(victim, state, noopLog)) return;
+  if (queryRuleAny(RULE_CHANNELS.LETHAL_SURVIVE, { fighter: victim, state, foeActed, log: noopLog, clearRound: () => {}, data })) return;
   if (victim.traits?.length) {
     const savedHp = victim.hp;
     victim.hp = 0;

@@ -1376,3 +1376,11 @@ registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:xituo',
   ({ fighter, channel, state, benchBypass }) => (benchBypass ? 1 : xituoPinkDamageScale(fighter, channel, state)), { priority: 10 });
 registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:liumengHope',
   ({ fSide, state, benchBypass }) => (!benchBypass && fSide >= 0 && liumengHasHope(state, fSide) ? 0.75 : 1), { priority: 30 });
+registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b12b:kongyuanLethal',
+  ({ fighter, state, log }) => kongyuanOnLethal(fighter, state, log), { priority: 30 });
+registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b12b:liumengHope',
+  ({ state, target, tgtSide, log }) => {
+    if ((state?.boss ?? 0) !== 0 || tgtSide < 0 || !liumengHasHope(state, tgtSide)) return false;
+    log?.(`${target.name} 受己方「希望」保护，免疫秒杀！`);
+    return true;
+  }, { priority: 20 });

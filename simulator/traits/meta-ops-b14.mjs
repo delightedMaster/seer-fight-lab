@@ -956,3 +956,5 @@ registerRule(RULE_CHANNELS.HEAL_MULTIPLIER, 'b14:weiyue',
   ({ fighter, state }) => weiyueHealFactor(fighter, state), { priority: 10 });
 registerRule(RULE_CHANNELS.PINK_OUTGOING_SCALE, 'b14:weiyue',
   ({ source, state }) => weiyuePinkDamageMul(source, state), { priority: 10 });
+registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b14:lusiwangRevive',
+  ({ fighter, state, log, clearRound, data }) => lusiwangTryLethalRevive(fighter, state, log, clearRound, data), { priority: 40 });

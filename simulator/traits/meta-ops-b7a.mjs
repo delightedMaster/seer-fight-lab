@@ -2,6 +2,7 @@
 // 萨瑞卡 (3637 / 928,1474), 怒涛·沧岚 (3740 / 1014,1932), 乌拉诺斯 (4126 / 1357), 龙琰 (4712 / 1914), 上古魔尊·库贝萨 (3741 / 1016).
 import {addStage, STAT_KEYS, typeComponents, clearStageSign} from '../effects/ops.mjs';
 import {registerStayStateKeys, registerOnLeaveHandler} from './spirit-helpers.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 
 registerStayStateKeys([
   'uranus:bloodPact', 'uranus:bloodShield', 'uranus:paralyzeRound',
@@ -551,3 +552,6 @@ export function installMetaB7APrimitives(PRIMITIVES) {
 }
 
 export function validateMetaB7APrimitive() {}
+
+registerRule(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, 'b7a:kubesa3741',
+  ({ fighter, amount, hpBefore, state }) => fighter?.monsterId === 3741 && kubesaCanEndureLethal(fighter, state) && amount >= hpBefore, { priority: 30 });

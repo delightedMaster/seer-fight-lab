@@ -12,6 +12,7 @@ export {
   registerRule,
   unregisterRule,
   queryRuleAny,
+  queryRuleMax,
   applyRuleMultipliers,
   listRules,
 } from './rule-center.mjs';
@@ -45,6 +46,19 @@ export {
 } from './spec-op-registry.mjs';
 
 export {
+  defineSpirit,
+  registerSpiritPlugin,
+  unregisterSpiritPlugin,
+  getSpiritPlugin,
+  listSpiritPlugins,
+} from './spirit-plugin.mjs';
+
+export {
+  registerSkillEffect,
+  unregisterSkillEffect,
+} from '../effects/registry.mjs';
+
+export {
   createDamageResult,
   wasDamagePreventedOrResisted,
   wasDamageFullyAbsorbed,
@@ -60,6 +74,7 @@ export {
   registerTurnStateKeys,
   registerSkillStateKeys,
   registerOnLeaveHandler,
+  unregisterOnLeaveHandler,
   listOnLeaveHandlers,
   clearRegisteredSkillState,
   clearRegisteredTurnState,

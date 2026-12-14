@@ -29,6 +29,34 @@ export const EFFECT_ARGS = new Map([
 
 for (const [id, shape] of Object.entries(SHAPES)) EFFECT_ARGS.set(Number(id), shape.length);
 
+const VALID_SHAPE_CODES = new Set([...'ctsnSpDfdibvqKwAP']);
+
+/**
+ * Dynamically register a skill SideEffect argument shape (used by spirit plugins).
+ * @param {number} id
+ * @param {string} shape
+ */
+export function registerEffectShape(id, shape) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) throw Error(`Invalid SideEffect id: ${id}`);
+  if (typeof shape !== 'string') throw Error(`SideEffect ${numId} shape must be a string`);
+  for (const ch of shape) {
+    if (!VALID_SHAPE_CODES.has(ch)) throw Error(`SideEffect ${numId} has unknown shape code '${ch}'`);
+  }
+  SHAPES[numId] = shape;
+  EFFECT_ARGS.set(numId, shape.length);
+}
+
+/**
+ * Remove a dynamically registered SideEffect argument shape (for isolated tests / plugin unload).
+ * @param {number} id
+ */
+export function unregisterEffectShape(id) {
+  const numId = Number(id);
+  delete SHAPES[numId];
+  EFFECT_ARGS.delete(numId);
+}
+
 const POSITIVE_INT_EFFECTS = new Set([58,436,514,570,831,847,906,972,1204,1315,1342,1528,1844,2301]);
 
 // paramType 0：六项能力等级（攻、防、特攻、特防、速度、命中），见 effectInfo.param。
