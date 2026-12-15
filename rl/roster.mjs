@@ -16,6 +16,24 @@ import {
 
 const META_PATH = fileURLToPath(new URL('../simulator/meta-top20.json', import.meta.url));
 export const DEFAULT_WILD_POOL_PATH = fileURLToPath(new URL('../simulator/wild-pool.json', import.meta.url));
+const SPIRIT_LOADOUTS_PATH = fileURLToPath(new URL('../simulator/spirit-loadouts.json', import.meta.url));
+let _cachedSpiritLoadouts = null;
+
+function loadoutSpirits() {
+  if (_cachedSpiritLoadouts === null) {
+    _cachedSpiritLoadouts = JSON.parse(fs.readFileSync(SPIRIT_LOADOUTS_PATH, 'utf8')).spirits ?? {};
+  }
+  return _cachedSpiritLoadouts;
+}
+
+function loadoutMovesFor(entry, moveById) {
+  const loadout = loadoutSpirits()[String(entry.id)];
+  const ids = loadout?.moves ? [...(loadout.moves.regular || []), loadout.moves.fifth] : null;
+  if (!Array.isArray(ids) || ![4, 5].includes(ids.length)) return null;
+  const nums = ids.map(Number);
+  if (nums.some((id) => !Number.isFinite(id) || !moveById.has(id))) return null;
+  return nums;
+}
 
 /**
  * Pick 4 regular + 1 fifth move for a READY meta monster.
@@ -350,7 +368,7 @@ export function loadReadyRoster(data = null, options = {}) {
     const soul = soulOptions(resolvedData, entry.id).find(s => s.id === entry.soulId);
     if (!soul || !['complete', 'model'].includes(soul.support)) continue;
 
-    const moveIds = pickFullBuildMoves(mon, entry, resolvedData);
+    const moveIds = loadoutMovesFor(entry, moveById) ?? pickFullBuildMoves(mon, entry, resolvedData);
     if (moveIds.length < 4) continue;
     const allSupported = moveIds.every(id => {
       const mv = moveById.get(id);

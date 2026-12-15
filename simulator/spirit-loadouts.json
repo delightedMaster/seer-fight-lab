@@ -1,0 +1,2952 @@
+{
+  "schema": "spirit-loadout-1",
+  "updatedAt": "2026-12-15",
+  "description": "75 只巅峰精灵默认配置源（单一事实来源）：rl/roster.mjs 读取 moves 默认 4+1，rl/builds.mjs 读取 build.archetype / allowedArchetypes / constraints、gems、resistance，simulator/equipment/characteristics.mjs 读取 characteristic；skillStones 为技能石默认/备选变体，alternatives 为备选技能，guide 为人工配招/养成建议文本（可选）。role 仍在 simulator/meta-top20.json / simulator/wild-pool.json 中维护。",
+  "defaults": {
+    "suit": "chenxi_zhixing",
+    "title": "xingguang_zhilv",
+    "goggles": "rover_ah"
+  },
+  "guideProvenance": "人工配招/养成建议摘录自旧版 docs/36-spirits-best-movesets.md（原攻略来源：NGA、Bilibili、赛尔号 BWIKI、4399 图鉴等）；其余巅峰池精灵使用 simulator/spirit-loadouts.json 中结构化默认配置（配招/刷法/宝石/特性/抗性）。",
+  "guideRules": [
+    "常规配招为 4 普通技能 + 1 第五技能：通常由先手/断回合位、防守/免控/续航位、强化位、功能/大招位与第五组成；灵活位优先保留消回合、消强/反强与联防价值。",
+    "宝石选择需避开对手的异常收益机制（无极圣武、帝皇铠甲、镇世神岳·玄武、琉梦等）：控场宝石不再通用；输出位优先威力/爆伤/强能/追命，属性位优先攻/特攻+1或真伤，关键先手/必中位可带疾风/迅雷/真目，高概率基础控可用秘咒补满。",
+    "特性默认优先常态白值特性（物攻强袭、特攻精神、肉盾坚硬、低命中精准）；瞬杀与被动异常在咤克斯/琉梦/无极圣武等环境易被反制，极渊 DS-001 等特殊机制除外。",
+    "面板上常规输出尽量保证体力 ≥ 1000 以规避天堂极龙兽等魂印削减；圣甲·盖亚、不灭地威·萨瑞卡必须压防；蓓丽安特 ≥ 1059 体、湮灭之主·咤克斯常卡 1152 体等阈值按当期环境微调。",
+    "本表为自动生成快照：默认配置与人工建议统一源为 simulator/spirit-loadouts.json；技能与魂印判定见 docs/mechanics-reference/monsters/。"
+  ],
+  "spirits": {
+    "3056": {
+      "id": 3056,
+      "name": "圣甲·盖亚",
+      "moves": {
+        "regular": [
+          19366,
+          24779,
+          24780,
+          19368
+        ],
+        "fifth": 19369
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 24780,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "press_def",
+        "allowedArchetypes": [
+          "press_def"
+        ],
+        "constraints": {
+          "critPct": 0
+        }
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 0,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "破阵猛攻",
+        "build": "爆攻压防（固执，二/三角印）",
+        "gear": "**刻印与套装**：使用**二角/三角攻击体力刻印**故意压低双防面板，确保敌方高红一击必杀机盖从而触发“真伤弹死+1 血反杀”；注意在 `皇御`（受击回血）或 `毒液/笑傲` 下计算好与穿免死精灵的对抗。；**宝石/特性/抗性**：`狂绝冲撞` 绑定**威力/固定伤害宝石**（1 血翻倍反杀），`天威凛怒拳` 威力宝石；特性**强袭**；**切忌刷暴击抗性**（暴击抗性会减少被暴击时的弹伤量！）。",
+        "note": "必须压防确保被致死反弹真伤"
+      }
+    },
+    "3291": {
+      "id": 3291,
+      "name": "瀚宇星皇",
+      "moves": {
+        "regular": [
+          30376,
+          25294,
+          25295,
+          30380
+        ],
+        "fifth": 30381
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "xinghuang_shield_bulk",
+        "allowedArchetypes": [
+          "xinghuang_shield_bulk",
+          "bulk"
+        ]
+      },
+      "gems": {
+        "30380": 1800205
+      },
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "疲惫",
+        "secondary": "麻痹"
+      },
+      "characteristic": "jianying"
+    },
+    "3311": {
+      "id": 3311,
+      "name": "圣光灵神",
+      "moves": {
+        "regular": [
+          38633,
+          29506,
+          29507,
+          38634
+        ],
+        "fifth": 38635
+      },
+      "alternatives": [
+        30469
+      ],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29506,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体 / 攻速（固执/开朗）",
+        "gear": "**宝石/特性/抗性**：`众我的凯歌` / `盛凌` 威力宝石，`诸魔挽章` 攻击+1；特性**强袭 / 坚硬**；抗性 **55 睡眠 + 18 害怕**（切忌和 `圣光灵神SP` 同包）。",
+        "note": "复活两回合翻倍+神途之熠叠加"
+      }
+    },
+    "3407": {
+      "id": 3407,
+      "name": "格劳恩斯",
+      "moves": {
+        "regular": [
+          38407,
+          25584,
+          29361,
+          38408
+        ],
+        "fifth": 38409
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "gelaonsi_press_hp",
+        "allowedArchetypes": [
+          "gelaonsi_press_hp"
+        ],
+        "constraints": {
+          "forbiddenPrimaryRes": [
+            "麻痹",
+            "焚烬"
+          ],
+          "forbiddenSecondaryRes": [
+            "麻痹",
+            "焚烬"
+          ]
+        }
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": "jianying"
+    },
+    "3414": {
+      "id": 3414,
+      "name": "混沌魔君索伦森",
+      "moves": {
+        "regular": [
+          30992,
+          25604,
+          25605,
+          30994
+        ],
+        "fifth": 30995
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen"
+    },
+    "3425": {
+      "id": 3425,
+      "name": "圣灵守护奥斯卡",
+      "moves": {
+        "regular": [
+          38525,
+          25635,
+          25636,
+          31056
+        ],
+        "fifth": 37198
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 31056,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体 / 攻速（固执）",
+        "gear": "**宝石/特性/抗性**：`星界圣令`/`圣元遗光阵` 威力宝石，`荣耀战歌` 攻击+1；特性**坚硬 / 强袭**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "带圣元遗光阵时魂印 100% 使对手属性技无效"
+      }
+    },
+    "3432": {
+      "id": 3432,
+      "name": "柯尔霍德",
+      "moves": {
+        "regular": [
+          38551,
+          25652,
+          29465,
+          38552
+        ],
+        "fifth": 38553
+      },
+      "alternatives": [
+        25653
+      ],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体 / 攻速（固执/开朗）",
+        "gear": "**宝石/特性/抗性**：`雾影界天` / `王·融冬诉死` 配**威力/强能宝石**，`丧月之夜` 攻击+1；特性**强袭/坚硬**；抗性 **55 害怕 + 18 睡眠 + 10 冰封**（注：官方已校准柯尔霍德不受`帝皇之戎`“盖”结算干扰）。",
+        "note": "转移附属异常+弥沦之镜高续航"
+      }
+    },
+    "3507": {
+      "id": 3507,
+      "name": "冥王·苍月影",
+      "moves": {
+        "regular": [
+          36573,
+          25848,
+          25849,
+          36574
+        ],
+        "fifth": 31481
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "麻痹"
+      },
+      "characteristic": "qiangxi"
+    },
+    "3516": {
+      "id": 3516,
+      "name": "混沌地王莱茵哈特",
+      "moves": {
+        "regular": [
+          38008,
+          29102,
+          25873,
+          38009
+        ],
+        "fifth": 38010
+      },
+      "alternatives": [
+        31524,
+        25872,
+        31528,
+        31526,
+        31529
+      ],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29102,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "亡灵律动",
+        "build": "爆盾（顽皮/慎重）/ 盾体",
+        "gear": "**宝石/特性/抗性**：`冥府真诰` / `王·伏尸沓岳` 传统带控场宝石或换**攻击+1 / 威力 / 活力保留宝石**；特性**坚硬**最优；抗性 **55 睡眠 + 18 害怕 + 10 疲惫**。",
+        "note": "高双防 141 配合 400 盾炸粉"
+      }
+    },
+    "3524": {
+      "id": 3524,
+      "name": "乔列尼德",
+      "moves": {
+        "regular": [
+          38074,
+          29142,
+          25892,
+          38075
+        ],
+        "fifth": 38076
+      },
+      "alternatives": [
+        25893
+      ],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 29142,
+          "stoneMoveId": 903001,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 1,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 29142,
+          "stoneMoveId": 902501,
+          "default": false,
+          "note": "top_counter"
+        },
+        {
+          "slot": 1,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29142,
+          "stoneMoveId": 907001,
+          "default": false,
+          "note": "prior"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "",
+        "build": "攻速体（固执/开朗）",
+        "gear": "**宝石/特性/抗性**：`龙寤揭天` 不可用逆命/部分增威（可用**威力/爆伤/真伤宝石**）、`衔烛启曙` 威力宝石、`王·御古夷庚` 攻击+1；特性**强袭**；抗性 **55 睡眠 + 18 害怕**。",
+        "note": "同类型连点回 PP 先+1，异类型切换回 1/3 血"
+      }
+    },
+    "3541": {
+      "id": 3541,
+      "name": "魔灵王·斯摩亚蒂",
+      "moves": {
+        "regular": [
+          31661,
+          29016,
+          25940,
+          31663
+        ],
+        "fifth": 38372
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29016,
+          "stoneMoveId": 907011,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "魔网恢恢；黑暗无边/技能石",
+        "build": "速体/爆速（胆小，体$\\ge 1000$）",
+        "gear": "**宝石/特性/抗性**：`荒芜之诏`/`鬼刀封灵` 特攻+1 宝石、`逝者冥音` 真目宝石（95 命中略演）、`摄魄令` 威力宝石；特性**精神**（次选坚硬）；抗性 **55 害怕 + 18 睡眠 + 10 冰封**。",
+        "note": "首次登场必无效+消回合害怕；高血免断"
+      }
+    },
+    "3550": {
+      "id": 3550,
+      "name": "天启帝君",
+      "moves": {
+        "regular": [
+          31577,
+          25898,
+          25899,
+          31581
+        ],
+        "fifth": 31582
+      },
+      "alternatives": [
+        31580
+      ],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 25898,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 1,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 25898,
+          "stoneMoveId": 903001,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "灵魂救赎",
+        "build": "盾体（顽皮/慎重）/ 攻体",
+        "gear": "**刻印与宝石**：双体一盾或双盾一体（如北冥无间/九霄之灵/V8 盾体）；`天地尽灭` 威力宝石、`天君启示录` 威力宝石、`终焉时刻`/`轮回之狱` 攻击+1 或真实伤害宝石；特性**坚硬**（首选）或**瞬杀**；抗性 **55 害怕**（帝君魂免常规异常，主要防无视魂免的被动异常/害怕，在无极环境慎用低概率宝石）。",
+        "note": "首发/中切压背包神器"
+      }
+    },
+    "3577": {
+      "id": 3577,
+      "name": "光之惩戒·英卡洛斯",
+      "moves": {
+        "regular": [
+          31844,
+          26031,
+          26032,
+          31846
+        ],
+        "fifth": 31847
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi"
+    },
+    "3586": {
+      "id": 3586,
+      "name": "战之狂热·英卡洛斯",
+      "moves": {
+        "regular": [
+          31894,
+          26056,
+          26057,
+          38119
+        ],
+        "fifth": 31897
+      },
+      "alternatives": [
+        31896,
+        31837,
+        31895
+      ],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 38119,
+          "stoneMoveId": 903001,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 1,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 26056,
+          "stoneMoveId": 903001,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体爆体（固执/慎重）",
+        "gear": "**宝石/特性/抗性**：`虐饕伏苍斩`/`赤华断刃` 威力宝石、`血色风暴`/`战之狂热` 攻击+1；特性**回神 / 坚硬**（魂印已自带全免异常，无需控场抗性，可全拉红抗或冷门弱化抗）。",
+        "note": "高抗减免+受击触发圣战祝福两命"
+      }
+    },
+    "3613": {
+      "id": 3613,
+      "name": "芳馨·茉蕊儿",
+      "moves": {
+        "regular": [
+          37193,
+          28646,
+          26131,
+          37194
+        ],
+        "fifth": 37195
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": "jianying"
+    },
+    "3637": {
+      "id": 3637,
+      "name": "不灭地威·萨瑞卡",
+      "moves": {
+        "regular": [
+          32175,
+          26194,
+          26195,
+          32177
+        ],
+        "fifth": 32178
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "press_def",
+        "allowedArchetypes": [
+          "press_def"
+        ],
+        "constraints": {
+          "critPct": 0
+        }
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 0,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "不动神威",
+        "build": "攻体**压防**（固执，二/三角印）",
+        "gear": "**宝石/特性/抗性**：`尖角突袭`/`X·天罡碎岩` 威力宝石，`斗志激昂` 攻击+1；特性**强袭 / 坚硬（慎用高减伤）**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "压防确保吃红 $>340/350$ 回满血"
+      }
+    },
+    "3673": {
+      "id": 3673,
+      "name": "艾夏拉",
+      "moves": {
+        "regular": [
+          32340,
+          26274,
+          26275,
+          32336
+        ],
+        "fifth": 32341
+      },
+      "alternatives": [
+        32339
+      ],
+      "skillStones": [
+        {
+          "slot": 0,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 26274,
+          "stoneMoveId": 902511,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 0,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 26274,
+          "stoneMoveId": 903011,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingzhun",
+      "guide": {
+        "altMoves": "电/自然/超能石-S",
+        "build": "攻体爆攻 / 盾体（保守）",
+        "gear": "**宝石/特性/抗性**：**`净灵咒` 绑 5 级秘咒宝石**（80% 睡眠升至 100% 且穿 18% 副抗，已在 `simulator/gems.test.mjs` 验证 30/30 命中！）、`灵剑封魂`/技能石绑威力/绝命宝石；特性**精神 / 精准**（净灵咒 93 命中）；主抗性**必刷 55 睡眠**（打内战），副抗 18 疲惫/害怕。",
+        "note": "✅ `灵剑封魂`已支持并设为默认（技能石后选）"
+      }
+    },
+    "3711": {
+      "id": 3711,
+      "name": "圣光莫妮卡",
+      "moves": {
+        "regular": [
+          38317,
+          26358,
+          29299,
+          38318
+        ],
+        "fifth": 38319
+      },
+      "alternatives": [
+        32517,
+        26359,
+        32518,
+        25442,
+        32519
+      ],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 38318,
+          "stoneMoveId": 902511,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 3,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 38318,
+          "stoneMoveId": 907011,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体（保守）/ 适度补速",
+        "gear": "**刻印与宝石**：双九霄之灵 + 和平星-双子座（或双体一攻）；`拈花一笑` 必绑**秘咒宝石**（80% 睡眠拉到 100% 必中），`繁嚣此寂` 特攻+1 宝石，`万籁悦性` 威力宝石。；**特性/抗性**：**精神 / 坚硬**；抗性 **55 睡眠 + 18 害怕**。",
+        "note": "中切回队友PP叠琼华与宁界之律"
+      }
+    },
+    "3739": {
+      "id": 3739,
+      "name": "玛洛迪斯",
+      "moves": {
+        "regular": [
+          32662,
+          26425,
+          29211,
+          32664
+        ],
+        "fifth": 32665
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk",
+        "allowedArchetypes": [
+          "bulk",
+          "atk_hp_hp"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying"
+    },
+    "3740": {
+      "id": 3740,
+      "name": "怒涛·沧岚",
+      "moves": {
+        "regular": [
+          37806,
+          28972,
+          37807,
+          26427
+        ],
+        "fifth": 37808
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "王·碧海潮生/神秘石",
+        "build": "特攻体力 / 速体（保守/胆小）",
+        "gear": "**宝石/特性/抗性**：`洛渚凌波`/`王·澥宇浮岚` 威力/真实伤害宝石，`水月幽溟` 特攻+1；特性**精神 / 坚硬**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "持盾先+1叠永恒之水，失盾 0PP 叠蚀砚之泪"
+      }
+    },
+    "3741": {
+      "id": 3741,
+      "name": "上古魔尊·库贝萨",
+      "moves": {
+        "regular": [
+          32670,
+          29246,
+          22193,
+          26430
+        ],
+        "fifth": 32673
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "恒古噬灵",
+        "build": "盾体（顽皮/慎重）/ 攻体",
+        "gear": "**宝石/特性/抗性**：`横扫大荒`/`魔·暴虐无道` 威力宝石，`上古魔尊` 攻击+1；特性**坚硬 / 强袭**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "带 `荒予咒缚` 改魂印并升级 `符文咒印`"
+      }
+    },
+    "3788": {
+      "id": 3788,
+      "name": "混元天尊",
+      "moves": {
+        "regular": [
+          32907,
+          26542,
+          26543,
+          32911
+        ],
+        "fifth": 32912
+      },
+      "alternatives": [
+        26541,
+        32910,
+        32909
+      ],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "缚灵之翼",
+        "build": "盾体 / 攻盾体 / 爆攻（固执/慎重）",
+        "gear": "**宝石/特性/抗性**：`神泣` 威力/麻痹宝石、`天造草昧` 攻击+1、`虚空桎梏` 烧伤或真实伤害宝石；特性**坚硬 / 强袭**；抗性 **55 害怕 + 18 疲惫 + 10 冰封**。",
+        "note": "✅ 已同步为模拟器默认配招"
+      }
+    },
+    "3847": {
+      "id": 3847,
+      "name": "魂帝·天循道",
+      "moves": {
+        "regular": [
+          33205,
+          29011,
+          26687,
+          33207
+        ],
+        "fifth": 38455
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "恶念入梦；铸魂之心/技能石",
+        "build": "攻体 / 盾体 / 攻速（固执/开朗）",
+        "gear": "**宝石/特性/抗性**：`断邪疾刃`/`万物之逆旅` 威力宝石，`天道宁论` 攻击+1 宝石（若无极禁用时可绑麻痹宝石联动 `铸魂之心`）；特性**强袭 / 坚硬**（经典环境有阴森/带电，现慎用）；抗性 **55 睡眠/害怕 + 18 麻痹**。",
+        "note": "`roster` 用断邪+宁论+契约+逆旅+支骸"
+      }
+    },
+    "3886": {
+      "id": 3886,
+      "name": "冰魄·柯尔德",
+      "moves": {
+        "regular": [
+          37809,
+          28973,
+          37810,
+          26781
+        ],
+        "fifth": 37811
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd_atk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "麻痹"
+      },
+      "characteristic": "jianying"
+    },
+    "3896": {
+      "id": 3896,
+      "name": "伽玛星魂",
+      "moves": {
+        "regular": [
+          37872,
+          26809,
+          26810,
+          33462
+        ],
+        "fifth": 33463
+      },
+      "alternatives": [
+        33461
+      ],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 26809,
+          "stoneMoveId": 902501,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 3,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 33462,
+          "stoneMoveId": 902501,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "攻速体 / 攻体（固执/开朗）",
+        "gear": "**宝石/特性/抗性**：`二律背反` 威力宝石、`空间游离`/`伽玛觉醒` 攻击+1；特性**坚硬**；抗性 **55 睡眠/害怕**（高血先手怕睡眠，超频残血 1 血点 `二律背反` 可直接打出 70% 血差真伤 + 80% 体力粉伤直接反杀暴力暴击宠）。",
+        "note": "挡致死进超频，低体先+1 附 70% 血差真伤"
+      }
+    },
+    "3986": {
+      "id": 3986,
+      "name": "启灵元神",
+      "moves": {
+        "regular": [
+          33889,
+          27020,
+          27021,
+          33893
+        ],
+        "fifth": 33894
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk",
+        "allowedArchetypes": [
+          "bulk",
+          "hp_spd",
+          "atk_spd",
+          "atk_spd_atk",
+          "atk_hp",
+          "atk_hp_hp"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying"
+    },
+    "4000": {
+      "id": 4000,
+      "name": "薇尔诗",
+      "moves": {
+        "regular": [
+          38420,
+          29371,
+          38421,
+          38422
+        ],
+        "fifth": 38423
+      },
+      "alternatives": [
+        32106,
+        22638
+      ],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "虚空之遗/天辉圣印",
+        "build": "盾体卡520攻（坚硬）/ 裁决爆攻（精神）",
+        "gear": "**宝石/抗性**：`乐园之初诞` 或 `白皑之纷争` 绑**真实伤害宝石**联动 `沙海之萌芽`；主抗**睡眠/疲惫/害怕**。",
+        "note": "建议放 3/4 号位吃邻隔位联动"
+      }
+    },
+    "4004": {
+      "id": 4004,
+      "name": "圣光格劳瑞",
+      "moves": {
+        "regular": [
+          38471,
+          29412,
+          27066,
+          38472
+        ],
+        "fifth": 38473
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd",
+        "constraints": {
+          "forbiddenPrimaryRes": [
+            "麻痹"
+          ],
+          "forbiddenSecondaryRes": [
+            "麻痹"
+          ]
+        }
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": "jianying"
+    },
+    "4125": {
+      "id": 4125,
+      "name": "洪荒·列奥尼达",
+      "moves": {
+        "regular": [
+          38247,
+          29253,
+          38248,
+          27344
+        ],
+        "fifth": 38249
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi"
+    },
+    "4126": {
+      "id": 4126,
+      "name": "乌拉诺斯",
+      "moves": {
+        "regular": [
+          34594,
+          27347,
+          27348,
+          34598
+        ],
+        "fifth": 34599
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "神秘石-S/怒霆狂劈",
+        "build": "极速爆攻（胆小，254速）",
+        "gear": "**宝石/特性/抗性**：`无妄天雷` / 技能石绑**威力宝石**，`神主敕令` 可绑**疲惫/麻痹宝石**（无极环境注意退避）；特性**精神**；抗性 **55 冰封/睡眠**。",
+        "note": "主切退场传“神王血契”核心战术拐"
+      }
+    },
+    "4163": {
+      "id": 4163,
+      "name": "逆魂·佩特菲德",
+      "moves": {
+        "regular": [
+          34774,
+          27437,
+          27438,
+          34778
+        ],
+        "fifth": 34779
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": null
+    },
+    "4186": {
+      "id": 4186,
+      "name": "镇世·乔特鲁德",
+      "moves": {
+        "regular": [
+          38148,
+          38147,
+          29188,
+          29187
+        ],
+        "fifth": 37295
+      },
+      "alternatives": [
+        34897,
+        27496,
+        27497,
+        34899,
+        34898,
+        34900
+      ],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29188,
+          "stoneMoveId": 907011,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "万龙朝息/浴血奋战/虫石",
+        "build": "特攻体力（保守） / 速体",
+        "gear": "**刻印与套装**：双九霄之灵 + 梅之傲寒（圣战可用双圣战之鸿α + 秘之无踪），体力建议 $\\ge 1250$；皇御/晨曦神话 AH，裁决套亦可走爆攻。；**宝石/特性/抗性**：`玄羽悼唁` 威力宝石、`真血神湮` 真实伤害宝石（或特攻+1）、`王·龙予狂宴` 真实伤害宝石（或 `金鳞开天` 威力宝石）；特性**威严**（次选精神）；抗性 **55 害怕 + 18 睡眠 + 10 焚烬/烧伤**（切忌刷疲惫、臣服，与金祖重复）。",
+        "note": "`roster` 为金鳞+玄羽+真血+狂宴+荒合"
+      }
+    },
+    "4258": {
+      "id": 4258,
+      "name": "环·源",
+      "moves": {
+        "regular": [
+          35189,
+          27680,
+          27681,
+          35287
+        ],
+        "fifth": 38515
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": null
+    },
+    "4354": {
+      "id": 4354,
+      "name": "狂沙之主·萨特",
+      "moves": {
+        "regular": [
+          35788,
+          27923,
+          27924,
+          38118
+        ],
+        "fifth": 38348
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp",
+        "constraints": {
+          "requireOddHp": true
+        }
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "疲惫",
+        "secondary": "害怕"
+      },
+      "characteristic": "jingshen"
+    },
+    "4355": {
+      "id": 4355,
+      "name": "终末大天使",
+      "moves": {
+        "regular": [
+          35796,
+          27925,
+          27926,
+          35794
+        ],
+        "fifth": 35797
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "麻痹",
+        "secondary": "睡眠"
+      },
+      "characteristic": "jingshen"
+    },
+    "4358": {
+      "id": 4358,
+      "name": "杰特洛",
+      "moves": {
+        "regular": [
+          35809,
+          27933,
+          27934,
+          35813
+        ],
+        "fifth": 38358
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": "jingshen"
+    },
+    "4421": {
+      "id": 4421,
+      "name": "赤胆游龙·赵云",
+      "moves": {
+        "regular": [
+          36127,
+          36130,
+          28088,
+          36131
+        ],
+        "fifth": 36132
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi"
+    },
+    "4444": {
+      "id": 4444,
+      "name": "百罗鬼帝",
+      "moves": {
+        "regular": [
+          38382,
+          29345,
+          29346,
+          38383
+        ],
+        "fifth": 38384
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": null
+    },
+    "4468": {
+      "id": 4468,
+      "name": "始皇帝·嬴政",
+      "moves": {
+        "regular": [
+          36386,
+          28211,
+          28212,
+          36391
+        ],
+        "fifth": 36392
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": null
+    },
+    "4500": {
+      "id": 4500,
+      "name": "武心婵",
+      "moves": {
+        "regular": [
+          36633,
+          36635,
+          28327,
+          36634
+        ],
+        "fifth": 28328
+      },
+      "alternatives": [
+        36636,
+        36637
+      ],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "瓏灵·绯；蓝/红之初释",
+        "build": "特攻体力（保守）",
+        "gear": "**宝石/特性/抗性**：`瓏灵·缃` 绑麻痹/二代控（防无极环境可选其他），`玲·沧吟星海` 特攻+1、`瓏啸·绛` 威力宝石；特性**坚硬 / 精神**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "龙系享本系加成，散尽三色龙鳞解封第五"
+      }
+    },
+    "4510": {
+      "id": 4510,
+      "name": "卫岳",
+      "moves": {
+        "regular": [
+          28316,
+          28317,
+          36613,
+          36614
+        ],
+        "fifth": 28318
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "weiyue_dual_atk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "害怕",
+        "secondary": "睡眠"
+      },
+      "characteristic": "jianying"
+    },
+    "4554": {
+      "id": 4554,
+      "name": "圣谕邪魇",
+      "moves": {
+        "regular": [
+          36851,
+          28441,
+          28442,
+          36856
+        ],
+        "fifth": 36857
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "疲惫",
+        "secondary": "睡眠"
+      },
+      "characteristic": "jianying"
+    },
+    "4586": {
+      "id": 4586,
+      "name": "空元行者",
+      "moves": {
+        "regular": [
+          37004,
+          28535,
+          28534,
+          36998
+        ],
+        "fifth": 37005
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen"
+    },
+    "4599": {
+      "id": 4599,
+      "name": "灵巢之主·索杰德尔",
+      "moves": {
+        "regular": [
+          37083,
+          28583,
+          28584,
+          37087
+        ],
+        "fifth": 37088
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "suojie_atk_bulk",
+        "allowedArchetypes": [
+          "suojie_atk_bulk",
+          "atk_spd",
+          "atk_spd_atk",
+          "atk_hp",
+          "atk_hp_hp",
+          "bulk"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": "jianying"
+    },
+    "4622": {
+      "id": 4622,
+      "name": "希拓",
+      "moves": {
+        "regular": [
+          37218,
+          28659,
+          28660,
+          37221
+        ],
+        "fifth": 37222
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {
+        "28659": 1800016,
+        "28660": 1800016,
+        "37218": 1800016
+      },
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫",
+        "tertiary": "害怕"
+      },
+      "characteristic": "jianying"
+    },
+    "4643": {
+      "id": 4643,
+      "name": "蓓丽安特",
+      "moves": {
+        "regular": [
+          37349,
+          28722,
+          28723,
+          37352
+        ],
+        "fifth": 37353
+      },
+      "alternatives": [
+        28721,
+        37350,
+        37351
+      ],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 37352,
+          "stoneMoveId": 902511,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 28722,
+          "stoneMoveId": 907011,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "无垠天野",
+        "build": "攻体（保守，体$\\ge 1059$）",
+        "gear": "**宝石/特性/抗性**：**主抗性直接决定全队星执者免控类型**（推荐 **55 麻痹** 夷灭雷伊/腐蚀套，或 55 睡眠/害怕）；特性**精神 / 坚硬**。注意无极圣武在场时星执者转化砥砺会导致被挂威怯，需慎用同队或 ban 圣武。",
+        "note": "阵亡转星执者 4 回合全队控转星赐"
+      }
+    },
+    "4644": {
+      "id": 4644,
+      "name": "克雷弗德",
+      "moves": {
+        "regular": [
+          37354,
+          28725,
+          28726,
+          37357
+        ],
+        "fifth": 37358
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "麻痹",
+        "secondary": "疲惫"
+      },
+      "characteristic": null
+    },
+    "4648": {
+      "id": 4648,
+      "name": "星光·鲁斯王",
+      "moves": {
+        "regular": [
+          37383,
+          28738,
+          10020,
+          37387
+        ],
+        "fifth": 37381
+      },
+      "alternatives": [
+        28737,
+        37385
+      ],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "害怕",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi"
+    },
+    "4661": {
+      "id": 4661,
+      "name": "无为觉者",
+      "moves": {
+        "regular": [
+          37458,
+          28780,
+          28781,
+          37459
+        ],
+        "fifth": 37460
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "wuwei_sum",
+        "allowedArchetypes": [
+          "wuwei_sum",
+          "atk_spd",
+          "atk_spd_atk",
+          "atk_hp",
+          "atk_hp_hp",
+          "bulk"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "疲惫",
+        "secondary": "害怕"
+      },
+      "characteristic": "jianying"
+    },
+    "4676": {
+      "id": 4676,
+      "name": "神觉·米斯蒂克",
+      "moves": {
+        "regular": [
+          37509,
+          28808,
+          28809,
+          37510
+        ],
+        "fifth": 37511
+      },
+      "alternatives": [
+        24837,
+        19476
+      ],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 37510,
+          "stoneMoveId": 907011,
+          "default": true,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "朽梦挽歌/神佛俱灭",
+        "build": "特攻体力（保守）",
+        "gear": "**宝石/特性/抗性**：`溃梦灵言` 威力宝石、`魂劫骇咒` 特攻+1、`心朽魂凋` 真实伤害/疲惫宝石；特性**精神 / 坚硬**；抗性 **55 睡眠 + 18 害怕/疲惫**。",
+        "note": "登场 2 回合封属，蚩庸之锁清空进攻 PP"
+      }
+    },
+    "4677": {
+      "id": 4677,
+      "name": "星辰万象·天启星魂",
+      "moves": {
+        "regular": [
+          37512,
+          37513,
+          37514,
+          37515
+        ],
+        "fifth": 28810
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "star_spec_bulk",
+        "allowedArchetypes": [
+          "star_spec_bulk",
+          "star_phys_bulk",
+          "star_pure_bulk"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "盾体叠盘（大胆/沉着）/ 压体攻盾换血",
+        "gear": "**宝石/特性**：`星澜` 绑**真实伤害宝石**（高保底补刀）、`星合` 绑**绝命/威力宝石**；特性**坚硬 / 精神 / 瞬杀**。",
+        "note": "与无极砥砺联动一回合直接开转"
+      }
+    },
+    "4712": {
+      "id": 4712,
+      "name": "龙琰",
+      "moves": {
+        "regular": [
+          28933,
+          28934,
+          28935,
+          37741
+        ],
+        "fifth": 28937
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "龙契·染；龙契·损/龙契·蛊",
+        "build": "盾体/慢速盾体（沉着/大胆）",
+        "gear": "**宝石/特性/抗性**：`龙契·临`/`龙契·醒` 等可绑**真实伤害/特攻+1**或控场宝石；特性**坚硬**最优；抗性 **55 睡眠 + 18 疲惫**。",
+        "note": "奇偶属性触发虐龙古咒；龙契葬强力送死传盔"
+      }
+    },
+    "4717": {
+      "id": 4717,
+      "name": "原始黑洞·尤纳斯",
+      "moves": {
+        "regular": [
+          37749,
+          28941,
+          37751,
+          28942
+        ],
+        "fifth": 37752
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": null
+    },
+    "4732": {
+      "id": 4732,
+      "name": "闪光皮神",
+      "moves": {
+        "regular": [
+          37812,
+          28976,
+          28977,
+          37813
+        ],
+        "fifth": 37815
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying"
+    },
+    "4749": {
+      "id": 4749,
+      "name": "对神兵器肯扎特",
+      "moves": {
+        "regular": [
+          37881,
+          29025,
+          29026,
+          37882
+        ],
+        "fifth": 37883
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "疲惫",
+        "secondary": "睡眠",
+        "tertiary": "害怕"
+      },
+      "characteristic": "qiangxi"
+    },
+    "4761": {
+      "id": 4761,
+      "name": "琉梦",
+      "moves": {
+        "regular": [
+          37928,
+          29055,
+          29056,
+          37929
+        ],
+        "fifth": 37930
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {
+        "29055": 1800106,
+        "29056": 1800106,
+        "37928": 1800106
+      },
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying"
+    },
+    "4762": {
+      "id": 4762,
+      "name": "湮灭之主·咤克斯",
+      "moves": {
+        "regular": [
+          37912,
+          29047,
+          29048,
+          37913
+        ],
+        "fifth": 37914
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "bulk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "速体（胆小/卡1152体）/ 速盾体",
+        "gear": "**宝石/特性/抗性**：`劫数·限界归无` 威力宝石、`崩解·万念劫灰` 特攻+1 宝石、`沉寂·永夜悼亡` 疾风宝石（或 `无限·虚数湮灭` 真目宝石）；特性**坚硬**（自己绝不刷瞬杀）；抗性 **55 疲惫 + 18 害怕 + 10 诅咒**。",
+        "note": "废除第五瞬间叠满咒怨秒杀"
+      }
+    },
+    "4766": {
+      "id": 4766,
+      "name": "灭战神决·盖亚",
+      "moves": {
+        "regular": [
+          37909,
+          29045,
+          29046,
+          37910
+        ],
+        "fifth": 37911
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29046,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体爆体（固执）/ 攻速",
+        "gear": "**宝石/特性/抗性**：`战·破元归衍`/`战神·破天闪` 威力宝石，`战·归真复元` 攻击+1 宝石；特性**强袭**或**坚硬**；抗性 **55 睡眠/害怕 + 18 疲惫**。",
+        "note": "正逆武道切换实现挡伤与双倍混伤"
+      }
+    },
+    "4797": {
+      "id": 4797,
+      "name": "极渊DS-001",
+      "moves": {
+        "regular": [
+          38018,
+          29107,
+          29108,
+          38019
+        ],
+        "fifth": 38020
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29108,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "zhanli",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体（固执）/ 盾体",
+        "gear": "**特性（灵魂！）**：极渊的强度极大绑定特性——**颤栗/静电**（登场 2 回合 100% 主动毒穿透常规魂免/弹控，逼切大师）、**阴森/带电**（2 回合受物攻 100% 被动毒）、**瞬杀**（无咤环境下登场 2 回合必瞬）或 **回神**（连吃免死）。但面对**无极圣武**时需注意 `亮节` 与 `掉层` 交互。；**宝石/抗性**：`极渊·荡世` 威力宝石、`极渊·帝丧` 攻击+1 宝石；抗性主**睡眠/害怕**。",
+        "note": "依赖颤栗/静电/瞬杀/回神特化特性"
+      }
+    },
+    "4800": {
+      "id": 4800,
+      "name": "无极圣武",
+      "moves": {
+        "regular": [
+          38086,
+          29149,
+          29150,
+          38087
+        ],
+        "fifth": 38088
+      },
+      "alternatives": [
+        38103,
+        29160,
+        38104
+      ],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 29150,
+          "stoneMoveId": 903001,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 1,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29149,
+          "stoneMoveId": 907001,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "wuji_twocorner",
+        "allowedArchetypes": [
+          "wuji_twocorner",
+          "atk_spd",
+          "atk_spd_atk",
+          "atk_hp",
+          "atk_hp_hp",
+          "bulk"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "振武扶危/电石-S/次元石",
+        "build": "攻体爆攻（固执） / 攻速爆攻",
+        "gear": "**宝石/特性/抗性**：`鋭武铭戈` / `虚极拓世` 配**威力宝石**（不建议控场宝石，不仅掉层还会打乱亮节）；特性**强袭**（绝对禁止被动异常特性）；抗性视联防需求配置。",
+        "note": "需注意全队不带 $\\le 50\\%$ 异常特性防掉层"
+      }
+    },
+    "4808": {
+      "id": 4808,
+      "name": "讳迹·米修莉",
+      "moves": {
+        "regular": [
+          38053,
+          29127,
+          29128,
+          38054
+        ],
+        "fifth": 38055
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "害怕"
+      },
+      "characteristic": "qiangxi"
+    },
+    "4840": {
+      "id": 4840,
+      "name": "霞冠·星礼",
+      "moves": {
+        "regular": [
+          38161,
+          29197,
+          29198,
+          38162
+        ],
+        "fifth": 38163
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "害怕",
+        "secondary": "睡眠"
+      },
+      "characteristic": "jingshen"
+    },
+    "4853": {
+      "id": 4853,
+      "name": "梅赫维特",
+      "moves": {
+        "regular": [
+          29215,
+          38171,
+          29216,
+          38172
+        ],
+        "fifth": 38173
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "害怕",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen"
+    },
+    "4903": {
+      "id": 4903,
+      "name": "帝录天锋",
+      "moves": {
+        "regular": [
+          38391,
+          29351,
+          29352,
+          38392
+        ],
+        "fifth": 38393
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29352,
+          "stoneMoveId": 907011,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 1,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 29351,
+          "stoneMoveId": 903011,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp",
+        "constraints": {
+          "requireOddHp": true
+        }
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen",
+      "guide": {
+        "altMoves": "法咒共鸣斩",
+        "build": "攻体（保守，体$\\ge 1123$）",
+        "gear": "**宝石（质变关键！）**：**`敕赦千铭` 必绑 5 级追命宝石**！按“魂印 0 红吸 100% $\\rightarrow$ 晨曦粉 $\\rightarrow$ 追命 20% 粉”结算顺序，即便打出 0 红也能达到 `84.5% + 16.9% = 101.4%` 必然斩杀线，实现强杀白龙/锁伤；`锋毫浸血雨` 绑威力宝石、`喰锋引录` 特攻+1。；**特性/抗性**：**强袭/精神**；抗性视常见天敌配 55 睡眠/害怕（免疲惫视情况）。",
+        "note": "敕赦千铭绑追命 V 实现 0 红斩杀"
+      }
+    },
+    "4911": {
+      "id": 4911,
+      "name": "星光·艾欧丽娅",
+      "moves": {
+        "regular": [
+          38417,
+          29369,
+          29370,
+          38418
+        ],
+        "fifth": 38419
+      },
+      "alternatives": [
+        25563
+      ],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 38418,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体 / 攻速（固执/开朗）",
+        "gear": "**宝石/特性/抗性**：`冰语`/`歼世灭尽的隆冬` 威力宝石、`苍色冰原` 攻击+1；特性**坚硬 / 强袭**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "高体回 PP、低体先+1，残局锁1血扣速"
+      }
+    },
+    "4921": {
+      "id": 4921,
+      "name": "天堂极龙兽",
+      "moves": {
+        "regular": [
+          38450,
+          29390,
+          29391,
+          38451
+        ],
+        "fifth": 38452
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫",
+        "tertiary": "害怕"
+      },
+      "characteristic": null
+    },
+    "4930": {
+      "id": 4930,
+      "name": "帝皇铠甲",
+      "moves": {
+        "regular": [
+          38483,
+          29419,
+          29420,
+          38484
+        ],
+        "fifth": 38485
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体（固执）",
+        "gear": "**宝石/特性/抗性**：`五圣必杀` 威力宝石、`五影必杀` 攻击+1、`乾坤极光` 威力/真伤宝石；特性**强袭**；抗性 **55 睡眠 + 18 害怕 + 10 疲惫**。",
+        "note": "场下挂五行印记，登场断回合臣服控"
+      }
+    },
+    "4942": {
+      "id": 4942,
+      "name": "极度冰凌·阿克希亚",
+      "moves": {
+        "regular": [
+          38522,
+          29444,
+          29445,
+          38523
+        ],
+        "fifth": 38524
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {
+        "38523": 1800205
+      },
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "害怕",
+        "secondary": "睡眠"
+      },
+      "characteristic": "jingshen"
+    },
+    "4946": {
+      "id": 4946,
+      "name": "万霆神律·雷伊",
+      "moves": {
+        "regular": [
+          38536,
+          29455,
+          29456,
+          38537
+        ],
+        "fifth": 38538
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 1,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 29455,
+          "stoneMoveId": 902501,
+          "default": true,
+          "note": "top_overall"
+        }
+      ],
+      "build": {
+        "archetype": "atk_spd"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "攻盾体 / 攻体（固执）",
+        "gear": "**宝石/特性/抗性**：`雷·裂阳圣耀` 绑**强能/真实伤害宝石**（防止高红跳不掉帝皇之戎），`雷·传承怒意` 攻击+1，`雷·万鸣天锻` 攻击+1/固伤宝石，`雷·寰宇涤魔` 威力宝石；特性**坚硬 / 强袭**；抗性 **55 麻痹**（内战必带）。",
+        "note": "四技全带“雷”字触发辰律与麻痹/70%吸血"
+      }
+    },
+    "4947": {
+      "id": 4947,
+      "name": "不灭战魂·盖亚",
+      "moves": {
+        "regular": [
+          38539,
+          29457,
+          29458,
+          38540
+        ],
+        "fifth": 38541
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "害怕",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi"
+    },
+    "4950": {
+      "id": 4950,
+      "name": "帝皇之戎",
+      "moves": {
+        "regular": [
+          38566,
+          29466,
+          29467,
+          38567
+        ],
+        "fifth": 38568
+      },
+      "alternatives": [
+        38565,
+        38569
+      ],
+      "skillStones": [
+        {
+          "slot": 2,
+          "stoneKey": "jixie_s",
+          "replacesMoveId": 29467,
+          "stoneMoveId": 903001,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 2,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 29467,
+          "stoneMoveId": 907001,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "atk_spd_atk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "qiangxi",
+      "guide": {
+        "altMoves": "卫·极光圣芒/凌·霰雪绝霜",
+        "build": "攻体 / 攻速 / 双攻混搭",
+        "gear": "**宝石（《烟花噫冷丶》第 67 期实测推荐）**：**双真伤 + 一追命**——`御·幻羽神涤` 绑**真实伤害宝石**（帮物攻流凑满 300 混伤触发副位硬控！）、`宇·列卿如阳` 绑**真实伤害宝石**、`钺·破夜黎明` 绑**追命宝石**；特性**强袭**；抗性 **55 麻痹 + 55 疲惫**（内战与防雷伊）。",
+        "note": "姐主形态 300 混伤硬控配真伤宝石"
+      }
+    },
+    "4971": {
+      "id": 4971,
+      "name": "黄月英",
+      "moves": {
+        "regular": [
+          38662,
+          29528,
+          29529,
+          38663
+        ],
+        "fifth": 38664
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "盾体/体速/攻体（保守）",
+        "gear": "**宝石/特性/抗性**：`泄机`/`墨录涕零心` 威力或真实伤害宝石，`贤音和寡` 特攻+1；特性**坚硬 / 精神**；抗性 **55 睡眠 + 18 疲惫/害怕**。",
+        "note": "天机/洞天机/变天机非同系免疫与强制触发"
+      }
+    },
+    "4995": {
+      "id": 4995,
+      "name": "镇世神岳·玄武",
+      "moves": {
+        "regular": [
+          38548,
+          29463,
+          29464,
+          38549
+        ],
+        "fifth": 38550
+      },
+      "alternatives": [],
+      "skillStones": [
+        {
+          "slot": 3,
+          "stoneKey": "shenmi_s",
+          "replacesMoveId": 38549,
+          "stoneMoveId": 907001,
+          "default": true,
+          "note": "top_overall"
+        },
+        {
+          "slot": 3,
+          "stoneKey": "dian_s",
+          "replacesMoveId": 38549,
+          "stoneMoveId": 902501,
+          "default": false,
+          "note": "top_counter"
+        }
+      ],
+      "build": {
+        "archetype": "bulk",
+        "allowedArchetypes": [
+          "bulk"
+        ]
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "shunsha",
+      "guide": {
+        "altMoves": "",
+        "build": "爆盾防体（顽皮，五角双防印）",
+        "gear": "**宝石/特性/抗性**：`百烈万军破` 威力宝石、`狭间神识` 攻击+1、`质点仪式` 真实伤害/活力消耗宝石（无极环境下不带控场宝石）；特性**坚硬 / 瞬杀**；抗性 **55 麻痹**（防雷伊）。",
+        "note": "双防 15% 转四维，百烈万军破双防/护盾转攻"
+      }
+    },
+    "5000": {
+      "id": 5000,
+      "name": "圣灵谱尼",
+      "moves": {
+        "regular": [
+          31140,
+          25678,
+          31141,
+          25679
+        ],
+        "fifth": 31143
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jingshen"
+    },
+    "13311": {
+      "id": 13311,
+      "name": "圣光灵神SP",
+      "moves": {
+        "regular": [
+          38624,
+          29502,
+          29503,
+          38625
+        ],
+        "fifth": 38626
+      },
+      "alternatives": [],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_spd_atk"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "",
+        "build": "攻体 / 盾体（固执）",
+        "gear": "`承影`/`诛魔破维阵` 威力宝石，`驱魇逐邪` 攻击+1；特性**强袭 / 坚硬**",
+        "note": "与 3311 共用席位；全队分享神魂之器穿免"
+      }
+    }
+  }
+}
