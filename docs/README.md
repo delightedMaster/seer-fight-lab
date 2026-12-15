@@ -9,12 +9,12 @@
 ```text
 docs/
 ├── README.md                  # 本目录总索引
-├── mechanics-reference/       # 【核心】战斗时点、术语一览、套装与精灵时点文档（80 篇：30 篇 mindmaps 转录 + 50 篇解包/攻略交叉验证精灵）
+├── mechanics-reference/       # 【核心】战斗时点、术语一览、套装与精灵时点文档（90 篇：30 篇 mindmaps 转录 + 60 篇解包/攻略交叉验证精灵）
 │   ├── README.md
 │   ├── timings/               # 完整版 & 简化版回合时点一览（2 篇）
 │   ├── glossary/              # 术语一览 一～十（11 篇）
 │   ├── suits/                 # 巅峰核心套装机制时点（2 篇）
-│   └── monsters/              # 65 只巅峰核心精灵魂印/技能时点详解（15 篇思维导图转录 + 50 篇解包/攻略补齐）
+│   └── monsters/              # 75 只巅峰核心精灵魂印/技能时点详解（15 篇思维导图转录 + 60 篇解包/攻略补齐）
 ├── design/                    # 模拟器、回合绑定、魂印框架与策略求解器设计文档（6 篇）
 ├── research/                  # 客户端逆向、MW 核对、社区项目调研与代码审查（7 篇）
 ├── soul-batches/              # 历次魂印批次实现与单挑默认约定记录（16 篇）
@@ -29,12 +29,12 @@ docs/
 
 ## 1. 战斗机制与时点速查手册（`mechanics-reference/`）
 
-由 [mindmaps/](mindmaps/) 下 30 张高清思维导图逐条转录，并基于客户端解包数据与网络最新攻略交叉验证补齐至 65 只巅峰核心精灵，方便引擎开发与规则对齐：
+由 [mindmaps/](mindmaps/) 下 30 张高清思维导图逐条转录，并基于客户端解包数据与网络最新攻略交叉验证补齐至 75 只巅峰核心精灵，方便引擎开发与规则对齐：
 - **总入口**：[战斗机制与时点速查手册索引](mechanics-reference/README.md)
 - **核心时点**：[时点一览](mechanics-reference/timings/时点一览.md) · [简化版时点一览](mechanics-reference/timings/简化版时点一览.md)
 - **套装机制**：[皇御神临战甲](mechanics-reference/suits/皇御神临战甲.md) · [影翼裁决](mechanics-reference/suits/影翼裁决.md)
 - **术语体系（11 篇）**：回血续航 / PP 与封印 / 技能无效 / 穿盔 / PVE / 变威力①② / 伤害类型 / 强弱化 / 增减伤 / 异常状态
-- **精灵时点（65 只）**：原有 15 只思维导图转录 + 新增 50 只客户端解包与攻略交叉验证精灵（覆盖 `meta-top20.json` #1～#65 全部精灵，详见 [索引](mechanics-reference/README.md)）
+- **精灵时点（75 只）**：原有 15 只思维导图转录 + 新增 60 只客户端解包与攻略交叉验证精灵（覆盖 `meta-top20.json` #1～#75 全部精灵，详见 [索引](mechanics-reference/README.md)）
 
 ---
 
