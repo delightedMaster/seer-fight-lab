@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
 /**
  * Spirit Characteristic (精灵特性) system for Seer Peak PvP.
  *
@@ -87,84 +90,14 @@ export const CHARACTERISTICS = Object.freeze({
   }),
 });
 
-/** Fixed Peak characteristics for all 36 meta monsters (+ 13311 圣光灵神SP). */
-export const FIXED_CHARACTERISTICS_36P = Object.freeze({
-  // Top 30 READY Peak roster
-  4186: 'jingshen',  // 镇世·乔特鲁德（特攻爆攻）
-  4766: 'qiangxi',   // 灭战神决·盖亚（物攻导图强袭）
-  3311: 'jianying',  // 圣光灵神（偏bulk坚硬）
-  13311: 'jianying', // 圣光灵神SP
-  4950: 'qiangxi',   // 帝皇之戎（物攻爆攻强袭）
-  4000: 'jianying',  // 薇尔诗（盾体导图坚硬）
-  3432: 'qiangxi',   // 柯尔霍德（攻体物攻强袭）
-  4946: 'jianying',  // 万霆神律·雷伊（bulk坚硬）
-  4800: 'qiangxi',   // 无极圣武（爆攻物攻强袭）
-  3788: 'qiangxi',   // 混元天尊（攻体物攻强袭）
-  3586: 'qiangxi',   // 战之狂热·英卡洛斯（用户拍板强袭）
-  3673: 'jingzhun',  // 艾夏拉（用户拍板精准，净灵咒93%×1.1→100%）
-  3516: 'jianying',  // 混沌地王莱茵哈特（炸盾导图必选坚硬）
-  3056: 'qiangxi',   // 圣甲·盖亚（严禁坚硬，选强袭）
-  4903: 'jingshen',  // 帝录天锋（攻70/特143特攻，选精神）
-  4930: 'qiangxi',   // 帝皇铠甲（导图强袭）
-  3847: 'qiangxi',   // 魂帝·天循道（严禁坚硬防卡300阈值，选强袭）
-  4500: 'jingshen',  // 武心婵（特攻精神）
-  3425: 'qiangxi',   // 圣灵守护奥斯卡（攻速物攻强袭）
-  3541: 'jingshen',  // 魔灵王·斯摩亚蒂（特攻导图精神）
-  4797: 'zhanli',    // 极渊DS-001（固定颤栗，算力乱流100%主动控）
-  4676: 'jianying',  // 神觉·米斯蒂克（攻略首选坚硬）
-  3550: 'jianying',  // 天启帝君（当前环境绝对主流坚硬）
-  3711: 'jingshen',  // 圣光莫妮卡（165特攻导图精神）
-  4911: 'jianying',  // 星光·艾欧丽娅（bulk坚硬）
-  4677: 'jianying',  // 星辰万象·天启星魂（盾体叠盘坚硬）
-  3896: 'jianying',  // 伽玛星魂（导图全套坚硬）
-  4995: 'shunsha',   // 镇世神岳·玄武（用户拍板瞬杀）
-  4643: 'jingshen',  // 蓓丽安特（导图精神）
-  4762: 'jianying',  // 湮灭之主·咤克斯（严禁瞬杀，选坚硬）
-  3524: 'qiangxi',   // 乔列尼德（导图强袭，吃5连击变威力）
-  // Batch 7 (+6 monsters = 36 total)
-  3637: 'qiangxi',   // 不灭地威·萨瑞卡（严禁坚硬防卡340/350阈值，选强袭）
-  3740: 'jianying',  // 怒涛·沧岚（联防/失盾扛伤坚硬）
-  4126: 'jingshen',  // 乌拉诺斯（极速特攻精神）
-  4712: 'jianying',  // 龙琰（全属性直伤，必选坚硬）
-  3741: 'jianying',  // 上古魔尊·库贝萨（盾体消耗坚硬）
-  4971: 'jianying',  // 黄月英（配合负先制50%减伤选坚硬）
-  // Batch 8 (+2 monsters = 39 total)
-  4947: 'qiangxi',   // 不灭战魂·盖亚（物攻爆攻强袭）
-  4661: 'jianying',  // 无为觉者（水桶六维站场坚硬）
-  // Batch 9 (+6 monsters = 45 total)
-  4599: 'jianying',  // 灵巢之主·索杰德尔（攻盾体坚硬）
-  3414: 'jingshen',  // 混沌魔君索伦森（特攻精神）
-  3613: 'jianying',  // 芳馨·茉蕊儿觉醒（攻盾体坚硬）
-  4421: 'qiangxi',   // 赤胆游龙·赵云（物攻强袭）
-  4354: 'jingshen',  // 狂沙之主·萨特进阶（特攻精神）
-  4554: 'jianying',  // 圣谕邪魇（盾体坚硬）
-  // Batch 10 (+7 monsters = 52 total)
-  5000: 'jingshen',  // 圣灵谱尼（特攻精神）
-  3577: 'qiangxi',   // 光之惩戒·英卡洛斯（物攻强袭）
-  3986: 'jianying',  // 启灵元神（盾体坚硬）
-  3739: 'jianying',  // 玛洛迪斯（树海盾体坚硬）
-  4808: 'qiangxi',   // 讳迹·米修莉（物攻强袭）
-  4125: 'qiangxi',   // 洪荒·列奥尼达进阶（物攻强袭）
-  4004: 'jianying',  // 圣光格劳瑞进阶（坚硬）
-  // Batch 12 (+8 monsters)
-  4749: 'qiangxi',   // 对神兵器肯扎特（物攻强袭）
-  3291: 'jianying',  // 瀚宇星皇（盾体坚硬）
-  4732: 'jianying',  // 闪光皮神（站场坚硬）
-  4942: 'jingshen',  // 极度冰凌·阿克希亚（特攻精神）
-  4586: 'jingshen',  // 空元行者（特攻精神）
-  3407: 'jianying',  // 格劳恩斯觉醒（压体攻盾坚硬）
-  4622: 'jianying',  // 希拓（站场叠战意坚硬）
-  4761: 'jianying',  // 琉梦（盾体坚硬）
-  4358: 'jingshen',  // 杰特洛（特攻精神）
-  3886: 'jianying',  // 冰魄·柯尔德（坚硬）
-  3507: 'qiangxi',   // 冥王·苍月影（强袭）
-  // Batch 14 (+5 sparring monsters = 75 total)
-  4510: 'jianying',  // 卫岳（双攻均衡高双防站场坚硬）
-  4840: 'jingshen',  // 霞冠·星礼（特攻精神）
-  4853: 'jingshen',  // 梅赫维特（特攻精神）
-  4355: 'jingshen',  // 终末大天使（特攻精神）
-  4648: 'qiangxi',   // 星光·鲁斯王（全技能必爆物攻强袭）
-});
+/** Default Peak characteristics loaded from simulator/spirit-loadouts.json (68 spirits with a curated characteristic; null/omitted stays unset). */
+const SPIRIT_LOADOUTS_PATH = fileURLToPath(new URL('../spirit-loadouts.json', import.meta.url));
+const SPIRIT_LOADOUTS = JSON.parse(fs.readFileSync(SPIRIT_LOADOUTS_PATH, 'utf8')).spirits ?? {};
+export const FIXED_CHARACTERISTICS_36P = Object.freeze(Object.fromEntries(
+  Object.values(SPIRIT_LOADOUTS)
+    .filter((entry) => entry?.characteristic)
+    .map((entry) => [Number(entry.id), entry.characteristic]),
+));
 
 export function characteristicById(id) {
   if (id == null || id === '') return null;

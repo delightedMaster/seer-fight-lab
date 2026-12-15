@@ -19,10 +19,10 @@
 
 ```mermaid
 flowchart TD
-    A["1. 核对 data/ 与机制手册"] --> B["2. 登记 simulator/meta-top20.json"]
+    A["1. 核对 data/ 与机制手册"] --> B["2. 登记 simulator/meta-top20.json<br/>并填写 simulator/spirit-loadouts.json 默认配置"]
     B --> C["3. 新建单精灵插件<br/>simulator/spirits/ID-slug.mjs<br/>并在 spirits/index.mjs 加 1 行 import"]
     C --> D["4. 跑齐自动化门禁 & 实机对拍<br/>audit:static / audit:meta / audit:live / npm test"]
-    D --> E["5. 可选：接入 RL & 实机 HUD<br/>rl/builds.mjs · encoder.mjs · translate.mjs"]
+    D --> E["5. 可选：接入 RL & 实机 HUD<br/>encoder.mjs · translate.mjs"]
 ```
 
 ### 文件改动清单
@@ -30,10 +30,11 @@ flowchart TD
 | 层级 | 文件路径 | 必选/可选 | 说明 |
 | --- | --- | --- | --- |
 | 名录 | `simulator/meta-top20.json` | **必选** | 登记精灵 ID、魂印 `effectIcon`、核心技能 `coreMoveIds`、限池与角色 |
+| 默认配置与配招建议 | `simulator/spirit-loadouts.json` | **必选（进池时填写）** | **单一事实来源**：4+1 默认配招、备选技能 `alternatives`、技能石 `skillStones`、刷法 `build.archetype`、宝石 `gems`、特性 `characteristic`、抗性 `resistance`，以及可选的 `guide` 人工建议文本。`rl/roster.mjs`、`rl/builds.mjs` 与 `simulator/equipment/characteristics.mjs` 直接读取该表 |
 | 单精灵插件 | `simulator/spirits/<id>-<slug>.mjs` | **必选** | 用 `defineSpirit` + `registerSpiritPlugin` 收拢该精灵全部逻辑 |
 | 插件入口 | `simulator/spirits/index.mjs` | **必选** | 追加 1 行 `import './<id>-<slug>.mjs';` |
 | 实机对拍与门禁 | `npm run audit:live` / `audit:static` / `audit:meta` | **必选** | 用实机抓包对拍与 6v6 fuzz 替代单精灵手写回归测试（见 [testing-policy.md](testing-policy.md)） |
-| RL / 实机 HUD | `rl/builds.mjs`、`rl/encoder.mjs`、`rl/translate.mjs` | 可选 | 若该精灵进入 RL 训练池或实机对拍，补充配装、FOW 观测与实机 `buff_id` 翻译 |
+| RL / 实机 HUD | `rl/encoder.mjs`、`rl/translate.mjs`（新增专属流派时再改 `rl/builds.mjs` 的 `BUILD_ARCHETYPES`） | 可选 | 若该精灵进入 RL 训练池或实机对拍，补充 FOW 观测与实机 `buff_id` 翻译；默认配装不再需要手改 `rl/builds.mjs` |
 
 ---
 
@@ -62,7 +63,7 @@ flowchart TD
   "name": "示例精灵",
   "soulId": "effectIcon:2200",
   "isAdv": 0,
-  "coreMoveIds": [39001, 39002, 39003, 39004, 39005],
+  "coreMoveIds": [39001, 39002, 39003, 39004, 39005, 39006],
   "limit": null,
   "tier": "限外",
   "batch": 15,
@@ -71,6 +72,76 @@ flowchart TD
 ```
 
 > **说明**：`audit:static`、`audit:meta`、`roster-fuzz-invariants.test.mjs` 都会动态读取 `meta-top20.json`，登记后无需手改任何测试精灵名单。
+>
+> **核心池 ↔ 陪练池切换**：只改 `meta-top20.json` 的 `role`（`core` / `sparring`）或覆盖文件 `simulator/wild-pool.json`，**不要**改 `simulator/spirit-loadouts.json`。陪练角色会锁定表内 `build.archetype`、`resistance`、`gems`（有则固定）等默认值；核心角色保留训练/演化空间。
+
+---
+
+### Step 2b：登记默认配置与配招建议（`simulator/spirit-loadouts.json`）
+
+`simulator/spirit-loadouts.json` 是 75 只巅峰精灵默认配置的**单一事实来源**；`docs/moveset-guide.md` 由它自动生成（禁止手改）。**进池前联网查到的最适合配招/养成配置，应写入 `spirits` 对象（key 为精灵 ID 字符串）：**
+
+```json
+"4999": {
+  "id": 4999,
+  "name": "示例精灵",
+  "moves": {
+    "regular": [39001, 39002, 39003, 39004],
+    "fifth": 39005
+  },
+  "alternatives": [39006],
+  "skillStones": [
+    {
+      "slot": 2,
+      "stoneKey": "shenmi_s",
+      "replacesMoveId": 39003,
+      "stoneMoveId": 907001,
+      "default": true,
+      "note": "top_overall"
+    }
+  ],
+  "build": {
+    "archetype": "atk_hp"
+  },
+  "gems": {},
+  "resistance": {
+    "fixedPct": 35,
+    "percentPct": 35,
+    "critPct": 35,
+    "primaryPct": 55,
+    "secondaryPct": 18,
+    "otherPct": 5,
+    "primary": "睡眠",
+    "secondary": "疲惫"
+  },
+  "characteristic": "qiangxi",
+  "guide": {
+    "altMoves": "备选技能A/神秘-S",
+    "build": "攻体（固执）",
+    "gear": "`技能名` 威力宝石；特性强袭；抗性 55 睡眠 + 18 疲惫",
+    "note": "一句话定位/联防备注"
+  }
+}
+```
+
+各字段约定：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `moves.regular` / `moves.fifth` | 是 | **默认 4+1 配招**：4 个普通技能 + 1 个第五技能 ID，均须属于该精灵在 `meta-top20.json` 的 `coreMoveIds` 且互不重复。`rl/roster.mjs` 优先读取表内配招 |
+| `alternatives` | 否 | 备选技能 ID 数组（同样须在 `coreMoveIds` 内），仅用于展示与后续调整 |
+| `skillStones` | 否 | 技能石变体数组：`slot` 为 0 基（0–3）普通技能槽，`stoneKey` 取 `shenmi_s` / `jixie_s` / `dian_s`，`replacesMoveId` 须为该槽当前技能，`stoneMoveId` 用 `moveStoneIdForMonster()` 生成，`default` 标记首选变体（最多一个），`note` 可记 `top_overall` / `top_counter` 等来源。当前 22 只的数据来自 `rl/loadout-presets-30p.json`；生成器会展示，RL 随机采样仍读取该 preset 文件 |
+| `build.archetype` | 是 | 默认刷法（性格/学习力/刻印）ID，须存在于 `rl/builds.mjs` 的 `BUILD_ARCHETYPES`（通用 5 套：`atk_spd`、`atk_spd_atk`、`atk_hp`、`atk_hp_hp`、`bulk`，以及已定义的专属流派）。`rl/builds.mjs` 的默认/陪练流派、宝石与抗性映射均由此表派生 |
+| `build.allowedArchetypes` | 否 | 核心池可训练流派白名单（覆盖通用 5 套）；陪练仍锁定 `build.archetype` |
+| `build.constraints` | 否 | 机制硬约束，如 `critPct`、`requireOddHp`、`forbiddenPrimaryRes`、`forbiddenSecondaryRes` 等 |
+| `gems` | 否 | 普通技能 → 宝石 ID 的默认绑定（最多 3 个，key 须为 `moves.regular` 中的槽位技能）；留空 `{}` 表示无固定宝石默认 |
+| `resistance` | 是 | 默认抗性：`primary` / `secondary`（及可选 `tertiary`）异常名 + 百分比字段（`fixedPct` / `percentPct` / `critPct` / `primaryPct` / `secondaryPct` / `otherPct`）；`rl/builds.mjs` 的默认抗性由此表派生 |
+| `characteristic` | 否 | 特性 ID（见 `simulator/equipment/characteristics.mjs` 的 `CHARACTERISTICS`），无默认时填 `null`；`defaultCharacteristicFor()` 从该表读取 |
+| `guide` | 建议填写 | 进池前联网查到的实战建议文本：`altMoves` / `build` / `gear` / `note`。填写后速查表优先展示人工建议；不填或字段为空时自动展示上方结构化默认配置 |
+
+- 修改表后运行 `npm run build:moveset-guide` 重新生成 `docs/moveset-guide.md`，并运行 `node simulator/build-moveset-guide.mjs --check` 校验生成物与源数据一致。
+- 生成器会严格校验：75 只 READY 精灵必须全部有表项；`moves` / `alternatives` 引用合法且属于 `coreMoveIds`；`build.archetype` 与 `allowedArchetypes` 合法；宝石/特性/技能石引用合法；缺项或过期生成物都会直接报错。
+- `rl/roster.mjs` 保留了 `pickFullBuildMoves()` 兼容回退（表内 `moves` 缺失或引用无效时按 `coreMoveIds` 顺序取 4 普通 + 首个第五），但**新精灵进池必须填写本表**，不要依赖回退。
 
 ---
 
@@ -232,7 +303,7 @@ import './4999-demo.mjs';
 
 ### Step 4（可选）：接入 RL 训练池与实机 HUD 对拍
 
-1. **配置与抗性** — [rl/builds.mjs](../../rl/builds.mjs)：登记性格/学习力/刻印 archetype 及主副抗性。
+1. **默认配置** — 已由 Step 2b 的 `simulator/spirit-loadouts.json` 提供（配招、刷法 archetype、宝石、特性、抗性）；`rl/builds.mjs` 会自动读取，**无需再手改该文件的按精灵映射**。只有新增通用 5 套之外的专属刷法时，才需在 `rl/builds.mjs` 的 `BUILD_ARCHETYPES` 中补充 resolver。
 2. **RL 观测与条件先制** — [rl/encoder.mjs](../../rl/encoder.mjs)：仅暴露**实机战场可见**状态（遵守 Fog-of-War 原则）；条件先制同步至 `effPrio`。
 3. **实机抓包 `buff_id` 翻译** — [rl/translate.mjs](../../rl/translate.mjs)：将实机 `buff_id` / `signId` 映射到 `fighter.traitState` 或 `fighter.effects`，保证 `hydrateSimState` 准确还原。
 
@@ -255,6 +326,10 @@ npm run audit:live
 
 # 4. 核心引擎测试 + 全量 6v6 fuzz 与 cloneBattleState === structuredClone 校验
 npm test
+
+# 5. 配招速查与默认配置校验（新增/修改精灵或 simulator/spirit-loadouts.json 后）
+npm run build:moveset-guide
+node simulator/build-moveset-guide.mjs --check
 ```
 
 仅当本次改动新增或修改了**公共引擎公式 / 内核通道（`RuleCenter`/`EventCenter`）**且实机对拍无法直接隔离覆盖时，才在 `simulator/tests/core/` 补写 1 条极简机制单测。

@@ -143,7 +143,8 @@ seer-fight-lab/
 │   ├── stat-presets.mjs        # 种族值、性格、刻印、特化刷法与面板生成
 │   ├── default-moves.mjs       # 智能 4+1 配招自动预选算法
 │   ├── catalog.mjs / data.mjs  # 图鉴检索与本地数据加载器（支持 SEER_DATA_DIR）
-│   ├── meta-top20.json         # 45 只巅峰精锐池（37 核心 + 8 陪练）配置与互斥组定义
+│   ├── meta-top20.json         # 75 只巅峰精锐池（38 核心 + 37 陪练）名录、限池与互斥组定义
+│   ├── spirit-loadouts.json    # 75 只巅峰精灵默认配置单一事实来源（4+1 配招/技能石/刷法/宝石/特性/抗性/建议）
 │   ├── equipment/              # 套装、称号、目镜、36 系技能宝石、技能石、特性
 │   ├── effects/                # 技能副作用注册表、条件分支与 Meta Batch 1–9 实现
 │   ├── traits/                 # 专属特性底层原语、谓词与状态操作器
@@ -157,7 +158,7 @@ seer-fight-lab/
 ├── rl/                         # 强化学习、BP/配队推荐、配置演化与实时辅助（Python + Node 桥接）
 │   ├── README.md               # RL 架构、V4 特征维度与完整训练指南
 │   ├── bridge.mjs / encoder.mjs / live-memory.mjs  # 向量化无头桥接、V4/V5 编码与迷雾记忆
-│   ├── roster.mjs / builds.mjs / teacher.mjs       # 45 宠词表（37 核心 + 8 陪练）、固定配置与 2-ply 博弈教师
+│   ├── roster.mjs / builds.mjs / teacher.mjs       # 75 宠词表（38 核心 + 37 陪练）、读取默认配置与 2-ply 博弈教师
 │   ├── env.py / model.py / train.py / train_bc.py  # SeerVecEnv、Entity Transformer 与 PPO/BC 训练
 │   ├── collect_teacher_data.py / collect_dagger_data.py  # 蒸馏与 DAgger 数据采集
 │   ├── bp_engine.py / recommend_team.py / recommend_bag.py  # 6v6/3v3 选人、BP 与 12 宠背包优化
@@ -166,12 +167,10 @@ seer-fight-lab/
 │   └── eval*.py / benchmark_4way.py / test_*.py    # 里程碑评测、四方循环赛与 Python 单测
 ├── docs/                       # 机制参考手册、设计文档、逆向笔记与覆盖审计 JSON
 │   ├── README.md               # 文档总目录导航
-│   ├── 36-spirits-best-movesets.md  # 36+1 只已实装巅峰精灵配招与养成解析手册
-│   ├── mechanics-reference/    # 时点一览、11 篇术语详解、套装与 15 只精灵时点文档
-│   ├── design/                 # 引擎、回合绑定、魂印框架与搜索策略设计文档
-│   ├── research/               # 客户端机制逆向、MW 核对与社区项目对比调研
-│   ├── soul-batches/           # 各批次魂印实现与测试记录
-│   ├── meta/                   # 巅峰竞技/狂野 7 日 BP 梯度报告
+│   ├── moveset-guide.md        # 75 只巅峰精灵配招与养成速查（自动生成）
+│   ├── mechanics-reference/    # 时点一览、11 篇术语详解、套装与 75 只精灵时点文档
+│   ├── design/                 # 精灵接入、测试规范与规则设计文档
+│   ├── research/               # 战斗机制核对与社区项目对比调研
 │   └── screenshots/            # 模拟器界面预览截图
 ├── repair/                     # 本地客户端配置静态提取、解码与校验工具脚本
 ├── 启动战斗模拟器.cmd            # Windows 一键启动 Web 实验室
@@ -251,10 +250,10 @@ flowchart TD
 
 - **[文档总目录 (docs/README.md)](docs/README.md)** — 全仓库文档分类导航
 - **[强化学习与实时决策指南 (rl/README.md)](rl/README.md)** — V4 特征、训练流水线、BP 推荐与 ONNX 推理
-- **[36+1 只巅峰精灵最强配招与解析手册 (docs/36-spirits-best-movesets.md)](docs/36-spirits-best-movesets.md)** — 已实装主力精灵配招、刷法、宝石与抗性参考
-- **[战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md)** — 回合时点一览、11 篇术语详解、套装与 15 只精灵时点文档
-- **架构与设计**：[基础实验室](docs/design/simulator.md) · [回合类绑定](docs/design/round-binding.md) · [异常状态目录](docs/design/status-catalog.md) · [魂印 AST 框架](docs/design/traits.md) · [策略模拟器](docs/design/strategy-simulator.md) · [多回合搜索](docs/design/strategy-global-design.md)
-- **逆向与调研**：[战斗机制核对](docs/research/battle-mechanism-findings.md) · [社区项目对比](docs/research/community-projects-survey.md) · [客户端解码记录](docs/research/client-decoding.md) · [巅峰 7 日 BP 梯队报告](docs/meta/meta-bp-ranking.md)
+- **[75 只巅峰精灵配招与养成速查（自动生成）(docs/moveset-guide.md)](docs/moveset-guide.md)** — 默认配置与人工建议统一源 `simulator/spirit-loadouts.json`（4+1 配招/技能石/刷法/宝石/特性/抗性/建议）
+- **[战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md)** — 回合时点一览、11 篇术语详解、套装与 75 只精灵时点文档
+- **架构与设计**：[新精灵接入指南](docs/design/adding-new-spirit.md) · [测试规范](docs/design/testing-policy.md) · [回合类绑定](docs/design/round-binding.md) · [异常状态目录](docs/design/status-catalog.md)
+- **逆向与调研**：[战斗机制核对](docs/research/battle-mechanism-findings.md) · [社区项目对比](docs/research/community-projects-survey.md)
 
 ---
 
