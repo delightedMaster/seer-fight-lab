@@ -102,3 +102,17 @@ export {
   applyTypedSoulDamage,
   drainFrom,
 } from '../effects/ops.mjs';
+
+export {
+  WORLDLINE_MAX_WORLDS,
+  normalizeWorldlineFact,
+  splitWorldlineFacts,
+  registerWorldlineResolver,
+  unregisterWorldlineResolver,
+  getWorldlineResolver,
+  listWorldlineResolvers,
+  resolveWorldlineScopeFighter,
+  applyWorldlineAssignment,
+  normalizeWorldWeights,
+  weightedAverageWorlds,
+} from './worldline.mjs';

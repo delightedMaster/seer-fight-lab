@@ -32,7 +32,7 @@ import {
 test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCenter', () => {
   const surviveIds = listRules(RULE_CHANNELS.LETHAL_SURVIVE);
   assert.ok(surviveIds.includes('b10a:puniSamsara'));
-  assert.ok(surviveIds.includes('b10a:guangtangHolyBlessing'));
+  assert.ok(surviveIds.includes('spirit:3577:rule:lethalSurvive'));
   assert.ok(surviveIds.includes('b12b:kongyuanLethal'));
   assert.ok(surviveIds.includes('b14:lusiwangRevive'));
 
@@ -54,7 +54,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.IMMUNE_PINK).includes('spirit:3788:rule:immunePink'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3788:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:4946:rule:forceCrit'));
-  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:guangtangNextCrit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3577:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:maluodisiNextCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b11b:yingzhengJunlin'));
   assert.ok(listSpiritPlugins().some(p => p.id === 3788));

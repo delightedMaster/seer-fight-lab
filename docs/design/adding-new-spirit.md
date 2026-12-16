@@ -168,7 +168,9 @@ flowchart TD
 
 #### 2. 事件通道速查（`BATTLE_EVENTS`，纯入队 + 固定检查点投递）
 
-`ROUND_CLEARED`、`STATUS_APPLIED`、`SHIELD_BROKEN`、`BARRIER_BROKEN`、`DAMAGE_COMMITTED`、`HP_FLOOR_TRIGGERED`、`INSTANT_KILL_RESOLVED`、`SWITCH_OUT`、`SWITCH_IN`、`KO`、`HEAL_APPLIED`、`TURN_END`。
+`ROUND_CLEARED`、`STATUS_APPLIED`、`SHIELD_BROKEN`、`BARRIER_BROKEN`、`DAMAGE_COMMITTED`、`HP_FLOOR_TRIGGERED`、`INSTANT_KILL_RESOLVED`、`SWITCH_OUT`、`SWITCH_IN`、`KO`、`HEAL_APPLIED`、`TURN_END`、`TEAM_TURN_END`。
+
+> `TEAM_TURN_END` 在每回合 `TURN_END` 事件结算、状态清理与场下保护同步之后按 `firstOrder` 逐方发出，`payload` 为 `{ side, active, foe }`，供场下/全队级回合末效果（如 4732 闪光皮神神羽救援）使用；同事件多个监听者按 `priority` 升序执行，需要固定先后顺序的效果务必显式设置 priority。
 
 #### 3. 标准魂印时点速查（`timings`）
 

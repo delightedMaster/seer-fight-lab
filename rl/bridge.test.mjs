@@ -1019,3 +1019,66 @@ test('translateLiveSnapshot infers 4421 Zhao Yun zy:ldImm when Sign 24 Longdan r
   translateLiveSnapshot(mkSnap([1, 1, 1], 3), ctx, {side: 'player', obsMode: 'live'});
   assert.equal(ctx._lastLive.state.fighters[1].traitState['zy:ldImm'], undefined, 'zy:ldImm expires after 2 turns without gain');
 });
+
+test('sampleDeterminizedWorlds splits uncertainty facts into weighted worlds and applies resolvers', async () => {
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {createLiveMemory} = await import('./live-memory.mjs');
+  const {createTranslatorContext} = await import('./translate.mjs');
+  const {sampleDeterminizedWorlds} = await import('./online_search.mjs');
+  const {registerWorldlineResolver} = await import('../simulator/kernel/worldline.mjs');
+
+  const ctx = createTranslatorContext();
+  const f = {
+    monsterId: 3577,
+    soul: {mode: 'model', id: 'effectIcon:881'},
+    moveIds: [31844, 26032, 31845, 31846, 31847],
+    stats: {hp: 881, atk: 400, def: 350, spAtk: 200, spDef: 350, spd: 350},
+  };
+  const st = createBattle({seed: 42, mode: 'experimental', teams: [[f], [f]], challenger: 0}, ctx.data);
+  const [liveView] = createLiveMemory(st);
+  const unregister = registerWorldlineResolver('test:uncertain', (sim, value, fact) => {
+    const target = sim.teams[fact.scope.side]?.[fact.scope.slot];
+    if (!target) return;
+    target.traitState ??= {};
+    target.traitState['test:uncertain'] = value === 1;
+  });
+  try {
+    // Source on state.uncertainties, hydrated fast path
+    st.uncertainties = [{key: 'u', kind: 'test:uncertain', scope: {side: 0, slot: 0}, p: 0.2}];
+    const worldsState = sampleDeterminizedWorlds(st, liveView, 0, ctx, {
+      numWorlds: 2, strictLiveFow: true, stateIsHydrated: true, seed: 100,
+    });
+    assert.equal(worldsState.length, 2);
+    assert.ok(Math.abs(worldsState.reduce((acc, w) => acc + w.weight, 0) - 1) < 1e-12);
+    const stateTrue = worldsState.find(w => w.sim.teams[0][0].traitState?.['test:uncertain'] === true);
+    const stateFalse = worldsState.find(w => w.sim.teams[0][0].traitState?.['test:uncertain'] === false);
+    assert.ok(stateTrue && stateFalse, 'both branches concretized on world sims');
+    assert.ok(Math.abs(stateTrue.weight - 0.2) < 1e-12 && Math.abs(stateFalse.weight - 0.8) < 1e-12);
+    assert.equal('uncertainties' in worldsState[0].sim, false, 'sim must not retain observed uncertainty facts');
+
+    // Source on liveView.uncertainties, non-hydrated createBattle path
+    delete st.uncertainties;
+    liveView.uncertainties = [{key: 'v', kind: 'test:uncertain', scope: {side: 0, slot: 0}, p: 0.8}];
+    const worldsLive = sampleDeterminizedWorlds(st, liveView, 0, ctx, {
+      numWorlds: 2, strictLiveFow: true, stateIsHydrated: false, seed: 101,
+    });
+    assert.equal(worldsLive.length, 2);
+    assert.ok(Math.abs(worldsLive.reduce((acc, w) => acc + w.weight, 0) - 1) < 1e-12);
+    const liveTrue = worldsLive.find(w => w.sim.teams[0][0].traitState?.['test:uncertain'] === true);
+    const liveFalse = worldsLive.find(w => w.sim.teams[0][0].traitState?.['test:uncertain'] === false);
+    assert.ok(liveTrue && liveFalse, 'liveView uncertainty branches concretized');
+    assert.ok(Math.abs(liveTrue.weight - 0.8) < 1e-12 && Math.abs(liveFalse.weight - 0.2) < 1e-12);
+
+    // No facts: all worlds stay equal-weighted (challenger split behavior intact)
+    delete liveView.uncertainties;
+    st.challengerKnown = false;
+    const worldsEqual = sampleDeterminizedWorlds(st, liveView, 0, ctx, {
+      numWorlds: 4, strictLiveFow: true, stateIsHydrated: true, seed: 100,
+    });
+    assert.equal(worldsEqual.length, 4);
+    assert.ok(worldsEqual.every(w => Math.abs(w.weight - 0.25) < 1e-12));
+    assert.equal(worldsEqual.filter(w => w.sim.challenger === 0).length, 2);
+  } finally {
+    unregister();
+  }
+});

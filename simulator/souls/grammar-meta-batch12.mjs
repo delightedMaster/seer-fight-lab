@@ -1,9 +1,10 @@
 // Meta Batch 12 soul compiler (Sparring +8):
 import {registerSoulCompiler} from './compiler-registry.mjs';
 // 对神兵器肯扎特 (4749 / effectIcon:1953), 瀚宇星皇 (3291 / effectIcon:622),
-// 闪光皮神 (4732 / effectIcon:1930), 极度冰凌·阿克希亚 (4942 / effectIcon:2141),
+// 极度冰凌·阿克希亚 (4942 / effectIcon:2141),
 // 空元行者 (4586 / effectIcon:1791), 格劳恩斯觉醒 (3407 / effectIcon:2093),
-// 琉梦 (4761 / effectIcon:1972). (#4622 希拓 -> simulator/spirits/4622-xituo.mjs)
+// 琉梦 (4761 / effectIcon:1972).
+// (#4622 希拓 -> simulator/spirits/4622-xituo.mjs; #4732 闪光皮神 -> simulator/spirits/4732-pishen.mjs)
 
 function compileKenzhate4749(text) {
   if (!text.includes('额外除以对手对自身的克制倍数') || !text.includes('防御、速度等级-1')) return null;
@@ -35,24 +36,6 @@ function compileXinghuang3291(text) {
       {hook: 'priority', op: 'xinghuangPriority'},
       {hook: 'modifyOutgoing', op: 'xinghuangModifyOutgoing'},
       {hook: 'modifyIncoming', op: 'xinghuangModifyIncoming'},
-    ],
-  };
-}
-
-function compilePishen4732(text) {
-  if (!text.includes('7片神羽') || !text.includes('皮皮、比波、波克尔')) return null;
-  return {
-    supported: true,
-    families: ['meta-pishen-4732'],
-    assumptions: [
-      '闪光皮神（1930）：己方每有1只其他存活精灵受攻-5%/攻伤+5%/吸伤5%（皮皮/比波/波克尔为10%/11%/12%，boss有效）；开战获7片神羽，每片回合末回50体，队友回合末体力<1/2且低于自身耗1片对齐体力，失尽神羽后攻技命中令敌睡眠（boss无效）',
-    ],
-    rules: [
-      {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'pishenBattleStart'}]},
-      {hook: 'modifyOutgoing', op: 'pishenModifyOutgoing'},
-      {hook: 'modifyIncoming', op: 'pishenModifyIncoming'},
-      {hook: 'afterSkill', op: 'pishenAfterSkill'},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'pishenTurnEnd'}]},
     ],
   };
 }
@@ -135,7 +118,6 @@ export function compileMetaBatch12Soul(text) {
   return (
     compileKenzhate4749(text)
     ?? compileXinghuang3291(text)
-    ?? compilePishen4732(text)
     ?? compileAke4942(text)
     ?? compileKongyuan4586(text)
     ?? compileGelaonsi3407(text)
