@@ -367,3 +367,5 @@ registerRule(RULE_CHANNELS.CAP_FOE_PRIORITY_TO_SELF, 'b11b:yingzheng',
   ({ self, foe, state }) => yingzhengCapsFoePriority(self, foe, state), { priority: 10 });
 registerRule(RULE_CHANNELS.FORCE_CRIT, 'b11b:yingzhengJunlin',
   ({ fighter, state }) => yingzhengHasJunlinMustHitCrit(fighter, state), { priority: 50 });
+registerRule(RULE_CHANNELS.FORCE_MUST_HIT, 'b11b:yingzhengMustHit',
+  ({ fighter, state }) => yingzhengHasJunlinMustHitCrit(fighter, state), { priority: 50 });

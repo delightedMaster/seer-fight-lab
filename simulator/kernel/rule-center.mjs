@@ -49,6 +49,26 @@ export const RULE_CHANNELS = Object.freeze({
   IMMUNE_PINK: 'immunePink',
   /** Unconditional guaranteed critical hit (queried on both normal hits and negated/armor crit defense-break). */
   FORCE_CRIT: 'forceCrit',
+  /** Unconditional guaranteed hit (`sure = true` in engine hit check). */
+  FORCE_MUST_HIT: 'forceMustHit',
+  /** Actor overrides status/attack block auras and forces hit effects to execute (e.g. 4946 Leiyi Awakened). */
+  FORCE_SKILL_EXECUTION: 'forceSkillExecution',
+  /** Minimum type-effectiveness multiplier floor for an attacker's strike (e.g. 3577 Guangtang >= 2). */
+  MIN_TYPE_MULTIPLIER: 'minTypeMultiplier',
+  /** Defender blocks attacker's status (Category === 4) skill in pre-cast negation phase (e.g. 3577 Guangtang). */
+  BLOCKS_FOE_STATUS_SKILL: 'blocksFoeStatusSkill',
+  /** Synchronous attacker pre-skill-hit hook running after `beforeAttack` and before damage/skillEffect (e.g. 3507 Cangyueying). */
+  PRE_SKILL_HIT: 'preSkillHit',
+  /** Synchronous observer for probabilistic status-infliction attempts (`source`: 'finalize' | 'context'). */
+  ON_STATUS_CHANCE: 'onStatusChance',
+  /** Synchronous post-turn-end resolver running after `TURN_END` & bench-guard sync (e.g. 4946 Chenlv, 4947 Buwu). */
+  ON_POST_TURN_END: 'onPostTurnEnd',
+  /** Extra multiplicative attack-damage factors compounded in `AMP_EXTRA` before flooring (e.g. 4717 2254, 3711 Qionghua, 4808 817). */
+  AMP_EXTRA_MULTIPLIER: 'ampExtraMultiplier',
+  /** Passive attack-damage immunity in Phase 9 `BLOCK` (bypassable by `ignoreAttackImmune`, e.g. 4717 Younasi). */
+  IMMUNE_ATTACK_DAMAGE: 'immuneAttackDamage',
+  /** Stateful/conditional Phase 9 `BLOCK` attack-damage interceptors (not bypassed by `ignoreAttackImmune`, e.g. 4766 Wudao, 4947 Shengzhidao). */
+  INTERCEPT_ATTACK_BLOCK: 'interceptAttackBlock',
   /** Synchronous reaction hooks fired when a fighter's positive stat stages are cleared or stolen. */
   ON_STAT_UP_CLEARED: 'onStatUpCleared',
 });
@@ -118,23 +138,45 @@ export function queryRuleAny(channel, query) {
 }
 
 /**
- * Return the maximum positive finite integer returned by registered rules on `channel` (0 if none).
- * Used by `RULE_CHANNELS.HP_FLOOR` so multiple HP-lock sources take the highest retained HP.
+ * Return the maximum positive finite number returned by registered rules on `channel` (0 if none).
+ * Defaults to `floor: true` for integer floors such as `RULE_CHANNELS.HP_FLOOR`; pass `{ floor: false }`
+ * for fractional floors such as `RULE_CHANNELS.MIN_TYPE_MULTIPLIER`.
  * @param {string} channel
  * @param {Object} query
+ * @param {{floor?: boolean}} [opts]
  * @returns {number}
  */
-export function queryRuleMax(channel, query) {
+export function queryRuleMax(channel, query, { floor = true } = {}) {
   const list = CHANNELS.get(channel);
   if (!list || list.length === 0) return 0;
   let best = 0;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn(query);
     if (typeof val === 'number' && Number.isFinite(val) && val > best) {
-      best = Math.floor(val);
+      best = floor ? Math.floor(val) : val;
     }
   }
   return best;
+}
+
+/**
+ * Collect all finite multiplicative factors !== 1 returned by registered rules on `channel`.
+ * Used by `AMP_EXTRA_MULTIPLIER` where factors are compounded before a single floor.
+ * @param {string} channel
+ * @param {Object} query
+ * @returns {number[]}
+ */
+export function queryRuleFactors(channel, query) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0) return [];
+  const factors = [];
+  for (let i = 0; i < list.length; i++) {
+    const factor = list[i].fn(query);
+    if (typeof factor === 'number' && factor !== 1 && Number.isFinite(factor)) {
+      factors.push(factor);
+    }
+  }
+  return factors;
 }
 
 /**

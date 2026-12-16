@@ -1,6 +1,7 @@
 // Meta Batch 8 soul primitives:
 // 不灭战魂·盖亚 (4947 / effectIcon:2147), 无为觉者 (4661 / effectIcon:1862).
 import {applyChanneledDamage, applyOutgoingAmp, clearStageSign, hasStatUp} from '../effects/ops.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
 registerStayStateKeys([
@@ -454,3 +455,9 @@ export function installMetaB8Primitives(PRIMITIVES) {
     return any;
   };
 }
+
+registerRule(RULE_CHANNELS.ON_POST_TURN_END, 'b8:buwuTurnEnd',
+  ({ state, makeCtx }) => resolveBuwuTurnEnd(state, makeCtx) > 0, { priority: 20 });
+registerRule(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, 'b8:gaia4947ShengzhidaoBlock',
+  ({ target, attacker, amount, state, log }) =>
+    Boolean(resolveGaia4947ShengzhidaoBlock(target, attacker, amount, { state, log }).blocked), { priority: 20 });

@@ -159,7 +159,10 @@ flowchart TD
 | `BLOCKS_HEAL` / `HEAL_MULTIPLIER` | 禁疗 / 乘算回血系数（顺序 `Math.floor(amount * factor)`） |
 | `FULL_PINK_RESIST` / `IMMUNE_PINK` | 固/粉伤抗性视为 100% / 直接免疫固粉伤 |
 | `PINK_INCOMING_SCALE` / `PINK_OUTGOING_SCALE` | 粉伤（`fixed`/`percent`）受伤或出伤倍率 |
-| `FORCE_CRIT` | 无条件必暴（正常命中与打盔破防统一查询） |
+| `FORCE_CRIT` / `FORCE_MUST_HIT` / `FORCE_SKILL_EXECUTION` | 无条件必暴 / 必中（`sure=true`） / 无视封属封攻光环并强制执行命中效果 |
+| `MIN_TYPE_MULTIPLIER` / `BLOCKS_FOE_STATUS_SKILL` / `PRE_SKILL_HIT` | 攻方最小克制倍数下限 / 守方封锁对手属性技 / 攻方命中前（`beforeAttack` 后、伤害前）同步触发 |
+| `ON_STATUS_CHANCE` / `ON_POST_TURN_END` / `ON_STAT_UP_CLEARED` | 异常概率附加观察 / 回合末后置印记清算（辰律、不武等） / 正向强化被消除同步反应 |
+| `AMP_EXTRA_MULTIPLIER` / `IMMUNE_ATTACK_DAMAGE` / `INTERCEPT_ATTACK_BLOCK` | `AMP_EXTRA` 额外增伤乘子 / Phase 9 常驻攻伤免疫（可被穿盔穿透） / Phase 9 条件挡伤拦截（不可被穿盔穿透） |
 | `CAP_FOE_ATK_PRIORITY_ZERO` / `CAP_FOE_PRIORITY_TO_SELF` / `IGNORE_FOE_PRIORITY` | 对手先制封顶 / 对手先制归零 |
 | `HP_FLOOR` | 扣血前锁血保底（返回最低保留体力，红伤与粉伤/真伤统一取最大值） |
 | `LETHAL_SURVIVE` | 体力归 0 后的有序免死/复活拦截（返回 `true` 即保活） |

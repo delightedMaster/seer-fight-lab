@@ -783,3 +783,5 @@ registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b11a:sishaGuiling',
   ({ state }) => isSishaGuilingActive(state), { priority: 20 });
 registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b11a:bailuoPercent',
   ({ fighter, source, channel, state }) => (channel === 'percent' && source ? bailuoPercentDamageScale(fighter, source, state) : 1), { priority: 40 });
+registerRule(RULE_CHANNELS.FORCE_MUST_HIT, 'b11a:huanyuanMustHit',
+  ({ fighter, state }) => huanyuanHasMustHit(fighter, state), { priority: 40 });

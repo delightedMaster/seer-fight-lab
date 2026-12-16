@@ -9,18 +9,17 @@
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleFactors} from './kernel/rule-center.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
-import {resolveGaiaWudaoBlock} from './spirits/4766-miezhan-gaia.mjs';
-import {qionghuaOutgoingMul, qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
+import {qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
 import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
 import {moruierDamageCap, sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {sateDamageCapAndHeal} from './traits/meta-ops-b9b.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
 import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
-import {mixiuli817IncomingMul, gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
+import {gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
 import {bailuoTryBlockAttackByMei, bailuoIgnoresDamageReduce, bailuoIgnoresDamageCap} from './traits/meta-ops-b11a.mjs';
-import {younasiIsAttackImmune, younasi2254OutgoingMul} from './spirits/4717-younasi.mjs';
 import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from './effects/meta-batch11a.mjs';
 import {incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
@@ -170,13 +169,17 @@ export function foeReductionAuraMul(auraEntries) {
  * Returns `{amount, preShieldAmount, blocked, canReflect, critReflected, phases}` before HP loss.
  */
 export function resolveObservedZeroDamageBlock(target, attacker, { state, crit = false, log = () => {}, ctx = null } = {}) {
-  return resolveGaiaWudaoBlock(target, attacker, 1, {
+  const blocked = queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
+    target,
+    attacker,
+    amount: 1,
     state,
     crit: Boolean(crit),
     canReflect: false,
     log,
     ctx,
   });
+  return { blocked };
 }
 
 export function runAttackDamagePipeline({
@@ -282,15 +285,9 @@ export function runAttackDamagePipeline({
   if (targetHasWuzhu && target.hp * 2 > target.maxHp) extraMuls.push(1.5);
   // 狂暴 (id 36)：造成的攻击伤害翻倍
   if (hasKuangbao(self)) extraMuls.push(2);
-  // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，攻击伤害额外提升 8%
-  const qhOut = qionghuaOutgoingMul(self);
-  if (qhOut !== 1) extraMuls.push(qhOut);
-  // 4808 不语子猫 817：下回合对手受到的攻击红伤翻倍
-  const mx817Mul = mixiuli817IncomingMul(target, state);
-  if (mx817Mul !== 1) extraMuls.push(mx817Mul);
-  // 4717 宇宙胎动 2254：消耗体力上限换取本场永久攻伤增幅
-  const yn2254Mul = younasi2254OutgoingMul(self);
-  if (yn2254Mul !== 1) extraMuls.push(yn2254Mul);
+  // 统一额外增伤倍率通道（如 3711 琼华之庇、4808 不语子猫 817、4717 宇宙胎动 2254）
+  const ruleExtraFactors = queryRuleFactors(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER, { attacker: self, defender: target, move, state });
+  for (const f of ruleExtraFactors) extraMuls.push(f);
   amount = computeAmpExtraPhase(amount, {
     ampExtraMuls: extraMuls,
     auraEntries,
@@ -528,11 +525,10 @@ export function runAttackDamagePipeline({
         amount = 0;
         blocked = true;
       }
-      // 4717 原始黑洞·尤纳斯 1919：未破功前常驻免疫对手攻击技能（可被穿盔/无视攻击免疫穿透）
-      if (amount > 0 && !strike.ignoreAttackImmune && younasiIsAttackImmune(target, state)) {
+      // 统一常驻攻击免疫通道（可被穿盔/无视攻击免疫穿透，如 4717 原始黑洞·尤纳斯 1919）
+      if (amount > 0 && !strike.ignoreAttackImmune && queryRuleAny(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE, { target, attacker: self, move, state, log })) {
         amount = 0;
         blocked = true;
-        log(`${target.name} 魂印生效，免疫了 ${self.name} 的攻击技能`);
       }
       // 4808 步夜之靴 1011：免疫攻击红伤并直接扣除对手等量体力（遇带消回合的攻击技当回合直接失效）
       if (amount > 0 && !strike.ignoreAttackImmune) {
@@ -565,17 +561,16 @@ export function runAttackDamagePipeline({
         }
       }
       if (amount > 0) {
-        const gaiaCtx = effectContext(state, log, damage, target, self, {
+        const blockCtx = effectContext(state, log, damage, target, self, {
           turnIndex: defTurnIndex,
           move,
           side: 1 - side,
           movedFirst: defMovedFirst,
           hasFirstPriority: firstMover === 1 - side,
         });
-        const gaiaRes = resolveGaiaWudaoBlock(target, self, amount, {
-          state, crit: Boolean(strike.critHit), canReflect: !suppressed, log, ctx: gaiaCtx,
-        });
-        if (gaiaRes.blocked) {
+        if (queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
+          target, attacker: self, amount, state, crit: Boolean(strike.critHit), canReflect: !suppressed, log, ctx: blockCtx,
+        })) {
           amount = 0;
           blocked = true;
         }

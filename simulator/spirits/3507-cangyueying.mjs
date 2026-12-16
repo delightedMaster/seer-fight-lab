@@ -10,6 +10,7 @@
  *   - 1980: 造成的攻击伤害低于 {0} 则 {1} 回合内免疫并反弹自身受到的异常状态
  */
 import {
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
   ensureTraitState,
@@ -78,6 +79,17 @@ export const cangyueying3507 = defineSpirit({
     && (text.includes('若对手不处于冰封状态则当回合自身所有技能先制+1')
       || text.includes('若对手不处于冰封状态，则当回合自身所有技能先制+1'))
     && text.includes('吸取对手最大体力的1/3'),
+
+  rules: {
+    [RULE_CHANNELS.PRE_SKILL_HIT]: {
+      priority: 20,
+      fn: ({ state, self, target, move, log, random, damage, heal, clearRound, blocksStatus, approx }) => {
+        if (!isCangyueying1718(self) || !(self.hp > 0) || !(target?.hp > 0)) return false;
+        cangyueyingPreSkill(state, self, target, move, { log, random, damage, heal, clearRound, blocksStatus, approx });
+        return true;
+      },
+    },
+  },
 
   timings: {
     turnStart(ctx) {

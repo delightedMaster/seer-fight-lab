@@ -35,7 +35,7 @@ import {createDamageResult} from './damage-result.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredTurnState, clearRegisteredSkillState, effectiveMaxHpOf} from './traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleMax, applyRuleMultipliers} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleMax, runRuleHooks, applyRuleMultipliers} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
 import {getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact} from './kernel/worldline.mjs';
@@ -47,7 +47,6 @@ import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {qiao2028FlushPendingPink, liuhunGuOnHeal} from './traits/meta-ops-b3a.mjs';
 import {dihuangTaoBenchTarget, onFoeSkillCompleteWeiershi} from './traits/meta-ops-b3b.mjs';
-import {leiyiObserveFoeStatusChance, resolveChenlvTurnEnd, leiyiAwakenedOverrides} from './spirits/4946-leiyi.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import {
   snapshotBenchResources, syncBenchGuard,
@@ -69,7 +68,7 @@ import {
   isLowestPpAttackMove, isHighestPpAttackMove, isStabMoveType,
 } from './traits/meta-ops-b7b.mjs';
 import {
-  gaia4947ObserveLowProbResist, gaia4947ObserveLowProbChar, resolveBuwuTurnEnd,
+  gaia4947ObserveLowProbResist, gaia4947ObserveLowProbChar,
   isWuweiSoul, resolveWuweiFifthMove, onWuweiKill,
 } from './traits/meta-ops-b8.mjs';
 import {
@@ -92,7 +91,7 @@ import {
   maluodisiTreeSeaTurnEnd, maluodisiTreeSeaAfterTurnEnd,
 } from './traits/meta-ops-b10a.mjs';
 import {
-  mixiuliApplyCharm, mixiuliTryConsumeCharmForMove, mixiuliHasMustHit,
+  mixiuliApplyCharm, mixiuliTryConsumeCharmForMove,
   leonidaTrySundialNullify,
   gelaoruiTryBreakAttackImmunity, gelaoruiRecordParalysisEvent,
   gelaoruiOnFoeSkillTrigger, gelaoruiBlocksFoeStatusHitEffects,
@@ -109,13 +108,13 @@ import {
 import {
   bailuoBlocksFoeKoEffects,
   isSishaGuilingActive, tickSishaGuilingTurnEnd,
-  huanyuanHasMustHit, huanyuanStatBonus, huanyuanOnDeath,
+  huanyuanStatBonus, huanyuanOnDeath,
   huanyuanRunTransferredTurnStart, huanyuanRunTransferredTurnEnd,
   keleifudeActionPhaseEnd,
   tiantangOnStatusApplied, tiantangOptimalOffenseMult, tiantangOptimalDefenseMult,
 } from './traits/meta-ops-b11a.mjs';
 import {
-  isYingzhengFighter, yingzhengHasJunlinMustHitCrit,
+  isYingzhengFighter,
   yingzhengRecordFoeVoluntarySwitch, yingzhengOnKo,
 } from './traits/meta-ops-b11b.mjs';
 import {
@@ -149,15 +148,9 @@ import {
   keerdeOnTrueDamageTaken, keerdeClearSushuang, keerdeDecaySushuang,
 } from './traits/meta-ops-b13.mjs';
 import {
-  guangtangMinTypeMultiplier, guangtangFoeStatusBlocked,
-} from './spirits/3577-guangtang-inkalos.mjs';
-import {
-  isCangyueying1718, cangyueyingPreSkill,
-} from './spirits/3507-cangyueying.mjs';
-import {
   weiyueOnFoeBeforeSkill,
   xingliOnBeforeAttack,
-  isMhwt2038, mhwtHasBao, mhwtObserveFoeStatusChance, mhwtOnAfterSkill, mhwtOnAttackDamaged,
+  isMhwt2038, mhwtHasBao, mhwtOnAfterSkill, mhwtOnAttackDamaged,
   mhwtOnSelfRoundCleared, mhwtTryPoAnChuanQiong,
   archangelTriggerJiefa, archangelTriggerKuanshu, archangelHasZeroAtk,
   hasStarSeaMark, lusiwangAfterAttackAttempt, procStarSeaOnAttackDamage,
@@ -2267,7 +2260,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     log,
     onStatusChance:(attacker, victim, chancePct)=>{
       onStatusChanceXuanwu(state, attacker, victim, chancePct, log);
-      mhwtObserveFoeStatusChance(state, attacker, chancePct, log);
+      runRuleHooks(RULE_CHANNELS.ON_STATUS_CHANCE, { state, attacker, victim, chance: chancePct, log, source: 'context' });
       return onStatusChanceEmperorArmor(state, attacker, victim, chancePct, log);
     },
     instantKill:extra.instantKill ?? ((tgt)=>executeInstantKill(state, self, tgt, log, {syncTeamCountsFn: syncTeamCounts})),
@@ -2492,7 +2485,7 @@ function runFoeSkillNegationHooks({
   if (!negated && consumeBlockAnySkill(self, move, log)) negated = true;
   if (!negated && consumeNullFoeFirstAttack(target, self, move, actedFirst, log)) negated = true;
   if (!negated && leonidaTrySundialNullify(self, { ...move, pp: slot?.pp, ppBefore }, target, state, log)) negated = true;
-  if (!negated && Number(move.Category) === 4 && guangtangFoeStatusBlocked(self, target, state)) {
+  if (!negated && Number(move.Category) === 4 && queryRuleAny(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL, { actor: self, opponent: target, move, state, log })) {
     negated = true;
     log(`${target.name} 魂印封属生效，令 ${self.name} 本次属性技能无效`);
   }
@@ -2700,10 +2693,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   turnPlans.set(state,{moves:selected,order:null,firstSide:challengerOf(state)});
   // 5000 圣灵谱尼 轮回：选招后记录 PP 与能力等级快照
   for (const f of fs) puniCaptureActionSnapshot(f);
-  // 万霆神律·雷伊 2146：场下观察对方每次概率异常附加（本步结束时解除）
+  // 统一异常概率观察通道（如万霆神律·雷伊 2146 场下辰律、沐火万象 2038 曝等；本步结束时解除）
   setStatusChanceObserver(state.teams ? (attacker, chance) => {
-    leiyiObserveFoeStatusChance(state, attacker, chance, log);
-    mhwtObserveFoeStatusChance(state, attacker, chance, log);
+    runRuleHooks(RULE_CHANNELS.ON_STATUS_CHANCE, { state, attacker, chance, log, source: 'finalize' });
   } : null);
   // 不灭战魂·盖亚 2147：场下观察对方每次<=10%抗性触发（本步结束时解除）
   setStatusResistObserver(state.teams ? (victim, resPct) => gaia4947ObserveLowProbResist(state, victim, resPct, log) : null);
@@ -3351,7 +3343,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
       continue;
     }
-    if (!bafangActive && !wuweiForceExec && !leiyiAwakenedOverrides(self) && statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) {
+    const forceSkillExec = queryRuleAny(RULE_CHANNELS.FORCE_SKILL_EXECUTION, { fighter: self, target, move, state });
+    if (!bafangActive && !wuweiForceExec && !forceSkillExec && statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) {
       state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
       runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
@@ -3379,7 +3372,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       : null;
     let forcedCritBy2380 = false;
     if (!bafangActive && attackMoveBlockedByAura(self, move, log, target)) {
-      if (leiyiAwakenedOverrides(self)) {
+      if (forceSkillExec) {
         log(`${self.name} 处于觉醒状态，技能命中效果强制生效`);
       } else if (forceHitCritFx && (self.mustCritHits > 0 || self.mustCritTurns > 0 || forcedCritAgainst(target))) {
         forceHitCritFx.spec.left -= 1;
@@ -3457,7 +3450,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       mustHitByMove = accuracyCtx.mustHit === true;
       mustMissByMove = accuracyCtx.mustMiss === true;
     }
-    const sure = bafangActive || wuweiForceExec || beforeMustHit || Boolean(move.MustHit) || mustHitByMove || soulHit.mustHit || sureHitAura(self, move) || leiyiAwakenedOverrides(self) || mixiuliHasMustHit(self, state) || huanyuanHasMustHit(self, state) || yingzhengHasJunlinMustHitCrit(self, state);
+    const sure = bafangActive || wuweiForceExec || beforeMustHit || Boolean(move.MustHit) || mustHitByMove || soulHit.mustHit || sureHitAura(self, move) || queryRuleAny(RULE_CHANNELS.FORCE_MUST_HIT, { fighter: self, target, move, state });
     const auraMiss = foeAuraForcesMiss(target, actedSecond ? firstSide : -1, 1 - i)
       || ([1, 2].includes(Number(move.Category)) && kenzhateShouldEvade(target, self, state));
     const dodged = () => dodgeTotal >= 100 || (dodgeTotal > 0 && battleRandom(state) * 100 < dodgeTotal);
@@ -3546,8 +3539,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (self.hp <= 0) continue;
     }
     if (effectsHaveHook(effects, 'beforeAttack')) applySkillHook('beforeAttack', effects, strike);
-    if (isCangyueying1718(self) && self.hp > 0 && target.hp > 0) {
-      cangyueyingPreSkill(state, self, target, move, {
+    if (self.hp > 0 && target.hp > 0) {
+      runRuleHooks(RULE_CHANNELS.PRE_SKILL_HIT, {
+        state,
+        self,
+        target,
+        move,
+        strike,
         log,
         random: () => battleRandom(state),
         damage,
@@ -3705,9 +3703,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       // 4921 天堂极龙兽 2117：未溢出时下回合以圣灵/光/圣灵光最优系别计算攻防克制
       factor = tiantangOptimalOffenseMult(self, target, data, factor, state);
       factor = tiantangOptimalDefenseMult(self, target, effectiveMoveType, data, factor, state);
-      // 3577 光之惩戒·英卡洛斯：攻击技能伤害计算时克制系数至少为 2（含 0 倍与微弱，保留 >2 如 4 倍）
-      const gtMinMult = guangtangMinTypeMultiplier(self, state);
-      if (gtMinMult != null && factor < gtMinMult) factor = gtMinMult;
+      // 统一最小克制倍数通道（如 3577 光之惩戒·英卡洛斯：攻击技能克制系数至少为 2，含 0 倍与微弱，保留 >2 如 4 倍）
+      const minTypeMult = queryRuleMax(RULE_CHANNELS.MIN_TYPE_MULTIPLIER, { attacker: self, defender: target, move, state }, { floor: false });
+      if (minTypeMult > 0 && factor < minTypeMult) factor = minTypeMult;
       if ((state.boss ?? 0) === 0 && traitHasPassive(target, self, state, 'inkalosTypeCapPassive') && factor > 2) factor = 2;
       strike.factor = factor;
       let same=strike.forceStab ? 1.5 : stabMultiplier(self.type,effectiveMoveType,data);
@@ -4400,10 +4398,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   drainBattleEvents(state, {state, log, damage, heal, data});
   for (const f of endOrder) clearRegisteredTurnState(f);
   benchSnap = syncBenchGuard(state, benchSnap, log);
-  // 辰律（雷伊 568）：己方获得辰律的当回合结束后消除对手回合类效果、能力提升并令其麻痹
-  resolveChenlvTurnEnd(state, (f, foe) => effectContext(state, log, damage, f, foe, {}));
-  // 不武（不灭战魂·盖亚 569）：己方获得不武的当回合结束后消除己方在场精灵的回合类效果、能力提升并令其害怕
-  resolveBuwuTurnEnd(state, (f, foe) => effectContext(state, log, damage, f, foe, {}));
+  // 统一回合后置清算通道（如 4946 辰律、4947 不武等当回合获得的印记清算）
+  runRuleHooks(RULE_CHANNELS.ON_POST_TURN_END, { state, makeCtx: (f, foe) => effectContext(state, log, damage, f, foe, {}) });
   // 蓓丽安特 星执者回合末回血 + 辛之印记/宁界惩罚回合递减 + 蚩庸之锁场下递减 + 亮节回 PP
   for (const s of firstOrder) {
     const ss = state.sideState?.[s];
@@ -5223,7 +5219,7 @@ export function replayObservedTurn(state, observedTurn, data) {
       }
       // Consume post-aura charge-based block auras BEFORE skipping failed moves (matches stepBattle order).
       if (cat === 4) {
-        if (!bafangActive && !wuweiForceExecObs && !leiyiAwakenedOverrides(self)) {
+        if (!bafangActive && !wuweiForceExecObs && !queryRuleAny(RULE_CHANNELS.FORCE_SKILL_EXECUTION, { fighter: self, target, move, state })) {
           const statusBlockRand = (act.failed || act.voided) ? (() => 0) : OBSERVED_DET_RAND;
           statusMoveBlockedByAura(self, move, statusBlockRand, noopLog, target);
         }
@@ -5584,8 +5580,7 @@ export function replayObservedTurn(state, observedTurn, data) {
     }
   }
   benchSnap = syncBenchGuard(state, benchSnap, noopLog);
-  resolveChenlvTurnEnd(state, (f, foe) => makeObservedContext(state, f, foe, {observedEndSnapshots: evidenceEndSnaps}, data));
-  resolveBuwuTurnEnd(state, (f, foe) => makeObservedContext(state, f, foe, {observedEndSnapshots: evidenceEndSnaps}, data));
+  runRuleHooks(RULE_CHANNELS.ON_POST_TURN_END, { state, makeCtx: (f, foe) => makeObservedContext(state, f, foe, {observedEndSnapshots: evidenceEndSnaps}, data) });
 
   // 6) Sync authoritative end-of-turn HP/stages/shield/barrier/statuses BEFORE round-end tick
   for (let s = 0; s < 2; s++) {

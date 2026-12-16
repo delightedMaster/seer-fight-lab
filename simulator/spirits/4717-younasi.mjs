@@ -13,6 +13,7 @@
  *   - 1960: 击败对手则令自身 {0} 回合内的能力提升状态无法被消除或吸取
  */
 import {
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
   ensureTraitState,
@@ -172,6 +173,21 @@ export const younasi4717 = defineSpirit({
   assumptions: [
     '原始黑洞·尤纳斯（1919）：免疫对手攻击技能与体力上限增减相关魂印（boss无效）',
   ],
+
+  rules: {
+    [RULE_CHANNELS.AMP_EXTRA_MULTIPLIER]: {
+      priority: 30,
+      fn: ({ attacker }) => younasi2254OutgoingMul(attacker),
+    },
+    [RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE]: {
+      priority: 20,
+      fn: ({ target, attacker, state, log }) => {
+        if (!younasiIsAttackImmune(target, state)) return false;
+        log?.(`${target.name} 魂印生效，免疫了 ${attacker.name} 的攻击技能`);
+        return true;
+      },
+    },
+  },
 
   timings: {
     turnStart(ctx) {

@@ -232,6 +232,23 @@ export const leiyi4946Plugin = defineSpirit({
       priority: 20,
       fn: ({ fighter }) => isLeiyiAwakened(fighter),
     },
+    [RULE_CHANNELS.FORCE_MUST_HIT]: {
+      priority: 20,
+      fn: ({ fighter }) => Boolean(leiyiAwakenedOverrides(fighter)),
+    },
+    [RULE_CHANNELS.FORCE_SKILL_EXECUTION]: {
+      priority: 20,
+      fn: ({ fighter }) => Boolean(leiyiAwakenedOverrides(fighter)),
+    },
+    [RULE_CHANNELS.ON_STATUS_CHANCE]: {
+      priority: 10,
+      fn: ({ state, attacker, chance, log, source }) =>
+        source === 'finalize' && leiyiObserveFoeStatusChance(state, attacker, chance, log) > 0,
+    },
+    [RULE_CHANNELS.ON_POST_TURN_END]: {
+      priority: 10,
+      fn: ({ state, makeCtx }) => resolveChenlvTurnEnd(state, makeCtx) > 0,
+    },
   },
 
   timings: {
