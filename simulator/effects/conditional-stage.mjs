@@ -12,6 +12,7 @@
 //  - 无视对手能力提升 (ignore foe stat-ups): for this attack the defender's positive stages count as 0 in the
 //    damage formula. Effects 195 (双防) and 494 (all stats) differ only in the text; damage reads def / spDef only.
 import {STAT_KEYS, GAME_STAT_KEYS, applyOutgoingAmp} from './ops.mjs';
+import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {hasLockStatDown, hasLockStatUp, procSpecStatUpCleared} from './spec-op-handlers.mjs';
 
 export const STAGE_SHAPES = {
@@ -95,7 +96,7 @@ export function clearSelfDown(c) {
 
 /** Random N stats: foe loses M on each (and self gains M when `transfer`). The battle RNG is used only here. */
 export function randomStatShift(c, n, m, transfer) {
-  const chosen = c.h.pickSome(STAT_KEYS, n, c.random);
+  const chosen = pickObservedStageKeys(c, c.target, STAT_KEYS, n, -m, transfer ? {pairedTarget: c.self, pairedDelta: m} : {});
   const foeDelta = Object.fromEntries(chosen.map(k => [k, -m]));
   if (!c.h.applyStageVector(c, c.target, gameVec(foeDelta))) return false;
   if (transfer) {
@@ -190,7 +191,7 @@ export function buildConditionalStage(h, k) {
   defs.set(425, {hooks: ['power'], apply(c, a) { return randomStatShift(wrap(c), a[0], Math.abs(a[1]), true); }});
   AFTER(198, (c, a) => randomStatShift(c, a[0], Math.abs(a[1]), false));
   AFTER(446, c => {
-    const chosen = h.pickSome(STAT_KEYS, 3, c.random);
+    const chosen = pickObservedStageKeys(c, c.self, STAT_KEYS, 3, 1);
     const delta = Object.fromEntries(chosen.map(k => [k, 1]));
     return h.applyStageVector(c, c.self, gameVec(delta));
   });

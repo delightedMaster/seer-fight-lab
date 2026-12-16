@@ -154,7 +154,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       });
       if (slot >= 0) {
         const hasSkillSameTurn = (turnRec.actions || []).some(
-          x => x.side === a.side && (x.action_type === 'skill' || x.action_type === 'item'),
+          x => x.side === a.side && (x.action_type === 'skill' || x.action_type === 'item' || (!x.action_type && Number(x.skill_id ?? 0) > 0)),
         );
         const oppActiveBefore = state.teams?.[1 - sIdx]?.[activeBefore?.[1 - sIdx]];
         const isStarterExpel = Number(turnRec.turn ?? 0) === 1 && oppActiveBefore?.monsterId === 3788;
@@ -176,7 +176,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       }
     } else if (a.action_type === 'item') {
       if (!itemSides.includes(sIdx)) itemSides.push(sIdx);
-    } else if (a.action_type === 'skill') {
+    } else if (a.action_type === 'skill' || (!a.action_type && Number(a.skill_id ?? 0) > 0)) {
       const sid = Number(a.skill_id ?? 0);
       if (sid > 0) {
         skills.push({
@@ -254,6 +254,8 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       clearedTraitKeys: f._serverClearedTraitKeys?.size ? [...f._serverClearedTraitKeys] : null,
       teamTraitPatches: f._teamTraitPatches?.length ? structuredClone(f._teamTraitPatches) : null,
       hasAuthStatuses: Boolean(rawSnap && (rawSnap.statuses != null || rawSnap.signs != null)),
+      hasAuthSigns: Boolean(f._hasAuthSigns),
+      authSideState: f._hasAuthSigns ? { xinMarkTurns: state.sideState?.[sIdx]?.xinMarkTurns ?? 0 } : null,
     };
   }
   return {
@@ -290,7 +292,14 @@ export function syncReplayStateToLiveState(replaySim, state) {
       }
       if (serverTs) {
         for (const [tk, tv] of Object.entries(serverTs)) {
-          lf.traitState[tk] = structuredClone(tv);
+          if (tk === 'wudao:state' && lf.traitState?.[tk]) {
+            const prev = lf.traitState[tk];
+            const evolvedInLive = prev.n !== tv.n;
+            const nextB = evolvedInLive ? Math.max(0, (prev.b ?? 0) - 1) : (prev.b ?? 0);
+            lf.traitState[tk] = { ...structuredClone(tv), b: nextB, l: prev.l ?? 0, steps: prev.steps ?? 0 };
+          } else {
+            lf.traitState[tk] = structuredClone(tv);
+          }
         }
       }
       if (Array.isArray(sf.moves) && Array.isArray(lf.moves)) {

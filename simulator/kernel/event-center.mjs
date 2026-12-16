@@ -22,6 +22,7 @@ export const BATTLE_EVENTS = Object.freeze({
   KO: 'ko',
   HEAL_APPLIED: 'heal_applied',
   TURN_END: 'turn_end',
+  TEAM_TURN_END: 'team_turn_end',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

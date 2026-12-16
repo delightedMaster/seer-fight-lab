@@ -257,7 +257,7 @@ export const miezhanGaia4766 = defineSpirit({
         const rec = st['wudao:state'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
         if (rec.p !== 0) rec.steps = 0;
         rec.p = 0; // 复原为正转
-        rec.b = (rec.b ?? 0) + a[0];
+        rec.b = a[0];
         st['wudao:state'] = rec;
         c.log(`${c.self.name} 复原武道轨迹为正转，下 ${a[0]} 次衍化武道时全属性+1`);
       },
@@ -268,6 +268,13 @@ export const miezhanGaia4766 = defineSpirit({
       shape: '',
       hooks: ['onUse'],
       apply(c) {
+        if (c.observed && c.observedEndSnapshots && c.side != null) {
+          const prevWd = c.self?.traitState?.['wudao:state'];
+          const endWd = c.observedEndSnapshots[c.side]?.traitState?.['wudao:state'];
+          if (prevWd && endWd && prevWd.n === endWd.n && prevWd.p === endWd.p) {
+            return false;
+          }
+        }
         evolveWudao(c.self, c);
       },
     }),

@@ -9,7 +9,9 @@
 import './3056-shengjia-gaia.mjs';
 import './3425-oscar.mjs';
 import './3432-keerhuode.mjs';
+import './3507-cangyueying.mjs';
 import './3541-moling.mjs';
+import './3577-guangtang-inkalos.mjs';
 import './3637-saruika.mjs';
 import './3741-kubesa.mjs';
 import './3788-hunyuan-tianzun.mjs';
@@ -19,6 +21,7 @@ import './4622-xituo.mjs';
 import './4643-beiliante.mjs';
 import './4677-starsoul.mjs';
 import './4717-younasi.mjs';
+import './4732-pishen.mjs';
 import './4762-zhakesi.mjs';
 import './4766-miezhan-gaia.mjs';
 import './4797-ds001.mjs';

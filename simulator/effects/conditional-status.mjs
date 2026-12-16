@@ -5,6 +5,7 @@ import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost,
 } from '../statuses.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
+import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
 
 export const statusLabel = id => STATUS_DEFS[id].name;
 
@@ -63,7 +64,11 @@ export function putStatus(c, side, id, turns = null) {
     return false;
   }
   if (id === 11 && turns == null) return addWeaknessLayer(victim, c.log, source, false, c.random, {ignoreImmunity});
-  return applyStatusResult(victim, id, turns, c.log, source, c.random, {ignoreImmunity}).succeeded;
+  const obsHit = Boolean(c.observed && id != null && c.observedStatusSucceeded?.(victim, id));
+  // NOTE: in applyStatusResult, `random() * 100 < resistPct` checks resistance, so high random (0.999999)
+  // bypasses resistance; passing 0 would force 100% resistance failure!
+  const res = applyStatusResult(victim, id, turns, c.log, source, obsHit ? (() => 0.999999) : c.random, {ignoreImmunity});
+  return res.succeeded;
 }
 
 /**
@@ -72,13 +77,15 @@ export function putStatus(c, side, id, turns = null) {
  * 2. c.onStatusChance (玄武气吞山河 + 帝皇铠甲木之伸曲)
  * 3. roll against final chance; clear `_miZhouResistCap` if blocked or missed so resist-pierce never leaks.
  */
-export function rollStatusChance(c, baseChance, {attacker = c.self, victim = c.target} = {}) {
+export function rollStatusChance(c, baseChance, {attacker = c.self, victim = c.target, statusId = null} = {}) {
   const ch = consumeStatusChanceBoost(attacker, baseChance, c.log);
   if (c.onStatusChance?.(attacker, victim, ch)?.blocked) {
     if (attacker?._miZhouResistCap) attacker._miZhouResistCap = 0;
     return false;
   }
-  const ok = c.random() * 100 < ch;
+  const ok = (c.observed && statusId != null && ch > 0 && c.observedStatusSucceeded?.(victim, statusId))
+    ? true
+    : (c.random() * 100 < ch);
   if (!ok && attacker?._miZhouResistCap) attacker._miZhouResistCap = 0;
   return ok;
 }
@@ -165,7 +172,20 @@ export function buildStatus(h, k) {
     636: [clearPick, inflict('foe', A(1))],
     1187: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), c => clearedRound(c))],
     966: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), allOf('self', A(2)))],
-    1003: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), allOf('foe', NEG(2)))],
+    1003: [always, (c, a, kk, id) => {
+      const sid = engineStatusFromClient(a[1]);
+      if (c.observed && sid != null && c.target?.hp > 0) {
+        const res = c.target.resistance;
+        const hasResist = Boolean(res && (res.otherPct > 0 || res.primary === sid || res.secondary === sid || res.byStatusId?.[sid] > 0));
+        if (a[0] < 100 || hasResist) {
+          const wantDrop = reconcileObservedStageRoll(c, hasResist ? 50 : (100 - a[0]), [{fighter: c.target, delta: -a[2]}], []);
+          if (wantDrop) {
+            return allOf('foe', NEG(2))(c, a, kk, id);
+          }
+        }
+      }
+      return orElse(always, inflict('foe', A(1), {chance: A(0)}), allOf('foe', NEG(2)))(c, a, kk, id);
+    }],
     1000: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), fixed((c, a) => a[2]))],
     937: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), priority('foe', A(2), NEG(3)))],
     1033: [always, orElse(always, inflict('foe', A(1), {chance: A(0)}), critTurns(A(2)))],

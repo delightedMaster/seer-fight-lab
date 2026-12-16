@@ -152,7 +152,7 @@ export const moling3541 = defineSpirit({
     // 2459: 双方交换能力下降/提升状态；敌有弱挡攻击，己有强增伤
     2459: {
       shape: 'np',
-      after(c, a, h) {
+      skillEffect(c, a, h) {
         for (const k of STAT_KEYS) {
           const sv = c.self.stages[k] ?? 0;
           const fv = c.target.stages[k] ?? 0;

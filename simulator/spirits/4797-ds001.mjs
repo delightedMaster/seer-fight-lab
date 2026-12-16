@@ -16,6 +16,7 @@ import {
   registerSpiritPlugin,
   ensureTraitState,
   isPvpBattle,
+  reconcileObservedStageRoll,
 } from '../kernel/index.mjs';
 import {
   STAT_KEYS,
@@ -93,7 +94,8 @@ export function ds001TurnEnd(_node, ctx) {
     for (const sl of ctx.foe.moves) sl.pp = Math.max(0, sl.pp - 1);
     anyHit = true;
   }
-  if (ctx.random() * 100 < chance) {
+  const fullStatUp = reconcileObservedStageRoll(ctx, chance, [{ fighter: ctx.self, delta: 1 }], []);
+  if (fullStatUp) {
     for (const k of STAT_KEYS) addStage(ctx.self, k, 1);
     anyHit = true;
   }

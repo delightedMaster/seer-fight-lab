@@ -1,8 +1,8 @@
 // Meta Batch 12A Core-4 skill SideEffects (20 missing effects):
 // #4749 对神兵器肯扎特 (5): 1508, 1076, 692, 1228, 2220
 // #3291 瀚宇星皇 (5): 1094, 1095, 1096, 1097, 1098
-// #4732 闪光皮神 (2): 1719, 1279
 // #4942 极度冰凌·阿克希亚 (8): 1055, 2568, 1023, 2093, 2567, 2569, 1101, 2280
+// (#4732 闪光皮神 1719/1279 -> simulator/spirits/4732-pishen.mjs)
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
@@ -38,9 +38,6 @@ export const META_BATCH12A_SHAPES = {
   1096: '',
   1097: '',
   1098: '',
-  // #4732 闪光皮神 (2)
-  1719: 'tpp',
-  1279: 'n',
   // #4942 极度冰凌·阿克希亚 (8)
   1055: 't',
   2568: 'n',
@@ -58,7 +55,6 @@ export const META_BATCH12A_ARG_SPEC = Object.fromEntries(
 
 const isMovedFirst = (c) => (c.turnIndex != null ? c.turnIndex === 0 : c.movedFirst === true);
 const isPvp = (c) => ((c?.state?.boss ?? 0) === 0);
-const isKo = (c) => !c.koEffectsBlocked && (c.targetHpBefore ?? 1) > 0 && c.target?.hp <= 0;
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -608,35 +604,6 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
         return true;
       },
     },
-
-    // ==================== #4732 闪光皮神 (2) ====================
-
-    // 1719 (神光 [turns, basePct, critExtraPct]): 击败对手则下{0}回合攻伤+{1}%，暴击击败再+{2}%
-    1719: after((c, a) => {
-      if (!isKo(c)) return false;
-      const isCrit = Boolean(c.crit || c.critHit);
-      const totalPct = a[1] + (isCrit ? a[2] : 0);
-      h.grantTurn(c.self, 1719, a[0], {
-        delay: 1,
-        spec: {op: 'outgoingMul', a: 1 + totalPct / 100, attacksOnly: true},
-      });
-      c.log?.(`${c.self.name} ${isCrit ? '以致命一击' : ''}击败对手，下 ${a[0]} 回合攻击伤害提升 ${totalPct}%`);
-      return true;
-    }, '击败增伤'),
-
-    // 1279 (神返 [hits]): 反转自身能力下降，成功则对手下{0}次技能无效
-    1279: after((c, a) => {
-      if (!reverseSelfStatDown(c)) return false;
-      if (c.target && c.target.hp > 0) {
-        h.grantTurn(c.target, 1279, null, {
-          countBased: true,
-          bind: 'foe',
-          spec: {op: 'blockAnySkill', left: a[0]},
-        });
-        c.log?.(`${c.self.name} 反转能力下降成功，令 ${c.target.name} 下 ${a[0]} 次使用的技能无效`);
-      }
-      return true;
-    }),
 
     // ==================== #4942 极度冰凌·阿克希亚 (8) ====================
 

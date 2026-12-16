@@ -1,7 +1,8 @@
 // Condition -> existing action skill effects (先出手 / 后出手 / 击败 / 伤害阈值 ...).
 // One compact line per effect id. `SHAPES` is pure data (argument kinds, used for width + validation);
 // `buildConditional(h)` receives the registry helpers so this module never imports the registry.
-import {hasStatUp, applyOutgoingAmp} from './ops.mjs';
+import {hasStatUp, applyOutgoingAmp, STAT_KEYS, GAME_STAT_KEYS} from './ops.mjs';
+import {pickObservedStageKeys, reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
 import {HEAL_SHAPES, buildHealPp} from './conditional-heal.mjs';
 import {STATUS_SHAPES, buildStatus, validateStatusList, putStatus, rollStatusChance, statusLabel} from './conditional-status.mjs';
 import {STATUS_DEFS, engineStatusFromClient, applyStatusResult, addWeaknessLayer} from '../statuses.mjs';
@@ -144,17 +145,26 @@ export function buildConditional(h) {
     return h.applyStageVector(c, who(side)(c), vec);
   };
   const allOf = (side, delta, {chance, x2} = {}) => (c, a, k) => {
-    if (miss(c, a, chance)) return fail(c, '全属性变化');
-    return h.buffAll(c, delta(a) * (x2 ? k : 1), who(side)(c));
+    const target = who(side)(c);
+    const d = delta(a) * (x2 ? k : 1);
+    if (chance) {
+      const ok = reconcileObservedStageRoll(c, chance(a, c), [{fighter: target, delta: d}], []);
+      if (!ok) return fail(c, '全属性变化');
+    }
+    return h.buffAll(c, d, target);
   };
   const vecOf = (side, from, {x2} = {}) => (c, a, k) => {
     const vec = a.slice(from, from + 6).map(v => (x2 === 'neg' ? (v < 0 ? v * k : v) : x2 ? v * k : v));
     return h.applyStageVector(c, who(side)(c), vec);
   };
   const randomStats = (delta, {x2} = {}) => (c, a, k) => {
-    const chosen = h.pickSome([0, 1, 2, 3, 4, 5], a[0], c.random);
+    const d = delta(a) * (x2 ? k : 1);
+    const chosenKeys = pickObservedStageKeys(c, c.self, GAME_STAT_KEYS, a[0], d);
     const vec = [0, 0, 0, 0, 0, 0];
-    for (const index of chosen) vec[index] = delta(a) * (x2 ? k : 1);
+    for (const key of chosenKeys) {
+      const idx = GAME_STAT_KEYS.indexOf(key);
+      if (idx >= 0) vec[idx] = d;
+    }
     return h.applyStageVector(c, c.self, vec);
   };
   const inflict = (side, status, {chance, turns, x2} = {}) => (c, a, k) => {
@@ -162,8 +172,8 @@ export function buildConditional(h) {
     if (chance) {
       const raw = Math.min(100, chance(a, c) * (x2 ? k : 1));
       if (side === 'foe') {
-        if (!rollStatusChance(c, raw)) return fail(c, statusLabel(id));
-      } else if (!roll(c, raw)) {
+        if (!rollStatusChance(c, raw, {statusId: id})) return fail(c, statusLabel(id));
+      } else if (!(c.observed && id != null && raw > 0 && c.observedStatusSucceeded?.(c.self, id)) && !roll(c, raw)) {
         return fail(c, statusLabel(id));
       }
     }
@@ -269,7 +279,20 @@ export function buildConditional(h) {
     173: [first, inflict('foe', A(1), {chance: A(0)})],
     719: [noko, inflict('foe', A(1), {chance: A(0)})],
     147: [last, inflict('foe', A(1), {chance: A(0)})],
-    1040: [noko, orElse(always, inflict('foe', A(1), {chance: A(0)}), allOf('self', A(2)))],
+    1040: [noko, (c, a, kk, id) => {
+      const sid = engineStatusFromClient(a[1]);
+      if (c.observed && sid != null && c.target?.hp > 0) {
+        const res = c.target.resistance;
+        const hasResist = Boolean(res && (res.otherPct > 0 || res.primary === sid || res.secondary === sid || res.byStatusId?.[sid] > 0));
+        if ((a[0] < 100 || hasResist) && !c.blocksStatus?.(c.target, sid)) {
+          const wantBuff = reconcileObservedStageRoll(c, hasResist ? 50 : (100 - a[0]), [{fighter: c.self, delta: a[2]}], []);
+          if (wantBuff) {
+            return allOf('self', A(2))(c, a, kk, id);
+          }
+        }
+      }
+      return orElse(always, inflict('foe', A(1), {chance: A(0)}), allOf('self', A(2)))(c, a, kk, id);
+    }],
     909: [always, orElse(first, inflict('foe', A(1), {chance: A(0)}), fixed((c, a) => a[2]))],
     1401: [always, orElse(last, inflict('foe', A(1), {chance: A(0)}), critTurns(A(2)))],
     1201: [always, orElse(first, inflict('foe', A(1), {chance: A(0)}), priority('self', A(2), A(3)))],
@@ -280,7 +303,7 @@ export function buildConditional(h) {
     1092: [always, orElse(last, inflict('foe', A(0)), pink((c, a) => c.self.hp / a[1]))],
     1107: [noko, seq(allOf('self', A(1), {chance: A(0)}), allOf('foe', NEG(3), {chance: A(2)}))],
     1625: [above(0), allOf('self', A(2), {chance: A(1)})],
-    1436: [ko, orElse(always, chanceFull(A(0)), allOf('self', A(1)))],
+    1436: [ko, orElse(always, (c, a) => (reconcileObservedStageRoll(c, a[0], [], [{fighter: c.self, delta: a[1]}]) ? (c.observed ? true : healFull(c, a)) : fail(c, '恢复')), allOf('self', A(1)))],
     2166: [ko, seq(heal(selfMaxFrac(0)), allOf('self', A(1)))],
     1045: [noko, pink(selfMaxFrac(0))], 1607: [noko, pink(selfMaxFrac(0))],
     939: [last, spec('healFracPink')],

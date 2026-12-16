@@ -1,6 +1,7 @@
 // Meta Batch 9B soul primitives:
 // 赤胆游龙·赵云 (4421 / effectIcon:1638), 狂沙之主·萨特进阶 (4354 / effectIcon:2079), 圣谕邪魇 (4554 / effectIcon:1764).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {STAT_KEYS, addStage, applyChanneledDamage, hasStatUp, hasStatDown} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
@@ -132,7 +133,7 @@ export function zhaoyunOnHitSkill(self, foe, state, ctx) {
   // 2. 尝试降低对手能力并转移至自身（对手免弱则 0 项降低，直接失败）
   let stolen = 0;
   if (!ctx?.blocksStatDown?.(foe)) {
-    const picked = pickDistinct(STAT_KEYS, count, ctx?.random ?? Math.random);
+    const picked = pickObservedStageKeys(ctx, foe, STAT_KEYS, count, -1, {pairedTarget: self, pairedDelta: 1});
     for (const k of picked) {
       if ((foe.stages?.[k] ?? 0) > -6) {
         foe.stages[k] -= 1;

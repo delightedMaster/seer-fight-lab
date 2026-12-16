@@ -266,9 +266,10 @@ export function installMetaB3APrimitives(PRIMITIVES) {
     wujiAfterAttack(_node, ctx) {
       if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
       const st = ensureTs(ctx.self);
-      const det = st['wuji:detonateWuzhu']?.b === (ctx.state?.round ?? 0);
+      const det = st['wuji:detonateWuzhu']?.b === (ctx.state?.round ?? 0)
+        || (ctx.observed && wuzhuTurns(ctx.foe) > 0);
       if (det) {
-        st['wuji:detonateWuzhu'].b = -1;
+        if (st['wuji:detonateWuzhu']) st['wuji:detonateWuzhu'].b = -1;
         ctx.foe.effects = (ctx.foe.effects || []).filter(e => e.spec?.op !== 'wuzhu');
         if (ctx.ignoredAttackImmune) grantWeiqie(ctx.foe, 3, ctx.log);
         ctx.log(`${ctx.self.name} 引爆并消除了 ${ctx.foe.name} 的武诛`);

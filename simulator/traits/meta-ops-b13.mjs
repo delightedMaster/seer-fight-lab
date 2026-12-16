@@ -375,75 +375,6 @@ export function keerdeTurnEnd(ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// #3507 冥王·苍月影 (effectIcon:1718)
-// ---------------------------------------------------------------------------
-
-export function isCangyueying1718(f) {
-  return hasTraitOp(f, 'cangyueyingTurnStart')
-    || (f?.monsterId === 3507 && f?.soul?.id === 'effectIcon:1718');
-}
-
-export function cangyueyingTurnStart(ctx) {
-  if (!isPvp(ctx)) return false;
-  if (isApprox(ctx)) return false;
-  const self = getSelf(ctx);
-  const foe = getFoe(ctx);
-  if (!self || !isCangyueying1718(self)) return false;
-  const ts = ensureTs(self);
-  const round = getRound(ctx);
-  ts.cyyPrioRound = (foe?.statuses || []).some((s) => s.id === 16) ? -1 : round;
-  return true;
-}
-
-export function cangyueyingPriority(ctx) {
-  if (!isPvp(ctx)) return false;
-  const self = getSelf(ctx);
-  const foe = getFoe(ctx);
-  if (!self || !isCangyueying1718(self)) return false;
-  const ts = ensureTs(self);
-  const round = getRound(ctx);
-  const active = ts.cyyPrioRound === round
-    || (ts.cyyPrioRound !== -1 && ts.cyyPrioRound !== round && foe && !(foe.statuses || []).some((s) => s.id === 16));
-  if (active) {
-    ctx.priorityAdd = (ctx.priorityAdd ?? 0) + 1;
-    return true;
-  }
-  return false;
-}
-
-export function cangyueyingPreSkill(state, self, foe, move, {log, random, damage, heal, clearRound, blocksStatus, approx} = {}) {
-  if (!self || !foe || !isCangyueying1718(self)) return false;
-  if (approx) return false;
-  if (!(foe.hp > 0)) return false;
-
-  const roll = typeof random === 'function' ? random() * 100 : Math.random() * 100;
-  let froze = false;
-  if (roll < 50 && !blocksStatus?.(foe, 16)) {
-    const res = applyStatusResult(foe, 16, null, log ?? null, self, random ?? null);
-    froze = Boolean(res?.succeeded);
-  }
-  if (!froze) {
-    clearRound?.(foe);
-  }
-
-  if (Number(move?.Category) !== 4 && foe.hp > 0) {
-    const amt = Math.floor((foe.maxHp ?? 0) / 3);
-    if (amt > 0) {
-      if ((foe.statuses || []).some((s) => s.id === 16)) {
-        const dealt = applyChanneledDamage({damage, self, foe, log, state}, foe, amt, 'percent');
-        if (dealt > 0) emitLog(log, `${self.name} 魂印触发，对冰封的 ${foe.name} 附加 ${dealt} 点百分比伤害`);
-      } else if (typeof damage === 'function') {
-        // 实机抓包验证（match_20261212_211750_10 T1 咤克斯 35% 粉抗）：
-        // 吸取对手最大体力 1/3 走 percent 通道（受百分比伤害抗性与护罩影响），回复量按原始值 amt 独立结算。
-        const {removed: d, gained} = drainFrom({damage, heal, self, foe, log, state}, foe, amt, 'percent');
-        if (d > 0 || gained > 0) emitLog(log, `${self.name} 魂印吸取 ${foe.name} ${d} 点体力（恢复 ${gained} 点）`);
-      }
-    }
-  }
-  return froze;
-}
-
-// ---------------------------------------------------------------------------
 // Primitive registry
 // ---------------------------------------------------------------------------
 
@@ -455,9 +386,6 @@ export const META_B13_PRIMITIVES = {
   keerdeModifyIncoming: wrap(keerdeModifyIncoming),
   keerdeAfterAttack: wrap(keerdeAfterAttack),
   keerdeTurnEnd: wrap(keerdeTurnEnd),
-
-  cangyueyingTurnStart: wrap(cangyueyingTurnStart),
-  cangyueyingPriority: wrap(cangyueyingPriority),
 };
 
 export function installMetaB13Primitives(PRIMITIVES) {

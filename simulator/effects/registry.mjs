@@ -4,6 +4,7 @@ import {
   applyChanneledDamage, applyChanneledDamageResult, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
   clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
 } from './ops.mjs';
+import {pickObservedStageKeys, reconcileObservedHpCondition} from '../kernel/observed-reconcile.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
 import {parseEffects, registerEffectShape, unregisterEffectShape} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
@@ -513,7 +514,7 @@ reg(583, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(626, {hooks: ['afterAttack'], apply(ctx, args) {
-  const chosen = pickSome(STAT_KEYS, args[0], ctx.random);
+  const chosen = pickObservedStageKeys(ctx, ctx.self, STAT_KEYS, args[0], args[1]);
   if(args[1]<0&&(!ctx.canStage(ctx.self,args[1])||ctx.blocksStatDown?.(ctx.self)))return false;
   let changed=false; for (const key of chosen) {const before=ctx.self.stages[key];changed=addStage(ctx.self,key,args[1])!==before||changed;}
   ctx.log(`${ctx.self.name} 的 ${chosen.length} 项能力变化 ${args[1] > 0 ? '+' : ''}${args[1]}`); return changed;
@@ -863,9 +864,11 @@ function applyStageVector(ctx, fighter, vec) {
   let changed = false;
   let blockedDown = false;
   let blockedUp = false;
+  const hasNeg = vec.some(d => d < 0);
+  const vectorBlocksDown = hasNeg && Boolean(!ctx.canStage(fighter, -1) || ctx.blocksStatDown?.(fighter));
   vec.forEach((delta, index) => {
     if (!delta) return;
-    if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
+    if (delta < 0 && (vectorBlocksDown || !ctx.canStage(fighter, delta))) {
       blockedDown = true;
       return;
     }
@@ -1275,8 +1278,13 @@ reg(881, {hooks: ['priority'], apply(ctx) {
 }});
 
 reg(885, {hooks: ['afterAttack'], apply(ctx, args) {
-  const delta = ctx.self.hp > ctx.target.hp ? args[0] * 2 : args[0];
-  return buffAll(ctx, delta);
+  const doubled = reconcileObservedHpCondition(
+    ctx,
+    (sh, th) => sh > th,
+    [{fighter: ctx.self, delta: args[0] * 2}],
+    [{fighter: ctx.self, delta: args[0]}],
+  );
+  return buffAll(ctx, doubled ? args[0] * 2 : args[0]);
 }});
 
 reg(925, {hooks: ['power'], apply(ctx, args) {
@@ -1287,8 +1295,13 @@ reg(925, {hooks: ['power'], apply(ctx, args) {
 }});
 
 reg(946, {hooks: ['afterAttack'], apply(ctx, args) {
-  const delta = ctx.self.hp < ctx.target.hp ? args[0] * 2 : args[0];
-  return buffAll(ctx, delta);
+  const doubled = reconcileObservedHpCondition(
+    ctx,
+    (sh, th) => sh < th,
+    [{fighter: ctx.self, delta: args[0] * 2}],
+    [{fighter: ctx.self, delta: args[0]}],
+  );
+  return buffAll(ctx, doubled ? args[0] * 2 : args[0]);
 }});
 
 reg(962, {hooks: ['afterAttack'], apply(ctx, args) {
@@ -1545,16 +1558,49 @@ export function hasSkillAura(fighter) {
   return (fighter.effects || []).some(effect => (effect.gate === 'skill' || effect.spec?.op === 'customSkillAura') && activeTurn(effect));
 }
 
-export function procSkillAuras(fighter, ctx) {
+function observedStageSnapshot(ctx, fighter) {
+  if (!ctx.observed || !fighter) return null;
+  if (fighter === ctx.self && ctx.observedAttackerStages) return ctx.observedAttackerStages;
+  const side = ctx.state?.fighters?.indexOf(fighter) ?? -1;
+  return side >= 0 ? ctx.observedEndSnapshots?.[side]?.stages ?? null : null;
+}
+
+function observedStagesAlreadySettled(ctx, effect) {
+  const holder = effect.spec?.foe ? ctx.target : ctx.self;
+  const observed = observedStageSnapshot(ctx, holder);
+  if (!holder || !observed) return false;
+  return GAME_STAT_KEYS.every((key, index) => {
+    if (!effect.spec.vec?.[index]) return true;
+    const observedValue = observed[key]
+      ?? (key === 'spAtk' ? observed.sp_atk : key === 'spDef' ? observed.sp_def : key === 'accuracy' ? observed.acc : undefined);
+    return Number(holder.stages?.[key] ?? 0) === Number(observedValue ?? 0);
+  });
+}
+
+export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect)) continue;
     if (effect.spec?.attacksOnly && ![1, 2].includes(Number(ctx.move?.Category))) continue;
-    if (effect.spec?.op === 'customSkillAura') runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
-    else if (effect.gate === 'skill') {
+    const observedStageGate = Boolean(ctx.observed && effect.gate === 'skill' && effect.spec?.op === 'stageVec');
+    if (effect.spec?.op === 'customSkillAura') {
+      // 2320 must resolve after the action's own skillEffect/afterAttack hooks. In particular,
+      // 38020's 1237 clears both fighters' stages; running this aura earlier loses the drop.
+      const effectPhase = effect.spec.kind === 'dropOrBlockAtk' ? 'afterAttack' : 'preSkill';
+      if (effectPhase !== phase) continue;
+      runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
+    } else if (effect.gate === 'skill') {
+      const effectPhase = observedStageGate ? 'afterAttack' : 'preSkill';
+      if (effectPhase !== phase) continue;
+      // skillGate() already fired an aura granted by this action's own afterAttack hook.
+      if (phase === 'afterAttack' && fighter._actionSkillGateIds?.has(effect.id)) continue;
+      // Authoritative stage packets decide whether a persisted observed aura actually fired.
+      // This avoids inventing another +1 when the server merely retained a stale effect record.
+      if (phase === 'afterAttack' && observedStagesAlreadySettled(ctx, effect)) continue;
       fighter._actionSkillGateIds?.add(effect.id);
       runSpec(effect.spec, ctx);
     }
   }
+  if (phase !== 'preSkill') return;
   // 帝皇之戎 (4950) 2584 瀚宇星皇支援：常驻星皇之佑（幂等补齐）；行动后星皇之赐（1/8×2=1/4）在 4950 拥有魂印时由 dihuangAfterSkill 统一结算，此处仅作无魂印兜底防双倍回血
   if (fighter.hp > 0 && fighter.traitState?.['dihuang:starEmperorJoined']?.a === 1) {
     applyStarEmperorBlessings(fighter, null);
