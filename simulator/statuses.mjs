@@ -2,6 +2,7 @@
 // Batch 0.6: 1–10, 12. Batch 0.7: 11, 13–25 + more inflict SideEffects.
 // Timing follows effectDes text; still needs live-log calibration.
 import {consumeBlockStatusHits} from './effects/spec-op-handlers.mjs';
+import {addStage} from './kernel/stage-pipeline.mjs';
 
 /** Optional engine-provided pink-drain handler for status-immunity drains (e.g. SE 2059), avoiding circular imports. */
 let statusDrainHandler = null;
@@ -654,9 +655,9 @@ export function maybeConvertFlammable(target, move, data, log, {random} = {}) {
 
 // 衍化类异常结束转化的弱化（冰封→速-1、焚烬→命中-1、感染→双攻-1）：可叠加且无视对手免弱（术语一览·十）
 function dropStage(fighter, key, log) {
-  fighter.stages[key] = Math.max(-6, Math.min(6, (fighter.stages[key] || 0) - 1));
+  const after = addStage(fighter, key, -1);
   const names = {atk:'攻击', spAtk:'特攻', spd:'速度', accuracy:'命中'};
-  log(`${fighter.name} ${names[key] || key}等级变为 ${fighter.stages[key]}`);
+  log(`${fighter.name} ${names[key] || key}等级变为 ${after}`);
 }
 
 function resolveStatusEnd(fighter, status, ctx) {

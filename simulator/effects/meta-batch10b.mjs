@@ -11,6 +11,7 @@ import {
   stagedStatOf,
 } from './ops.mjs';
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {setStage} from '../kernel/stage-pipeline.mjs';
 import {STATUS_DEFS, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
@@ -298,7 +299,7 @@ export function applyStealAndReverseFoeUp(c) {
     || (c.canStage ? !c.canStage(c.target, -1) : false);
   if (!foeImmuneDown) {
     for (const k of keys) {
-      c.target.stages[k] = Math.max(-6, -got[k]);
+      setStage(c.target, k, -got[k]);
     }
     c.log?.(`${c.self.name} 吸取并反转了 ${c.target.name} 的 ${keys.length} 项能力提升`);
     procStatUpClearedAuras(c.target, c.self, keys.length, c);

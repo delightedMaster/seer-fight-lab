@@ -15,6 +15,7 @@ import {
   blindCancelsAttack, shishenCancelsStatusMove, registerStatusDrainHandler,
 } from './statuses.mjs';
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage} from './effects/ops.mjs';
+import {resetStages, applyStageDeltaAll, setStage} from './kernel/stage-pipeline.mjs';
 export {GAME_STAT_NAMES};
 import {EFFECT_ARGS as ARGS, parseEffects} from './effects/validation.mjs';
 import {PARTIAL_ROUND_CLEAR} from './effects/conditional-round-clear.mjs';
@@ -765,10 +766,10 @@ export function takeMustCrit(fighter) {
 
 export function applyCritDefenseBreak(target, moveCategory, log) {
   if (moveCategory === 1 && target.stages.def > 0) {
-    target.stages.def = 0;
+    setStage(target, 'def', 0);
     log(`${target.name} 因致命一击，防御强化被清除`);
   } else if (moveCategory === 2 && target.stages.spDef > 0) {
-    target.stages.spDef = 0;
+    setStage(target, 'spDef', 0);
     log(`${target.name} 因致命一击，特防强化被清除`);
   }
 }
@@ -1599,7 +1600,7 @@ export function syncTeamCounts(state) {
   syncDuelCrisis(state);
 }
 function resetFighterOnSwitchOut(f, switchCtx = null) {
-  for (const k of STAT_KEYS) f.stages[k] = 0;
+  resetStages(f);
   f.statuses = [];
   f.effects = [];
   f.shield = 0;
@@ -2218,6 +2219,23 @@ function restoreWithTraits(state, f, n, {allowZeroHp = false} = {}) {
   }
   return actual;
 }
+function canStageForFighter(state, who, delta, { self = null, target = null, random = null } = {}) {
+  if (delta < 0 && target && who === target && self?._blockAttackDebuffs) return false;
+  const fs = state.fighters || [];
+  const fIdx = fs.indexOf(who);
+  const attackerSide = self ? fs.indexOf(self) : (fIdx >= 0 ? 1 - fIdx : -1);
+  const bypassTargetOk = !target || who === target;
+  if (delta < 0 && bypassTargetOk && attackerSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, attackerSide, 'statDown')) {
+    return true;
+  }
+  if (fIdx < 0) return canApplyStageChange(who, delta);
+  const peer = fs[1 - fIdx];
+  const randFn = random ?? (() => battleRandom(state));
+  return canApplyStageChange(who, delta)
+    && (delta >= 0 || !traitBlocks(who, peer, state, 'statDown', undefined, randFn, turnInfoFor(state, who)))
+    && (delta <= 0 || !traitBlocksFoeStatUp(peer, who, state));
+}
+
 function effectContext(state, log, damage, self, target, extra, data = null) {
   const peerOf = f => (f === self ? target : self);
   const ctx = {
@@ -2306,16 +2324,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     blocksClearStatUp:victim=>xieyanBlocksClearOnFoeNoSkill(victim, peerOf(victim), state, log),
     describeRound:describeRoundEffect,
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
-    canStage:(who,delta)=>{
-      if (delta < 0 && who === target && self?._blockAttackDebuffs) return false;
-      const selfSide = state.fighters.indexOf(self);
-      const bypassStatDown = delta < 0 && who === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, selfSide, 'statDown');
-      if (bypassStatDown) return true;
-      const fsIdx = state.fighters.indexOf(who);
-      return canApplyStageChange(who,delta)
-        && (delta>=0 || !traitBlocks(who,peerOf(who),state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,who)))
-        && (delta<=0 || !traitBlocksFoeStatUp(peerOf(who),who,state));
-    },
+    canStage:(who,delta)=>canStageForFighter(state, who, delta, { self, target }),
     applyPink:(_who,n)=>Math.max(0,Math.floor(n)),
     applyTrue:(who,n)=>applyTrueDamage(who,n),
     blocksStatus:(victim,id,opts)=>{
@@ -2424,9 +2433,7 @@ function resolvePendingNotKoStatDrops(state, fs, order, makeCtx, log) {
           });
         }
       } else {
-        for (const key of STAT_KEYS) {
-          foe.stages[key] = Math.max(-6, Math.min(6, (foe.stages[key] ?? 0) + p.spec.delta));
-        }
+        applyStageDeltaAll(actCtx, foe, p.spec.delta, { ignoreImmunity: true });
         log?.(`${foe.name} 全属性变化 ${p.spec.delta}`);
       }
     }
@@ -3484,7 +3491,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
         maluodisiTreeSeaOnFoeSkill(state, 1 - i, move, self, {
           damage, log, clearRound: t => clearRoundEffects(t),
-          canStage: (w, d) => effectContext(state, log, damage, target, self, {}).canStage(w, d),
+          canStage: (w, d) => canStageForFighter(state, w, d, { self: target, target: self }),
         });
         // Batch 29r2 (status): the defender's soul sees an attack that missed it (foeMiss nodes, e.g. 121).
         if (target.traits?.length && [1, 2].includes(Number(move.Category)))
@@ -4132,7 +4139,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     // 3739 苍茫树海：对方在场精灵使用技能后，己方玛洛迪斯受等同威力值真伤并按每 210 临时体力上限触发苍茫之森
     maluodisiTreeSeaOnFoeSkill(state, 1 - i, move, self, {
       damage, log, clearRound: t => clearRoundEffects(t),
-      canStage: (w, d) => effectContext(state, log, damage, target, self, {}).canStage(w, d),
+      canStage: (w, d) => canStageForFighter(state, w, d, { self: target, target: self }),
     });
     // 4554 圣谕邪魇 圣诰/邪诲全局受击后结算（不限攻击方）：先触发全层效果，再按红伤 > 面板威力掉 1 层
     if (attackResolved && [1, 2].includes(Number(move.Category)) && target.hp > 0) {
@@ -4460,15 +4467,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   const applyEndPink = (_who, amt) => Math.max(0, Math.floor(amt));
   tickStatusesOnRoundEnd(startOrder, {damage, heal, applyPink: applyEndPink, log});
   tickStatusDurations(startOrder, {damage, heal, applyPink: applyEndPink, round: state.round, random: () => battleRandom(state), log,
-    canStage:(f,delta)=>{
-      const fIdx = fs.indexOf(f);
-      if (fIdx < 0) return canApplyStageChange(f, delta);
-      const oppIdx = 1 - fIdx;
-      if (delta < 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'statDown')) return true;
-      return canApplyStageChange(f,delta)
-        && (delta>=0 || !traitBlocks(f,fs[oppIdx],state,'statDown',undefined,()=>battleRandom(state),turnInfoFor(state,f)))
-        && (delta<=0 || !traitBlocksFoeStatUp(fs[oppIdx],f,state));
-    },
+    canStage:(f,delta)=>canStageForFighter(state, f, delta),
     blocksStatus:(f,id)=>{
       const fIdx = fs.indexOf(f);
       if (fIdx < 0) return false;
@@ -5622,15 +5621,7 @@ export function replayObservedTurn(state, observedTurn, data) {
     round: state.round,
     random: OBSERVED_DET_RAND,
     log: noopLog,
-    canStage: (f, delta) => {
-      const fIdx = fs.indexOf(f);
-      if (fIdx < 0) return canApplyStageChange(f, delta);
-      const oppIdx = 1 - fIdx;
-      if (delta < 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'statDown')) return true;
-      return canApplyStageChange(f, delta)
-        && (delta >= 0 || !traitBlocks(f, fs[oppIdx], state, 'statDown', undefined, OBSERVED_DET_RAND, turnInfoFor(state, f)))
-        && (delta <= 0 || !traitBlocksFoeStatUp(fs[oppIdx], f, state));
-    },
+    canStage: (f, delta) => canStageForFighter(state, f, delta, { random: OBSERVED_DET_RAND }),
     blocksStatus: (f, id) => {
       const fIdx = fs.indexOf(f);
       if (fIdx < 0) return false;

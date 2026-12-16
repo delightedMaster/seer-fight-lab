@@ -21,6 +21,7 @@ import {
   emitBattleLog,
   hasTraitOp,
   isApprox,
+  stealStatUps,
 } from '../kernel/index.mjs';
 import {
   STAT_KEYS,
@@ -119,22 +120,14 @@ function stealFoeUpSafe(h, c) {
     const got = takeFoeUp({ ...c, h });
     return Object.keys(got).length > 0;
   }
-  if (hasLockStatUp(c.target)) {
+  const res = stealStatUps(c, c.target, c.self, { respectLock: true });
+  if (res.blocked) {
     c.log?.(`${c.target.name} 的能力提升受到保护，无法被吸取`);
     return false;
   }
-  let stolenCount = 0;
-  for (const k of STAT_KEYS) {
-    const v = c.target.stages?.[k] ?? 0;
-    if (v > 0) {
-      c.target.stages[k] = 0;
-      if (!c.canStage || c.canStage(c.self, v)) addStage(c.self, k, v);
-      stolenCount += 1;
-    }
-  }
-  if (stolenCount > 0) {
+  if (res.moved) {
     c.log?.(`${c.self.name} 吸取了 ${c.target.name} 的能力提升`);
-    procStatUpClearedAuras(c.target, c.self, stolenCount, safeStatusCtx(c));
+    procStatUpClearedAuras(c.target, c.self, res.count, safeStatusCtx(c));
     return true;
   }
   return false;

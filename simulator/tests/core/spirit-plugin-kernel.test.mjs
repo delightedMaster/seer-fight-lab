@@ -28,6 +28,17 @@ import {
   queryRuleMax,
   queryRuleFactors,
   ensureTraitState,
+  createEmptyStages,
+  applyStageDeltas,
+  applyStageDeltaAll,
+  clearStagesDetailed,
+  reverseStatDowns,
+  reverseStatUps,
+  stealStatUps,
+  reflectStatDowns,
+  swapLowerStages,
+  clampStageTo,
+  doubleStages,
 } from '../../kernel/index.mjs';
 
 test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCenter', () => {
@@ -333,4 +344,67 @@ test('RULE_CHANNELS.LETHAL_SURVIVE and IMMUNE_INSTANT_KILL work cleanly for dyna
     unregisterEventWatcher(BATTLE_EVENTS.INSTANT_KILL_RESOLVED, killWatchId);
     assert.equal(listEventWatchers(BATTLE_EVENTS.INSTANT_KILL_RESOLVED).includes(killWatchId), false);
   }
+});
+
+test('StagePipeline kernel: unified guarded deltas, single-check drop immunity, locks, steal/reverse/reflect/swap/clamp', () => {
+  // 1. Single-check stat-down immunity across multi-stat drop vector
+  let downChecks = 0;
+  const f = { stages: createEmptyStages(), effects: [] };
+  const dropCtx = {
+    canStage: (_who, delta) => {
+      if (delta < 0) { downChecks += 1; return false; }
+      return true;
+    },
+  };
+  const dropRes = applyStageDeltas(dropCtx, f, { atk: -1, def: -2, spd: -1, spAtk: 2 });
+  assert.equal(downChecks, 1, 'batch drop immunity must check canStage(-1) once');
+  assert.equal(dropRes.blockedDown, true);
+  assert.equal(dropRes.changed, true);
+  assert.equal(f.stages.atk, 0);
+  assert.equal(f.stages.spAtk, 2);
+
+  // 2. reverseStatDowns respects lockStatDown and checkCanUp
+  const locked = { stages: { ...createEmptyStages(), atk: -2, spd: -1 }, effects: [{ spec: { op: 'lockStatDown' }, turns: 2 }] };
+  assert.equal(reverseStatDowns({}, locked, { respectLock: true }).blocked, true);
+  assert.equal(locked.stages.atk, -2);
+  locked.effects = [];
+  const noUpCtx = { canStage: (_w, d) => d <= 0 };
+  const revNoUp = reverseStatDowns(noUpCtx, locked, { respectLock: true, checkCanUp: true, zeroIfCannotUp: true });
+  assert.equal(revNoUp.changed, true);
+  assert.equal(locked.stages.atk, 0);
+  assert.equal(locked.stages.spd, 0);
+
+  // 3. stealStatUps respects lockStatUp & transfers positives cleanly
+  const from = { stages: { ...createEmptyStages(), atk: 2, def: -1, spd: 3 }, effects: [{ spec: { op: 'lockStatUp' }, turns: 2 }] };
+  const to = { stages: { ...createEmptyStages(), atk: 5 }, effects: [] };
+  assert.equal(stealStatUps({}, from, to, { respectLock: true }).blocked, true);
+  from.effects = [];
+  const stealRes = stealStatUps({}, from, to, { respectLock: true });
+  assert.equal(stealRes.moved, true);
+  assert.equal(stealRes.count, 2);
+  assert.equal(from.stages.atk, 0);
+  assert.equal(from.stages.def, -1);
+  assert.equal(to.stages.atk, 6);
+  assert.equal(to.stages.spd, 3);
+
+  // 4. reverseStatUps, reflectStatDowns, swapLowerStages, clampStageTo, doubleStages, clearStagesDetailed
+  assert.equal(doubleStages(to, 'up'), true);
+  assert.equal(to.stages.spd, 6);
+  assert.equal(clampStageTo(to, 'spd', 2), true);
+  assert.equal(to.stages.spd, 2);
+  const revUp = reverseStatUps({}, to);
+  assert.equal(revUp.changed, true);
+  assert.equal(to.stages.atk, -6);
+  assert.equal(to.stages.spd, -2);
+  const refl = reflectStatDowns({}, to, from);
+  assert.equal(refl.changed, true);
+  assert.equal(to.stages.atk, 0);
+  assert.equal(from.stages.atk, -6);
+  applyStageDeltaAll({}, to, 2, { ignoreImmunity: true });
+  assert.equal(swapLowerStages(from, to), true);
+  assert.equal(from.stages.atk, 2);
+  assert.equal(to.stages.atk, -6);
+  const clr = clearStagesDetailed(from, 'both', { ignoreLock: true });
+  assert.equal(clr.clearedKeys.length, 6);
+  assert.equal(clr.totalStages, 12);
 });

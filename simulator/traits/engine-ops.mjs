@@ -3,6 +3,7 @@
 // Registered into PRIMITIVES / PREDICATES by install* so primitives.mjs / predicates.mjs stay small.
 import {clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
+import {stealStatUps} from '../kernel/stage-pipeline.mjs';
 import {STATUS_DEFS} from '../statuses.mjs';
 import {bothDefenseValue} from './damage-r2-ops.mjs'; // batch 29 r2 (foe defence sum for fixed damage)
 
@@ -401,17 +402,9 @@ function installStatusPrimitives(PRIMITIVES) {
     // afterSkill: moves every positive foe stage to the holder (as effect 85 does) and records that it happened.
     absorbStatUps(node, ctx) {
       if (ctx.approx) return false;
-      let moved = false;
-      const canBoostSelf = ctx.canStage(ctx.self, 1);
-      for (const key of STAT_KEYS) {
-        const up = ctx.foe.stages[key];
-        if (!(up > 0)) continue;
-        if (canBoostSelf) addStage(ctx.self, key, up);
-        ctx.foe.stages[key] = 0;
-        moved = true;
-      }
+      const { moved, gainerBlocked } = stealStatUps(ctx, ctx.foe, ctx.self, { respectLock: false });
       ctx.absorbedStatUps = moved;
-      if (moved) ctx.log(canBoostSelf ? `${ctx.self.name} 吸收了 ${ctx.foe.name} 的能力提升` : `${ctx.foe.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`);
+      if (moved) ctx.log(!gainerBlocked ? `${ctx.self.name} 吸收了 ${ctx.foe.name} 的能力提升` : `${ctx.foe.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`);
       return moved;
     },
     // afterSkill, after absorbStatUps in the same list: only when that node absorbed something.

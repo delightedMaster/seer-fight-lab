@@ -16,6 +16,7 @@ import {
   registerSpiritPlugin,
   ensureTraitState,
   isPvpBattle,
+  swapLowerStages,
 } from '../kernel/index.mjs';
 import {
   STAT_KEYS,
@@ -153,14 +154,7 @@ export const moling3541 = defineSpirit({
     2459: {
       shape: 'np',
       skillEffect(c, a, h) {
-        for (const k of STAT_KEYS) {
-          const sv = c.self.stages[k] ?? 0;
-          const fv = c.target.stages[k] ?? 0;
-          if (sv < fv) {
-            c.self.stages[k] = fv;
-            c.target.stages[k] = sv;
-          }
-        }
+        swapLowerStages(c.self, c.target);
         if (hasStatDown(c.target)) {
           h.grantTurn(c.self, 2459, null, {
             countBased: true,

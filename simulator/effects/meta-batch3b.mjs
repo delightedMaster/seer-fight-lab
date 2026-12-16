@@ -1,5 +1,6 @@
 // Meta BP Batch 3B skill SideEffects: 帝皇之戎 (4950), 薇尔诗 (4000), 万霆神律·雷伊 (4946).
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp} from './ops.mjs';
+import {reflectStatDowns, reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {STATUS_DEFS, engineStatusFromClient, applyStatus} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
@@ -144,13 +145,7 @@ export function applyStarEmperorBlessings(fighter, log = null) {
 // 万霆神律·雷伊 雷辰 / 辰律 / 觉醒辅助与专属 SE (2571/2572/2573/2591) 已完整迁至 spirits/4946-leiyi.mjs
 
 function reverseSelfStatDown(c) {
-  let flipped = false;
-  for (const k of STAT_KEYS) {
-    if ((c.self.stages[k] ?? 0) < 0) {
-      c.self.stages[k] = -c.self.stages[k];
-      flipped = true;
-    }
-  }
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }
@@ -314,14 +309,7 @@ export function buildMetaBatch3B(h) {
       },
     },
     1524: after((c) => {
-      let any = false;
-      for (const k of STAT_KEYS) {
-        const v = c.self.stages[k] ?? 0;
-        if (v < 0) {
-          c.self.stages[k] = 0;
-          if (c.canStage?.(c.target, v) !== false) { addStage(c.target, k, v); any = true; }
-        }
-      }
+      const { changed: any } = reflectStatDowns(c, c.self, c.target);
       if (any) {
         const g = h.skillHeal(c, c.self, c.self.maxHp);
         c.log(`${c.self.name} 反馈能力下降成功，恢复 ${g} 点体力`);

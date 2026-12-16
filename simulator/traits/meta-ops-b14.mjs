@@ -5,6 +5,7 @@
 // #4355 终末大天使 (effectIcon:1579)
 // #4648 星光·鲁斯王 (effectIcon:1848)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {stealStatUps} from '../kernel/stage-pipeline.mjs';
 import {STAT_KEYS, addStage, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage, typeComponents} from '../effects/ops.mjs';
 import {
   registerStayStateKeys, registerOnLeaveHandler,
@@ -349,18 +350,8 @@ export function xingliOnBeforeAttack(self, foe, move, state, ctx) {
   if (self.traitState?.xingliFullUpRound !== round) return false;
   // Clear foe round effects + steal foe stat-up
   ctx?.clearRound?.(foe);
-  if (!hasLockStatUp(foe)) {
-    let stolen = 0;
-    for (const k of STAT_KEYS) {
-      const v = foe.stages?.[k] ?? 0;
-      if (v > 0) {
-        foe.stages[k] = 0;
-        addStage(self, k, v);
-        stolen++;
-      }
-    }
-    if (stolen > 0) emitLog(ctx, `${self.name} 魂印触发，消除 ${foe.name} 回合类效果并吸取了 ${stolen} 项能力提升`);
-  }
+  const { moved, count: stolen } = stealStatUps(ctx, foe, self, { respectLock: true, checkGainerCanUp: false });
+  if (moved) emitLog(ctx, `${self.name} 魂印触发，消除 ${foe.name} 回合类效果并吸取了 ${stolen} 项能力提升`);
   return true;
 }
 

@@ -4,6 +4,7 @@
 // #4644 克雷弗德 (12): 2149, 1876, 2150, 2151, 2152, 1747, 1600, 2155, 2153, 2154, 1563, 1444
 // #4921 天堂极龙兽 (6): 2226, 1688, 2144, 2524, 1294, 1799
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
+import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -636,14 +637,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
         && huanyuanHasExecImmunityThisTurn(c.self, c.state);
       let changed = false;
       if (c.self && hasStatDown(c.self)) {
-        const canUp = !c.canStage || c.canStage(c.self, 1);
-        for (const k of STAT_KEYS) {
-          const val = c.self.stages?.[k] ?? 0;
-          if (val < 0) {
-            c.self.stages[k] = canUp ? Math.min(6, -val) : 0;
-            changed = true;
-          }
-        }
+        changed = reverseStatDowns(c, c.self, { respectLock: false, checkCanUp: true, zeroIfCannotUp: true }).changed;
         if (changed) c.log?.(`${c.self.name} 将自身能力下降转为等量能力提升`);
         if (!uncond) return changed;
       }

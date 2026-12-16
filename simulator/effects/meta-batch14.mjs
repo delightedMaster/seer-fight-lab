@@ -4,6 +4,7 @@
 // #4853 梅赫维特 (14): 2382, 2384, 2372, 2373, 2374, 2375, 2096, 1311, 2376, 955, 2378, 2383, 1372, 2379
 // #4355 终末大天使 (3): 1791, 1792, 1793
 // #4648 星光·鲁斯王 (6): 1897, 929, 1166, 1172, 2179, 1206
+import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -383,15 +384,7 @@ function createMetaBatch14Effects(h = null) {
     // 955: 反转自身能力下降状态，反转成功则吸取对手{0}点体力
     955: skillFx((c, a) => {
       if (!c.self) return false;
-      if (hasLockStatDown(c.self)) return false;
-      let reversed = 0;
-      for (const k of STAT_KEYS) {
-        const v = c.self.stages?.[k] ?? 0;
-        if (v < 0) {
-          c.self.stages[k] = -v;
-          reversed++;
-        }
-      }
+      const { count: reversed } = reverseStatDowns(c, c.self, { respectLock: true });
       if (reversed === 0) return false;
       c.log?.(`${c.self.name} 反转了 ${reversed} 项能力下降状态`);
       if (c.target && c.target.hp > 0 && a[0] > 0) {

@@ -4,6 +4,7 @@
 // #4942 极度冰凌·阿克希亚 (8): 1055, 2568, 1023, 2093, 2567, 2569, 1101, 2280
 // (#4732 闪光皮神 1719/1279 -> simulator/spirits/4732-pishen.mjs)
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
+import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -127,16 +128,8 @@ function drainPercent(h, c, target, amount) {
 }
 
 function reverseSelfStatDown(c) {
-  if (!c.self || !hasStatDown(c.self) || hasLockStatDown(c.self)) return false;
-  const canUp = !c.canStage || c.canStage(c.self, 1);
-  let changed = false;
-  for (const k of STAT_KEYS) {
-    const val = c.self.stages?.[k] ?? 0;
-    if (val < 0) {
-      c.self.stages[k] = canUp ? Math.min(6, -val) : 0;
-      changed = true;
-    }
-  }
+  if (!c.self || !hasStatDown(c.self)) return false;
+  const { changed } = reverseStatDowns(c, c.self, { respectLock: true, checkCanUp: true, zeroIfCannotUp: true });
   if (changed) c.log?.(`${c.self.name} 反转了自身的能力下降状态`);
   return changed;
 }

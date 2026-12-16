@@ -4,6 +4,7 @@
 import {
   STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp, hasStatDown, clearMoveSlotsPp,
 } from './ops.mjs';
+import {reverseStatUps} from '../kernel/stage-pipeline.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
@@ -169,20 +170,12 @@ export function buildMetaBatch6(h) {
     // =================== 薇尔诗 (4000) ===================
     1347: after((c, a) => {
       if (!hasStatUp(c.target)) return;
-      if (!c.blocksStatDown?.(c.target) && c.canStage(c.target, -1)) {
-        let reversed = false;
-        for (const k of STAT_KEYS) {
-          if ((c.target.stages[k] ?? 0) > 0) {
-            c.target.stages[k] = -c.target.stages[k];
-            reversed = true;
-          }
-        }
-        if (reversed) {
-          c.log(`${c.self.name} 反转了 ${c.target.name} 的能力提升状态`);
-          const sid = eng(a[0]);
-          if (sid) putStatus(c, 'foe', sid, null);
-          return;
-        }
+      const rev = reverseStatUps(c, c.target, { respectLock: false });
+      if (rev.changed) {
+        c.log(`${c.self.name} 反转了 ${c.target.name} 的能力提升状态`);
+        const sid = eng(a[0]);
+        if (sid) putStatus(c, 'foe', sid, null);
+        return;
       }
       if (clearStageSign(c.target, 'up')) {
         c.log(`${c.self.name} 反转失败，改为消除 ${c.target.name} 的能力提升状态`);

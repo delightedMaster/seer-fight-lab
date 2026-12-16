@@ -8,28 +8,35 @@ import {hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
 export {effectiveMaxHpOf};
 import {
   applyPinkOutgoingAmp,
-  hasLockStatDown,
-  hasLockStatUp,
   isOffFieldTargetBlocked,
   markPpCleared,
 } from './spec-op-handlers.mjs';
-
-export const STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'accuracy', 'spd'];
-export const STAT_NAMES = ['攻击', '防御', '特攻', '特防', '命中', '速度'];
-
-/** Client ability index on skill effects 4 / 5 / 174: 0–3 atk–spDef, 4 speed, 5 accuracy. */
-export const GAME_STAT_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'spd', 'accuracy'];
-export const GAME_STAT_NAMES = ['攻击', '防御', '特攻', '特防', '速度', '命中'];
-
-export function gameStatKey(index) {
-  if (!Number.isInteger(index) || index < 0 || index >= GAME_STAT_KEYS.length) return null;
-  return GAME_STAT_KEYS[index];
-}
-
-export function gameStatName(index) {
-  if (!Number.isInteger(index) || index < 0 || index >= GAME_STAT_NAMES.length) return `能力${index}`;
-  return GAME_STAT_NAMES[index];
-}
+import {
+  STAT_KEYS,
+  STAT_NAMES,
+  GAME_STAT_KEYS,
+  GAME_STAT_NAMES,
+  gameStatKey,
+  gameStatName,
+  resolveStageKey,
+  hasStatUp,
+  hasStatDown,
+  clearStageSign,
+  addStage,
+} from '../kernel/stage-pipeline.mjs';
+export {
+  STAT_KEYS,
+  STAT_NAMES,
+  GAME_STAT_KEYS,
+  GAME_STAT_NAMES,
+  gameStatKey,
+  gameStatName,
+  resolveStageKey,
+  hasStatUp,
+  hasStatDown,
+  clearStageSign,
+  addStage,
+};
 
 export function healAmount(fighter, spec, dealt = 0, roundDmg = 0) {
   if (spec.full) return fighter.maxHp - fighter.hp;
@@ -199,38 +206,6 @@ export function stagedStatOf(fighter, key, foe) {
   return base * (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
 }
 
-export function hasStatUp(fighter) {
-  return STAT_KEYS.some(key => fighter.stages[key] > 0);
-}
-
-export function hasStatDown(fighter) {
-  return STAT_KEYS.some(key => fighter.stages[key] < 0);
-}
-
-export function clearStageSign(fighter, direction) {
-  if (direction === 'down' && hasLockStatDown(fighter)) return false;
-  if (direction === 'up' && (hasLockStatUp(fighter) || (fighter?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'lockStatUpClearOnly'))) return false;
-  let changed = false;
-  let clearedCount = 0;
-  for (const key of STAT_KEYS) {
-    const drop = direction === 'down' ? fighter.stages[key] < 0 : fighter.stages[key] > 0;
-    if (drop) {
-      fighter.stages[key] = 0;
-      changed = true;
-      clearedCount += 1;
-    }
-  }
-  if (direction === 'up' && clearedCount > 0) {
-    fighter._statUpClearedCount = (fighter._statUpClearedCount ?? 0) + clearedCount;
-  }
-  return changed;
-}
-
-export function addStage(fighter, key, delta) {
-  fighter.stages[key] = Math.max(-6, Math.min(6, fighter.stages[key] + delta));
-  return fighter.stages[key];
-}
-
 /**
  * Record an outgoing damage boost into `ctx`. Generic boosts accumulate into additive
  * `ampAddPct` (AMP phase); extra boosts accumulate into multiplicative `ampExtraMuls`
@@ -249,13 +224,6 @@ export function applyOutgoingAmp(ctx, pct, {extra = false} = {}) {
     ctx.ampAddPct = (ctx.ampAddPct ?? 0) + pct;
   }
   return true;
-}
-
-export function resolveStageKey(stat) {
-  if (stat === 'all') return [...STAT_KEYS];
-  if (stat === 'bothDefenses' || stat === 'both defenses') return ['def', 'spDef'];
-  if (!STAT_KEYS.includes(stat)) throw Error(`能力项无效：${stat}`);
-  return [stat];
 }
 
 /**

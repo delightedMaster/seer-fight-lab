@@ -18,6 +18,7 @@ import {
   ensureSideStateObj,
   isPvpBattle,
   materializeUncertainty,
+  reverseStatDowns,
   registerUncertaintyKind,
   rollUncertaintyBranch,
 } from '../kernel/index.mjs';
@@ -97,14 +98,7 @@ function hasActiveXinMark(state, fighter, side = -1) {
 }
 
 function reverseSelfStatDown(c) {
-  let flipped = false;
-  for (const k of STAT_KEYS) {
-    if ((c.self.stages[k] ?? 0) < 0) {
-      c.self.stages[k] = -c.self.stages[k];
-      flipped = true;
-    }
-  }
-  return flipped;
+  return reverseStatDowns(c, c.self, { respectLock: false }).changed;
 }
 
 function shareDamageWithXin(ctx) {

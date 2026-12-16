@@ -39,6 +39,11 @@ test('static audit: 0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 
     `Found forbidden direct spirit-plugin import (route via RuleCenter/EventCenter/SpecOpRegistry instead): ${JSON.stringify(report.directSpiritImportViolations)}`,
   );
   assert.deepEqual(
+    report.rawStageWriteViolations,
+    [],
+    `Found forbidden raw .stages element write (route via kernel/stage-pipeline.mjs instead): ${JSON.stringify(report.rawStageWriteViolations)}`,
+  );
+  assert.deepEqual(
     report.metaRosterIssues,
     [],
     `Found meta-top20.json structural issues: ${JSON.stringify(report.metaRosterIssues)}`,

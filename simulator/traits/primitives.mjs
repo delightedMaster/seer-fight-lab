@@ -237,9 +237,11 @@ export const PRIMITIVES = {
     let changed = false;
     // Batch 29r2: with `stat`, only that one ability's stage is cleared (e.g. the accuracy drop only).
     if (node.stat != null) {
-      const level = fighter.stages[node.stat];
-      changed = node.what === 'statUp' ? level > 0 : level < 0;
-      if (changed) fighter.stages[node.stat] = 0;
+      changed = clearStageSign(fighter, node.what === 'statUp' ? 'up' : 'down', {
+        keys: [node.stat],
+        ignoreLock: true,
+        trackClearedCount: false,
+      });
     }
     else if (node.what === 'statUp') {
       const upCount = STAT_KEYS.filter(k => fighter.stages[k] > 0).length;

@@ -388,7 +388,7 @@ export const leiyi4946Plugin = defineSpirit({
       if (ownLeichen(ctx.self) < 4) return false;
       if (leichenShaped(ctx.self)) {
         ctx.self.statuses = [];
-        for (const k of STAT_KEYS) if ((ctx.self.stages[k] ?? 0) < 0) ctx.self.stages[k] = 0;
+        clearStageSign(ctx.self, 'down', { ignoreLock: true });
         st['leiyi:awaken'] = { k: 'counter', a: 1, p: 0, l: 3, b: ctx.state?.round ?? 0, e: 0 };
         ctx.log(`${ctx.self.name} 四颗雷辰呈“ㄣ”形相连，解除异常与能力下降并进入 3 回合觉醒状态！`);
       } else {

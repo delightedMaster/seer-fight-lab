@@ -1,5 +1,6 @@
 // Meta Top 20 Batch 2B skill SideEffects: 神觉·米斯蒂克 (4676), 极渊DS-001 (4797), 圣光莫妮卡 (3711), 蓓丽安特 (4643).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, replenishGuards} from './ops.mjs';
+import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
@@ -84,13 +85,7 @@ export function qionghuaLayers(f) {
 }
 
 function reverseSelfStatDown(c) {
-  let flipped = false;
-  for (const k of STAT_KEYS) {
-    if ((c.self.stages[k] ?? 0) < 0) {
-      c.self.stages[k] = -c.self.stages[k];
-      flipped = true;
-    }
-  }
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }
