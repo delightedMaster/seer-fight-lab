@@ -49,6 +49,7 @@ import {
   TITLE_POOL,
 } from './builds.mjs';
 import {createMctsSearchSession as createRootSeededMctsSession} from './online_mcts.mjs';
+import {applyWorldlineAssignment, normalizeWorldWeights, splitUncertaintyWorlds} from '../simulator/kernel/worldline.mjs';
 
 function mulberry32(seed) {
   let a = (seed >>> 0) || 1;
@@ -513,8 +514,16 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
   const foeAct = hasTeams ? (state.active?.[foeIdx] ?? 0) : 0;
   const foeSuit = foeTeam[foeAct]?.equipment?.suit?.id ?? foeTeam[0]?.equipment?.suit?.id ?? null;
 
+  const uncertainties = Array.isArray(options.uncertainties)
+    ? options.uncertainties
+    : (Array.isArray(liveView?.uncertainties)
+      ? liveView.uncertainties
+      : (Array.isArray(state?.uncertainties) ? state.uncertainties : []));
+  const worldPlans = splitUncertaintyWorlds(uncertainties, numWorlds);
+
   const worlds = [];
   for (let w = 0; w < numWorlds; w++) {
+    const plan = worldPlans[w];
     const rng = mulberry32((baseSeed + w * 2654435761) >>> 0);
     const usedFoeIds = new Set();
     for (let k = 0; k < K; k++) {
@@ -710,85 +719,34 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
       sim.result = null;
     }
 
-    if (Array.isArray(state.uncertainEvents) && state.uncertainEvents.length) {
-      applyUncertainEventsToWorld(sim, state.uncertainEvents, rng);
+    let worldline = {
+      assignments: [],
+      uncoveredKeys: [...(plan?.uncoveredKeys || [])],
+      appliedKeys: [],
+      skippedKeys: [],
+      skippedKinds: [],
+    };
+    if (plan?.assignments?.length) {
+      const applied = applyWorldlineAssignment(sim, plan, {
+        sideIdx, foeIdx, worldIndex: w, worldCount: numWorlds, state, liveView, ctx, seed: sim.rng,
+      });
+      worldline = {
+        assignments: plan.assignments.map(({fact, value}) => ({key: fact.key, kind: fact.kind, value})),
+        uncoveredKeys: [...(plan.uncoveredKeys || [])],
+        appliedKeys: applied.appliedKeys,
+        skippedKeys: applied.skippedKeys,
+        skippedKinds: applied.skippedKinds,
+      };
     }
+    if (sim.uncertainties) delete sim.uncertainties;
 
     const selfLv = cloneLiveView(liveView);
     const foeLv = buildFoeLiveView(sim, liveView, sideIdx);
     const mem = sideIdx === 0 ? [selfLv, foeLv] : [foeLv, selfLv];
-    worlds.push({sim, mem, seed: sim.rng});
+    worlds.push({sim, mem, seed: sim.rng, weight: plan?.weight ?? (1 / numWorlds), worldline});
   }
 
   return worlds;
-}
-
-/**
- * Realize unobservable probabilistic beliefs (`state.uncertainEvents`) independently
- * per determinized MCTS world according to their posterior probabilities.
- */
-function applyUncertainEventsToWorld(sim, uncertainEvents, rng) {
-  const hasTeams = isTeamBattle(sim);
-  for (const evt of uncertainEvents) {
-    if (!evt || !evt.kind) continue;
-    const s = evt.side;
-    if (s !== 0 && s !== 1) continue;
-    const activeSlot = hasTeams ? (sim.active?.[s] ?? 0) : 0;
-    if (evt.slot != null && evt.slot !== activeSlot) continue;
-    const f = hasTeams ? sim.teams?.[s]?.[activeSlot] : sim.fighters?.[s];
-    if (!f || f.hp <= 0) continue;
-
-    if (evt.kind === 'hunyuan821') {
-      if (rng() < (evt.prob ?? 0.5)) {
-        f.effects ??= [];
-        if (!f.effects.some(e => e && e.id === 821)) {
-          f.effects.push({
-            id: 821, kind: 'round', turns: Math.max(1, evt.turns ?? 1),
-            hits: null, shield: null, bind: 'self', inferredFromHistory: true,
-          });
-        }
-      }
-    } else if (evt.kind === 'sorenTurnStart') {
-      if (rng() < (evt.prob ?? 0.5)) {
-        f.traitState ??= {};
-        f.traitState['soren:atkBlock'] = {k: 'times', a: 1, p: 0, l: 1, b: evt.bornRound ?? (sim.round ?? 0), e: 0};
-      }
-    } else if (evt.kind === 'oscarBlock') {
-      f.traitState ??= {};
-      if (rng() < (evt.prob ?? 0.5)) {
-        // Worldline where Oscar missed previous turn's 50% blockStatus -> guaranteed 100% this turn!
-        f.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: (sim.round ?? 0) + 1, e: 0};
-      } else {
-        f.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0};
-      }
-    } else if (evt.kind === 'effect921BlockStatus') {
-      if (rng() < (evt.prob ?? 0.5)) {
-        f.effects ??= [];
-        if (!f.effects.some(e => e && e.id === 921 && e.spec?.op === 'blockStatus')) {
-          f.effects.push({
-            id: 921, kind: 'turn', turns: Math.max(1, evt.turns ?? 1),
-            hits: null, shield: null, bind: 'target', inferredFromHistory: true,
-            spec: {op: 'blockStatus', chance: 100},
-          });
-        }
-      }
-    } else if (evt.kind === 'randomTurnDuration') {
-      const minT = Number(evt.minTurns ?? 1);
-      const maxT = Number(evt.maxTurns ?? minT);
-      const sampledTotal = minT + Math.floor(rng() * (Math.max(minT, maxT) - minT + 1));
-      const elapsed = Math.max(0, (sim.round ?? 0) - Number(evt.bornRound ?? 0));
-      const remaining = sampledTotal - elapsed;
-      if (Array.isArray(f.effects)) {
-        if (remaining <= 0) {
-          f.effects = f.effects.filter(e => !(e && e.id === evt.effectId));
-        } else {
-          for (const e of f.effects) {
-            if (e && e.id === evt.effectId) e.turns = remaining;
-          }
-        }
-      }
-    }
-  }
 }
 
 function terminalWinProb(result, sideIdx) {
@@ -1074,6 +1032,15 @@ export function prepareWorldsForRootFoeSwitch(worlds, foeIdx) {
 export function applyRootFoeForcedSwitches(worlds, foeSwitchProbsList, sideIdx, ctx, baseSeed, meanRoll) {
   const foeIdx = 1 - sideIdx;
   const W = worlds.length;
+  const worldWeights = normalizeWorldWeights(worlds);
+  const stratU = [];
+  let cumulative = 0;
+  for (let w = 0; w < W; w++) {
+    const wg = worldWeights[w] ?? 0;
+    cumulative += wg;
+    const mid = wg > 0 ? cumulative - wg * 0.5 : cumulative;
+    stratU.push(Math.max(0, Math.min(1, mid)));
+  }
   const chosenPets = [];
   for (let w = 0; w < W; w++) {
     const wd = worlds[w];
@@ -1091,7 +1058,7 @@ export function applyRootFoeForcedSwitches(worlds, foeSwitchProbsList, sideIdx, 
     }
     legal.sort((x, y) => y.p - x.p || x.a - y.a);
     const totalP = legal.reduce((acc, x) => acc + x.p, 0) || 1;
-    const u = (w + 0.5) / Math.max(1, W);
+    const u = stratU[w];
     let acc = 0;
     let chosenAct = legal[0].a;
     for (const item of legal) {
@@ -1107,6 +1074,7 @@ export function applyRootFoeForcedSwitches(worlds, foeSwitchProbsList, sideIdx, 
     );
     const newFoeName = nextSim.fighters?.[foeIdx]?.name || '';
     worlds[w] = {
+      ...wd,
       sim: nextSim,
       mem: nextMem,
       seed: nextSim.rng,
@@ -1117,7 +1085,6 @@ export function applyRootFoeForcedSwitches(worlds, foeSwitchProbsList, sideIdx, 
   }
   return chosenPets;
 }
-
 function describeActionBrief(sim, sideIdx, actIdx, moveById) {
   if (actIdx < 0) return '等待';
   if (actIdx === 5) return '体力药';
@@ -1716,6 +1683,7 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
         stateIsHydrated: Boolean(options.stateIsHydrated),
         challengerKnown: options.challengerKnown,
         bpOppPool: options.bpOppPool || null,
+        uncertainties: options.uncertainties,
         seed: baseSeed,
       });
       rootFoeForcedSwitch = hasPendingRootFoeForcedSwitch(state, sideIdx);
@@ -1949,16 +1917,18 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
   function finalize() {
     const nA = candA.length;
     const nB = candB.length;
-    // Aggregate root Q-matrix across worlds
+    // Aggregate root Q-matrix across worlds (weighted by world.weight, equal if absent)
+    const worldWeights = normalizeWorldWeights(worlds || []);
     const qSum = Array.from({length: nA}, () => new Array(nB).fill(0));
-    const qCnt = Array.from({length: nA}, () => new Array(nB).fill(0));
+    const qWeight = Array.from({length: nA}, () => new Array(nB).fill(0));
     const bestPvByCell = Array.from({length: nA}, () => new Array(nB).fill(''));
 
     for (const nd of ply1Nodes) {
       const val = nd.vFinal != null ? nd.vFinal : nd.v1;
       if (val == null || !Number.isFinite(val)) continue;
-      qSum[nd.ai][nd.bi] += val;
-      qCnt[nd.ai][nd.bi] += 1;
+      const wg = worldWeights[nd.w] ?? 0;
+      qSum[nd.ai][nd.bi] += val * wg;
+      qWeight[nd.ai][nd.bi] += wg;
       if (nd.w === 0 && nd.bestReplyStr) {
         bestPvByCell[nd.ai][nd.bi] = nd.bestReplyStr;
       }
@@ -1966,7 +1936,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
 
     const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
     const qMat = Array.from({length: nA}, (_, ai) =>
-      Array.from({length: nB}, (__, bi) => (qCnt[ai][bi] > 0 ? qSum[ai][bi] / qCnt[ai][bi] : baseWp)),
+      Array.from({length: nB}, (__, bi) => (qWeight[ai][bi] > 0 ? qSum[ai][bi] / qWeight[ai][bi] : baseWp)),
     );
 
     const qByAction = {};
@@ -2177,15 +2147,17 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
     const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
 
     // Compute preliminary Ply-1 payoff matrix to prioritize critical pairs for Ply-2 refinement
+    const worldWeights = normalizeWorldWeights(worlds || []);
     const q1Sum = Array.from({length: nA}, () => new Array(nB).fill(0));
-    const q1Cnt = Array.from({length: nA}, () => new Array(nB).fill(0));
+    const q1Weight = Array.from({length: nA}, () => new Array(nB).fill(0));
     for (const nd of ply1Nodes) {
       if (nd.v1 == null) continue;
-      q1Sum[nd.ai][nd.bi] += nd.v1;
-      q1Cnt[nd.ai][nd.bi] += 1;
+      const wg = worldWeights[nd.w] ?? 0;
+      q1Sum[nd.ai][nd.bi] += nd.v1 * wg;
+      q1Weight[nd.ai][nd.bi] += wg;
     }
     const q1Mat = Array.from({length: nA}, (_, ai) =>
-      Array.from({length: nB}, (__, bi) => (q1Cnt[ai][bi] > 0 ? q1Sum[ai][bi] / q1Cnt[ai][bi] : baseWp)),
+      Array.from({length: nB}, (__, bi) => (q1Weight[ai][bi] > 0 ? q1Sum[ai][bi] / q1Weight[ai][bi] : baseWp)),
     );
 
     const selectedPairKeys = new Set();
@@ -2402,6 +2374,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         stateIsHydrated: Boolean(options.stateIsHydrated),
         challengerKnown: options.challengerKnown,
         bpOppPool: options.bpOppPool || null,
+        uncertainties: options.uncertainties,
         seed: baseSeed,
       });
       rootFoeForcedSwitch = hasPendingRootFoeForcedSwitch(state, sideIdx);
@@ -2474,13 +2447,15 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
           rootVal = Number(valuesList[0] ?? 0);
           off = 1;
         }
-        const foeCount = probsList.length - off;
         rootOppProbs = new Array(numActions).fill(0);
-        if (foeCount > 0) {
-          for (let i = off; i < probsList.length; i++) {
-            const pr = probsList[i] || [];
+        if (probsList.length > off) {
+          const worldWeights = normalizeWorldWeights(worlds || []);
+          for (let w = 0; w < worlds.length; w++) {
+            const pr = probsList[off + w];
+            if (!pr) continue;
+            const wg = worldWeights[w] ?? 0;
             for (let a = 0; a < Math.min(numActions, pr.length); a++) {
-              rootOppProbs[a] += Number(pr[a] ?? 0) / foeCount;
+              rootOppProbs[a] += Number(pr[a] ?? 0) * wg;
             }
           }
         }

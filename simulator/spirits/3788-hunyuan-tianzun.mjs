@@ -17,6 +17,9 @@ import {
   ensureTraitState,
   ensureSideStateObj,
   isPvpBattle,
+  materializeUncertainty,
+  registerUncertaintyKind,
+  rollUncertaintyBranch,
 } from '../kernel/index.mjs';
 import {
   STAT_KEYS,
@@ -30,6 +33,27 @@ import { putStatus } from '../effects/conditional-status.mjs';
 const HUNYUAN_ID = 3788;
 const roll = (c, p) => c.random() * 100 < p;
 const eng = (idx) => engineStatusFromClient(idx);
+
+registerUncertaintyKind('hunyuan821', {
+  materialize(state, value, fact, context = {}) {
+    if (!value) return;
+    const side = Number(fact.side);
+    const slot = fact.slot != null ? Number(fact.slot) : (state?.active?.[side] ?? 0);
+    const f = state?.teams?.[side]?.[slot] ?? state?.fighters?.[side];
+    if (!f || f.hp <= 0) return;
+    f.effects ??= [];
+    const isRoot = context?.mode === 'world' || context?.mode === 'evidence';
+    if (isRoot && f.effects.some(e => e && e.id === 821)) return;
+    const effect = {
+      id: 821, kind: 'round', turns: Math.max(1, Number(fact.turns ?? 1)),
+      hits: null, shield: null, bind: 'self',
+    };
+    if (context?.mode === 'world' || context?.mode === 'evidence') effect.inferredFromHistory = true;
+    f.effects.push(effect);
+    context?.log?.(`${f.name} 2 回合内回合类效果无法被消除`);
+  },
+  lifecycle: { tickTurns: true, clearOnSwitchOut: true },
+});
 
 export const HUNYUAN_1061_ASSUMPTION = '混元天尊（1061）：首发封切并 50% 驱逐对手（boss无效）；首次出战召唤等血「辛」分担 60% 非真实伤害且每损 20% 增攻伤 10%（boss有效）；辛存活时自身异常清 PP、弱化回合末 1/4 粉伤（boss无效）；辛死后下回合 100% 驱逐对手并触发荒神融合（免固粉/免弱且固粉抗性视为 100%，boss无效）；阵亡给己方 3 回合辛之印记（含固粉抗性 100%，boss有效）；队死每只 +6% 闪避（对英雄圣殿成员翻倍，boss无效）。';
 
@@ -367,19 +391,16 @@ export const hunyuanPlugin = defineSpirit({
       after(c) {
         const chance = isXinDead(c.self) ? 100 : 50;
         const turns = c.movedFirst ? 2 : 3;
-        if (c.observed && chance > 0 && chance < 100) {
-          c.recordUncertain?.({
-            kind: 'hunyuan821',
-            side: c.side,
-            slot: c.state?.active?.[c.side] ?? 0,
-            prob: chance / 100,
-            turns,
-          });
-          return;
-        }
-        if (roll(c, chance)) {
-          c.self.effects.push({ id: 821, kind: 'round', turns, hits: null, shield: null, bind: 'self' });
-          c.log(`${c.self.name} 2 回合内回合类效果无法被消除`);
+        const fields = {
+          side: c.side,
+          slot: c.state?.active?.[c.side] ?? 0,
+          bornRound: c.state?.round ?? 0,
+          turns,
+        };
+        if (chance >= 100) {
+          materializeUncertainty(c.state, 'hunyuan821', 1, fields, { mode: 'live', log: c.log, state: c.state });
+        } else {
+          rollUncertaintyBranch(c, 'hunyuan821', chance / 100, fields);
         }
       },
     },

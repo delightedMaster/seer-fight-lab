@@ -4,8 +4,32 @@
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {STAT_KEYS, applyChanneledDamage, clearStageSign, hasStatUp} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
+import {registerUncertaintyKind, rollUncertaintyBranch} from '../kernel/worldline.mjs';
 
 registerStayStateKeys(['soren:atkBlock', 'soren:red50Round', 'suojie:2108']);
+
+registerUncertaintyKind('sorenTurnStart', {
+  materialize(state, value, fact, context = {}) {
+    const side = Number(fact.side);
+    const slot = fact.slot != null ? Number(fact.slot) : (state?.active?.[side] ?? 0);
+    const f = state?.teams?.[side]?.[slot] ?? state?.fighters?.[side];
+    if (!f) return;
+    f.traitState ??= {};
+    const round = Number(fact.bornRound ?? state?.round ?? 0);
+    if (value) {
+      f.traitState['soren:atkBlock'] = { k: 'times', a: 1, p: 0, l: 1, b: round, e: 0 };
+      context?.log?.(`${f.name} 回合开始无能力提升，免疫对手下 1 次攻击伤害`);
+    } else {
+      f.traitState['soren:red50Round'] = round;
+      context?.log?.(`${f.name} 回合开始无能力提升，本回合受到的攻击伤害降低 50%`);
+    }
+  },
+  onObservedAction({ fact, act, cat, foeSide, foeSlot }) {
+    if (fact.side !== foeSide || fact.slot !== foeSlot || !(cat === 1 || cat === 2) || act.failed) return;
+    return { drop: true };
+  },
+  lifecycle: { tickTurns: false, clearOnSwitchOut: true },
+});
 import {STATUS_DEFS, applyStatus} from '../statuses.mjs';
 import {hasLockStatUp} from '../effects/spec-op-handlers.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
@@ -506,23 +530,12 @@ export function installMetaB9APrimitives(PRIMITIVES) {
       sorenClampFoeStages(self, foe, state, ctx.log);
     }
     if (!hasStatUp(self)) {
-      const ts = ensureTs(self);
       const round = state?.round ?? 0;
-      if (ctx.observed) {
-        ctx.recordUncertain?.({
-          kind: 'sorenTurnStart',
-          side: ctx.side,
-          slot: state?.active?.[ctx.side] ?? 0,
-          prob: 0.5,
-          turns: null,
-        });
-      } else if ((ctx.random ?? Math.random)() < 0.5) {
-        ts['soren:atkBlock'] = {k: 'times', a: 1, p: 0, l: 1, b: round, e: 0};
-        ctx.log?.(`${self.name} 回合开始无能力提升，免疫对手下 1 次攻击伤害`);
-      } else {
-        ts['soren:red50Round'] = round;
-        ctx.log?.(`${self.name} 回合开始无能力提升，当回合受到的攻击伤害减少 50%`);
-      }
+      rollUncertaintyBranch(ctx, 'sorenTurnStart', 0.5, {
+        side: ctx.side,
+        slot: state?.active?.[ctx.side] ?? 0,
+        bornRound: round,
+      });
     }
     return true;
   };

@@ -68,9 +68,9 @@ test('Hunyuan 1432 (50% id:821 lock-round) records uncertain event and splits MC
 
   translateLiveSnapshot(battle, ctx, {side: 'player', obsMode: 'live'});
   const live = ctx._lastLive;
-  const evt = (live.state.uncertainEvents || []).find(e => e.kind === 'hunyuan821' && e.side === 0);
+  const evt = (live.state.uncertainties || []).find(e => e.kind === 'hunyuan821' && e.side === 0);
   assert.ok(evt, 'hunyuan821 uncertain event must be recorded when Xin is alive');
-  assert.equal(evt.prob, 0.5);
+  assert.equal(evt.p, 0.5);
   assert.equal(evt.turns, 1, 'movedFirst 2-turn lock ticks down to 1 remaining turn after round 1');
 
   const worlds = sampleDeterminizedWorlds(live.state, live.liveView, 0, ctx, {
@@ -108,7 +108,7 @@ test('Soren turnStart 50% atkBlock persists when unattacked and collapses when a
   translateLiveSnapshot(unattacked, ctx, {side: 'player', obsMode: 'live'});
   const liveUnatk = ctx._lastLive;
   assert.ok(
-    (liveUnatk.state.uncertainEvents || []).some(e => e.kind === 'sorenTurnStart' && e.side === 0),
+    (liveUnatk.state.uncertainties || []).some(e => e.kind === 'sorenTurnStart' && e.side === 0),
     'sorenTurnStart belief must persist when foe did not land an attack',
   );
   const worlds = sampleDeterminizedWorlds(liveUnatk.state, liveUnatk.liveView, 0, ctx, {
@@ -142,7 +142,7 @@ test('Soren turnStart 50% atkBlock persists when unattacked and collapses when a
   });
   translateLiveSnapshot(attacked, ctx, {side: 'player', obsMode: 'live'});
   assert.equal(
-    (ctx._lastLive.state.uncertainEvents || []).some(e => e.kind === 'sorenTurnStart'),
+    (ctx._lastLive.state.uncertainties || []).some(e => e.kind === 'sorenTurnStart'),
     false,
     'sorenTurnStart belief must collapse once an attack lands on Soren',
   );
@@ -173,7 +173,7 @@ test('Oscar turnStart splits worlds when unobserved and collapses on status skil
   });
   translateLiveSnapshot(unobserved, ctx, {side: 'player', obsMode: 'live'});
   const liveU = ctx._lastLive;
-  assert.ok((liveU.state.uncertainEvents || []).some(e => e.kind === 'oscarBlock' && e.side === 0));
+  assert.ok((liveU.state.uncertainties || []).some(e => e.kind === 'oscarBlock' && e.side === 0));
   const worlds = sampleDeterminizedWorlds(liveU.state, liveU.liveView, 0, ctx, {
     numWorlds: 24,
     seed: 7777,
@@ -205,7 +205,7 @@ test('Oscar turnStart splits worlds when unobserved and collapses on status skil
     }],
   });
   translateLiveSnapshot(statusSucceeded, ctx, {side: 'player', obsMode: 'live'});
-  assert.equal((ctx._lastLive.state.uncertainEvents || []).some(e => e.kind === 'oscarBlock'), false);
+  assert.equal((ctx._lastLive.state.uncertainties || []).some(e => e.kind === 'oscarBlock'), false);
   assert.equal(ctx._lastLive.state.fighters[0].traitState?.['oscar:guaranteeBlock']?.a, 1);
 
   // 3) Foe status skill voided -> Oscar hit blockStatus -> collapse to guaranteeBlock.a = 0
@@ -231,7 +231,7 @@ test('Oscar turnStart splits worlds when unobserved and collapses on status skil
     }],
   });
   translateLiveSnapshot(statusVoided, ctx, {side: 'player', obsMode: 'live'});
-  assert.equal((ctx._lastLive.state.uncertainEvents || []).some(e => e.kind === 'oscarBlock'), false);
+  assert.equal((ctx._lastLive.state.uncertainties || []).some(e => e.kind === 'oscarBlock'), false);
   assert.equal(ctx._lastLive.state.fighters[0].traitState?.['oscar:guaranteeBlock']?.a, 0);
 });
 

@@ -5,6 +5,33 @@ import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statu
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
+import {materializeUncertainty, registerUncertaintyKind} from '../kernel/worldline.mjs';
+
+registerUncertaintyKind('effect921BlockStatus', {
+  materialize(state, value, fact, context = {}) {
+    if (!value) return;
+    const side = Number(fact.side);
+    const slot = fact.slot != null ? Number(fact.slot) : (state?.active?.[side] ?? 0);
+    const f = state?.teams?.[side]?.[slot] ?? state?.fighters?.[side];
+    if (!f) return;
+    f.effects ??= [];
+    const isRoot = context?.mode === 'world' || context?.mode === 'evidence';
+    if (isRoot && f.effects.some(e => e && e.id === 921 && e.spec?.op === 'blockStatus')) return;
+    if (!isRoot) f.effects = f.effects.filter(e => !(e && e.id === 921 && e.spec?.op === 'blockStatus'));
+    const effect = {
+      id: 921, kind: 'turn', turns: Math.max(1, Number(fact.turns ?? 1)),
+      hits: null, shield: null, bind: 'self', spec: { op: 'blockStatus', chance: 100 },
+    };
+    if (isRoot) effect.inferredFromHistory = true;
+    f.effects.push(effect);
+  },
+  onObservedAction({ state, fact, act, cat, selfSide, selfSlot }) {
+    if (fact.side !== selfSide || fact.slot !== selfSlot || cat !== 4 || fact.bornRound >= (state?.round ?? 0)) return;
+    if (act.voided) return { value: 1 };
+    return { drop: true };
+  },
+  lifecycle: { tickTurns: true, clearOnSwitchOut: true },
+});
 
 export const META_BATCH4A_SHAPES = {
   // 帝录天锋 (4903)
@@ -316,16 +343,25 @@ export function buildMetaBatch4A(h) {
             ensureTs(c.self)['mark:921hit'] = {k: 'mark', a: 1, p: 0, l: 0, b: c.state?.round ?? 0, e: 0};
           }
         } else if (c.hook === 'afterAttack') {
+          const side = 1 - c.side;
+          const slot = c.state?.active?.[side] ?? 0;
+          const bornRound = c.state?.round ?? 0;
           if (c.observed && a[0] > 0 && a[0] < 100) {
-            c.recordUncertain?.({
-              kind: 'effect921BlockStatus',
-              side: 1 - c.side,
-              slot: c.state?.active?.[1 - c.side] ?? 0,
-              prob: (100 - a[0]) / 100,
+            c.recordUncertainty?.('effect921BlockStatus', {
+              side,
+              slot,
+              bornRound,
+              p: (100 - a[0]) / 100,
               turns: a[2],
             });
-          } else if (c.self.traitState?.['mark:921hit']?.b !== (c.state?.round ?? 0)) {
-            h.grantTurn(c.target, 921, a[2], {spec: {op: 'blockStatus', chance: 100}});
+          } else if (c.self.traitState?.['mark:921hit']?.b !== bornRound) {
+            materializeUncertainty(
+              c.state,
+              'effect921BlockStatus',
+              1,
+              { side, slot, bornRound, turns: a[2] },
+              { mode: c.observed ? 'observed-direct' : 'live', log: c.log, state: c.state },
+            );
           }
         }
       },
