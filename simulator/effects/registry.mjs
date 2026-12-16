@@ -243,12 +243,34 @@ reg(21, {hooks: ['afterAttack'], apply(ctx, args) {
     born: ctx.round,
     spec: {op: 'damageReflect', divisor: args[2]},
   });
+  if (ctx.observed && args[0] !== args[1]) {
+    ctx.recordUncertain?.({
+      kind: 'randomTurnDuration',
+      side: ctx.side,
+      slot: ctx.state?.active?.[ctx.side] ?? 0,
+      effectId: 21,
+      minTurns: Number(args[0]),
+      maxTurns: Number(args[1]),
+      turns: Number(args[1]) + 1,
+    });
+  }
   announceTurn(ctx, ctx.self, 21, turns);
   return true;
 }});
 
 reg(41, {hooks: ['afterAttack'], apply(ctx, args) {
   const turns = rollTurns(args[0], args[1], ctx.random);
+  if (ctx.observed && args[0] !== args[1]) {
+    ctx.recordUncertain?.({
+      kind: 'randomTurnDuration',
+      side: ctx.side,
+      slot: ctx.state?.active?.[ctx.side] ?? 0,
+      effectId: 41,
+      minTurns: Number(args[0]),
+      maxTurns: Number(args[1]),
+      turns: Number(args[1]) + 1,
+    });
+  }
   return applyRound(ctx, [turns], 41);
 }});
 

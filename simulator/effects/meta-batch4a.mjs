@@ -316,7 +316,15 @@ export function buildMetaBatch4A(h) {
             ensureTs(c.self)['mark:921hit'] = {k: 'mark', a: 1, p: 0, l: 0, b: c.state?.round ?? 0, e: 0};
           }
         } else if (c.hook === 'afterAttack') {
-          if (c.self.traitState?.['mark:921hit']?.b !== (c.state?.round ?? 0)) {
+          if (c.observed && a[0] > 0 && a[0] < 100) {
+            c.recordUncertain?.({
+              kind: 'effect921BlockStatus',
+              side: 1 - c.side,
+              slot: c.state?.active?.[1 - c.side] ?? 0,
+              prob: (100 - a[0]) / 100,
+              turns: a[2],
+            });
+          } else if (c.self.traitState?.['mark:921hit']?.b !== (c.state?.round ?? 0)) {
             h.grantTurn(c.target, 921, a[2], {spec: {op: 'blockStatus', chance: 100}});
           }
         }

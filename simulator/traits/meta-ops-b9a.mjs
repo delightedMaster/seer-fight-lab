@@ -508,7 +508,15 @@ export function installMetaB9APrimitives(PRIMITIVES) {
     if (!hasStatUp(self)) {
       const ts = ensureTs(self);
       const round = state?.round ?? 0;
-      if ((ctx.random ?? Math.random)() < 0.5) {
+      if (ctx.observed) {
+        ctx.recordUncertain?.({
+          kind: 'sorenTurnStart',
+          side: ctx.side,
+          slot: state?.active?.[ctx.side] ?? 0,
+          prob: 0.5,
+          turns: null,
+        });
+      } else if ((ctx.random ?? Math.random)() < 0.5) {
         ts['soren:atkBlock'] = {k: 'times', a: 1, p: 0, l: 1, b: round, e: 0};
         ctx.log?.(`${self.name} 回合开始无能力提升，免疫对手下 1 次攻击伤害`);
       } else {

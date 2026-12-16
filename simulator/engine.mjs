@@ -1797,16 +1797,21 @@ function runBattleStart(state, data = null) {
   }
   if (events.length) state.events.push(...events);
 }
-function runEntry(state, sides = null, roundNum = 0, outEvents = null) {
+function runEntry(state, sides = null, roundNum = 0, outEvents = null, {observed = false, observedEndSnapshots = null} = {}) {
   const entrySides = Array.isArray(sides) ? sides : roundStartSides(state);
   const events=outEvents ?? [];
   const log=(text,detail={})=>events.push({round:roundNum,text,...detail});
   const seen=new Set();
+  const entryCtx = (f, foe, extra, dataArg) => (
+    observed
+      ? makeObservedContext(state, f, foe, {...extra, observedEndSnapshots}, dataArg ?? state.data)
+      : effectContext(state, log, damage, f, foe, extra, dataArg)
+  );
   const note=(f)=>{
     if(f.hp>0||seen.has(f)) return;
     seen.add(f);
     if(!f.traits?.length) return;
-    emit('onKo', effectContext(state, log, hurt, f, state.fighters.find(other=>other!==f), {}), f.traits);
+    emit('onKo', entryCtx(f, state.fighters.find(other=>other!==f), {}), f.traits);
     if(f.hp>0) seen.delete(f); // reborn
   };
   const damage=(f,n)=>{const actual=hurt(f,n); if(actual>0&&f.hp<=0) note(f); return actual;};
@@ -1817,7 +1822,7 @@ function runEntry(state, sides = null, roundNum = 0, outEvents = null) {
     const f = state.fighters[i];
     const foe = state.fighters[1 - i];
     if (f && f.hp > 0 && f.traits?.length) {
-      emit('onDeploy', effectContext(state, log, damage, f, foe, {side: i, round: roundNum}), f.traits);
+      emit('onDeploy', entryCtx(f, foe, {side: i, round: roundNum}), f.traits);
     }
   }
   // 2. 双方登场时魂印与携带技能 onEntry（早于无极圣武背包常驻砥砺/威怯，使薇尔诗隔位免疫等登场免控生效）
@@ -1836,10 +1841,10 @@ function runEntry(state, sides = null, roundNum = 0, outEvents = null) {
       }
     }
     if (f.hp > 0 && f.traits?.length) {
-      emit('onEntry', effectContext(state, log, damage, f, foe, {side: i, round: roundNum}), f.traits);
+      emit('onEntry', entryCtx(f, foe, {side: i, round: roundNum}), f.traits);
     }
     if (f.hp > 0 && state.data) {
-      dispatchCarriedSkillHook('onEntry', f, effectContext(state, log, damage, f, foe, {side: i, round: roundNum}, state.data), state.data, getMoveById, parseEffects, SKILL_EFFECTS);
+      dispatchCarriedSkillHook('onEntry', f, entryCtx(f, foe, {side: i, round: roundNum}, state.data), state.data, getMoveById, parseEffects, SKILL_EFFECTS);
     }
     if (roundNum === 0 && state.data) {
       yueyingGrantTianjiOnFoeEntry(state, i, state.data, log);
@@ -1847,6 +1852,7 @@ function runEntry(state, sides = null, roundNum = 0, outEvents = null) {
   }
   // 3. 无极圣武 (4800) 背包常驻：双方魂印登场后结算 1 回合「砥砺」（成功获 3 回合亮节，未触发获 3 回合威怯）
   if (wujiActive) {
+    const entryRand = observed ? OBSERVED_DET_RAND : (() => battleRandom(state));
     for (const i of entrySides) {
       const f = state.fighters[i];
       const foe = state.fighters[1 - i];
@@ -1859,10 +1865,10 @@ function runEntry(state, sides = null, roundNum = 0, outEvents = null) {
       }
       if (!wujiCancelled) {
         dihuangTaoBenchTarget(state, i, 4800, log);
-        const blockedByTrait = traitBlocks(f, foe, state, 'status', 31, () => battleRandom(state), turnInfoFor(state, f));
+        const blockedByTrait = traitBlocks(f, foe, state, 'status', 31, entryRand, turnInfoFor(state, f));
         const res = blockedByTrait
           ? {processed: true, succeeded: false, reason: 'immune'}
-          : applyStatusResult(f, 31, 1, log, foe, () => battleRandom(state));
+          : applyStatusResult(f, 31, 1, log, foe, entryRand);
         if (blockedByTrait) log(`${f.name} 魂印免疫异常，砥砺未生效`);
         if (res.succeeded) {
           f.effects.push({id: 2009, kind: 'turn', turns: 3, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'liangjie'}});
@@ -4634,6 +4640,96 @@ function tagObservedEffects(fighters) {
   }
 }
 
+function recordUncertainEvent(state, evt) {
+  if (!state || !evt || !evt.kind) return;
+  state.uncertainEvents ??= [];
+  const rec = {
+    bornRound: state.round ?? 0,
+    ...evt,
+  };
+  // Deduplicate same (kind, side, slot, effectId) keeping the freshest belief
+  state.uncertainEvents = state.uncertainEvents.filter(
+    e => !(e.kind === rec.kind && e.side === rec.side && e.slot === rec.slot && (e.effectId ?? null) === (rec.effectId ?? null)),
+  );
+  state.uncertainEvents.push(rec);
+}
+
+function clearUncertainEventsForSlot(state, side, slot) {
+  if (!Array.isArray(state?.uncertainEvents) || !state.uncertainEvents.length) return;
+  state.uncertainEvents = state.uncertainEvents.filter(
+    e => !(e.side === side && e.slot === slot),
+  );
+}
+
+/**
+ * Collapse uncertain hidden-outcome beliefs whenever real-packet actions provide decisive evidence.
+ */
+function collapseUncertainEventsOnSkill(state, act, sIdx, foeIdx, cat, dealt) {
+  if (!Array.isArray(state?.uncertainEvents) || !state.uncertainEvents.length) return;
+  const self = state.fighters?.[sIdx];
+  const target = state.fighters?.[foeIdx];
+  const selfSlot = state.active?.[sIdx] ?? 0;
+  const foeSlot = state.active?.[foeIdx] ?? 0;
+  const keep = [];
+
+  for (const evt of state.uncertainEvents) {
+    // 1. Soren turn-start 50% atkBlock vs 50% red50Round:
+    //    Any non-failed attack move landing on Soren resolves (and consumes) atkBlock!
+    if (evt.kind === 'sorenTurnStart' && evt.side === foeIdx && evt.slot === foeSlot && (cat === 1 || cat === 2) && !act.failed) {
+      // Whether dealt===0 (atkBlock absorbed & spent) or dealt>0 (no atkBlock), the belief collapses cleanly.
+      continue;
+    }
+
+    // 2. Oscar turn-start 50% blockStatus vs 50% guaranteeBlock=1:
+    //    If the opponent attempted a status skill on the same round, we immediately observe which branch occurred!
+    if (evt.kind === 'oscarBlock' && evt.side === foeIdx && evt.slot === foeSlot && cat === 4 && evt.bornRound === (state.round ?? 0)) {
+      if (target) {
+        target.traitState ??= {};
+        if (act.voided || act.failed) {
+          // Oscar DID roll blockStatus this turn -> guaranteeBlock stays 0 next turn
+          target.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0};
+        } else {
+          // Opponent's status skill succeeded -> Oscar missed blockStatus -> next turn 100% guaranteed!
+          target.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: (state.round ?? 0) + 1, e: 0};
+        }
+      }
+      continue;
+    }
+
+    // 3. Effect 921 uncertain blockStatus on `self` (sIdx):
+    //    If `self` used a status skill, collapse based on whether it was voided or succeeded.
+    if (evt.kind === 'effect921BlockStatus' && evt.side === sIdx && evt.slot === selfSlot && cat === 4 && evt.bornRound < (state.round ?? 0)) {
+      if (act.voided && self) {
+        self.effects ??= [];
+        self.effects.push({
+          id: 921, kind: 'turn', turns: Math.max(1, evt.turns ?? 1), hits: null, shield: null,
+          bind: 'target', inferredFromHistory: true, spec: {op: 'blockStatus', chance: 100},
+        });
+      }
+      continue;
+    }
+
+    keep.push(evt);
+  }
+  state.uncertainEvents = keep;
+}
+
+function tickUncertainEvents(state) {
+  if (!Array.isArray(state?.uncertainEvents) || !state.uncertainEvents.length) return;
+  const keep = [];
+  for (const evt of state.uncertainEvents) {
+    if (evt.turns == null) {
+      keep.push(evt);
+      continue;
+    }
+    const nextTurns = evt.turns - 1;
+    if (nextTurns > 0) {
+      keep.push({...evt, turns: nextTurns});
+    }
+  }
+  state.uncertainEvents = keep;
+}
+
 function makeObservedContext(state, self, target, extra, data) {
   const ctx = effectContext(state, noopLog, () => 0, self, target, extra, data);
   ctx.random = OBSERVED_DET_RAND;
@@ -4644,6 +4740,18 @@ function makeObservedContext(state, self, target, extra, data) {
   ctx.instantKill = () => false;
   ctx.forceExpel = () => false;
   ctx.observed = true;
+  ctx.observedEndSnapshots = extra?.observedEndSnapshots ?? null;
+  ctx.observedStatusSucceeded = (victim, statusIds) => {
+    if (!victim) return false;
+    const vIdx = state.fighters ? state.fighters.indexOf(victim) : -1;
+    if (vIdx < 0) return false;
+    const snap = ctx.observedEndSnapshots?.[vIdx];
+    if (!snap || !Array.isArray(snap.statuses)) return false;
+    const endIds = new Set(snap.statuses.map(s => Number(s.id)));
+    if (Array.isArray(statusIds)) return statusIds.some(id => endIds.has(Number(id)));
+    return endIds.has(Number(statusIds));
+  };
+  ctx.recordUncertain = (evt) => recordUncertainEvent(state, evt);
   return ctx;
 }
 
@@ -4738,6 +4846,7 @@ export function replayObservedSwitch(state, side, toSlot, options = {}) {
 
   if (toSlot !== prevSlot) {
     const outgoing = team[prevSlot];
+    clearUncertainEventsForSlot(state, side, prevSlot);
     ensureSideState(state, side).lastOutSlot = prevSlot;
     if (forced && !expelled) {
       if (outgoing) {
@@ -4768,7 +4877,10 @@ export function replayObservedSwitch(state, side, toSlot, options = {}) {
     applySideEntryHandoffs(state, side, noopLog);
     syncTeamCounts(state);
     if (incoming.hp > 0) {
-      runEntry(state, [side], state.round ?? 0, []);
+      runEntry(state, [side], state.round ?? 0, [], {
+        observed: true,
+        observedEndSnapshots: options.observedEndSnapshots ?? null,
+      });
     }
     syncShenhunStatusFlags(state);
     tagObservedEffects(state.fighters);
@@ -4796,6 +4908,7 @@ export function replayObservedTurn(state, observedTurn, data) {
       expelled: Boolean(sw.expelled),
       hp: sw.hp,
       maxHp: sw.maxHp,
+      observedEndSnapshots: observedTurn.endSnapshots ?? null,
     });
   }
 
@@ -4810,14 +4923,15 @@ export function replayObservedTurn(state, observedTurn, data) {
     ensureGuardFields(f);
     f.turnsOnField = (f.turnsOnField ?? 0) + 1;
   }
+  const endSnaps = observedTurn.endSnapshots ?? null;
   beginRoundAuras(fs, state.round, fighter => {
     const sIdx = fs.indexOf(fighter);
-    return makeObservedContext(state, fighter, fs[1 - sIdx], {side: sIdx}, data);
+    return makeObservedContext(state, fighter, fs[1 - sIdx], {side: sIdx, observedEndSnapshots: endSnaps}, data);
   });
   for (let s = 0; s < 2; s++) {
     const f = fs[s];
     if (f && f.hp > 0 && f.traits?.length) {
-      emit('turnStart', makeObservedContext(state, f, fs[1 - s], {side: s}, data), f.traits);
+      emit('turnStart', makeObservedContext(state, f, fs[1 - s], {side: s, observedEndSnapshots: endSnaps}, data), f.traits);
     }
   }
 
@@ -4863,10 +4977,15 @@ export function replayObservedTurn(state, observedTurn, data) {
       }, data), {applyDamage: false});
     }
 
+    // Collapse uncertain beliefs if this observed action provides decisive evidence
+    collapseUncertainEventsOnSkill(state, act, sIdx, foeIdx, cat, dealt);
+
     // Consume charge-based block auras BEFORE skipping failed moves!
+    // When a status move was observed voided/failed, allow probabilistic blockStatus auras to consume charges.
     let atkBlockedByAura = false;
     if (cat === 4) {
-      statusMoveBlockedByAura(self, move, OBSERVED_DET_RAND, noopLog, target);
+      const statusBlockRand = (act.failed || act.voided) ? (() => 0) : OBSERVED_DET_RAND;
+      statusMoveBlockedByAura(self, move, statusBlockRand, noopLog, target);
       const sorenBlockFx = (target.effects || []).find(
         e => !e.delay && e.spec?.op === 'sorenBlockFoeStatus' && (e.hits == null || e.hits > 0),
       );
@@ -5004,6 +5123,7 @@ export function replayObservedTurn(state, observedTurn, data) {
       crit: Boolean(act.crit),
       movedFirst,
       targetHpBefore,
+      observedEndSnapshots: endSnaps,
     }, data);
     if (!hitEffectsDisabled && (cat === 1 || cat === 2)) {
       sateConsumeDustOnHit(self, move, noopLog);
@@ -5089,7 +5209,7 @@ export function replayObservedTurn(state, observedTurn, data) {
     const f = fs[s];
     if (!f || !f.traits?.length) continue;
     if (f.hp > 0 || f.monsterId === 3673) {
-      emit('battlePhaseEnd', makeObservedContext(state, f, fs[1 - s], {side: s}, data), f.traits);
+      emit('battlePhaseEnd', makeObservedContext(state, f, fs[1 - s], {side: s, observedEndSnapshots: endSnaps}, data), f.traits);
     }
   }
   for (let s = 0; s < 2; s++) {
@@ -5101,7 +5221,7 @@ export function replayObservedTurn(state, observedTurn, data) {
         f.traitState['wuxin:redPop'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
       }
     }
-    emit('turnEnd', makeObservedContext(state, f, fs[1 - s], {side: s}, data), f.traits);
+    emit('turnEnd', makeObservedContext(state, f, fs[1 - s], {side: s, observedEndSnapshots: endSnaps}, data), f.traits);
   }
   benchSnap = syncBenchGuard(state, benchSnap, noopLog);
 
@@ -5121,6 +5241,7 @@ export function replayObservedTurn(state, observedTurn, data) {
   }
   tickRoundEffects(fs, noopLog);
   tickGuardTimers(fs, noopLog);
+  tickUncertainEvents(state);
   syncShenhunStatusFlags(state);
   for (let s = 0; s < 2; s++) {
     const f = fs[s];

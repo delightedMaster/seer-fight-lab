@@ -108,7 +108,7 @@ export function resolveLiveSnapshot(ctx, {snapshotId = null, battle = null, side
 
 function makeReplayTurnSig(turnRec) {
   const acts = (turnRec?.actions || [])
-    .map(a => `${a.action_type}:${a.side}:${a.skill_id ?? 0}:${a.damage ?? 0}:${a.to_pet_id ?? 0}:${a.atk_times ?? ''}:${a.target_hp ?? ''}`)
+    .map(a => `${a.action_type}:${a.side}:${a.skill_id ?? 0}:${a.damage ?? 0}:${a.to_pet_id ?? 0}:${a.atk_times ?? ''}:${a.target_hp ?? ''}:${Array.isArray(a.skill_result) ? a.skill_result.join('.') : ''}`)
     .join(',');
   const ps = turnRec?.state?.player || turnRec?.hp?.player;
   const es = turnRec?.state?.enemy || turnRec?.hp?.enemy;

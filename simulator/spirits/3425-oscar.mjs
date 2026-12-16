@@ -134,6 +134,19 @@ export const oscar3425 = defineSpirit({
       const guarActive = prevGuar?.a === 1 && (!node.nextRoundOnly || prevGuar.b === round);
       const guaranteed = has2125 || guarActive;
       const chance = guaranteed ? 100 : 50;
+      if (ctx.observed && !guaranteed) {
+        ctx.recordUncertain?.({
+          kind: 'oscarBlock',
+          side: ctx.side,
+          slot: ctx.state?.active?.[ctx.side] ?? 0,
+          foeSide: 1 - ctx.side,
+          foeSlot: ctx.state?.active?.[1 - ctx.side] ?? 0,
+          soulId: node.soulId ?? 1030,
+          prob: 0.5,
+          turns: 2,
+        });
+        return true;
+      }
       if (ctx.random() * 100 < chance) {
         st['oscar:guaranteeBlock'] = { k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0 };
         ctx.foe.effects.push({
