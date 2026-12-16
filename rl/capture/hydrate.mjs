@@ -141,7 +141,9 @@ export function createObservedReplaySim(state, sideIdx, ctx) {
 
 export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx) {
   const switches = [];
+  const postSkillSwitches = [];
   const skills = [];
+  const itemSides = [];
   const switchSeenSides = new Set();
   for (const a of turnRec.actions || []) {
     const sIdx = a.side === 'enemy' ? 1 : 0;
@@ -157,16 +159,23 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
         const oppActiveBefore = state.teams?.[1 - sIdx]?.[activeBefore?.[1 - sIdx]];
         const isStarterExpel = Number(turnRec.turn ?? 0) === 1 && oppActiveBefore?.monsterId === 3788;
         const aliveBefore = Number(hpBefore?.[sIdx] ?? 1) > 0;
-        switches.push({
+        const swRec = {
           side: sIdx,
           slot,
           forced: Boolean(!aliveBefore),
-          expelled: Boolean(aliveBefore && (hasSkillSameTurn || isStarterExpel)),
+          expelled: Boolean(aliveBefore && (hasSkillSameTurn || isStarterExpel || skills.length > 0)),
           hp: a.hp != null ? Number(a.hp) : null,
           maxHp: a.max_hp ? Number(a.max_hp) : null,
-        });
+        };
+        if (skills.length > 0) {
+          postSkillSwitches.push({...swRec, afterSkillIndex: skills.length - 1});
+        } else {
+          switches.push(swRec);
+        }
         switchSeenSides.add(sIdx);
       }
+    } else if (a.action_type === 'item') {
+      if (!itemSides.includes(sIdx)) itemSides.push(sIdx);
     } else if (a.action_type === 'skill') {
       const sid = Number(a.skill_id ?? 0);
       if (sid > 0) {
@@ -191,13 +200,18 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
     if (hpRec?.pet_id) {
       const slot = findPetSlot(state.teams[sIdx], {petId: Number(hpRec.pet_id)});
       if (slot >= 0 && slot !== activeBefore[sIdx]) {
-        switches.push({
+        const swRec = {
           side: sIdx,
           slot,
           forced: Boolean(Number(hpBefore?.[sIdx] ?? 1) <= 0),
           hp: hpRec.hp != null ? Number(hpRec.hp) : null,
           maxHp: hpRec.max_hp ? Number(hpRec.max_hp) : null,
-        });
+        };
+        if (skills.length > 0) {
+          postSkillSwitches.push({...swRec, afterSkillIndex: skills.length - 1});
+        } else {
+          switches.push(swRec);
+        }
       }
     }
   }
@@ -245,6 +259,8 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
   return {
     round: Number(turnRec.turn ?? 1),
     switches,
+    postSkillSwitches,
+    itemSides,
     skills,
     endSnapshots,
     lockedBenchSlots,

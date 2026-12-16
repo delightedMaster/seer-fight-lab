@@ -4937,11 +4937,26 @@ export function replayObservedTurn(state, observedTurn, data) {
 
   const preTurnHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
   const skills = observedTurn.skills || [];
-  state._roundChoiceKinds = [0, 1].map(s => {
+  const postSkillSwitches = observedTurn.postSkillSwitches || [];
+  const itemSides = new Set(observedTurn.itemSides || []);
+  const preSwBySide = new Map((observedTurn.switches || []).map(sw => [sw.side, sw]));
+  const selectedMoves = [0, 1].map(s => {
     const sk = skills.find(a => a.side === s);
-    if (!sk) return 'none';
-    const mv = getMoveById(data, sk.moveId);
-    return mv ? (Number(mv.Category) === 4 ? 'status' : 'attack') : 'none';
+    if (sk) return getMoveById(data, Number(sk.moveId)) ?? null;
+    if (itemSides.has(s)) return {item: true};
+    const sw = preSwBySide.get(s);
+    if (sw && !sw.forced) return {switch: sw.slot};
+    return null;
+  });
+  turnPlans.set(state, {
+    moves: selectedMoves,
+    order: skills.length ? skills.map(a => a.side) : null,
+    firstSide: skills[0]?.side ?? challengerOf(state),
+  });
+  state._roundChoiceKinds = [0, 1].map(s => {
+    const mv = selectedMoves[s];
+    if (!mv || mv.item || mv.switch != null) return 'none';
+    return Number(mv.Category) === 4 ? 'status' : 'attack';
   });
   const lethalTriggered = [false, false];
 
@@ -5184,6 +5199,17 @@ export function replayObservedTurn(state, observedTurn, data) {
     }
     benchSnap = syncBenchGuard(state, benchSnap, noopLog);
     tagObservedEffects(fs);
+    // Execute mid-turn switches (expel / volt-switch / ejection) in chronological order after skill `ai`
+    for (const sw of postSkillSwitches) {
+      if (sw.afterSkillIndex !== ai) continue;
+      replayObservedSwitch(state, sw.side, sw.slot, {
+        forced: Boolean(sw.forced),
+        expelled: Boolean(sw.expelled),
+        hp: sw.hp,
+        maxHp: sw.maxHp,
+        observedEndSnapshots: endSnaps,
+      });
+    }
   }
 
   // 4) Fallback lethal-survive check for non-skill (pink/DoT) endure/rebirth observed in endSnapshots
@@ -5285,6 +5311,7 @@ export function replayObservedTurn(state, observedTurn, data) {
     }
   }
   tagObservedEffects(fs);
+  turnPlans.delete(state);
   return state;
 }
 

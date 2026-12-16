@@ -426,6 +426,10 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
     : Number(liveView?.lastSeenHp?.[slotIdx] ?? obsMaxHp);
   sf.maxHp = Math.max(1, obsMaxHp);
   sf.hp = Math.max(0, Math.min(sf.maxHp, obsHp));
+  if (isActive && lf.type) {
+    if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
+    sf.type = Number(lf.type);
+  }
 
   // Preserve deterministic once-per-battle flags, plus bench-persistent visible traits for revealed foes!
   const benchRevealed = !strictLiveFow || Boolean(liveView?.revealed?.[slotIdx]);
@@ -443,7 +447,15 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
   }
   if (!isActive) return;
 
-  sf.stages = {...sf.stages, ...(lf.stages || {})};
+  const lst = lf.stages || {};
+  sf.stages = {
+    atk: Number(lst.atk ?? sf.stages?.atk ?? 0),
+    def: Number(lst.def ?? sf.stages?.def ?? 0),
+    spAtk: Number(lst.spAtk ?? lst.sp_atk ?? sf.stages?.spAtk ?? 0),
+    spDef: Number(lst.spDef ?? lst.sp_def ?? sf.stages?.spDef ?? 0),
+    spd: Number(lst.spd ?? sf.stages?.spd ?? 0),
+    accuracy: Number(lst.accuracy ?? lst.acc ?? sf.stages?.accuracy ?? 0),
+  };
   sf.shield = Number(lf.shield ?? 0);
   sf.barrier = Number(lf.barrier ?? 0);
   sf.turnsOnField = Number(lf.turnsOnField ?? 0);
@@ -627,7 +639,19 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
         if (!lf || !sf) continue;
         sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
         sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
-        sf.stages = {...sf.stages, ...(lf.stages || {})};
+        if (lf.type) {
+          if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
+          sf.type = Number(lf.type);
+        }
+        const lst = lf.stages || {};
+        sf.stages = {
+          atk: Number(lst.atk ?? sf.stages?.atk ?? 0),
+          def: Number(lst.def ?? sf.stages?.def ?? 0),
+          spAtk: Number(lst.spAtk ?? lst.sp_atk ?? sf.stages?.spAtk ?? 0),
+          spDef: Number(lst.spDef ?? lst.sp_def ?? sf.stages?.spDef ?? 0),
+          spd: Number(lst.spd ?? sf.stages?.spd ?? 0),
+          accuracy: Number(lst.accuracy ?? lst.acc ?? sf.stages?.accuracy ?? 0),
+        };
         sf.shield = Number(lf.shield ?? 0);
         sf.barrier = Number(lf.barrier ?? 0);
         sf.turnsOnField = Number(lf.turnsOnField ?? 0);
@@ -644,9 +668,15 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
           sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
         }
         if (Array.isArray(lf.moves) && lf.moves.length) {
-          const ppById = new Map(lf.moves.map(m => [Number(m.id), Number(m.pp ?? 0)]));
+          const liveById = new Map(lf.moves.map(m => [Number(m.id), m]));
           for (const sm of sf.moves || []) {
-            if (ppById.has(Number(sm.id))) sm.pp = Math.max(0, ppById.get(Number(sm.id)));
+            const lm = liveById.get(Number(sm.id));
+            if (lm) {
+              sm.pp = Math.max(0, Number(lm.pp ?? 0));
+              if (lm.locked) sm.locked = true;
+              if (lm.maxPp === 0) sm.maxPp = 0;
+              if (lm.freePp) sm.freePp = true;
+            }
           }
         }
         if (lf.resistance) {
@@ -672,6 +702,9 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
       sim.pendingSwitch = [...(state.pendingSwitch || [false, false])];
       if (Array.isArray(state.sideState)) {
         sim.sideState = structuredClone(state.sideState);
+      }
+      if (Array.isArray(state.qilingBanished)) {
+        sim.qilingBanished = structuredClone(state.qilingBanished);
       }
       sim.round = state.round ?? 0;
       sim.result = null;
