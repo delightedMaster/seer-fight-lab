@@ -8,6 +8,11 @@ import { SKILL_EFFECTS } from '../../effects/registry.mjs';
 import { PRIMITIVES } from '../../traits/primitives.mjs';
 import { executeInstantKill } from '../../traits/meta-ops-b4b.mjs';
 import {
+  decodeStageCharacteristic,
+  detectCharStageNoise,
+  classifyStagePhaseTrace,
+} from '../../audit-live.mjs';
+import {
   RULE_CHANNELS,
   BATTLE_EVENTS,
   SPEC_OP_PHASES,
@@ -470,4 +475,133 @@ test('ObservedEngine shares round-end lifecycle phases (TEAM_TURN_END, roundEndB
   } finally {
     unregisterSpiritPlugin(SYNTH_OBS_ID);
   }
+});
+
+test('AuditLive Pillar 4: Eid=34/35 characteristic noise separation & --trace-phase phase attribution', () => {
+  // 1. decodeStageCharacteristic handles 1-arg (implicit statIdx=0) and 2-arg encodings
+  const ch35 = decodeStageCharacteristic({
+    effects: [
+      { status: 7, effect_id: 171, args: [7680] },
+      { status: 1, effect_id: 35, args: [3584] },
+    ],
+  });
+  assert.deepEqual(ch35, { eid: 35, name: '反击', statIdx: 0, statKey: 'atk', delta: 1, pct: 14 });
+
+  const ch34 = decodeStageCharacteristic({
+    effects: [{ status: 1, effect_id: 34, args: [512, 1280] }],
+  });
+  assert.deepEqual(ch34, { eid: 34, name: '忽略', statIdx: 2, statKey: 'spAtk', delta: -1, pct: 5 });
+  assert.equal(decodeStageCharacteristic({ effects: [{ status: 1, effect_id: 65, args: [256, 768] }] }), null);
+
+  // 2. detectCharStageNoise matches Eid=34 only on special attack & Eid=35 on any attack
+  const moveById = new Map([
+    [1, { ID: 1, Category: 1 }], // physical
+    [2, { ID: 2, Category: 2 }], // special
+  ]);
+  const base = { atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0 };
+  assert.equal(
+    detectCharStageNoise({
+      side: 0, selfChar: null, oppChar: ch34,
+      skills: [{ side: 0, moveId: 1, failed: false }],
+      moveById,
+      liveStages: { ...base, spAtk: -1 },
+      simStages: base,
+    }),
+    null,
+    'Eid=34 must not match physical attacks',
+  );
+  const hit34 = detectCharStageNoise({
+    side: 0, selfChar: null, oppChar: ch34,
+    skills: [{ side: 0, moveId: 2, failed: false }],
+    moveById,
+    liveStages: { ...base, spAtk: -1 },
+    simStages: base,
+  });
+  assert.equal(hit34?.eid, 34);
+  assert.equal(hit34?.statKey, 'spAtk');
+
+  const hit35 = detectCharStageNoise({
+    side: 1, selfChar: ch35, oppChar: null,
+    skills: [{ side: 0, moveId: 1, failed: false }],
+    moveById,
+    liveStages: { ...base, atk: 1 },
+    simStages: base,
+  });
+  assert.equal(hit35?.eid, 35);
+  assert.equal(hit35?.delta, 1);
+
+  // 3. classifyStagePhaseTrace classifies divergedAfterMatch, noSimChange, simOnlyChange, and charNoise
+  const plus1 = { atk: 1, def: 1, spAtk: 1, spDef: 1, spd: 1 };
+  const afterMatch = classifyStagePhaseTrace({
+    preStages: base,
+    phases: [
+      { phase: 'afterSwitch', stages: [base, base] },
+      { phase: 'afterSkill', skillIndex: 0, side: 0, moveId: 100, moveName: 'Buff', stages: [plus1, base] },
+      { phase: 'afterTurnEnd', stages: [base, base] },
+    ],
+    liveStages: plus1,
+    side: 0,
+    charNoise: null,
+  });
+  assert.equal(afterMatch.bucket, 'divergedAfterMatch@afterTurnEnd');
+
+  const noChange = classifyStagePhaseTrace({
+    preStages: base,
+    phases: [{ phase: 'afterRoundTick', stages: [base, base] }],
+    liveStages: plus1,
+    side: 0,
+    charNoise: null,
+  });
+  assert.equal(noChange.bucket, 'noSimChange');
+
+  const simOnly = classifyStagePhaseTrace({
+    preStages: base,
+    phases: [
+      { phase: 'afterSkill', skillIndex: 0, side: 0, moveId: 100, moveName: 'Buff', stages: [plus1, base] },
+      { phase: 'afterRoundTick', stages: [plus1, base] },
+    ],
+    liveStages: base,
+    side: 0,
+    charNoise: null,
+  });
+  assert.equal(simOnly.bucket, 'simOnlyChange@afterSkill[0]');
+
+  const noiseAttr = classifyStagePhaseTrace({
+    preStages: base,
+    phases: [{ phase: 'afterRoundTick', stages: [base, base] }],
+    liveStages: { ...base, spAtk: -1 },
+    side: 0,
+    charNoise: hit34,
+  });
+  assert.equal(noiseAttr.bucket, 'charNoise:Eid=34');
+
+  // 4. replayObservedTurn onPhaseSnapshot emits canonical phase sequence
+  const realData = loadData(defaultDataRoot());
+  const f0 = {
+    monsterId: 3577,
+    moveIds: [31844, 26032, 31845, 31846, 31847],
+    soul: { mode: 'off' },
+    stats: { hp: 1000, atk: 500, def: 300, spAtk: 200, spDef: 300, spd: 500 },
+  };
+  const f1 = {
+    monsterId: 3788,
+    moveIds: [26542, 32910, 26543, 32911, 32912],
+    soul: { mode: 'off' },
+    stats: { hp: 1000, atk: 200, def: 300, spAtk: 200, spDef: 300, spd: 200 },
+  };
+  const s = createBattle({ seed: 203, mode: 'experimental', fighters: [f0, f1] }, realData);
+  const seenPhases = [];
+  replayObservedTurn(s, {
+    round: 1,
+    switches: [],
+    skills: [
+      { side: 0, moveId: 31844, damage: 100, failed: false, voided: false, crit: false },
+      { side: 1, moveId: 26542, damage: 80, failed: false, voided: false, crit: false },
+    ],
+    endSnapshots: null,
+    onPhaseSnapshot(phase) {
+      seenPhases.push(phase);
+    },
+  }, realData);
+  assert.deepEqual(seenPhases, ['afterSwitch', 'afterTurnStart', 'afterSkill', 'afterSkill', 'afterTurnEnd', 'afterRoundTick']);
 });

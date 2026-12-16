@@ -378,6 +378,18 @@ export function createObservedEngine(deps) {
     if (!state || !observedTurn) return state;
     const fs = state.fighters;
     state.round = Number(observedTurn.round ?? ((state.round ?? 0) + 1));
+    const phaseCb = typeof observedTurn.onPhaseSnapshot === 'function' ? observedTurn.onPhaseSnapshot : null;
+    const emitPhase = phaseCb
+      ? (phase, meta = null) => {
+          phaseCb(phase, {
+            round: state.round,
+            stages: [fs[0]?.stages ? { ...fs[0].stages } : null, fs[1]?.stages ? { ...fs[1].stages } : null],
+            hp: [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0],
+            activeIds: [fs[0]?.monsterId ?? 0, fs[1]?.monsterId ?? 0],
+            ...(meta || {}),
+          });
+        }
+      : null;
 
     // 1) Switches observed in this turn
     for (const sw of observedTurn.switches || []) {
@@ -389,6 +401,7 @@ export function createObservedEngine(deps) {
         observedEndSnapshots: observedTurn.endSnapshots ?? null,
       });
     }
+    emitPhase?.('afterSwitch', { switchCount: (observedTurn.switches || []).length });
 
     let benchSnap = snapshotBenchResources(state);
 
@@ -415,6 +428,7 @@ export function createObservedEngine(deps) {
         emit('turnStart', makeObservedContext(state, f, fs[1 - s], { side: s, observedEndSnapshots: endSnaps }, data), f.traits);
       }
     }
+    emitPhase?.('afterTurnStart');
 
     const preTurnHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
     const skills = observedTurn.skills || [];
@@ -527,6 +541,16 @@ export function createObservedEngine(deps) {
           });
         }
         delete self._actionSkillGateIds;
+        emitPhase?.('afterSkill', {
+          skillIndex: ai,
+          side: sIdx,
+          moveId: Number(move.ID),
+          moveName: move.Name || '',
+          failed: true,
+          voided: Boolean(act.voided),
+          crit: Boolean(act.crit),
+          damage: dealt,
+        });
       };
 
       const preAuraNegated = negated && !bafangActive && !wuweiForceExecObs;
@@ -793,9 +817,21 @@ export function createObservedEngine(deps) {
       delete self._actionSkillGateIds;
       benchSnap = syncBenchGuard(state, benchSnap, noopLog);
       tagObservedEffects(fs);
+      emitPhase?.('afterSkill', {
+        skillIndex: ai,
+        side: sIdx,
+        moveId: Number(move.ID),
+        moveName: move.Name || '',
+        failed: false,
+        voided: Boolean(act.voided),
+        crit: Boolean(act.crit),
+        damage: dealt,
+      });
       // Execute mid-turn switches (expel / volt-switch / ejection) in chronological order after skill `ai`
+      let ranPostSwitch = false;
       for (const sw of postSkillSwitches) {
         if (sw.afterSkillIndex !== ai) continue;
+        ranPostSwitch = true;
         lastObservedHp[sw.side] = null;
         replayObservedSwitch(state, sw.side, sw.slot, {
           forced: Boolean(sw.forced),
@@ -807,6 +843,7 @@ export function createObservedEngine(deps) {
         preRoundHp[sw.side] = fs[sw.side]?.hp ?? 0;
         roundDealtTo[sw.side] = 0;
       }
+      if (ranPostSwitch) emitPhase?.('afterPostSwitch', { skillIndex: ai });
     }
     for (let s = 0; s < 2; s++) {
       if (lastObservedHp[s] === 0 && fs[s]) fs[s].hp = 0;
@@ -859,6 +896,7 @@ export function createObservedEngine(deps) {
     }
     benchSnap = syncBenchGuard(state, benchSnap, noopLog);
     runRuleHooks(RULE_CHANNELS.ON_POST_TURN_END, { state, makeCtx: makeObsCtx });
+    emitPhase?.('afterTurnEnd');
 
     // 6) Sync authoritative end-of-turn HP/stages/shield/barrier/statuses BEFORE round-end tick
     for (let s = 0; s < 2; s++) {
@@ -915,6 +953,7 @@ export function createObservedEngine(deps) {
     syncShenhunStatusFlags(state);
     resolvePendingNotKoStatDrops(state, fs, fs, makeObsCtx, noopLog);
     clearPendingEffects(fs);
+    emitPhase?.('afterRoundTick');
     // Keep authoritative end-of-turn stages/HP if snapshots were supplied (live hydration mode).
     if (endSnaps) {
       for (let s = 0; s < 2; s++) {
