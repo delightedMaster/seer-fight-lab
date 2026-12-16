@@ -56,13 +56,16 @@ function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;l
 function sample(probabilities,random){let r=random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
 export function compactData(state,data){
   if(data._compacted)return data;
-  const ids=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.id))),moves=data.moves.filter(m=>ids.has(m.ID)),effects=new Set(moves.flatMap(m=>m.SideEffect||[]));
-  const gemIds=new Set(state.fighters.flatMap(f=>f.moves.map(m=>m.gemId).filter(Boolean)));
+  // Include the full configured roster (bench included) so team/bag/soul hooks can read
+  // every member's species/moves even though a duelOnly battle only fields the two leads.
+  const roster=Array.isArray(state.teams)?state.teams.flat():state.fighters;
+  const ids=new Set(roster.flatMap(f=>f.moves.map(m=>m.id))),moves=data.moves.filter(m=>ids.has(m.ID)),effects=new Set(moves.flatMap(m=>m.SideEffect||[]));
+  const gemIds=new Set(roster.flatMap(f=>f.moves.map(m=>m.gemId).filter(Boolean)));
   const visit=nodes=>{for(const n of nodes||[]){if(n.effectId!=null)effects.add(n.effectId);visit(n.then);visit(n.else);visit(n.actions);}};
-  state.fighters.forEach(f=>visit(f.traits));
-  const compact={...data,moves,monsters:data.monsters.filter(m=>state.fighters.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id)),_compacted:true};
+  roster.forEach(f=>visit(f.traits));
+  const compact={...data,moves,monsters:data.monsters.filter(m=>roster.some(f=>f.monsterId===m.ID)),effects:data.effects.filter(e=>effects.has(e.id)),_compacted:true};
   if(data.gems)compact.gems=data.gems.filter(g=>gemIds.has(g.ID));
-  if(data.soulCatalog)compact.soulCatalog={...data.soulCatalog,definitions:data.soulCatalog.definitions.filter(d=>state.fighters.some(f=>f.monsterId===d.monsterId&&f.soul?.id===d.id))};
+  if(data.soulCatalog)compact.soulCatalog={...data.soulCatalog,definitions:data.soulCatalog.definitions.filter(d=>roster.some(f=>f.monsterId===d.monsterId&&f.soul?.id===d.id))};
   return compact;
 }
 // Until the closed-form evaluator supports every soul rule, use the standard

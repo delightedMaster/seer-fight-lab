@@ -1336,7 +1336,7 @@ function immutable(value) {
   return value;
 }
 export function isTeamBattle(state) {
-  return Array.isArray(state?.teams);
+  return Array.isArray(state?.teams) && !state?.duelOnly;
 }
 export function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
@@ -1368,6 +1368,10 @@ export function canUseMoveSlot(fighter, slot) {
 export function forceExpelFoe(state, foeSide, log) {
   if (!Array.isArray(state?.teams?.[foeSide])) {
     log?.('对手无替补精灵可驱逐');
+    return false;
+  }
+  if (state.duelOnly) {
+    log?.('单挑模式仅首发精灵出战，无法驱逐');
     return false;
   }
   const team = state.teams[foeSide];
@@ -1573,7 +1577,8 @@ export function isSwitchBlocked(fighter, state = null) {
     || hasSwitchBlockStatus(fighter); // 17 = 瘫痪, 38(216) = 凝滞（无法主动切换）
 }
 export function legalSwitchSlots(state, side, {forced = false} = {}) {
-  if (!Array.isArray(state?.teams?.[side])) return [];
+  // duelOnly keeps the 6-slot roster for bag/soul/team aura hooks, but only the leads fight.
+  if (!Array.isArray(state?.teams?.[side]) || state.duelOnly) return [];
   const team = state.teams[side];
   const act = state.active?.[side] ?? 0;
   if (!forced && isSwitchBlocked(team[act], state)) return [];
@@ -1654,6 +1659,17 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
 }
 function finalizeTeamPhase(state, log, checkRoundLimit = false) {
   syncTeamCounts(state);
+  if (state.duelOnly) {
+    // Single-battle rules on the two leads: bench members provide team/bag/soul synergy only.
+    const [leadA, leadB] = state.fighters;
+    state.phase = 'battle';
+    state.pendingSwitch = [false, false];
+    if (leadA.hp <= 0 && leadB.hp <= 0) state.result = 'draw';
+    else if (leadA.hp <= 0) state.result = 'B';
+    else if (leadB.hp <= 0) state.result = 'A';
+    else if (checkRoundLimit && state.round >= (state.maxRounds ?? 10)) state.result = 'draw';
+    return;
+  }
   const aliveCount0 = state.teams[0].filter(f => f.hp > 0).length;
   const aliveCount1 = state.teams[1].filter(f => f.hp > 0).length;
   const alive0 = aliveCount0 > 0;
@@ -1685,6 +1701,7 @@ function finalizeTeamPhase(state, log, checkRoundLimit = false) {
 }
 export function createBattle(config,data) {
   const useTeams=Array.isArray(config.teams);
+  const duelOnly=useTeams && config.duelOnly===true;
   if(useTeams){
     if(config.teams.length!==2) throw Error('需要双方队伍配置');
     for(let s=0;s<2;s++) if(!Array.isArray(config.teams[s])||config.teams[s].length<1||config.teams[s].length>MAX_TEAM_SIZE) throw Error(`每方队伍需配置 1–${MAX_TEAM_SIZE} 只精灵`);
@@ -1706,7 +1723,7 @@ export function createBattle(config,data) {
     ? teams.flatMap((team,side)=>team.map((f,slot)=>({f,side,slot,cfg:config.teams[side][slot]})))
     : fighters.map((f,side)=>({f,side,slot:null,cfg:config.fighters[side]})));
   const limitations=skipLimitations?[]:allEntries.flatMap(({f,side,slot})=>f.moves.flatMap(ms=>{const move=getMoveById(data, ms.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,...(slot!=null?{slot}:{}),name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
-  const isMulti=useTeams && teams.some(t=>t.length>1);
+  const isMulti=useTeams && !duelOnly && teams.some(t=>t.length>1);
   const maxRounds=config.maxRounds??(isMulti?50:10);
   const maxRoundCap=useTeams?200:99;
   if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>maxRoundCap) throw Error(`回合上限需为 1–${maxRoundCap} 的整数`);
@@ -1714,6 +1731,7 @@ export function createBattle(config,data) {
   const challenger=config.challenger ?? ((config.seed>>>0)&1);
   if(![0,1].includes(challenger)) throw Error('挑战方需为 0 或 1');
   const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[],challenger};
+  if(duelOnly) battle.duelOnly=true;
   Object.defineProperty(battle, 'data', {value: data, enumerable: false, writable: true, configurable: true});
   if(useTeams){
     battle.teams=teams;
@@ -2160,6 +2178,7 @@ export function cloneBattleState(state) {
     copy.phase=state.phase??'battle';
     copy.pendingSwitch=state.pendingSwitch?[...state.pendingSwitch]:[false,false];
   }
+  if(state.duelOnly) copy.duelOnly=true;
   if(state.boss!=null) copy.boss=state.boss;
   if(state.challenger!==undefined) copy.challenger=state.challenger;
   const out = copyUnknownFields(state, copy);
@@ -4444,6 +4463,7 @@ function resolveSubmittedActions(state, fs, actions, data) {
   return actions.map((id, i) => {
     if (id && typeof id === 'object') {
       if (id.type === 'switch') {
+        if (state.duelOnly) throw Error('单挑模式仅首发精灵出战，不能主动切换精灵');
         if (!Array.isArray(state.teams?.[i])) throw Error('当前对局不是队伍模式，无法切换精灵');
         if (!Number.isInteger(id.slot) || Object.keys(id).some((k) => !['type', 'slot', 'order'].includes(k)) || (id.order !== undefined && !Number.isFinite(id.order))) throw Error('换宠行动无效');
         const team = state.teams[i];

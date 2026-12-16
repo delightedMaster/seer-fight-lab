@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {loadData} from '../../data.mjs';
 import {
   createBattle, stepBattle, cloneBattleState,
-  isTeamBattle, isSwitchBlocked, legalSwitchSlots,
+  isTeamBattle, isSwitchBlocked, legalSwitchSlots, forceExpelFoe,
 } from '../../engine.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 
@@ -236,4 +236,46 @@ test('multi-pet round limit decides winner by surviving pet count and draws only
   sDraw = stepBattle(sDraw, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
   assert.equal(sDraw.round, 2);
   assert.equal(sDraw.result, 'draw');
+});
+
+test('duelOnly keeps 6-slot team synergies but fields only the leads: no switching, no forced replacement, round limit draws', () => {
+  const makeDuel = extra => createBattle({
+    seed: 7,
+    mode: 'experimental',
+    duelOnly: true,
+    teams: [
+      [3524, 3432, 3673, 3586, 3311, 3056].map(id => makeCfg(id)),
+      [3896, 3432, 3673, 3586, 3311, 3056].map(id => makeCfg(id)),
+    ],
+    ...extra,
+  }, data);
+
+  const battle = makeDuel();
+  assert.equal(battle.duelOnly, true);
+  assert.equal(battle.maxRounds, 10);
+  assert.equal(isTeamBattle(battle), false);
+  assert.equal(battle.teams[0].length, 6);
+  assert.equal(battle.teams[1].length, 6);
+  assert.equal(battle.fighters[0], battle.teams[0][0]);
+  assert.equal(battle.fighters[0].teamAlive, 6);
+  assert.deepEqual(legalSwitchSlots(battle, 0), []);
+  assert.equal(forceExpelFoe(battle, 1, () => {}), false);
+  assert.equal(cloneBattleState(battle).duelOnly, true);
+  assert.throws(() => stepBattle(battle, [{type: 'switch', slot: 1}, {type: 'item', item: 'pp'}], data), /单挑模式/);
+
+  // Lead KO ends the duel even while five bench members remain alive; no switch phase is entered.
+  const koed = cloneBattleState(battle);
+  koed.fighters[1].hp = 0;
+  const afterKo = stepBattle(koed, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  assert.equal(afterKo.result, 'A');
+  assert.equal(afterKo.phase, 'battle');
+  assert.deepEqual(afterKo.pendingSwitch, [false, false]);
+  assert.equal(afterKo.teams[1].filter(f => f.hp > 0).length, 5);
+
+  // Round limit is decided by the two leads (both alive at cap => draw), not by bench counts.
+  let timed = makeDuel({maxRounds: 2});
+  timed = stepBattle(timed, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  timed = stepBattle(timed, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data);
+  assert.equal(timed.round, 2);
+  assert.equal(timed.result, 'draw');
 });

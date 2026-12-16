@@ -1,4 +1,4 @@
-import {createBattle,stepBattle,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
+import {createBattle,stepBattle,cloneBattleState,GAME_STAT_NAMES,RULE_VERSION,canUseExperimental,experimentalPlan} from '/engine.mjs';
 import {compactData,legalActions,partitionCells,mergeCells,assembleStrategy} from '/strategy.mjs';
 import {chooseFromStrategy,canReuseStrategyReport,runBattleSimulation,estimateRemainingMs,formatEta,roundActionStats,perspectiveOutcomes,summarizeBranchDisplayForSide} from '/autoplay.mjs';
 import {searchTurnReport} from '/strategy-search.mjs';
@@ -10,7 +10,7 @@ import {buildPresetStats,MINTMARKS_HOLY_WAR_ALPHA,NATURES} from '/stat-presets.m
 import {listSuits,listGoggles,listGemFamilies} from '/equipment/index.mjs';
 import {DEFAULT_SOUL_ID_BY_MONSTER} from '/souls/catalog.mjs';
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
-let data,battle,initial,actions=[null,null],history=[];const config=[];
+let data,battle,initial,actions=[null,null],history=[];const SLOT_COUNT=6;const DEFAULT_TEAM_IDS=[[4186,3311,4000,4946,3788,3673],[4766,4950,3432,4800,3586,3516]];const config=[[],[]];let editingSlot=[0,0];
 let strategyPool=null,analysisReject,lastStrategy,analysisBusy=false,autoPlaying=false,analysisId=0,autoPlayTurnMs=[],lastSimulation=null;
 const statLabels={hp:'体力',atk:'攻击',def:'防御',spAtk:'特攻',spDef:'特防',spd:'速度'};
 function error(e){$('error').textContent=e?.message||'';}
@@ -18,62 +18,145 @@ const mode=()=>$('experimental').checked?'experimental':'strict';
 const allowed=(move,monsterId)=>move.support.ok||canUseExperimental(monsterId,mode());
 const limitations=(move,monsterId)=>canUseExperimental(monsterId,mode())?experimentalPlan(move,data).warnings:move.support.reasons;
 function effectsText(move){return describeMoveEffects(move,{effects:data.effects,supplementalEffects:data.supplemental?.supplementalEffects,statNames:GAME_STAT_NAMES});}
-function renderConfig(i,id){
-  const panel=$('config'+i);panel.replaceChildren();const side=i?'B':'A';panel.append(el('div',side+' 方 · 选择精灵','side'));
-  const search=el('input');search.placeholder='搜索精灵名称或编号';search.setAttribute('aria-label',side+' 方精灵搜索');
-  const select=el('select');select.setAttribute('aria-label',side+' 方精灵');panel.append(search,select);
-  const selectable=data.monsters.filter(m=>(canUseExperimental(m.ID,mode())||data.types.find(t=>t.id===m.Type)) && m.moveIds.length);
-  function options(q=''){select.replaceChildren();for(const m of selectable.filter(m=>m.ID===id||m.DefName.includes(q)||String(m.ID)===q)){const o=el('option',`${m.DefName} · #${m.ID}`);o.value=m.ID;select.append(o);}select.value=id;}
-  options();search.addEventListener('input',()=>options(search.value.trim()));select.addEventListener('change',()=>renderConfig(i,Number(select.value)));
-  const m=data.monsters.find(m=>m.ID===id);
-  config[i]={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds:[],equipment:{suit:null,goggles:null,title:null,gems:{}}};
-  const applyPresetStats=()=>{
-    const raw=data.monsters.find(x=>x.ID===config[i].monsterId);
-    const base=raw||m;
-    config[i].stats=buildPresetStats(base,{
-      mode:config[i].useStatPreset?'pvp':'plain',
-      mintmarkId:config[i].mintmarkOverride==='auto'?undefined:config[i].mintmarkOverride==='none'?null:config[i].mintmarkOverride,
-      natureId:config[i].natureOverride==='auto'?undefined:config[i].natureOverride==='none'?null:config[i].natureOverride,
-      equipment:config[i].equipment,
-    });
-    for(const [key,input] of statInputs) input.value=config[i].stats[key];
+function defaultSoulFor(monster,poolSoulId=null){
+  const preferredPool=poolSoulId&&(monster.souls||[]).find(s=>s.id===poolSoulId&&['complete','model'].includes(s.support));
+  if(preferredPool)return preferredPool;
+  const preferredDefault=DEFAULT_SOUL_ID_BY_MONSTER.get(monster.ID);
+  const preferred=preferredDefault&&(monster.souls||[]).find(s=>s.id===preferredDefault&&['complete','model'].includes(s.support));
+  if(preferred)return preferred;
+  const supported=(monster.souls||[]).filter(s=>s.support==='complete');
+  return supported.length===1?supported[0]:null;
+}
+function poolEntries(){
+  return (data.pool||[]).map(p=>({...p,monster:data.monsters.find(m=>m.ID===p.id)}))
+    .filter(entry=>entry.monster&&(canUseExperimental(entry.monster.ID,mode())||data.types.find(t=>t.id===entry.monster.Type))&&entry.monster.moveIds.length);
+}
+function createFighterConfig(side,slot,id){
+  const m=data.monsters.find(x=>x.ID===id);
+  if(!m)throw Error(`精灵 ${id} 不存在`);
+  if(data.pool?.length&&!data.pool.some(p=>p.id===id))throw Error('仅可选择 75 只环境池中的精灵');
+  const entry=(data.pool||[]).find(p=>p.id===id);
+  const loadout=data.loadouts?.[String(id)];
+  const defaults=data.loadoutDefaults||{};
+  const equipment={
+    suit:listSuits().some(s=>s.id===defaults.suit)?defaults.suit:null,
+    goggles:listGoggles().some(g=>g.id===defaults.goggles)?defaults.goggles:null,
+    title:null,
+    gems:{},
   };
-  let statInputs=new Map();
-  panel.append(el('p',`${data.types.find(t=>t.id===m.Type)?.cn}系 · #${id}`));
-  const genderLabel=el('label','性别'),genderSelect=el('select');genderSelect.setAttribute('aria-label',side+' 方性别');
+  const allowedMove=move=>allowed(move,id);
+  let moveIds=[];
+  if(loadout?.moves){
+    const candidates=[...(loadout.moves.regular||[]),...(loadout.moves.fifth!=null?[loadout.moves.fifth]:[])];
+    const usableMoves=candidates.map(mid=>data.moves.find(x=>x.ID===Number(mid))).filter(mv=>mv&&allowedMove(mv));
+    const regular=usableMoves.filter(mv=>m.regularMoveIds.includes(mv.ID)).slice(0,4);
+    const fifth=usableMoves.find(mv=>m.fifthMoveIds.includes(mv.ID));
+    if(regular.length===4)moveIds=[...regular.map(mv=>mv.ID),...(fifth?[fifth.ID]:[])];
+  }
+  if(!moveIds.length){
+    moveIds=defaultRegularMoveIds(m,data,{allowed:allowedMove}).slice(0,4);
+    const loadoutFifth=loadout?.moves?.fifth!=null?data.moves.find(x=>x.ID===Number(loadout.moves.fifth)):null;
+    if(loadoutFifth&&allowedMove(loadoutFifth)&&m.fifthMoveIds.includes(loadoutFifth.ID))moveIds.push(loadoutFifth.ID);
+  }
+  const selectedMoveIds=new Set(moveIds);
+  for(const [mid,gid] of Object.entries(loadout?.gems||{})){
+    if(!selectedMoveIds.has(Number(mid))||Object.keys(equipment.gems).length>=3)continue;
+    if((data.gems||[]).some(g=>Number(g.ID)===Number(gid)))equipment.gems[Number(mid)]=Number(gid);
+  }
+  const cfg={monsterId:id,useStatPreset:true,mintmarkOverride:'auto',natureOverride:'auto',level:100,moveIds,equipment};
+  const soul=defaultSoulFor(m,entry?.soulId);
+  cfg.soul=soul?{mode:soul.support,id:soul.id}:{mode:'off'};
+  if(loadout?.characteristic)cfg.characteristic=loadout.characteristic;
+  cfg.stats=buildPresetStats(m,{mode:'pvp',equipment});
+  return cfg;
+}
+function renderTeamSide(side){
+  const wrap=$('team'+side);if(!wrap)return;
+  wrap.replaceChildren();
+  const sideLabel=side?'B':'A';
+  wrap.append(el('div',`${sideLabel} 方 · 75 池满编 6 只（槽位 1 为首发，1v1 单挑）`,'side'));
+  const slotBar=el('div',undefined,'team-slots');slotBar.setAttribute('role','tablist');slotBar.setAttribute('aria-label',`${sideLabel} 方队伍槽位`);
+  for(let slot=0;slot<SLOT_COUNT;slot++){
+    const cfg=config[side][slot];
+    const m=data.monsters.find(x=>x.ID===cfg.monsterId);
+    const button=el('button',`${slot+1}${slot===0?' · 首发':' · 候补'} ${m.DefName}`,'slot-tab'+(slot===editingSlot[side]?' active':''));
+    button.type='button';button.setAttribute('role','tab');button.setAttribute('aria-selected',slot===editingSlot[side]?'true':'false');
+    button.addEventListener('click',()=>{editingSlot[side]=slot;renderTeamSide(side);});
+    slotBar.append(button);
+  }
+  wrap.append(slotBar);
+  const editor=el('div');editor.id='config'+side;wrap.append(editor);
+  renderConfig(side,editingSlot[side]);
+}
+function renderConfig(side,slot){
+  const panel=$('config'+side);if(!panel)return;panel.replaceChildren();
+  const cfg=config[side][slot],id=cfg.monsterId,m=data.monsters.find(x=>x.ID===id),sideLabel=side?'B':'A';
+  panel.append(el('div',`${sideLabel} 方 · 槽位 ${slot+1}${slot===0?'（首发单挑）':'（候补：仅背包/魂印/团队光环联动）'} · 75 只环境池`,'side'));
+  const search=el('input');search.placeholder='搜索 75 只环境池精灵名称或编号';search.setAttribute('aria-label',`${sideLabel} 方精灵搜索（槽位 ${slot+1}）`);
+  const select=el('select');select.setAttribute('aria-label',`${sideLabel} 方精灵（槽位 ${slot+1}）`);panel.append(search,select);
+  const selectable=poolEntries();
+  function options(q=''){
+    select.replaceChildren();
+    for(const entry of selectable.filter(entry=>entry.id===id||entry.monster.DefName.includes(q)||String(entry.id)===q)){
+      const tag=entry.limit?` · ${entry.limit}`:entry.rank?` · 池#${entry.rank}`:'';
+      const o=el('option',`${entry.monster.DefName} · #${entry.id}${tag}`);o.value=entry.id;select.append(o);
+    }
+    select.value=id;
+  }
+  options();search.addEventListener('input',()=>options(search.value.trim()));
+  select.addEventListener('change',()=>{
+    const nextId=Number(select.value);
+    if(nextId===cfg.monsterId)return;
+    config[side][slot]=createFighterConfig(side,slot,nextId);
+    renderTeamSide(side);error();
+  });
+  const poolEntry=(data.pool||[]).find(p=>p.id===id);
+  panel.append(el('p',`${data.types.find(t=>t.id===m.Type)?.cn}系 · #${id}${poolEntry?` · 75 池 #${poolEntry.rank}${poolEntry.limit?` · ${poolEntry.limit}`:''}`:''}`));
+  const genderLabel=el('label','性别'),genderSelect=el('select');genderSelect.setAttribute('aria-label',`${sideLabel} 方性别（槽位 ${slot+1}）`);
   for(const [value,name] of [['','未设置（相关条件不触发）'],['male','雄性'],['female','雌性']]){const o=el('option',name);o.value=value;genderSelect.append(o);}
-  genderSelect.addEventListener('change',()=>{if(genderSelect.value)config[i].gender=genderSelect.value;else delete config[i].gender;});
-  genderLabel.append(genderSelect);panel.append(genderLabel);
-  const soulLabel=el('label','魂印版本'),soulSelect=el('select');soulSelect.setAttribute('aria-label',side+' 方魂印版本');
+  genderSelect.value=cfg.gender??'';genderSelect.addEventListener('change',()=>{if(genderSelect.value)cfg.gender=genderSelect.value;else delete cfg.gender;});genderLabel.append(genderSelect);panel.append(genderLabel);
+  const soulLabel=el('label','魂印版本'),soulSelect=el('select');soulSelect.setAttribute('aria-label',`${sideLabel} 方魂印版本（槽位 ${slot+1}）`);
   const off=el('option','关闭魂印');off.value='';soulSelect.append(off);
   for(const soul of m.souls||[]){const o=el('option',`#${soul.effectIconId} · ${soul.support==='complete'?'已实现':soul.support==='model'?'实验（含待核对约定）':'待支持'} · ${soul.description.slice(0,45)}`);o.value=soul.id;o.disabled=!['complete','model'].includes(soul.support);soulSelect.append(o);}
   const soulInfo=el('p',undefined,'warning');
-  const updateSoul=()=>{const soul=(m.souls||[]).find(s=>s.id===soulSelect.value);config[i].soul=soul?{mode:soul.support,id:soul.id}:{mode:'off'};
+  const updateSoul=()=>{const soul=(m.souls||[]).find(s=>s.id===soulSelect.value);cfg.soul=soul?{mode:soul.support,id:soul.id}:{mode:'off'};
     soulInfo.textContent=soul?`${soul.description}（${soul.families?.includes('no-battle-effect')?'无战斗效果，仅界面信息':soul.families?.includes('no-single-battle-effect')?'单挑中无效果（只影响下一只出场精灵）':soul.support==='model'?'实验实现，含待核对约定':'按说明实现'}，尚未实战校准）${(soul.assumptions??[]).join('；')}${soul.requirements?.includes('foe.gender')?'；需设置对手性别，未设置时相关条件不触发。':''}`:data.soulCatalog?.available?'本局不模拟该精灵的魂印；待支持版本不能启用。':data.soulCatalog?.reason||'魂印数据未加载';};
-  const preferredDefault=DEFAULT_SOUL_ID_BY_MONSTER.get(id);
-  const preferredSoul=preferredDefault&&(m.souls||[]).find(s=>s.id===preferredDefault&&['complete','model'].includes(s.support));
-  const supported=(m.souls||[]).filter(s=>s.support==='complete');
-  if(preferredSoul)soulSelect.value=preferredSoul.id;
-  else if(supported.length===1)soulSelect.value=supported[0].id;
+  const currentSoul=cfg.soul&&cfg.soul.mode!=='off'?(m.souls||[]).find(s=>s.id===cfg.soul.id):null;
+  soulSelect.value=currentSoul?currentSoul.id:'';
   soulSelect.addEventListener('change',updateSoul);updateSoul();soulLabel.append(soulSelect);panel.append(soulLabel,soulInfo);
   if(m.souls?.length){const details=el('details'),summary=el('summary',`魂印说明与支持范围（${m.souls.length} 个版本）`);details.append(summary);
     for(const soul of m.souls)details.append(el('p',`#${soul.effectIconId}：${soul.description} · ${soul.support==='complete'?'已实现，未实战校准':soul.support==='model'?'实验实现：'+soul.assumptions.join('；'):soul.reason}`));panel.append(details);}
-  const presetLabel=el('label',undefined,'mode-choice'),presetCheck=el('input');presetCheck.type='checkbox';presetCheck.checked=config[i].useStatPreset;presetCheck.addEventListener('change',()=>{config[i].useStatPreset=presetCheck.checked;applyPresetStats();});presetLabel.append(presetCheck,el('span','标准养成（个体31 + 性格 + 圣战α刻印）'));panel.append(presetLabel);
+  const statInputs=new Map();
+  const writeStats=()=>{for(const [key,input] of statInputs)input.value=cfg.stats?.[key]??'';};
+  const applyPresetStats=()=>{
+    const base=data.monsters.find(x=>x.ID===cfg.monsterId)||m;
+    cfg.stats=buildPresetStats(base,{
+      mode:cfg.useStatPreset?'pvp':'plain',
+      mintmarkId:cfg.mintmarkOverride==='auto'?undefined:cfg.mintmarkOverride==='none'?null:cfg.mintmarkOverride,
+      natureId:cfg.natureOverride==='auto'?undefined:cfg.natureOverride==='none'?null:cfg.natureOverride,
+      equipment:cfg.equipment,
+    });
+    writeStats();
+  };
+  const presetLabel=el('label',undefined,'mode-choice'),presetCheck=el('input');presetCheck.type='checkbox';presetCheck.checked=cfg.useStatPreset;
+  presetCheck.addEventListener('change',()=>{cfg.useStatPreset=presetCheck.checked;applyPresetStats();});
+  presetLabel.append(presetCheck,el('span','标准养成（个体31 + 性格 + 圣战α刻印）'));panel.append(presetLabel);
   const mintLabel=el('label','刻印'),mintSelect=el('select');
   for(const [value,text] of [['auto',`自动（物攻≥特攻→锋α，否则舞α）`],['none','无刻印'],...Object.values(MINTMARKS_HOLY_WAR_ALPHA).map(x=>[x.id,x.name])]){const o=el('option',text);o.value=value;mintSelect.append(o);}
-  mintSelect.value=config[i].mintmarkOverride;mintSelect.addEventListener('change',()=>{config[i].mintmarkOverride=mintSelect.value;applyPresetStats();});mintLabel.append(mintSelect);panel.append(mintLabel);
+  mintSelect.value=cfg.mintmarkOverride;mintSelect.addEventListener('change',()=>{cfg.mintmarkOverride=mintSelect.value;applyPresetStats();});mintLabel.append(mintSelect);panel.append(mintLabel);
   const natureLabel=el('label','性格'),natureSelect=el('select');
   for(const [value,text] of [['auto',`自动（+高攻项 -另一攻）`],['none','无性格修正'],...NATURES.map(n=>[n.id,`${n.name} +${statLabels[n.up]} -${statLabels[n.down]}`])]){const o=el('option',text);o.value=value;natureSelect.append(o);}
-  natureSelect.value=config[i].natureOverride;natureSelect.addEventListener('change',()=>{config[i].natureOverride=natureSelect.value;applyPresetStats();});natureLabel.append(natureSelect);panel.append(natureLabel);
-  const suitLabel=el('label','套装'),suitSelect=el('select');suitSelect.setAttribute('aria-label',side+' 方套装');
+  natureSelect.value=cfg.natureOverride;natureSelect.addEventListener('change',()=>{cfg.natureOverride=natureSelect.value;applyPresetStats();});natureLabel.append(natureSelect);panel.append(natureLabel);
+  const suitLabel=el('label','套装'),suitSelect=el('select');suitSelect.setAttribute('aria-label',`${sideLabel} 方套装（槽位 ${slot+1}）`);
   const suitNone=el('option','无套装');suitNone.value='';suitSelect.append(suitNone);
   for(const suit of listSuits()){const bonusParts=Object.entries(statLabels).filter(([k])=>suit.bonus[k]).map(([k,n])=>`${n}+${suit.bonus[k]}`).join(' ');const o=el('option',`${suit.name}（${bonusParts}）`);o.value=suit.id;suitSelect.append(o);}
+  suitSelect.value=cfg.equipment?.suit??'';
   const suitInfo=el('p',undefined,'warning');
-  const gogglesLabel=el('label','目镜'),gogglesSelect=el('select');gogglesSelect.setAttribute('aria-label',side+' 方目镜');
+  const gogglesLabel=el('label','目镜'),gogglesSelect=el('select');gogglesSelect.setAttribute('aria-label',`${sideLabel} 方目镜（槽位 ${slot+1}）`);
   const gogglesNone=el('option','无目镜');gogglesNone.value='';gogglesSelect.append(gogglesNone);
   for(const goggles of listGoggles()){const o=el('option',`${goggles.name}（攻击+${goggles.bonus.atk??0} 特攻+${goggles.bonus.spAtk??0} 体力+${goggles.bonus.hp??0}）`);o.value=goggles.id;gogglesSelect.append(o);}
-  const syncEquipment=()=>{
-    config[i].equipment={suit:suitSelect.value||null,goggles:gogglesSelect.value||null,title:null,gems:config[i].equipment?.gems??{}};
+  gogglesSelect.value=cfg.equipment?.goggles??'';
+  const updateEquipmentInfo=()=>{
     const suit=listSuits().find(s=>s.id===suitSelect.value);
     const goggles=listGoggles().find(g=>g.id===gogglesSelect.value);
     const lines=[];
@@ -81,40 +164,53 @@ function renderConfig(i,id){
     if(goggles) lines.push(`${goggles.name}：${goggles.description} 仅加面板，没有战斗效果。`);
     if(!lines.length) lines.push('未装备套装或目镜。称号（例如能力称号「神话」：防御+25、特防+25、体力+100）尚未结算。');
     suitInfo.textContent=lines.join(' ');
-    applyPresetStats();
+  };
+  const syncEquipment=()=>{
+    cfg.equipment={suit:suitSelect.value||null,goggles:gogglesSelect.value||null,title:null,gems:cfg.equipment?.gems??{}};
+    updateEquipmentInfo();applyPresetStats();
   };
   suitSelect.addEventListener('change',syncEquipment);gogglesSelect.addEventListener('change',syncEquipment);
   suitLabel.append(suitSelect);gogglesLabel.append(gogglesSelect);panel.append(suitLabel,gogglesLabel,suitInfo);
   const stats=el('div',undefined,'stats');
-  for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;statInputs.set(key,input);input.addEventListener('input',()=>{config[i].useStatPreset=false;presetCheck.checked=false;config[i].stats[key]=Number(input.value);});label.append(input);stats.append(label);}
-  syncEquipment();
+  for(const [key,name] of Object.entries(statLabels)){const label=el('label',name),input=el('input');input.type='number';input.min=1;input.max=100000;input.step=1;input.value=cfg.stats?.[key]??'';statInputs.set(key,input);input.addEventListener('input',()=>{cfg.useStatPreset=false;presetCheck.checked=false;cfg.stats[key]=Number(input.value);});label.append(input);stats.append(label);}
+  if(cfg.useStatPreset&&!cfg.stats)applyPresetStats();else{updateEquipmentInfo();writeStats();}
   panel.append(stats);
   const count=el('p','普通技能：已选 0 / 4','count');panel.append(count);const list=el('div',undefined,'skill-list');
   const moves=m.regularMoveIds.map(id=>data.moves.find(s=>s.ID===id)).filter(Boolean).sort((a,b)=>Number(b.support.ok)-Number(a.support.ok)||b.Power-a.Power||a.ID-b.ID);
-  const defaults=new Set(defaultRegularMoveIds(m,data,{allowed:move=>allowed(move,id)}));
   const gemFamilies=listGemFamilies(data.gems);
-  for(const move of moves){const usable=allowed(move,id),warnings=limitations(move,id);const row=el('div',undefined,'skill-row'+(usable?'':' unsupported')),check=el('input');check.type='checkbox';check.id=`skill-${i}-${move.ID}`;check.disabled=!usable;check.checked=defaults.has(move.ID);if(check.checked)config[i].moveIds.push(move.ID);
+  for(const move of moves){const usable=allowed(move,id),warnings=limitations(move,id);const row=el('div',undefined,'skill-row'+(usable?'':' unsupported')),check=el('input');check.type='checkbox';check.id=`skill-${side}-${slot}-${move.ID}`;check.disabled=!usable;check.checked=cfg.moveIds.includes(move.ID);
     const label=el('label',move.Name);label.htmlFor=check.id;label.append(el('small',`${{1:'物理',2:'特殊',4:'属性'}[move.Category]||'未知'} · 威力 ${move.Power} · PP ${move.MaxPP} · 先制 ${move.Priority}`));label.append(el('small',effectsText(move)));if(warnings.length)label.append(el('small',(usable?'实验限制：':'暂不可用：')+warnings.join('；'),'warning'));
     const gemSelect=el('select',undefined,'gem-select');gemSelect.setAttribute('aria-label',`${move.Name} 宝石槽`);const gemNone=el('option','无宝石');gemNone.value='';gemSelect.append(gemNone);
     for(const fam of gemFamilies){const group=document.createElement('optgroup');group.label=fam.name+(fam.pvpOnly?'（仅PVP）':'');for(const g of fam.tiers){const o=el('option',g.name);o.value=g.id;o.title=g.description;group.append(o);}gemSelect.append(group);}
+    const currentGem=cfg.equipment.gems[move.ID];if(currentGem!=null)gemSelect.value=String(currentGem);
     gemSelect.disabled=!usable||!check.checked;
-    gemSelect.addEventListener('change',()=>{if(gemSelect.value)config[i].equipment.gems[move.ID]=Number(gemSelect.value);else delete config[i].equipment.gems[move.ID];error();});
-    check.addEventListener('change',()=>{if(check.checked&&config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length>=4){check.checked=false;return error(Error('普通技能最多携带四个'));}config[i].moveIds=check.checked?[...config[i].moveIds,move.ID]:config[i].moveIds.filter(id=>id!==move.ID);gemSelect.disabled=!usable||!check.checked;if(!check.checked){gemSelect.value='';delete config[i].equipment.gems[move.ID];}count.textContent=`普通技能：已选 ${config[i].moveIds.filter(id=>m.regularMoveIds.includes(id)).length} / 4`;error();});row.append(check,label,gemSelect);list.append(row);
-  }count.textContent=`普通技能：已选 ${defaults.size} / 4`;panel.append(list);if(defaults.size<4)panel.append(el('p','该精灵目前不足四个可结算普通技能，请选择其他精灵。'));
-  const fifthLabel=el('label','第五技能（独立槽 · 不可镶嵌宝石）'),fifthSelect=el('select');fifthSelect.setAttribute('aria-label',side+' 方第五技能');const none=el('option',m.fifthMoveIds.length?'不携带第五技能':'该精灵没有第五技能');none.value='';fifthSelect.append(none);
-  for(const id of m.fifthMoveIds){const move=data.moves.find(s=>s.ID===id);if(!move)continue;const option=el('option',move.Name+(move.support.ok?'':allowed(move,m.ID)?' · 实验':' · 暂不支持'));option.value=id;option.disabled=!allowed(move,m.ID);fifthSelect.append(option);}
+    gemSelect.addEventListener('change',()=>{if(gemSelect.value)cfg.equipment.gems[move.ID]=Number(gemSelect.value);else delete cfg.equipment.gems[move.ID];error();});
+    check.addEventListener('change',()=>{if(check.checked&&cfg.moveIds.filter(mid=>m.regularMoveIds.includes(mid)).length>=4){check.checked=false;return error(Error('普通技能最多携带四个'));}cfg.moveIds=check.checked?[...cfg.moveIds,move.ID]:cfg.moveIds.filter(mid=>mid!==move.ID);gemSelect.disabled=!usable||!check.checked;if(!check.checked){gemSelect.value='';delete cfg.equipment.gems[move.ID];}count.textContent=`普通技能：已选 ${cfg.moveIds.filter(mid=>m.regularMoveIds.includes(mid)).length} / 4`;error();});row.append(check,label,gemSelect);list.append(row);
+  }
+  const selectedRegular=cfg.moveIds.filter(mid=>m.regularMoveIds.includes(mid));
+  count.textContent=`普通技能：已选 ${selectedRegular.length} / 4`;panel.append(list);if(selectedRegular.length<4)panel.append(el('p','该精灵目前不足四个可结算普通技能，请选择其他精灵。'));
+  const fifthLabel=el('label','第五技能（独立槽 · 不可镶嵌宝石）'),fifthSelect=el('select');fifthSelect.setAttribute('aria-label',`${sideLabel} 方第五技能（槽位 ${slot+1}）`);const none=el('option',m.fifthMoveIds.length?'不携带第五技能':'该精灵没有第五技能');none.value='';fifthSelect.append(none);
+  for(const mid of m.fifthMoveIds){const move=data.moves.find(s=>s.ID===mid);if(!move)continue;const option=el('option',move.Name+(move.support.ok?'':allowed(move,m.ID)?' · 实验':' · 暂不支持'));option.value=mid;option.disabled=!allowed(move,m.ID);fifthSelect.append(option);}
+  const currentFifth=cfg.moveIds.find(mid=>m.fifthMoveIds.includes(mid));
+  fifthSelect.value=currentFifth!=null?String(currentFifth):'';
   const fifthInfo=el('p',undefined,'warning');
-  fifthSelect.disabled=!m.fifthMoveIds.length;fifthSelect.addEventListener('change',()=>{config[i].moveIds=config[i].moveIds.filter(id=>!m.fifthMoveIds.includes(id));const selected=Number(fifthSelect.value);if(selected)config[i].moveIds.push(selected);const move=data.moves.find(x=>x.ID===selected);fifthInfo.textContent=move?[effectsText(move),...limitations(move,m.ID)].join('；'):'';error();});fifthLabel.append(fifthSelect);panel.append(fifthLabel,fifthInfo);
+  fifthSelect.disabled=!m.fifthMoveIds.length;fifthSelect.addEventListener('change',()=>{cfg.moveIds=cfg.moveIds.filter(mid=>!m.fifthMoveIds.includes(mid));const selected=Number(fifthSelect.value);if(selected)cfg.moveIds.push(selected);const move=data.moves.find(x=>x.ID===selected);fifthInfo.textContent=move?[effectsText(move),...limitations(move,m.ID)].join('；'):'';error();});
+  const currentFifthMove=data.moves.find(x=>x.ID===currentFifth);fifthInfo.textContent=currentFifthMove?[effectsText(currentFifthMove),...limitations(currentFifthMove,m.ID)].join('；'):'';
+  fifthLabel.append(fifthSelect);panel.append(fifthLabel,fifthInfo);
 }
 function renderBattle(){
   const idNote=initial?.challenger===0||initial?.challenger===1
     ? `我方（A 方）身份：${battle.challenger===0?'挑战方':'被挑战方'}。`
     : `我方（A 方）身份：未知（手动对局按种子为${battle.challenger===0?'挑战方':'被挑战方'}；策略模拟将按挑战方 / 被挑战方各半采样）。`;
   $('battle-mode').textContent=(battle.mode==='experimental'?'实验模式：未实现效果会跳过，胜负仅代表这个简化模型。':'严格模式：仅允许当前引擎已支持的技能。')+' '+idNote;
-  $('limitations').replaceChildren();if(battle.limitations.length){const details=el('details'),summary=el('summary',`查看规则限制与校准说明（${battle.limitations.length} 项）`);details.append(summary);for(const entry of battle.limitations)details.append(el('p',`${entry.side?'B':'A'} 方「${entry.name}」：${entry.warnings.join('；')}`));$('limitations').append(details);}
-  $('fighters').replaceChildren();$('round').textContent=battle.result?`第 ${battle.round} 回合 · 对局结束`:`第 ${battle.round+1} 回合 / 10`;
+  $('limitations').replaceChildren();if(battle.limitations.length){const details=el('details'),summary=el('summary',`查看规则限制与校准说明（${battle.limitations.length} 项）`);details.append(summary);for(const entry of battle.limitations)details.append(el('p',`${entry.side?'B':'A'} 方${entry.slot!=null?`槽位 ${entry.slot+1} `:''}「${entry.name}」：${entry.warnings.join('；')}`));$('limitations').append(details);}
+  $('fighters').replaceChildren();$('round').textContent=battle.result?`第 ${battle.round} 回合 · 对局结束`:`第 ${battle.round+1} 回合 / ${battle.maxRounds}`;
   battle.fighters.forEach((f,i)=>{
-    const panel=el('div',undefined,'card '+(i?'b':'a'));panel.append(el('div',`${i?'B':'A'} 方 · ${battle.challenger===i?'挑战方':'被挑战方'}`,'side'),el('h2',f.name));
+    const panel=el('div',undefined,'card '+(i?'b':'a'));panel.append(el('div',`${i?'B':'A'} 方 · ${battle.challenger===i?'挑战方':'被挑战方'} · 首发`,'side'),el('h2',f.name));
+    if(battle.teams?.[i]){
+      const roster=el('details',undefined,'team-roster');roster.append(el('summary',`满编队伍（${battle.teams[i].length} 只 · 1v1 首发，其余提供背包/魂印/团队光环联动）`));
+      const ol=el('ol');battle.teams[i].forEach((member,slot)=>{ol.append(el('li',`${slot+1}${slot===0?' · 首发':''} ${member.name}${slot===0?'':` · HP ${member.hp}/${member.maxHp}`}`));});roster.append(ol);panel.append(roster);
+    }
     if(f.soul)panel.append(el('p',f.soul.mode!=='off'?`魂印${f.soul.mode==='model'?'（实验）':''}：${f.soul.description}`:'魂印：已关闭'));
     if(f.equipment?.suit)panel.append(el('p',`套装：${f.equipment.suit.name}`));
     if(f.equipment?.goggles)panel.append(el('p',`目镜：${f.equipment.goggles.name}`));
@@ -286,7 +382,7 @@ function downloadJson(report,name){const url=URL.createObjectURL(new Blob([JSON.
 function renderStrategy(result){
   const output=$('strategy-output');output.replaceChildren();
   const summary=el('div',undefined,'strategy-summary');
-  summary.append(el('strong',`预估结果：A 胜 ${percent(result.outcomes.win)} · 战平 ${percent(result.outcomes.draw)} · B 胜 ${percent(result.outcomes.loss)}`));
+  summary.append(el('strong',`预估结果（首发 ${battle?.fighters?.[0]?.name??'A'} vs ${battle?.fighters?.[1]?.name??'B'}）：A 胜 ${percent(result.outcomes.win)} · 战平 ${percent(result.outcomes.draw)} · B 胜 ${percent(result.outcomes.loss)}`));
   if(result.challengerMode==='split'&&result.byIdentity){
     for(const entry of result.byIdentity){
       const label=entry.challenger===0?'A 为挑战方':'A 为被挑战方';
@@ -304,6 +400,38 @@ function renderStrategy(result){
   if(result.fallbackReason)summary.append(el('p',result.fallbackReason,'warning'));
   summary.append(el('p',`完成 ${result.simulations.toLocaleString()} 次对局模拟，每组 ${result.samples} 次。双方均采用下面的混合策略。`));
   summary.append(el('p',result.notice,'warning'));output.append(summary);
+  const topPolicyAction=(side)=>{
+    let best=0;result.policies[side].forEach((p,i)=>{if(p>result.policies[side][best])best=i;});
+    return {action:result.actions[side][best],p:result.policies[side][best]};
+  };
+  const bestResponseAction=(side)=>{
+    const oppPolicy=result.policies[1-side];
+    let best=0,bestScore=-Infinity;
+    result.actions[side].forEach((_,i)=>{
+      let score=0;
+      for(let j=0;j<oppPolicy.length;j++){
+        const value=side===0?result.matrix[i][j]:1-result.matrix[i][j];
+        score+=value*oppPolicy[j];
+      }
+      if(score>bestScore){bestScore=score;best=i;}
+    });
+    return {action:result.actions[side][best],score:bestScore};
+  };
+  const solver=el('div',undefined,'duel-solver');
+  solver.append(el('h2','两只首发精灵 · 胜率与双方最优出招'));
+  solver.append(el('p','求解器：SM-MCTS（同步蒙特卡洛树搜索）· 每方按均衡混合策略出招；后排 5 只仅参与背包/魂印/团队光环联动，不切换上场。'));
+  const solverCards=el('div',undefined,'columns');
+  for(let side=0;side<2;side++){
+    const name=battle?.fighters?.[side]?.name??(side?'B':'A');
+    const top=topPolicyAction(side),response=bestResponseAction(side);
+    const card=el('div',undefined,'card '+(side?'b':'a'));
+    card.append(el('h2',`${side?'B':'A'} 方 · ${name}`));
+    card.append(el('p',`预估胜率 ${percent(side===0?result.value:1-result.value)}（含平局折半；A 方得分 ${percent(result.value)}）`,'auto-play-heading'));
+    card.append(el('p',`均衡最优出招：${actionName(top.action)}（混合比例 ${percent(top.p)}）`));
+    card.append(el('p',`针对对手均衡混合策略的最佳应对：${actionName(response.action)}（预估胜率 ${percent(response.score)}）`));
+    solverCards.append(card);
+  }
+  solver.append(solverCards);output.append(solver);
   if(result.limitations.length)output.append(el('p',`本次对局有 ${result.limitations.length} 项规则限制或校准说明，详情见上方对局限制。`,'warning'));
   if(Math.max(...result.matrix.flat())-Math.min(...result.matrix.flat())<0.000001)output.append(el('p','所有行动组合的采样得分相同，目前无法区分优劣；下面给出均匀使用比例。','warning'));
   const columns=el('div',undefined,'columns');
@@ -446,10 +574,10 @@ $('auto-play').addEventListener('click',async()=>{
   finally{autoPlaying=false;updateStrategyControls();renderBattle();}
 });
 function planProgressRound(p){return p.round??10;}
-function example(){error();$('configs').replaceChildren();for(let i=0;i<2;i++){const p=el('div',undefined,'card '+(i?'b':'a'));p.id='config'+i;$('configs').append(p);renderConfig(i,[3,6][i]);}}
+function example(){error();$('configs').replaceChildren();for(let side=0;side<2;side++){const p=el('div',undefined,'card '+(side?'b':'a'));p.id='team'+side;$('configs').append(p);config[side]=DEFAULT_TEAM_IDS[side].map((id,slot)=>createFighterConfig(side,slot,id));editingSlot[side]=0;renderTeamSide(side);}}
 $('example').addEventListener('click',example);
 $('experimental').addEventListener('change',example);
-$('start').addEventListener('click',()=>{try{initial={mode:mode(),seed:Number($('seed').value),fighters:structuredClone(config)};const id=$('challenger').value;if(id==='0'||id==='1')initial.challenger=Number(id);battle=createBattle(initial,data);cancelStrategy();history=[];actions=[null,null];$('setup').hidden=true;$('arena').hidden=false;error();renderBattle();}catch(e){error(e);}});
+$('start').addEventListener('click',()=>{try{initial={mode:mode(),seed:Number($('seed').value),teams:structuredClone(config),active:[0,0],duelOnly:true};const id=$('challenger').value;if(id==='0'||id==='1')initial.challenger=Number(id);battle=createBattle(initial,data);cancelStrategy();history=[];actions=[null,null];$('setup').hidden=true;$('arena').hidden=false;error();renderBattle();}catch(e){error(e);}});
 $('step').addEventListener('click',()=>{try{cancelStrategy();advance(structuredClone(actions));}catch(e){error(e);}});
 $('reset').addEventListener('click',()=>{cancelStrategy();$('setup').hidden=false;$('arena').hidden=true;error();});
 $('export').addEventListener('click',()=>downloadJson(makeBattleRecord(initial,history,battle,data),'seer-battle-record.json'));
