@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-16T16:32:05.434Z",
+  "generatedAt": "2026-12-16T17:30:32.441Z",
   "validBattles": 228,
   "turns": 8567,
-  "coveredReady": "74/75",
+  "coveredReady": "75/76",
   "summary": {
-    "orderPrio": "1603/1688",
-    "orderAll": "2017/2296",
-    "stages": "13789/14378",
-    "type": "14302/14378"
+    "orderPrio": "1612/1697",
+    "orderAll": "2027/2306",
+    "stages": "13837/14429",
+    "type": "14353/14429"
   },
   "battles": [
     "arena_console/match_20261210_192303_01/battles/battle_seq1_20261210T192326.json",
@@ -268,6 +268,8 @@
     "arena_console/match_20261211_214947_01/battles/battle_seq1_20261211T215033.json#T7:S0:stages",
     "arena_console/match_20261211_215559_02/battles/battle_seq1_20261211T215626.json#T15:S0:stages",
     "arena_console/match_20261212_130138_04/battles/battle_seq1_20261212T130200.json#T20:S0:stages",
+    "arena_console/match_20261212_130429_05/battles/battle_seq1_20261212T130511.json#T22:S0:stages",
+    "arena_console/match_20261212_130429_05/battles/battle_seq1_20261212T130511.json#T22:S1:stages",
     "arena_console/match_20261212_131005_06/battles/battle_seq1_20261212T131051.json#T1:S0:type",
     "arena_console/match_20261212_131005_06/battles/battle_seq1_20261212T131051.json#T24:S0:stages",
     "arena_console/match_20261212_131005_06/battles/battle_seq1_20261212T131051.json#T31:S0:stages",
@@ -294,7 +296,6 @@
     "arena_console/match_20261212_133614_11/battles/battle_seq1_20261212T133646.json#T19:S0:stages",
     "arena_console/match_20261212_133614_11/battles/battle_seq1_20261212T133646.json#T37:S0:stages",
     "arena_console/match_20261212_134040_12/battles/battle_seq1_20261212T134110.json#T17:S1:type",
-    "arena_console/match_20261212_134946_13/battles/battle_seq1_20261212T135007.json#T4:S0:stages",
     "arena_console/match_20261212_135124_14/battles/battle_seq1_20261212T135143.json#T4:S0:type",
     "arena_console/match_20261212_135124_14/battles/battle_seq1_20261212T135143.json#T6:S0:type",
     "arena_console/match_20261212_135124_14/battles/battle_seq1_20261212T135143.json#T9:S0:stages",
@@ -636,6 +637,8 @@
     "arena_console/match_20261213_142116_03/battles/battle_seq1_20261213T142135.json#T10:S0:stages",
     "arena_console/match_20261213_142116_03/battles/battle_seq1_20261213T142135.json#T10:S1:stages",
     "arena_console/match_20261213_142116_03/battles/battle_seq1_20261213T142135.json#T12:S1:stages",
+    "arena_console/match_20261213_142116_03/battles/battle_seq1_20261213T142135.json#T17:S1:stages",
+    "arena_console/match_20261213_142116_03/battles/battle_seq1_20261213T142135.json#T20:S0:stages",
     "arena_console/match_20261213_142639_04/battles/battle_seq1_20261213T142714.json#T17:S0:stages",
     "arena_console/match_20261213_142639_04/battles/battle_seq1_20261213T142714.json#T21:S0:stages",
     "arena_console/match_20261213_143049_06/battles/battle_seq1_20261213T143118.json#T12:S0:stages",

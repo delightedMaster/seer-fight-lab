@@ -558,3 +558,6 @@ registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:xuanwuImmuneKill',
     log?.(`${target.name} 当回合免疫秒杀！`);
     return true;
   }, { priority: 10 });
+
+registerRule(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, 'b4b:xuanwuOnFoeSkillComplete',
+  ({ ctx, actorMovedFirst }) => onFoeSkillCompleteB4B(ctx, actorMovedFirst), { priority: 100 });

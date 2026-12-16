@@ -27,7 +27,7 @@ import {
 } from './effects/spec-op-handlers.mjs';
 import { emit, endTraitTurn } from './traits/index.mjs';
 import { clearRegisteredTurnState } from './traits/spirit-helpers.mjs';
-import { RULE_CHANNELS, queryRuleAny } from './kernel/rule-center.mjs';
+import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.mjs';
 import { BATTLE_EVENTS, emitBattleEvent, drainBattleEvents } from './kernel/event-center.mjs';
 import { SPEC_OP_PHASES, runRegisteredSpecOpsForPhase } from './kernel/spec-op-registry.mjs';
 import { applyStageDeltaAll } from './kernel/stage-pipeline.mjs';
@@ -192,14 +192,23 @@ export function runActionSkillAuraPhase({
 
 /** Shared `voided` skill-effect hook dispatch (negated / blocked / invalid actions). */
 export function runSkillVoidedHooks({
-  effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx,
+  effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx, attackBlocked = false,
 }) {
-  if (!effectsHaveHook(effects, 'voided')) return false;
-  applySkillHook('voided', effects, makeCtx(self, target, {
-    turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst,
-    hasFirstPriority: hasFirstPrio, slot,
-  }, true));
-  return true;
+  const ctx = makeCtx(self, target, {
+    turnIndex: moveTurnIndex, move, side: i, dealt: 0, crit: false, hit: false,
+    movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio, slot, attackBlocked: Boolean(attackBlocked),
+  }, true);
+  let fired = false;
+  if (effectsHaveHook(effects, 'voided')) {
+    applySkillHook('voided', effects, ctx);
+    fired = true;
+  }
+  if (runRuleHooks(RULE_CHANNELS.ON_SKILL_FAILED, {
+    self, target, move, state: ctx.state, ctx, reason: 'voided', slot, attackBlocked: Boolean(attackBlocked),
+  })) {
+    fired = true;
+  }
+  return fired;
 }
 
 /** Defender-side `foeAttack` / `foeStatus` trigger dispatch. */

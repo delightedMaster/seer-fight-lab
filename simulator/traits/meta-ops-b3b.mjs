@@ -358,3 +358,5 @@ registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b3b:blocks',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'statDown', battle), { priority: 40 });
 registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b3b:lianzhu',
   ({ fighter, state }) => lianzhuBlocksHeal(state, fighter), { priority: 10 });
+registerRule(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, 'b3b:weiershiOnFoeSkillComplete',
+  ({ ctx }) => onFoeSkillCompleteWeiershi(ctx), { priority: 110 });

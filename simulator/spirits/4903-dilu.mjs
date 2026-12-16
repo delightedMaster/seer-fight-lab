@@ -14,6 +14,7 @@
  *   - 2477: 根据对手处于异常状态的总回合数吸取体力，自身先制高于 {2} 时吸取量翻倍
  */
 import {
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
   ensureTraitState,
@@ -116,6 +117,18 @@ export const dilu4903 = defineSpirit({
     { hook: 'afterAttack', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'diluAfterAttack' }] },
     { hook: 'battlePhaseEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'diluTurnEnd' }] },
   ],
+
+  rules: {
+    [RULE_CHANNELS.ON_SKILL_FAILED]: {
+      priority: 100,
+      fn: ({ self, target, move, state, ctx, reason, attackBlocked }) => {
+        if (reason !== 'voided' || !attackBlocked || !self || self.hp <= 0 || !target || target.hp <= 0) return false;
+        if ((state?.boss ?? 0) !== 0 || self.monsterId !== 4903 || !self.traits?.length) return false;
+        if (![1, 2].includes(Number(move?.Category))) return false;
+        return dilu4903.primitives.diluAfterAttack(null, ctx);
+      },
+    },
+  },
 
   primitives: {
     diluEntry(_node, ctx) {

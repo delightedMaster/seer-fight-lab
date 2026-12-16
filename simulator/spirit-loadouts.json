@@ -1768,6 +1768,47 @@
       },
       "characteristic": "jianying"
     },
+    "4633": {
+      "id": 4633,
+      "name": "腐坏幽魔·克劳里菲",
+      "moves": {
+        "regular": [
+          37300,
+          28700,
+          28701,
+          37304
+        ],
+        "fifth": 28702
+      },
+      "alternatives": [
+        37302,
+        37303,
+        28699,
+        37301
+      ],
+      "skillStones": [],
+      "build": {
+        "archetype": "atk_hp"
+      },
+      "gems": {},
+      "resistance": {
+        "fixedPct": 35,
+        "percentPct": 35,
+        "critPct": 35,
+        "primaryPct": 55,
+        "secondaryPct": 18,
+        "otherPct": 5,
+        "primary": "睡眠",
+        "secondary": "疲惫"
+      },
+      "characteristic": "jianying",
+      "guide": {
+        "altMoves": "恶妒枯凋（弱化反杀）/坏死余芳（放螳螂接班）/死寂苏生（换血沉默）/绝望幽冥",
+        "build": "攻体 / 盾体（保守）或攻速（胆小）",
+        "gear": "无专属刻印，三孔通用全能刻印；特性坚硬/精神；抗性 55 睡眠 + 18 疲惫",
+        "note": "动态配招攻击威力之和 W 锁技能伤（响应属伤）并吸体；属性第五反弱回满+快照速度回合末百分比削血+绑敌减疗"
+      }
+    },
     "4643": {
       "id": 4643,
       "name": "蓓丽安特",
