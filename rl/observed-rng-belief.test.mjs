@@ -259,8 +259,7 @@ test('Observed replay reconciles probabilistic blockStatus charges and Monica st
     return sim;
   };
 
-  // Case A: foe status skill was voided -> probabilistic blockStatus charge is consumed;
-  //         AND foe actually got status 25 in endSnapshots -> Monica does NOT grant phantom ningjieOptimalType!
+  // Case A: foe status skill was voided -> probabilistic blockStatus charge is consumed
   const simA = mkSim();
   replayObservedTurn(simA, {
     round: 1,
@@ -268,14 +267,12 @@ test('Observed replay reconciles probabilistic blockStatus charges and Monica st
     skills: [{side: 1, moveId: 20001, failed: true, voided: true, damage: 0}],
     endSnapshots: [
       {hp: simA.fighters[0].hp, maxHp: simA.fighters[0].maxHp, statuses: []},
-      {hp: simA.fighters[1].hp, maxHp: simA.fighters[1].maxHp, statuses: [{id: 25, turns: 2}]},
+      {hp: simA.fighters[1].hp, maxHp: simA.fighters[1].maxHp, statuses: []},
     ],
   }, ctx.data);
   assert.equal(simA.fighters[0].effects.some(e => e.id === 9999), false, 'voided status move must consume probabilistic blockStatus charge');
-  assert.equal(simA.fighters[0].effects.some(e => e.spec?.op === 'ningjieOptimalType'), false, 'must NOT grant phantom ningjieOptimalType when foe observed with status 25');
 
-  // Case B: foe status skill succeeded -> probabilistic blockStatus charge is preserved;
-  //         AND foe has NO status 25 in endSnapshots -> Monica DOES grant ningjieOptimalType!
+  // Case B: foe status skill succeeded -> probabilistic blockStatus charge is preserved
   const simB = mkSim();
   replayObservedTurn(simB, {
     round: 1,
@@ -287,5 +284,32 @@ test('Observed replay reconciles probabilistic blockStatus charges and Monica st
     ],
   }, ctx.data);
   assert.equal(simB.fighters[0].effects.some(e => e.id === 9999), true, 'unblocked status move must preserve probabilistic blockStatus charge');
-  assert.equal(simB.fighters[0].effects.some(e => e.spec?.op === 'ningjieOptimalType'), true, 'must grant ningjieOptimalType when foe observed WITHOUT status 25');
+
+  // Case C: Monica turnEnd when foe used item (did NOT use skill) + foe observed WITH status 25 -> NO phantom ningjieOptimalType
+  const simC = mkSim();
+  replayObservedTurn(simC, {
+    round: 1,
+    switches: [],
+    itemSides: [1],
+    skills: [],
+    endSnapshots: [
+      {hp: simC.fighters[0].hp, maxHp: simC.fighters[0].maxHp, statuses: []},
+      {hp: simC.fighters[1].hp, maxHp: simC.fighters[1].maxHp, statuses: [{id: 25, turns: 2}]},
+    ],
+  }, ctx.data);
+  assert.equal(simC.fighters[0].effects.some(e => e.spec?.op === 'ningjieOptimalType'), false, 'must NOT grant phantom ningjieOptimalType when foe observed with status 25');
+
+  // Case D: Monica turnEnd when foe used item + foe observed WITHOUT status 25 -> grants ningjieOptimalType
+  const simD = mkSim();
+  replayObservedTurn(simD, {
+    round: 1,
+    switches: [],
+    itemSides: [1],
+    skills: [],
+    endSnapshots: [
+      {hp: simD.fighters[0].hp, maxHp: simD.fighters[0].maxHp, statuses: []},
+      {hp: simD.fighters[1].hp, maxHp: simD.fighters[1].maxHp, statuses: []},
+    ],
+  }, ctx.data);
+  assert.equal(simD.fighters[0].effects.some(e => e.spec?.op === 'ningjieOptimalType'), true, 'must grant ningjieOptimalType when foe observed WITHOUT status 25');
 });
