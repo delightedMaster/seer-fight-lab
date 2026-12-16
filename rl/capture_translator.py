@@ -174,30 +174,11 @@ class CaptureTranslator:
             "obs_mode": obs_mode,
         })
 
-    def simulate_1ply(
-        self,
-        candidate_actions: list[int],
-        *,
-        seeds_per_pair: int = 2,
-        battle: dict[str, Any] | None = None,
-        side: str = "player",
-        obs_mode: str = "live",
-    ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "cmd": "simulate_1ply",
-            "candidate_actions": [int(a) for a in candidate_actions],
-            "seeds_per_pair": int(seeds_per_pair),
-            "side": side,
-            "obs_mode": obs_mode,
-        }
-        if battle is not None:
-            payload["battle"] = battle
-        return self._rpc(payload)
-
     def search_start(
         self,
         *,
         options: dict[str, Any] | None = None,
+        snapshot_id: str | None = None,
         battle: dict[str, Any] | None = None,
         side: str = "player",
         obs_mode: str = "live",
@@ -210,6 +191,8 @@ class CaptureTranslator:
             "side": side,
             "obs_mode": obs_mode,
         }
+        if snapshot_id is not None:
+            payload["snapshot_id"] = str(snapshot_id)
         if battle is not None:
             payload["battle"] = battle
         if root_probs_self is not None:
@@ -379,164 +362,40 @@ class LiveAdvisorEngine:
             "models": models_info,
         }
 
-    def _select_oov_candidates(
-        self,
-        ranked: list[int],
-        phase: str,
-        action_meta: list[dict[str, Any]],
-        max_cands: int = 6,
-    ) -> list[int]:
-        if phase == "switch":
-            return ranked[:max_cands]
-        cands: list[int] = list(ranked[:4])
-        # Ensure we also probe at least one switch and one skill/item if omitted from neural Top-4
-        if not any(a >= 7 for a in cands):
-            sw = next((a for a in ranked if a >= 7), None)
-            if sw is not None:
-                cands.append(sw)
-        if not any(a < 5 for a in cands):
-            sk = next((a for a in ranked if a < 5), None)
-            if sk is not None:
-                cands.append(sk)
-        # If any skill is at 0/1 PP, ensure PP potion (action 6) is probed when legal
-        low_pp = any(
-            m.get("kind") == "skill" and int(m.get("skill_id") or 0) > 0 and int(m.get("pp") or 0) <= 1
-            for m in action_meta[:5]
-        )
-        if low_pp and 6 in ranked and 6 not in cands:
-            cands.append(6)
-        for a in ranked:
-            if len(cands) >= max_cands:
-                break
-            if a not in cands:
-                cands.append(a)
-        return cands[:max_cands]
-
     @torch.no_grad()
     def _apply_oov_1ply_rerank(
         self,
         t_res: dict[str, Any],
         probs: np.ndarray,
+        val: float,
         ranked: list[int],
-        base_win_prob: float,
         top_k: int,
     ) -> tuple[list[dict[str, Any]], float, dict[str, Any]] | None:
+        """Delegate OOV 1-ply rerank to the unified `online_search.mjs` 1-ply driver."""
         t0 = time.perf_counter()
-        phase = t_res["phase"]
+        if len(ranked) <= 1:
+            return None
+        oov_cfg = SearchConfig.from_preset("1ply", num_worlds=max(1, self.oov_seeds_per_pair))
+        sr = self._apply_online_search(
+            t_res, probs, val, ranked, top_k=top_k, search_cfg=oov_cfg,
+        )
+        if sr is None:
+            return None
+        recs, blended_wp, search_info = sr
         labels = t_res["labels"]
-        action_meta = t_res.get("action_meta") or []
         ui = t_res.get("ui") or {}
-        cands = self._select_oov_candidates(ranked, phase, action_meta, max_cands=6)
-        if len(cands) <= 1:
-            return None
-
-        sim_res = self.translator.simulate_1ply(
-            cands,
-            seeds_per_pair=self.oov_seeds_per_pair,
-            side=self.side,
-            obs_mode=self.obs_mode,
-        )
-        rollouts = sim_res.get("rollouts") or []
-        if not rollouts:
-            return None
-
-        # Evaluate all non-terminal next-turn observations in ONE batched neural forward pass
-        obs_indices: list[int] = []
-        obs_list: list[dict[str, Any]] = []
-        for idx, r in enumerate(rollouts):
-            if (not r.get("terminal")) and r.get("obs") is not None:
-                obs_indices.append(idx)
-                obs_list.append(r["obs"])
-
-        v_by_idx: dict[int, float] = {}
-        if obs_list:
-            next_batch = adapt_obs_batch(
-                obs_list,
-                global_dim=self.cfg["global_dim"],
-                fighter_dim=self.cfg["fighter_dim"],
-                action_dim=self.cfg["action_dim"],
-                history_len=self.cfg.get("history_len") if self.cfg.get("use_history") else None,
-                history_dim=self.cfg.get("history_dim") if self.cfg.get("use_history") else None,
-            )
-            next_tensors = self.model.obs_to_tensors(next_batch, self.device)
-            _, next_vals = self.model(*next_tensors)
-            v_np = next_vals.cpu().numpy()
-            for j, r_idx in enumerate(obs_indices):
-                v_by_idx[r_idx] = float(v_np[j])
-
-        # Group simulated outcomes by (my_action, opp_action) -> average over RNG seeds
-        pair_vals: dict[int, dict[int, list[float]]] = {}
-        for idx, r in enumerate(rollouts):
-            a = int(r["action"])
-            opp_a = int(r["opp_action"])
-            if r.get("terminal"):
-                w = r.get("winner")
-                v = 1.0 if w == "self" else (-1.0 if w == "enemy" else 0.0)
-            else:
-                v = v_by_idx.get(idx, 2.0 * base_win_prob - 1.0)
-                if r.get("self_ko"):
-                    v -= 0.18
-                if r.get("foe_ko"):
-                    v += 0.18
-                if r.get("self_zero_pp"):
-                    v -= 0.12
-                v += 0.06 * (float(r.get("self_hp_frac", 0.5)) - float(r.get("foe_hp_frac", 0.5)))
-                v = float(np.clip(v, -1.0, 1.0))
-            q = (v + 1.0) * 0.5
-            pair_vals.setdefault(a, {}).setdefault(opp_a, []).append(q)
-
-        q_eval: dict[int, float] = {}
-        for a in cands:
-            by_opp = pair_vals.get(a)
-            if not by_opp:
-                continue
-            opp_means = [float(np.mean(vs)) for vs in by_opp.values()]
-            # Soft-minimax: heavily weight opponent's strongest counter-response (70% worst + 30% mean)
-            q_eval[a] = 0.70 * min(opp_means) + 0.30 * float(np.mean(opp_means))
-
-        if not q_eval:
-            return None
-
-        # Combine 1-ply simulator Q-value with neural policy prior
-        eval_actions = [a for a in cands if a in q_eval]
-        scores = np.array(
-            [(q_eval[a] / 0.06) + 0.25 * math.log(max(float(probs[a]), 1e-4)) for a in eval_actions],
-            dtype=np.float64,
-        )
-        scores -= scores.max()
-        w_probs = np.exp(scores)
-        w_probs /= max(1e-12, float(w_probs.sum()))
-
-        order = np.argsort(-w_probs)
-        recs: list[dict[str, Any]] = []
-        for oi in order[:top_k]:
-            a = eval_actions[int(oi)]
-            kind = "skill" if a < 5 else ("item" if a in (5, 6) else "switch")
-            meta = action_meta[a] if a < len(action_meta) else {}
-            recs.append({
-                "action": a,
-                "kind": kind,
-                "label": labels[a] if a < len(labels) else f"ACT_{a}",
-                "prob": float(w_probs[int(oi)]),
-                "raw_prob": float(probs[a]),
-                "sim_q": round(q_eval[a], 4),
-                "meta": meta,
-            })
-
-        best_q = max(q_eval.values())
-        blended_wp = float(np.clip(0.50 * base_win_prob + 0.50 * best_q, 0.0, 1.0))
         targets = []
         if not ui.get("enemy_in_vocab", True) and ui.get("enemy_sim_ready"):
             targets.append((ui.get("enemy_active") or {}).get("name") or "敌方OOV")
         if not ui.get("self_in_vocab", True) and ui.get("self_sim_ready"):
             targets.append((ui.get("self_active") or {}).get("name") or "我方OOV")
-
         raw_a = ranked[0]
+        stats = search_info.get("stats") or {}
         rerank_info = {
             "applied": True,
             "targets": targets,
             "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-            "num_rollouts": len(rollouts),
+            "num_rollouts": int(stats.get("rollouts") or stats.get("evals") or len(search_info.get("q_values") or {})),
             "raw_top1": {
                 "action": raw_a,
                 "label": labels[raw_a] if raw_a < len(labels) else f"ACT_{raw_a}",
@@ -549,7 +408,7 @@ class LiveAdvisorEngine:
                 "sim_q": recs[0].get("sim_q"),
             },
             "changed_top1": bool(recs[0]["action"] != raw_a),
-            "sim_q": {str(a): round(q_eval[a], 4) for a in eval_actions},
+            "sim_q": search_info.get("q_values") or {},
         }
         return recs, blended_wp, rerank_info
 
@@ -582,6 +441,7 @@ class LiveAdvisorEngine:
         res = run_single_search(
             start_fn=lambda: self.translator.search_start(
                 options=js_opts,
+                snapshot_id=t_res.get("snapshot_id"),
                 side=self.side,
                 obs_mode=self.obs_mode,
                 root_probs_self=[float(x) for x in probs],
@@ -651,6 +511,7 @@ class LiveAdvisorEngine:
             t_res = self.translator.encode_live(battle, side=self.side, obs_mode=self.obs_mode)
             out: dict[str, Any] = {
                 "battle_id": t_res["battle_id"],
+                "snapshot_id": t_res.get("snapshot_id"),
                 "round": t_res["round"],
                 "trigger": t_res["trigger"],
                 "phase": t_res["phase"],
@@ -693,7 +554,7 @@ class LiveAdvisorEngine:
                 self_oov_ready = (not ui.get("self_in_vocab", True)) and bool(ui.get("self_sim_ready", False))
                 if self.oov_rerank and (enemy_oov_ready or self_oov_ready) and len(ranked) > 1:
                     try:
-                        rr = self._apply_oov_1ply_rerank(t_res, probs, ranked, base_wp, top_k=top_k)
+                        rr = self._apply_oov_1ply_rerank(t_res, probs, val, ranked, top_k=top_k)
                         if rr is not None:
                             out["recommendations"], out["win_prob"], out["oov_rerank"] = rr
                             return out, None
@@ -760,7 +621,7 @@ class LiveAdvisorEngine:
             self_oov_ready = (not ui.get("self_in_vocab", True)) and bool(ui.get("self_sim_ready", False))
             if self.oov_rerank and (enemy_oov_ready or self_oov_ready) and len(ranked) > 1:
                 try:
-                    rr = self._apply_oov_1ply_rerank(t_res, probs, ranked, base_wp, top_k=top_k)
+                    rr = self._apply_oov_1ply_rerank(t_res, probs, val, ranked, top_k=top_k)
                     if rr is not None:
                         base_out["recommendations"], base_out["win_prob"], base_out["oov_rerank"] = rr
                 except Exception as exc:

@@ -39,7 +39,7 @@ export function getPublicNeutralStats(monster) {
   return cached;
 }
 
-function emptyLastTurn() {
+export function emptyLastTurn() {
   return {
     hasPrev: 0,
     selfWentFirst: 0,
@@ -53,6 +53,48 @@ function emptyLastTurn() {
     selfDmgDealtRatio: 0,
     selfSwitched: 0,
     foeSwitched: 0,
+  };
+}
+
+/**
+ * Create an initial Fog-of-War `liveView` for a translated battle/live snapshot.
+ */
+export function createInitialLiveView(K, selfTeam, foeTeam, {obsMode = 'live', activeFoeSlot = 0, hasStarted = true} = {}) {
+  const revealed = new Array(foeTeam.length).fill(obsMode !== 'live');
+  if (hasStarted && activeFoeSlot >= 0 && activeFoeSlot < revealed.length) {
+    revealed[activeFoeSlot] = true;
+  }
+  return {
+    K,
+    revealed,
+    lastSeenHp: foeTeam.map(f => f.maxHp),
+    lastSeenMaxHp: foeTeam.map(f => f.maxHp),
+    revealedMoves: Array.from({length: foeTeam.length}, () => new Set()),
+    selfCastCounts: new Array(selfTeam.length).fill(0),
+    foeCastCounts: new Array(foeTeam.length).fill(0),
+    speedRel: new Map(),
+    history: [],
+    lastTurn: emptyLastTurn(),
+  };
+}
+
+/**
+ * Deep-clone a Fog-of-War `liveView` (single canonical implementation shared by
+ * `translate.mjs`, `online_search.mjs`, and `bridge.mjs`).
+ */
+export function cloneLiveView(lv) {
+  if (!lv) return null;
+  return {
+    K: lv.K,
+    revealed: [...lv.revealed],
+    lastSeenHp: [...lv.lastSeenHp],
+    lastSeenMaxHp: [...lv.lastSeenMaxHp],
+    revealedMoves: lv.revealedMoves.map(s => new Set(s)),
+    selfCastCounts: [...(lv.selfCastCounts || [])],
+    foeCastCounts: [...(lv.foeCastCounts || [])],
+    speedRel: new Map(lv.speedRel || []),
+    history: (lv.history || []).map(h => ({...h})),
+    lastTurn: lv.lastTurn ? {...lv.lastTurn} : null,
   };
 }
 
