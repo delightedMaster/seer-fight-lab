@@ -7,6 +7,7 @@ import {
   clearMoveSlotsPp, clearStageSign, hasStatUp,
 } from './ops.mjs';
 import {STATUS_DEFS, engineStatusFromClient} from '../statuses.mjs';
+import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {reverseFoeUp} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
@@ -325,11 +326,17 @@ export function buildMetaBatch9B(h) {
 
     // 1378: 全属性+{0}，{1}%概率强化效果翻倍，未触发则{2}回合内每回合{3..8}
     1378: after((c, a) => {
-      const doubled = roll(c, a[1]);
+      const vec = a.slice(3, 9);
+      const falseOps = [{fighter: c.self, delta: a[0]}];
+      const gameOrder = ['atk', 'def', 'spAtk', 'spDef', 'spd'];
+      for (let i = 0; i < 5; i++) {
+        if (vec[i]) falseOps.push({fighter: c.self, delta: vec[i], keys: [gameOrder[i]]});
+      }
+      const doubled = reconcileObservedStageRoll(c, a[1], [{fighter: c.self, delta: a[0] * 2}], falseOps);
       const delta = doubled ? a[0] * 2 : a[0];
       h.buffAll(c, delta, c.self);
       if (!doubled) {
-        h.turnAura(c, 1378, a[2], {op: 'stageVec', vec: a.slice(3, 9)});
+        h.skillGate(c, 1378, a[2], {op: 'stageVec', vec});
       }
       return true;
     }, '每回合能力提升'),

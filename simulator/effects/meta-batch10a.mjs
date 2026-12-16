@@ -1,8 +1,8 @@
 // Meta Batch 10A Core-4 skill SideEffects (14 missing effects):
 // #5000 圣灵谱尼: 1236, 1238, 1240
-// #3577 光之惩戒·英卡洛斯: 1255, 1258
 // #3986 启灵元神: 1500, 1529, 1536, 1532, 1533, 1534
 // #3739 玛洛迪斯: 1296, 1695, 2355
+// (#3577 光之惩戒·英卡洛斯 1255/1258 -> simulator/spirits/3577-guangtang-inkalos.mjs)
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
 import {
   STAT_KEYS,
@@ -14,7 +14,7 @@ import {
   isBenchProtected,
 } from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
-import {grantImmuneStatusCharges, procStatUpClearedAuras} from './meta-batch1.mjs';
+import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {hasLockStatUp} from './spec-op-handlers.mjs';
 import {
@@ -28,9 +28,6 @@ export const META_BATCH10A_SHAPES = {
   1236: 'tf',
   1238: 'dn',
   1240: 'nf',
-  // #3577 光之惩戒·英卡洛斯
-  1255: 'tcDf',
-  1258: 'nn',
   // #3986 启灵元神
   1500: 'nnn',
   1529: 'n',
@@ -110,7 +107,6 @@ export function consumePuni1240Charge(self, target, ctx) {
 /**
  * 统一执行 Batch 10A 挂载的回合类 spec.op：
  * - `puniFoeAtkPercent` / `puniAtkPercent` (1236)
- * - `gtEveryTurnStatusOrPct` / `gtStatusEveryTurn` (1255)
  * - `ziranBiyou` (1296)
  * - `haoYuEatMoon` (1695)
  * - `onFoeTurnClearedInflict` / `haoYuClearConfuse` (2355)
@@ -133,29 +129,6 @@ export function runMetaBatch10ASpecOp(spec, ctx, h = null) {
       const dealt = applyChanneledDamage(safeCtx, target, raw, 'percent');
       log(`${self.name}「圣光吟诵」触发，对 ${target.name} 附加 ${dealt} 点百分比伤害`);
       return dealt > 0;
-    }
-
-    case 'gtEveryTurnStatusOrPct':
-    case 'gtStatusEveryTurn': {
-      if (!self || self.hp <= 0 || !target || target.hp <= 0) return false;
-      const round = ctx.state?.round ?? ctx.round;
-      if (round != null && spec.lastFiredRound === round) return false;
-      if (round != null) spec.lastFiredRound = round;
-
-      const sid = engineStatusFromClient(spec.clientStatus ?? 20);
-      const chance = spec.chance ?? 100;
-      const rolled = rollStatusChance(safeCtx, chance);
-      const inflicted = Boolean(sid && rolled && putStatus(safeCtx, 'foe', sid, null));
-      if (!inflicted && target.hp > 0) {
-        const denom = Math.max(1, spec.denom ?? 3);
-        const raw = Math.floor(target.maxHp / denom);
-        if (raw > 0) {
-          const dealt = applyChanneledDamage(safeCtx, target, raw, 'percent');
-          log(`${self.name}「光之惩戒」异常未触发，对 ${target.name} 附加 ${dealt} 点百分比伤害`);
-          return dealt > 0;
-        }
-      }
-      return inflicted;
     }
 
     case 'ziranBiyou': {
@@ -323,31 +296,6 @@ export function buildMetaBatch10A(h = FALLBACK_HELPERS) {
       return true;
     }),
 
-    // ==================== #3577 光之惩戒·英卡洛斯 ====================
-
-    // 1255 (光之惩戒 [3, 100, 20, 3]): {0}回合内每回合使用技能{1}%令对手{2}，未触发则附加对手最大体力1/{3}百分比伤害（后手+1，释放当回合立即触发1次）
-    1255: after((c, a) => {
-      const turns = isMovedLast(c) ? a[0] + 1 : a[0];
-      const spec = {
-        op: 'gtEveryTurnStatusOrPct',
-        chance: a[1],
-        clientStatus: a[2],
-        denom: a[3],
-        lastFiredRound: null,
-      };
-      h.grantTurn(c.self, 1255, turns, {born: c.round ?? c.state?.round ?? 0, spec});
-      c.log?.(`${c.self.name} 获得 ${a[0]} 回合光之惩戒效果`);
-      runMetaBatch10ASpecOp(spec, c, h);
-      return true;
-    }, '光之惩戒'),
-
-    // 1258 (天河圣芒斩 [280, 1]): 造成的攻击伤害若高于{0}则自身免疫下{1}次受到的异常状态（与 1440 次数免控一致）
-    1258: after((c, a) => {
-      if (!c.self || c.self.hp <= 0) return false;
-      if (!((c.dealt ?? 0) > a[0])) return false;
-      return grantImmuneStatusCharges(h, c, c.self, 1258, a[1]);
-    }),
-
     // ==================== #3986 启灵元神 ====================
 
     // 1500 (涤罪 [3, 5, 8]): 1回合做{0}-{1}次攻击，自身处于护盾状态下连击上限为{2}（变威力）
@@ -488,8 +436,6 @@ export const META_BATCH10A_EFFECTS = buildMetaBatch10A(FALLBACK_HELPERS);
 registerSpecOps([
   ['puniFoeAtkPercent', [SPEC_OP_PHASES.FOE_ATTACK_PRE]],
   'puniAtkPercent',
-  ['gtEveryTurnStatusOrPct', [SPEC_OP_PHASES.MISS, SPEC_OP_PHASES.AFTER_ATTACK]],
-  'gtStatusEveryTurn',
   ['ziranBiyou', [SPEC_OP_PHASES.HIT]],
   ['haoYuEatMoon', [SPEC_OP_PHASES.RUN_SPEC]],
   'onFoeTurnClearedInflict',

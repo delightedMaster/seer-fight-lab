@@ -30,7 +30,7 @@ import {
   gemPowerBonus, gemAccuracyModifier,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
-import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
+import {halvingMultiplier, runAttackDamagePipeline, resolveObservedZeroDamageBlock} from './damage-pipeline.mjs';
 import {createDamageResult} from './damage-result.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, endTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
@@ -85,7 +85,6 @@ import {
 import {
   puniHasSoulAlwaysFirst, puniConsumeElemNullFoe,
   puniCaptureActionSnapshot, puniResolveSamsaraTurnEnd,
-  guangtangMinTypeMultiplier, guangtangFoeStatusBlocked,
   isQilingFighter, qilingApplyInitialShields, qilingOnFoeVoluntarySwitch,
   qilingTriggerSacredMarkBattleEnd, qilingIsBanished, qilingClearBanishOnLeave,
   isMaluodisiFighter, maluodisiTryRebirth,
@@ -130,7 +129,6 @@ import {
   isXinghuangFighter, applyXinghuangBlessingHeal,
   xinghuangTickProtectionTurnEnd,
   consumeXinghuang1098AtkPrioHit, triggerXinghuangFury,
-  runPishenBenchFeatherRescue,
   hasAkeBenchFrostArmor, applyNextEntryIceCurse,
   applyIceCurseStrikeMods, tickIceCurseTurnEnd,
 } from './traits/meta-ops-b12a.mjs';
@@ -149,8 +147,13 @@ import {
 import {has2479FoeLowHpPriorityBlock} from './effects/meta-batch12b.mjs';
 import {
   keerdeOnTrueDamageTaken, keerdeClearSushuang, keerdeDecaySushuang,
-  isCangyueying1718, cangyueyingPreSkill,
 } from './traits/meta-ops-b13.mjs';
+import {
+  guangtangMinTypeMultiplier, guangtangFoeStatusBlocked,
+} from './spirits/3577-guangtang-inkalos.mjs';
+import {
+  isCangyueying1718, cangyueyingPreSkill,
+} from './spirits/3507-cangyueying.mjs';
 import {
   weiyueOnFoeBeforeSkill,
   xingliOnBeforeAttack,
@@ -2385,6 +2388,177 @@ function resolveSwitchOrder(state, actions, options) {
   return fallback;
 }
 const noopLog = () => {};
+// =============================================================================
+// Shared deterministic skill-action phases (stepBattle + replayObservedTurn)
+// =============================================================================
+// Rules and hook order for a skill action live here once. Normal battle simulation
+// uses effectContext; observed replay supplies a factory that builds makeObservedContext
+// so recorded turns follow the exact same deterministic hook order without duplicating it.
+function createSkillActionContextFactory(state, log, damage, data, {observed = false, observedEndSnapshots = null} = {}) {
+  if (observed) {
+    return (holder, other, extra) => makeObservedContext(state, holder, other, {...(extra || {}), observedEndSnapshots}, data);
+  }
+  return (holder, other, extra, withData = true) =>
+    effectContext(state, log, damage, holder, other, extra, withData ? data : null);
+}
+
+function resolvePendingNotKoStatDrops(state, fs, order, makeCtx, log) {
+  for (const f of order) {
+    if (!f || f.hp <= 0) continue;
+    const fSide = fs.indexOf(f);
+    if (fSide < 0) continue;
+    const foe = fs[1 - fSide];
+    if (!foe || foe.hp <= 0) continue;
+    const notKoDrops = (f.effects || []).filter(e => e.kind === 'pending' && e.spec?.op === 'notKoStatDownOrSwitchBlock');
+    for (const p of notKoDrops) {
+      if (foe !== p.spec.target) continue;
+      const actCtx = makeCtx(f, foe, {side: fSide}, true);
+      let obsBlocked = false;
+      if (actCtx.observed) {
+        const foeSnap = actCtx.observedEndSnapshots?.[1 - fSide];
+        if (foeSnap?.traitState?.['wuxin:scales'] && (foeSnap.traitState['wuxin:scales'].n & 8)) {
+          obsBlocked = true;
+        } else if (foeSnap?.maxHp && foeSnap.maxHp > foe.maxHp) {
+          obsBlocked = true;
+        }
+      }
+      if (obsBlocked || !actCtx.canStage(foe, p.spec.delta) || actCtx.blocksStatDown?.(foe)) {
+        log?.(`${foe.name} 免疫能力下降，全属性变化未生效`);
+        if (p.spec.switchBlockTurns > 0) {
+          foe.effects.push({
+            id: p.id, kind: 'turn', turns: p.spec.switchBlockTurns, hits: null, shield: null,
+            bind: 'foe', spec: {op: 'switchBlock'},
+          });
+        }
+      } else {
+        for (const key of STAT_KEYS) {
+          foe.stages[key] = Math.max(-6, Math.min(6, (foe.stages[key] ?? 0) + p.spec.delta));
+        }
+        log?.(`${foe.name} 全属性变化 ${p.spec.delta}`);
+      }
+    }
+
+  }
+}
+
+// Defender side, before the skill's negation checks: 肯扎特 on-foe-use-skill trigger and
+// FOE_STATUS_PRE spec ops (status skills only, target must be alive).
+function runFoeSkillPreCastHooks({
+  state, data, self, target, move, i, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx,
+}) {
+  const foeExtra = () => ({
+    turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio,
+  });
+  if (target.hp > 0 && isKenzhateFighter(target)) {
+    onKenzhateFoeUseSkill(target, self, move, state, data, makeCtx(target, self, foeExtra(), true));
+  }
+  if (Number(move.Category) === 4 && target.hp > 0) {
+    runRegisteredSpecOpsForPhase(
+      target,
+      SPEC_OP_PHASES.FOE_STATUS_PRE,
+      () => makeCtx(target, self, foeExtra(), true),
+    );
+  }
+}
+
+// Defender side, negation resolution in exact stepBattle order. Runs in normal battle and
+// observed replay alike; returns whether the incoming skill is negated by this point.
+function runFoeSkillNegationHooks({
+  state, log, self, target, move, slot, ppBefore, i, foeTurnIndex, foeMovedFirst, hasFirstPrio, actedFirst, makeCtx,
+}) {
+  let negated = false;
+  if (self._nextSkillNegated) {
+    delete self._nextSkillNegated;
+    negated = true;
+  }
+  const foeExtra = () => ({
+    turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio,
+  });
+  const foeCtx = (withData = true) => makeCtx(target, self, foeExtra(), withData);
+  // 3414 索伦森：对手出手前检查能力等级压制（6 节点之一）
+  sorenClampFoeStages(target, self, state, log);
+  // 4354 萨特：对手使用技能时观测类型（同类型立刻获1次免控 / 不同类型战阶末获黯穹之尘）
+  sateObserveFoeSkill(target, self, move, state, foeCtx(true));
+  // 4354 萨特：持有黯穹之尘使用攻击技能时恢复全技能 2 点 PP（Miss 亦触发）
+  sateOnUseAttack(self, move, log);
+  if (!negated && target.traits?.length) {
+    const lock = foeCtx(false);
+    emit('beforeFoeSkill', lock, target.traits);
+    negated = lock.skillNegated === true;
+  }
+  // Batch 10 对手技能无效/封属判定（圣谱元素 / 雷王2553 / 古王旧日之晷 / 光螳螂>280封属 / 初始之源1622）
+  if (!negated && puniConsumeElemNullFoe(self, target, log)) negated = true;
+  if (!negated && consumeGelaorui2553NullNextSkill(self, log)) negated = true;
+  if (!negated && consumeBlockAnySkill(self, move, log)) negated = true;
+  if (!negated && consumeNullFoeFirstAttack(target, self, move, actedFirst, log)) negated = true;
+  if (!negated && leonidaTrySundialNullify(self, { ...move, pp: slot?.pp, ppBefore }, target, state, log)) negated = true;
+  if (!negated && Number(move.Category) === 4 && guangtangFoeStatusBlocked(self, target, state)) {
+    negated = true;
+    log(`${target.name} 魂印封属生效，令 ${self.name} 本次属性技能无效`);
+  }
+  if (!negated && Number(move.Category) === 4) {
+    if (tryHandle1622FoeStatus(target, self, move, foeCtx(true))) negated = true;
+  }
+  // 4004 圣光格劳瑞登场单次触发器（对手下1次攻技异常转3倍麻痹 / 下1次属技麻痹1回合）
+  if (!negated && target.hp > 0 && self.hp > 0) {
+    gelaoruiOnFoeSkillTrigger(self, move, target, foeCtx(true));
+  }
+  // 3414 索伦森登场消强附带：令对手下 1 次属性技能无效（非回合类次数效果）
+  if (!negated && Number(move.Category) === 4) {
+    const sorenBlockFx = (target.effects || []).find(e => !e.delay && e.spec?.op === 'sorenBlockFoeStatus' && (e.hits == null || e.hits > 0));
+    if (sorenBlockFx) {
+      sorenBlockFx.hits -= 1;
+      if (sorenBlockFx.hits <= 0) target.effects = target.effects.filter(e => e !== sorenBlockFx);
+      negated = true;
+      log(`${target.name} 登场魂印封属生效，令 ${self.name} 本次属性技能无效`);
+    }
+  }
+  return {negated};
+}
+
+// Attacker side "beforeSkill" phase (命中前我方魂印效果). Returns flags consumed by the caller.
+function runAttackerBeforeSkillHooks({
+  self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, ppBefore, makeCtx,
+}) {
+  let mustHit = false;
+  let ignoreAttackImmune = false;
+  if (self.traits?.length && self.hp > 0) {
+    const beforeCtx = makeCtx(self, target, {
+      turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst,
+      hasFirstPriority: hasFirstPrio, slot, ppBefore,
+    }, true);
+    emit('beforeSkill', beforeCtx, self.traits);
+    if (beforeCtx.mustHit) mustHit = true;
+    if (beforeCtx.ignoreAttackImmune) ignoreAttackImmune = true;
+  }
+  return {mustHit, ignoreAttackImmune};
+}
+
+// Skill-aura phase: resets the per-action gate set, then runs skill-gate / custom auras.
+// Called after the pre-aura negation branch and before status/attack-block and miss branches.
+function runActionSkillAuraPhase({
+  self, target, move, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx,
+}) {
+  self._actionSkillGateIds = new Set();
+  if (hasSkillAura(self)) {
+    procSkillAuras(self, makeCtx(self, target, {
+      turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio,
+    }, true));
+  }
+}
+
+// Shared `voided` skill-effect hook dispatch (negated / blocked / invalid actions).
+function runSkillVoidedHooks({
+  effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx,
+}) {
+  if (!effectsHaveHook(effects, 'voided')) return false;
+  applySkillHook('voided', effects, makeCtx(self, target, {
+    turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst,
+    hasFirstPriority: hasFirstPrio, slot,
+  }, true));
+  return true;
+}
+
 // `clone` defaults to the fast copy. Pass structuredClone to reproduce the previous stepBattle byte-for-byte.
 export function stepBattle(previous,actions,data,clone=cloneBattleState,options=null) {
   const allFighters=Array.isArray(previous.teams)?previous.teams.flat():previous.fighters;
@@ -3058,74 +3232,24 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if ([1, 2].includes(Number(move.Category)) && mysticBlocksAttackSideDebuff(self, target)) {
       self._blockAttackDebuffs = true;
     }
-    if (target.hp > 0 && isKenzhateFighter(target)) {
-      onKenzhateFoeUseSkill(target, self, move, state, data, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data));
-    }
-    if (Number(move.Category) === 4 && target.hp > 0) {
-      runRegisteredSpecOpsForPhase(
-        target,
-        SPEC_OP_PHASES.FOE_STATUS_PRE,
-        () => effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data),
-      );
-    }
+    const makeSkillActionCtx = createSkillActionContextFactory(state, log, damage, data);
+    runFoeSkillPreCastHooks({
+      state, data, self, target, move, i, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx,
+    });
     const targetPpBefore = snapshotMovePps(target);
     state._deferGaiaReflect = true;
     try {
     // Batch 5: the defender's soul may void this skill after PP is paid and before any of its effects.
-    let negated=false;
-    if (self._nextSkillNegated) {
-      delete self._nextSkillNegated;
-      negated = true;
-    }
-    // 3414 索伦森：对手出手前检查能力等级压制（6 节点之一）
-    sorenClampFoeStages(target, self, state, log);
-    // 4354 萨特：对手使用技能时观测类型（同类型立刻获1次免控 / 不同类型战阶末获黯穹之尘）
-    sateObserveFoeSkill(target, self, move, state, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data));
-    // 4354 萨特：持有黯穹之尘使用攻击技能时恢复全技能 2 点 PP（Miss 亦触发）
-    sateOnUseAttack(self, move, log);
-    if (!negated && target.traits?.length) {
-      const lock=effectContext(state, log, damage, target, self, {turnIndex:foeTurnIndex, move, side:1-i, movedFirst:foeMovedFirst, hasFirstPriority:!hasFirstPrio});
-      emit('beforeFoeSkill', lock, target.traits);
-      negated=lock.skillNegated===true;
-    }
-    // Batch 10 对手技能无效/封属判定（圣谱元素 / 雷王2553 / 古王旧日之晷 / 光螳螂>280封属 / 初始之源1622）
-    if (!negated && puniConsumeElemNullFoe(self, target, log)) negated = true;
-    if (!negated && consumeGelaorui2553NullNextSkill(self, log)) negated = true;
-    if (!negated && consumeBlockAnySkill(self, move, log)) negated = true;
-    if (!negated && consumeNullFoeFirstAttack(target, self, move, actedFirst, log)) negated = true;
-    if (!negated && leonidaTrySundialNullify(self, { ...move, pp: slot.pp, ppBefore }, target, state, log)) negated = true;
-    if (!negated && Number(move.Category) === 4 && guangtangFoeStatusBlocked(self, target, state)) {
-      negated = true;
-      log(`${target.name} 魂印封属生效，令 ${self.name} 本次属性技能无效`);
-    }
-    if (!negated && Number(move.Category) === 4) {
-      const ctx1622 = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
-      if (tryHandle1622FoeStatus(target, self, move, ctx1622)) negated = true;
-    }
-    // 4004 圣光格劳瑞登场单次触发器（对手下1次攻技异常转3倍麻痹 / 下1次属技麻痹1回合）
-    if (!negated && target.hp > 0 && self.hp > 0) {
-      gelaoruiOnFoeSkillTrigger(self, move, target, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data));
-    }
-    // 3414 索伦森登场消强附带：令对手下 1 次属性技能无效（非回合类次数效果）
-    if (!negated && Number(move.Category) === 4) {
-      const sorenBlockFx = (target.effects || []).find(e => !e.delay && e.spec?.op === 'sorenBlockFoeStatus' && (e.hits == null || e.hits > 0));
-      if (sorenBlockFx) {
-        sorenBlockFx.hits -= 1;
-        if (sorenBlockFx.hits <= 0) target.effects = target.effects.filter(e => e !== sorenBlockFx);
-        negated = true;
-        log(`${target.name} 登场魂印封属生效，令 ${self.name} 本次属性技能无效`);
-      }
-    }
-    // #34 自身「命中前」节点：「使用技能时」类魂印效果在扣 PP 之后、命中判定之前结算；未命中或被对手魂印无效也触发。
-    // 受击方的 beforeFoeSkill 先判定（攻击方机制）。
-    let beforeMustHit = false;
-    let beforeIgnoreAtkImm = false;
-    if (self.traits?.length && self.hp > 0) {
-      const beforeCtx = effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot, ppBefore}, data);
-      emit('beforeSkill', beforeCtx, self.traits);
-      if (beforeCtx.mustHit) beforeMustHit = true;
-      if (beforeCtx.ignoreAttackImmune) beforeIgnoreAtkImm = true;
-    }
+    let {negated} = runFoeSkillNegationHooks({
+      state, log, self, target, move, slot, ppBefore, i, foeTurnIndex, foeMovedFirst, hasFirstPrio, actedFirst,
+      makeCtx: makeSkillActionCtx,
+    });
+    const {
+      mustHit: beforeMustHit,
+      ignoreAttackImmune: beforeIgnoreAtkImm,
+    } = runAttackerBeforeSkillHooks({
+      self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, ppBefore, makeCtx: makeSkillActionCtx,
+    });
     // 4599 索杰德尔魂印命起侧：对手使用威力不高于 40*命起 的攻击技能时减少 1 层命起并令对手睡眠，未触发则可穿盔免疫此次攻击
     if (!negated && [1, 2].includes(Number(move.Category))) {
       const sjCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
@@ -3200,7 +3324,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
         tryNegatedCritDefenseBreak();
         if (!retryWeiershi('voided')) {
-        if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
+        runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
         if (self.hp > 0 && target.hp > 0 && self.traits?.length && [1, 2].includes(Number(move.Category))) {
           const blockedAfterOps = new Set(['diluAfterAttack']);
           const blockedRules = self.traits.filter(t => blockedAfterOps.has(t.op) || t.then?.some?.(n => blockedAfterOps.has(n.op)));
@@ -3216,21 +3340,21 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
     }
-    self._actionSkillGateIds = new Set();
-    if (hasSkillAura(self))
-      procSkillAuras(self, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio}, data));
+    runActionSkillAuraPhase({
+      self, target, move, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx,
+    });
     if (self.hp<=0 || target.hp<=0) continue;
     if (!bafangActive && !wuweiForceExec && shishenCancelsStatusMove(self, move, () => battleRandom(state), log)) {
       state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
-      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
+      runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
       if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
       continue;
     }
     if (!bafangActive && !wuweiForceExec && !leiyiAwakenedOverrides(self) && statusMoveBlockedByAura(self, move, () => battleRandom(state), log, target)) {
       state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
-      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
+      runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
       if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
       continue;
     }
@@ -3238,14 +3362,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
       log(`${self.name} 受「星海之浸」影响，属性技能无效`);
-      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
+      runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
       continue;
     }
     if (!bafangActive && !wuweiForceExec && Number(move.Category) === 4 && (self.traitState?.['counter:chiyong']?.n ?? 0) > 0 && target.monsterId !== 4676) {
       state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
       log(`${self.name} 受蚩庸之锁影响，属性技能无效`);
-      if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
+      runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
       if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
       continue;
     }
@@ -3274,7 +3398,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           procSpecTriggers(target, trigCtx, 'foeAttack');
         }
         if (!retryWeiershi('voided')) {
-        if (effectsHaveHook(effects, 'voided')) applySkillHook('voided', effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data));
+        runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
         if (self.hp > 0 && target.hp > 0 && self.traits?.length && [1, 2].includes(Number(move.Category))) {
           const blockedAfterOps = new Set(['diluAfterAttack']);
           const blockedRules = self.traits.filter(t => blockedAfterOps.has(t.op) || t.then?.some?.(n => blockedAfterOps.has(n.op)));
@@ -3997,6 +4121,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       }
     }
     if (self.effects?.length) {
+      procSkillAuras(self, actx, {phase: 'afterAttack'});
       procDealtAuras(self, actx);
       procAfterAttackSpecOps(self, target, actx, attackResolved);
       if (self.effects.some(e => e.spec?.op === 'hitStatusOrFlatGuard')) procTimedSpecEffects(self, actx, 'hit');
@@ -4318,8 +4443,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (fs[s].hp > 0) {
       applyXinghuangBlessingHeal(fs[s], state, effectContext(state, log, damage, fs[s], fs[1 - s], {side: s}, data), log);
     }
-    // 4732 闪光皮神场下神羽救急
-    runPishenBenchFeatherRescue(state, s, log);
+    // 4732 闪光皮神场下神羽救援：统一走团队回合末事件检查点（插件监听 TEAM_TURN_END）
+    emitBattleEvent(state, BATTLE_EVENTS.TEAM_TURN_END, {
+      side: s,
+      active: fs[s],
+      foe: fs[1 - s],
+    });
+    drainBattleEvents(state, {state, log, damage, heal, data});
   }
   liumengTickHopeFlowerTeam(state, log);
   tickWuxingTurns(state, wuxingPreRound, log);
@@ -4411,25 +4541,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log(`${f.name} 回合结束后触发体力重置，体力变为 ${targetHp}`);
       }
       const notKoDrops = (f.effects || []).filter(e => e.kind === 'pending' && e.spec?.op === 'notKoStatDownOrSwitchBlock');
-      for (const p of notKoDrops) {
-        const foe = fSide >= 0 ? fs[1 - fSide] : null;
-        if (foe && foe.hp > 0 && foe === p.spec.target) {
-          const actCtx = effectContext(state, log, damage, f, foe, {side: fSide}, data);
-          if (!actCtx.canStage(foe, p.spec.delta) || actCtx.blocksStatDown?.(foe)) {
-            log(`${foe.name} 免疫能力下降，全属性变化未生效`);
-            if (p.spec.switchBlockTurns > 0) {
-              foe.effects.push({
-                id: p.id, kind: 'turn', turns: p.spec.switchBlockTurns, hits: null, shield: null,
-                bind: 'foe', spec: {op: 'switchBlock'},
-              });
-            }
-          } else {
-            for (const key of STAT_KEYS) {
-              foe.stages[key] = Math.max(-6, Math.min(6, (foe.stages[key] ?? 0) + p.spec.delta));
-            }
-            log(`${foe.name} 全属性变化 ${p.spec.delta}`);
-          }
-        }
+      if (notKoDrops.length) {
+        resolvePendingNotKoStatDrops(state, fs, [f], (holder, other, extra) => effectContext(state, log, damage, holder, other, extra, data), log);
       }
       if (fSide >= 0 && f.traits?.length) {
         emit('unbeatenEnd', effectContext(state, log, damage, f, fs[1 - fSide], {}), f.traits);
@@ -4652,6 +4765,26 @@ export function previewTurnOrder(state, actions, data) {
 
 const OBSERVED_DET_RAND = () => 0.999999;
 
+// Observed replay normally lets authoritative packets own HP. Action-start DoT is the
+// exception: later pre-skill hooks (for example full-HP checks) need the same transient HP
+// that normal stepBattle would see. The end-of-turn snapshot remains authoritative.
+function applyObservedTimingDamage(fighter, amount) {
+  if (!fighter || fighter.hp <= 0) return 0;
+  // Never let transient DoT kill a fighter during observed replay: authoritative packets
+  // own deaths, and dropping HP to 0 mid-turn would wrongly abort subsequent observed skills.
+  const maxRemovable = Math.max(0, fighter.hp - 1);
+  const lost = Math.min(maxRemovable, Math.max(0, Math.floor(Number(amount) || 0)));
+  fighter.hp -= lost;
+  return lost;
+}
+
+function applyObservedTimingHeal(fighter, amount) {
+  if (!fighter || fighter.hp <= 0) return 0;
+  const before = fighter.hp;
+  fighter.hp = Math.min(fighter.maxHp, fighter.hp + Math.max(0, Math.floor(Number(amount) || 0)));
+  return fighter.hp - before;
+}
+
 function tagObservedEffects(fighters) {
   for (const f of fighters) {
     if (!f || !Array.isArray(f.effects)) continue;
@@ -4742,15 +4875,24 @@ function makeObservedContext(state, self, target, extra, data) {
   ctx.forceExpel = () => false;
   ctx.observed = true;
   ctx.observedEndSnapshots = extra?.observedEndSnapshots ?? null;
+  ctx.observedPreSelfStages = extra?.observedPreSelfStages ?? null;
+  ctx.observedPreTargetStages = extra?.observedPreTargetStages ?? null;
+  ctx.observedHpCandidates = extra?.observedHpCandidates ?? null;
   ctx.observedStatusSucceeded = (victim, statusIds) => {
     if (!victim) return false;
     const vIdx = state.fighters ? state.fighters.indexOf(victim) : -1;
     if (vIdx < 0) return false;
     const snap = ctx.observedEndSnapshots?.[vIdx];
     if (!snap || !Array.isArray(snap.statuses)) return false;
-    const endIds = new Set(snap.statuses.map(s => Number(s.id)));
-    if (Array.isArray(statusIds)) return statusIds.some(id => endIds.has(Number(id)));
-    return endIds.has(Number(statusIds));
+    const ids = Array.isArray(statusIds) ? statusIds.map(Number) : [Number(statusIds)];
+    for (const id of ids) {
+      const endRec = snap.statuses.find(s => Number(s.id) === id);
+      if (!endRec) continue;
+      const curRec = (victim.statuses || []).find(s => Number(s.id) === id);
+      if (!curRec) return true;
+      if (endRec.turns != null && curRec.turns != null && Number(endRec.turns) > Number(curRec.turns)) return true;
+    }
+    return false;
   };
   ctx.recordUncertainty = (kind, fields) => recordUncertainty(state, kind, fields);
   return ctx;
@@ -4791,18 +4933,32 @@ function syncObservedSnapshotToFighter(f, snap, {syncEffects = false} = {}) {
       for (const ck of snap.clearedTraitKeys) delete f.traitState[ck];
     }
     if (snap.traitState && Object.keys(snap.traitState).length) {
-      f.traitState = {...(f.traitState || {}), ...structuredClone(snap.traitState)};
+      f.traitState ??= {};
+      for (const [tk, tv] of Object.entries(snap.traitState)) {
+        if (tk === 'wudao:state' && f.traitState[tk]) {
+          const prev = f.traitState[tk];
+          const evolvedInLive = prev.n !== tv.n;
+          const nextB = evolvedInLive ? Math.max(0, (prev.b ?? 0) - 1) : (prev.b ?? 0);
+          f.traitState[tk] = { ...structuredClone(tv), b: nextB, l: prev.l ?? 0, steps: prev.steps ?? 0 };
+        } else {
+          f.traitState[tk] = structuredClone(tv);
+        }
+      }
     }
   }
   if (syncEffects && Array.isArray(snap.effects)) {
     const authEffects = snap.effects.map(e => ({...e, _serverAuth: true}));
     const hasAuth48 = Boolean(snap.hasAuthStatuses) || authEffects.some(e => e.id === 48 || e.immuneStatus);
     const authSignIds = new Set(authEffects.filter(e => e.signId != null).map(e => e.signId));
+    const authOps = new Set(authEffects.map(e => e.spec?.op).filter(Boolean));
+    const OBSERVED_AUTH_SIGN_OPS = new Set(['liangjie', 'weiqie', 'wuzhu', 'dihuangTao', 'bafangZhenwudi', 'moonNight']);
     const keptSim = (f.effects || []).filter(e => {
       if (!e) return false;
       if (e._serverAuth) return false;
       if (hasAuth48 && (e.id === 48 || e.immuneStatus)) return false;
       if (e.signId != null && authSignIds.has(e.signId)) return false;
+      if (e.spec?.op && authOps.has(e.spec.op)) return false;
+      if (snap.hasAuthSigns && e.spec?.op && OBSERVED_AUTH_SIGN_OPS.has(e.spec.op)) return false;
       return true;
     });
     f.effects = [...authEffects, ...keptSim];
@@ -4925,6 +5081,7 @@ export function replayObservedTurn(state, observedTurn, data) {
     f.turnsOnField = (f.turnsOnField ?? 0) + 1;
   }
   const endSnaps = observedTurn.endSnapshots ?? null;
+  const evidenceEndSnaps = endSnaps ?? observedTurn.evidenceEndSnapshots ?? null;
   beginRoundAuras(fs, state.round, fighter => {
     const sIdx = fs.indexOf(fighter);
     return makeObservedContext(state, fighter, fs[1 - sIdx], {side: sIdx, observedEndSnapshots: endSnaps}, data);
@@ -4960,6 +5117,9 @@ export function replayObservedTurn(state, observedTurn, data) {
     return Number(mv.Category) === 4 ? 'status' : 'attack';
   });
   const lethalTriggered = [false, false];
+  const lastObservedHp = [null, null];
+  const preRoundHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
+  const roundDealtTo = [0, 0];
 
   // 3) Chronological skill actions
   for (let ai = 0; ai < skills.length; ai++) {
@@ -4975,15 +5135,52 @@ export function replayObservedTurn(state, observedTurn, data) {
     const movedFirst = ai === 0;
     const dealt = Number(act.damage ?? 0);
 
-    // Run `beforeSkill` hooks (consumes e.g. 圣谕邪魇 xy:nextAtk, updates 武道/索伦/无为 state)
-    if (self.hp > 0 && self.traits?.length) {
-      emit('beforeSkill', makeObservedContext(state, self, target, {turnIndex: movedFirst ? 0 : 1, move, side: sIdx, movedFirst}, data), self.traits);
+    const moveTurnIndex = movedFirst ? 0 : 1;
+    const foeTurnIndex = movedFirst ? 1 : 0;
+    const foeMovedFirst = !movedFirst;
+    const moveSlot = (self.moves || []).find(sl => Number(sl.id) === Number(move.ID)) ?? null;
+    const ppBefore = moveSlot?.pp;
+    const wuweiActiveObs = isWuweiSoul(self, state);
+    const wuweiForceExecObs = wuweiActiveObs && (moveSlot?.pp ?? 1) === 0;
+    const bafangActive = hasBafangZhenwudi(self);
+    const makeSkillActionCtx = createSkillActionContextFactory(state, noopLog, null, data, {
+      observed: true,
+      observedEndSnapshots: evidenceEndSnaps,
+    });
+    let effects = [];
+    try {
+      effects = parseEffects(move);
+    } catch {
+      effects = [];
     }
-    if (target.hp > 0 && isKenzhateFighter(target)) {
-      onKenzhateFoeUseSkill(target, self, move, state, data, makeObservedContext(state, target, self, {turnIndex: movedFirst ? 1 : 0, move, side: foeIdx, movedFirst: !movedFirst}, data));
-    }
-    if (target.hp > 0) {
-      gelaoruiOnFoeSkillTrigger(self, move, target, makeObservedContext(state, target, self, {turnIndex: movedFirst ? 1 : 0, move, side: foeIdx, movedFirst: !movedFirst}, data));
+
+    // Shared deterministic pre-skill phases (same order as stepBattle):
+    // opponent action-start DoT -> defender pre-cast triggers -> negation hooks -> attacker beforeSkill.
+    tickStatusesOnOpponentActionStart(target, self, {
+      damage: applyObservedTimingDamage,
+      heal: applyObservedTimingHeal,
+      random: OBSERVED_DET_RAND,
+      log: noopLog,
+    });
+    if (self.hp <= 0 || target.hp <= 0) continue;
+    runFoeSkillPreCastHooks({
+      state, data, self, target, move, i: sIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio: movedFirst,
+      makeCtx: makeSkillActionCtx,
+    });
+    const {negated} = runFoeSkillNegationHooks({
+      state, log: noopLog, self, target, move, slot: moveSlot, ppBefore, i: sIdx,
+      foeTurnIndex, foeMovedFirst, hasFirstPrio: movedFirst, actedFirst: movedFirst,
+      makeCtx: makeSkillActionCtx,
+    });
+    runAttackerBeforeSkillHooks({
+      self, target, move, slot: moveSlot, i: sIdx, moveTurnIndex, actorMovedFirst: movedFirst,
+      hasFirstPrio: movedFirst, ppBefore, makeCtx: makeSkillActionCtx,
+    });
+    if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse'))) {
+      procOnUse(effects, makeSkillActionCtx(self, target, {
+        turnIndex: moveTurnIndex, move, side: sIdx, movedFirst,
+        hasFirstPriority: movedFirst, slot: moveSlot, ppBefore,
+      }, true));
     }
 
     // 龙琰 (4712 / 1914) 虐龙古咒：属性技出手时消除对手回合类（奇数次）/能力提升（偶数次）
@@ -4996,59 +5193,68 @@ export function replayObservedTurn(state, observedTurn, data) {
     // Collapse uncertain beliefs if this observed action provides decisive evidence
     collapseUncertaintiesOnSkill(state, act, sIdx, foeIdx, cat, dealt);
 
-    // Consume charge-based block auras BEFORE skipping failed moves!
-    // When a status move was observed voided/failed, allow probabilistic blockStatus auras to consume charges.
-    let atkBlockedByAura = false;
-    if (cat === 4) {
-      const statusBlockRand = (act.failed || act.voided) ? (() => 0) : OBSERVED_DET_RAND;
-      statusMoveBlockedByAura(self, move, statusBlockRand, noopLog, target);
-      const sorenBlockFx = (target.effects || []).find(
-        e => !e.delay && e.spec?.op === 'sorenBlockFoeStatus' && (e.hits == null || e.hits > 0),
-      );
-      if (sorenBlockFx) {
-        sorenBlockFx.hits -= 1;
-        if (sorenBlockFx.hits <= 0) target.effects = target.effects.filter(e => e !== sorenBlockFx);
-      }
-    } else if (cat === 1 || cat === 2) {
-      atkBlockedByAura = attackMoveBlockedByAura(self, move, noopLog, target);
-    }
-    consumeBlockAnySkill(self, move, noopLog);
-    puniConsumeElemNullFoe(self, target, noopLog);
-    consumeGelaorui2553NullNextSkill(self, noopLog);
-
-    if (act.failed) {
+    const finishObservedFailedAction = () => {
       // 4125 洪荒·列奥尼达：即使本次技能被无效/未命中，仍记录上次使用技能类别以供下回合先制+1
       if (self.monsterId === 4125 && self.soul?.id === 'effectIcon:2051' && move.Category != null) {
         self.traitState ??= {};
         self.traitState.leoLastMoveCat = Number(move.Category);
       }
       if (act.voided) {
-        let voidEffects = [];
-        try { voidEffects = parseEffects(move); } catch { voidEffects = []; }
-        if (voidEffects.length && effectsHaveHook(voidEffects, 'voided')) {
-          applySkillHook('voided', voidEffects, makeObservedContext(state, self, target, {
-            turnIndex: movedFirst ? 0 : 1, move, side: sIdx, dealt: 0, hit: false, movedFirst,
-          }, data));
+        runSkillVoidedHooks({
+          effects, self, target, move, slot: moveSlot, i: sIdx, moveTurnIndex,
+          actorMovedFirst: movedFirst, hasFirstPrio: movedFirst, makeCtx: makeSkillActionCtx,
+        });
+      }
+      delete self._actionSkillGateIds;
+    };
+
+    const preAuraNegated = negated && !bafangActive && !wuweiForceExecObs;
+    if (preAuraNegated && act.failed) {
+      finishObservedFailedAction();
+      continue;
+    }
+    let atkBlockedByAura = false;
+    if (!preAuraNegated) {
+      if (!act.failed) {
+        runActionSkillAuraPhase({
+          self, target, move, i: sIdx, moveTurnIndex, actorMovedFirst: movedFirst,
+          hasFirstPrio: movedFirst, makeCtx: makeSkillActionCtx,
+        });
+      }
+      // Consume post-aura charge-based block auras BEFORE skipping failed moves (matches stepBattle order).
+      if (cat === 4) {
+        if (!bafangActive && !wuweiForceExecObs && !leiyiAwakenedOverrides(self)) {
+          const statusBlockRand = (act.failed || act.voided) ? (() => 0) : OBSERVED_DET_RAND;
+          statusMoveBlockedByAura(self, move, statusBlockRand, noopLog, target);
+        }
+      } else if (cat === 1 || cat === 2) {
+        if (!bafangActive) {
+          atkBlockedByAura = attackMoveBlockedByAura(self, move, noopLog, target);
         }
       }
-      continue;
+      if (act.failed) {
+        finishObservedFailedAction();
+        continue;
+      }
     }
 
     // Detect observed lethal hit survived (triggers two-life / endure / rebirth souls;
     // executed AFTER afterAttack to match Seer's "命中效果 -> 伤害结算 -> 死亡复活即时双消" timing)
     const targetHpBefore = target.hp;
+    const effTargetHpBefore = preRoundHp[foeIdx] > 0 ? Math.min(targetHpBefore, preRoundHp[foeIdx]) : targetHpBefore;
     const targetHpAfter = act.targetHpAfter != null ? Number(act.targetHpAfter) : null;
-    const endFoeHp = observedTurn.endSnapshots?.[foeIdx]?.hp;
+    const endFoeHp = evidenceEndSnaps?.[foeIdx]?.hp;
     const preSelfStages = self.stages ? {...self.stages} : {};
-    const endSelfStages = observedTurn.endSnapshots?.[sIdx]?.stages || null;
+    const preTargetStages = target.stages ? {...target.stages} : {};
+    const endSelfStages = evidenceEndSnaps?.[sIdx]?.stages || null;
     const selfHadStatUpBefore = Object.values(preSelfStages).some(v => Number(v) > 0);
     const selfClearedStatUpAfter = endSelfStages
       && Object.values(endSelfStages).every(v => Number(v ?? 0) <= 0);
     const survivedRedLethal =
       dealt > 0 &&
-      targetHpBefore > 0 &&
-      ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= targetHpBefore || (targetHpBefore > 1 && targetHpAfter === 1))) ||
-        (targetHpAfter == null && dealt >= targetHpBefore && (endFoeHp ?? 0) > 0));
+      effTargetHpBefore > 0 &&
+      ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= effTargetHpBefore || (effTargetHpBefore > 1 && targetHpAfter === 1))) ||
+        (targetHpAfter == null && dealt >= effTargetHpBefore && (endFoeHp ?? 0) > 0));
     // 3586 战之狂热·英卡洛斯受粉伤致死触发圣战祝福（如 4766 战·归真复元 0 红伤但 1/3 粉伤斩杀残血 3586，触发即时消强断回合+回半血）
     const survived3586PinkLethal =
       !survivedRedLethal &&
@@ -5091,8 +5297,6 @@ export function replayObservedTurn(state, observedTurn, data) {
     }
 
     // Consume hit-effect suppression auras (2145 / 738 blockAttack / 4421 龙胆 / 4004 格劳瑞辉荣不泯)
-    const moveSlot = (self.moves || []).find(sl => Number(sl.id) === Number(move.ID)) ?? null;
-    const wuweiForceExecObs = isWuweiSoul(self, state) && (moveSlot?.pp ?? 1) === 0;
     const disableHitFx = !wuweiForceExecObs && (self.effects || []).find(e =>
       !e.delay && (e.turns == null || e.turns > 0) && (e.hits == null || e.hits > 0) && e.spec?.op === 'disableHitEffects'
       && (!e.spec.attacksOnly || cat === 1 || cat === 2),
@@ -5120,18 +5324,42 @@ export function replayObservedTurn(state, observedTurn, data) {
       target.traitState['wuxin:redPop'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
     }
 
-    // Run simulator's exact `skillEffect` -> defender `afterHit` -> `afterAttack` -> lethal survive -> `afterSkill` hooks
-    let effects = [];
-    try {
-      effects = parseEffects(move);
-    } catch {
-      effects = [];
+    // Crit defense break (Seer official rule: physical crit clears target def > 0, special crit clears target spDef > 0,
+    // even on blocked/0-damage crits as long as target is not crit-immune).
+    if ((cat === 1 || cat === 2) && act.crit && target.hp > 0) {
+      const obsCritImm = traitCritImmunity(target, self, state, OBSERVED_DET_RAND, turnInfoFor(state, target));
+      if (!obsCritImm) applyCritDefenseBreak(target, cat, noopLog);
     }
+
+    // Run simulator's exact `skillEffect` -> defender `afterHit` -> `afterAttack` -> lethal survive -> `afterSkill` hooks
+    const uniqHp = arr => [...new Set(arr.filter(v => Number.isFinite(v) && v >= 0))];
+    const isLastSkill = ai === skills.length - 1;
+    const postSelfHp = act.attackerHpAfter != null
+      ? Math.max(0, Math.min(self.maxHp, Number(act.attackerHpAfter)))
+      : (evidenceEndSnaps?.[sIdx]?.hp != null ? Number(evidenceEndSnaps[sIdx].hp) : null);
+    const postTargetHp = evidenceEndSnaps?.[foeIdx]?.hp != null ? Number(evidenceEndSnaps[foeIdx].hp) : null;
+    const observedHpCandidates = {
+      self: uniqHp([
+        self.hp,
+        preRoundHp[sIdx],
+        roundDealtTo[sIdx] > 0 ? Math.max(0, preRoundHp[sIdx] - roundDealtTo[sIdx]) : null,
+        // On Action 1 of a 2-skill turn, a lower end-of-turn HP came from Action 2, not Action 1;
+        // only include higher postSelfHp (from Action 1's own heal/drain) until the final skill.
+        (isLastSkill || (postSelfHp != null && postSelfHp > self.hp)) ? postSelfHp : null,
+      ]),
+      target: uniqHp([
+        target.hp,
+        targetHpBefore,
+        preRoundHp[foeIdx],
+        dealt > 0 ? Math.max(0, effTargetHpBefore - dealt) : null,
+        (isLastSkill || (postTargetHp != null && postTargetHp < preRoundHp[foeIdx])) ? postTargetHp : null,
+      ]),
+    };
     const actx = makeObservedContext(state, self, target, {
-      turnIndex: movedFirst ? 0 : 1,
+      turnIndex: moveTurnIndex,
       move,
       slot: moveSlot,
-      ppBefore: moveSlot?.pp,
+      ppBefore,
       side: sIdx,
       dealt,
       strikeDamage: dealt,
@@ -5139,53 +5367,113 @@ export function replayObservedTurn(state, observedTurn, data) {
       crit: Boolean(act.crit),
       movedFirst,
       targetHpBefore,
-      observedEndSnapshots: endSnaps,
+      observedEndSnapshots: evidenceEndSnaps,
+      observedAttackerStages: act.attackerStages ?? null,
+      observedPreSelfStages: preSelfStages,
+      observedPreTargetStages: preTargetStages,
+      observedHpCandidates,
     }, data);
-    if (!hitEffectsDisabled && (cat === 1 || cat === 2)) {
-      sateConsumeDustOnHit(self, move, noopLog);
-    }
-    if (!hitEffectsDisabled && effects.length && effectsHaveHook(effects, 'skillEffect')) {
-      applySkillHook('skillEffect', effects, actx);
-    }
-    if ((cat === 1 || cat === 2) && target.traits?.length && (target.hp > 0 || (dealt > 0 && target.monsterId === 3847))) {
-      emit('afterHit', makeObservedContext(state, target, self, {
-        turnIndex: movedFirst ? 1 : 0,
+    if (self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(cat)) {
+      const on = cat === 4 ? 'foeStatus' : 'foeAttack';
+      const trigCtx = makeObservedContext(state, target, self, {
+        turnIndex: foeTurnIndex,
         move,
         side: foeIdx,
         dealt,
         strikeDamage: dealt,
         hit: true,
         crit: Boolean(act.crit),
-        movedFirst: !movedFirst,
-      }, data), target.traits);
+        movedFirst: foeMovedFirst,
+        observedEndSnapshots: evidenceEndSnaps,
+      }, data);
+      procTriggers(target, trigCtx, on);
+      procSpecTriggers(target, trigCtx, on);
+      runRegisteredSpecOpsForPhase(target, on === 'foeStatus' ? SPEC_OP_PHASES.FOE_STATUS : SPEC_OP_PHASES.FOE_ATTACK, trigCtx);
     }
+    if (!hitEffectsDisabled && (cat === 1 || cat === 2)) {
+      sateConsumeDustOnHit(self, move, noopLog);
+    }
+    if (!hitEffectsDisabled && effects.length && effectsHaveHook(effects, 'skillEffect')) {
+      applySkillHook('skillEffect', effects, actx);
+    }
+    // Generic zero-damage attack block resolution (e.g., 4766 武道 evolution / 4947 圣之道)
+    if ((cat === 1 || cat === 2) && dealt === 0 && target.hp > 0) {
+      const prevWd = target.traitState?.['wudao:state'];
+      const endWd = evidenceEndSnaps?.[foeIdx]?.traitState?.['wudao:state'];
+      const wudaoChangedOrUnknown = !prevWd || !endWd || prevWd.n !== endWd.n;
+      if (wudaoChangedOrUnknown) {
+        const blkCtx = makeObservedContext(state, target, self, {
+          turnIndex: foeTurnIndex,
+          move,
+          side: foeIdx,
+          dealt: 0,
+          crit: Boolean(act.crit),
+          movedFirst: foeMovedFirst,
+          observedEndSnapshots: evidenceEndSnaps,
+        }, data);
+        resolveObservedZeroDamageBlock(target, self, { state, crit: Boolean(act.crit), log: noopLog, ctx: blkCtx });
+      }
+    }
+    // (hit triggers run after afterAttack to match Seer ordering for 1322 vs 1232/2459)
     if (cat === 4 && target.hp > 0) {
-      procTriggers(target, makeObservedContext(state, target, self, {
-        turnIndex: movedFirst ? 1 : 0,
+      procStatOnOpponentStatus(target, move, makeObservedContext(state, target, self, {
+        turnIndex: foeTurnIndex,
         move,
         side: foeIdx,
-        movedFirst: !movedFirst,
-      }, data), 'foeStatus');
+        movedFirst: foeMovedFirst,
+        observedEndSnapshots: evidenceEndSnaps,
+      }, data));
+    }
+    if ((cat === 1 || cat === 2) && target.traits?.length) {
+      const received = makeObservedContext(state, target, self, {
+        turnIndex: foeTurnIndex,
+        move,
+        side: foeIdx,
+        dealt,
+        strikeDamage: dealt,
+        hit: true,
+        crit: Boolean(act.crit),
+        movedFirst: foeMovedFirst,
+        observedEndSnapshots: evidenceEndSnaps,
+      }, data);
+      if (dealt > 0) emit('onDamaged', received, target.traits);
+      if (target.hp > 0) {
+        emit('afterHit', received, target.traits);
+        if (dealt > 0) emit('afterDamage', received, target.traits);
+      } else if (dealt > 0 && target.monsterId === 3847) {
+        emit('afterHit', received, target.traits);
+      }
     }
     if (targetHpBefore > 0 && target.hp <= 0 && !survivedLethal && target.traits?.length) {
       emit('onKo', makeObservedContext(state, target, self, {side: foeIdx}, data), target.traits);
+      if (targetHpAfter === 0) target.hp = 0;
     }
+    if (self.hp > 0 && target.hp > 0) zhaoyunOnHitSkill(self, target, state, actx);
     if (!hitEffectsDisabled && effects.length) {
       applySkillHook('afterAttack', effects, actx);
-      // 1378 (e.g. 神明送葬): 50% all-stats +2 vs 3-turn stageVec. Under OBSERVED_DET_RAND it always misses the 50% roll;
-      // infer whether +2 actually rolled from observed stages so we don't leave a phantom stageVec aura.
-      if (effects.some(e => e.id === 1378)) {
-        const obsSt = act.attackerStages || observedTurn.endSnapshots?.[sIdx]?.stages;
-        if (obsSt) {
-          const atkDelta = Number(obsSt.atk ?? 0) - Number(preSelfStages.atk ?? 0);
-          const defDelta = Number(obsSt.def ?? 0) - Number(preSelfStages.def ?? 0);
-          const spAtkDelta = Number(obsSt.spAtk ?? obsSt.sp_atk ?? 0) - Number(preSelfStages.spAtk ?? 0);
-          const spDefDelta = Number(obsSt.spDef ?? obsSt.sp_def ?? 0) - Number(preSelfStages.spDef ?? 0);
-          if (Math.max(atkDelta, defDelta, spAtkDelta, spDefDelta) >= 2) {
-            self.effects = (self.effects || []).filter(e => !(e.id === 1378 && e.spec?.op === 'stageVec'));
-          }
-        }
-      }
+    }
+
+    if ((cat === 1 || cat === 2) && target.hp > 0 && target.effects?.length) {
+      const hitDefCtx = makeObservedContext(state, target, self, {
+        turnIndex: foeTurnIndex,
+        move,
+        side: foeIdx,
+        dealt,
+        strikeDamage: dealt,
+        hit: true,
+        crit: Boolean(act.crit),
+        movedFirst: foeMovedFirst,
+        observedEndSnapshots: evidenceEndSnaps,
+      }, data);
+      procTriggers(target, hitDefCtx, 'hit');
+      runRegisteredSpecOpsForPhase(target, SPEC_OP_PHASES.HIT, hitDefCtx);
+      tryHandle817OnAttacked(target, self, move, hitDefCtx);
+    }
+    if (self.effects?.length) {
+      procSkillAuras(self, actx, {phase: 'afterAttack'});
+      procDealtAuras(self, actx);
+      procAfterAttackSpecOps(self, target, actx, true);
+      runRegisteredSpecOpsForPhase(self, SPEC_OP_PHASES.AFTER_ATTACK, actx);
     }
     if (survivedLethal && !lethalTriggered[foeIdx]) {
       lethalTriggered[foeIdx] = true;
@@ -5194,15 +5482,41 @@ export function replayObservedTurn(state, observedTurn, data) {
     if (self.hp > 0 && self.traits?.length) {
       emit('afterSkill', actx, self.traits);
       mhwtOnAfterSkill(self, target, move, state, actx);
+      if (cat === 1 || cat === 2) emit('afterAttack', actx, self.traits);
     }
     if (self.hp > 0) {
       dispatchCarriedSkillHook('actionEnd', self, actx, data, getMoveById, parseEffects, SKILL_EFFECTS);
+      if (self.traits?.length) emit('actionEnd', actx, self.traits);
     }
+    if ((cat === 1 || cat === 2) && dealt > 0 && target.hp > 0 && self.hp > 0 && target.traits?.length && target.monsterId !== 3524) {
+      emit('afterFoeAction', makeObservedContext(state, target, self, {
+        turnIndex: foeTurnIndex,
+        move,
+        side: foeIdx,
+        dealt,
+        strikeDamage: dealt,
+        hit: true,
+        crit: Boolean(act.crit),
+        movedFirst: foeMovedFirst,
+        observedEndSnapshots: evidenceEndSnaps,
+      }, data), target.traits);
+    }
+    if (act.attackerHpAfter != null) {
+      const ahp = Math.max(0, Math.min(self.maxHp, Number(act.attackerHpAfter)));
+      lastObservedHp[sIdx] = ahp;
+      if (ahp > 0) self.hp = ahp;
+    }
+    if (targetHpAfter != null) {
+      lastObservedHp[foeIdx] = Math.max(0, Math.min(target.maxHp, targetHpAfter));
+    }
+    if (dealt > 0) roundDealtTo[foeIdx] += dealt;
+    delete self._actionSkillGateIds;
     benchSnap = syncBenchGuard(state, benchSnap, noopLog);
     tagObservedEffects(fs);
     // Execute mid-turn switches (expel / volt-switch / ejection) in chronological order after skill `ai`
     for (const sw of postSkillSwitches) {
       if (sw.afterSkillIndex !== ai) continue;
+      lastObservedHp[sw.side] = null;
       replayObservedSwitch(state, sw.side, sw.slot, {
         forced: Boolean(sw.forced),
         expelled: Boolean(sw.expelled),
@@ -5210,7 +5524,12 @@ export function replayObservedTurn(state, observedTurn, data) {
         maxHp: sw.maxHp,
         observedEndSnapshots: endSnaps,
       });
+      preRoundHp[sw.side] = fs[sw.side]?.hp ?? 0;
+      roundDealtTo[sw.side] = 0;
     }
+  }
+  for (let s = 0; s < 2; s++) {
+    if (lastObservedHp[s] === 0 && fs[s]) fs[s].hp = 0;
   }
 
   // 4) Fallback lethal-survive check for non-skill (pink/DoT) endure/rebirth observed in endSnapshots
@@ -5236,21 +5555,37 @@ export function replayObservedTurn(state, observedTurn, data) {
     const f = fs[s];
     if (!f || !f.traits?.length) continue;
     if (f.hp > 0 || f.monsterId === 3673) {
-      emit('battlePhaseEnd', makeObservedContext(state, f, fs[1 - s], {side: s, observedEndSnapshots: endSnaps}, data), f.traits);
+      emit('battlePhaseEnd', makeObservedContext(state, f, fs[1 - s], {side: s, observedEndSnapshots: evidenceEndSnaps}, data), f.traits);
     }
   }
   for (let s = 0; s < 2; s++) {
     const f = fs[s];
-    if (!f || f.hp <= 0 || !f.traits?.length) continue;
+    if (!f || f.hp <= 0) continue;
+    const foeTe = fs[1 - s];
+    const teCtx = makeObservedContext(state, f, foeTe, {side: s, observedEndSnapshots: evidenceEndSnaps}, data);
+    if (f.effects?.length) {
+      procTurnEndEffects(f, teCtx);
+      procTimedSpecEffects(f, teCtx, 'turnEnd');
+      proc1622TurnEnd(f, teCtx);
+      runRegisteredSpecOpsForPhase(f, SPEC_OP_PHASES.TURN_END, teCtx);
+    }
+    if (!f.traits?.length) continue;
     if (f.monsterId === 4500 && ((f.traitState?.['wuxin:scales']?.n ?? 0) & 1)) {
       const snap = observedTurn.endSnapshots?.[s];
       if (snap?.hasAuthSigns && !((snap.traitState?.['wuxin:scales']?.n ?? 0) & 1)) {
         f.traitState['wuxin:redPop'] = {k: 'mark', a: 1, p: 0, l: 0, b: 0, e: 0};
       }
     }
-    emit('turnEnd', makeObservedContext(state, f, fs[1 - s], {side: s, observedEndSnapshots: endSnaps}, data), f.traits);
+    emit('turnEnd', teCtx, f.traits);
+    const teamMembers = Array.isArray(state.teams?.[s]) ? state.teams[s] : [f];
+    for (const member of teamMembers) {
+      if (!member) continue;
+      dispatchCarriedSkillHook('turnEnd', member, teCtx, data, getMoveById, parseEffects, SKILL_EFFECTS);
+    }
   }
   benchSnap = syncBenchGuard(state, benchSnap, noopLog);
+  resolveChenlvTurnEnd(state, (f, foe) => makeObservedContext(state, f, foe, {observedEndSnapshots: evidenceEndSnaps}, data));
+  resolveBuwuTurnEnd(state, (f, foe) => makeObservedContext(state, f, foe, {observedEndSnapshots: evidenceEndSnaps}, data));
 
   // 6) Sync authoritative end-of-turn HP/stages/shield/barrier/statuses BEFORE round-end tick
   for (let s = 0; s < 2; s++) {
@@ -5266,32 +5601,80 @@ export function replayObservedTurn(state, observedTurn, data) {
     const ss = state.sideState?.[s];
     if (ss?.foeNoDmgStatusTurns > 0 && ss.foeNoDmgStatusTurns <= foeNoDmgPreRound[s]) ss.foeNoDmgStatusTurns -= 1;
   }
+  // Guard status duration conversion ticks against live snapshot turn-count offsets and item cures:
+  // when evidence snapshots are available, only let an `onEnd` conversion (ice->frostbite, infect->poison,
+  // ash->burn) fire if the converted status actually appears in the authoritative end-of-turn snapshot.
+  const ON_END_CONVERT_TARGET = { infect: 1, ice: 2, ash: 3 };
+  if (evidenceEndSnaps) {
+    for (let s = 0; s < 2; s++) {
+      const f = fs[s];
+      const snapSt = evidenceEndSnaps[s]?.statuses;
+      if (!f || !Array.isArray(f.statuses) || !Array.isArray(snapSt)) continue;
+      const endIds = new Set(snapSt.map(st => Number(st.id)));
+      for (const st of f.statuses) {
+        const onEnd = STATUS_DEFS[st.id]?.onEnd;
+        const convId = onEnd ? ON_END_CONVERT_TARGET[onEnd] : null;
+        if (convId != null && st.turns != null && st.turns <= 1) {
+          if (!endIds.has(convId)) st._skipTickRound = state.round;
+        }
+      }
+    }
+  }
+  tickStatusDurations(fs, {
+    damage: applyObservedTimingDamage,
+    heal: applyObservedTimingHeal,
+    applyPink: (_who, amt) => Math.max(0, Math.floor(amt)),
+    round: state.round,
+    random: OBSERVED_DET_RAND,
+    log: noopLog,
+    canStage: (f, delta) => {
+      const fIdx = fs.indexOf(f);
+      if (fIdx < 0) return canApplyStageChange(f, delta);
+      const oppIdx = 1 - fIdx;
+      if (delta < 0 && !isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'statDown')) return true;
+      return canApplyStageChange(f, delta)
+        && (delta >= 0 || !traitBlocks(f, fs[oppIdx], state, 'statDown', undefined, OBSERVED_DET_RAND, turnInfoFor(state, f)))
+        && (delta <= 0 || !traitBlocksFoeStatUp(fs[oppIdx], f, state));
+    },
+    blocksStatus: (f, id) => {
+      const fIdx = fs.indexOf(f);
+      if (fIdx < 0) return false;
+      const oppIdx = 1 - fIdx;
+      if (!isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'status')) return false;
+      return traitBlocks(f, fs[oppIdx], state, 'status', id, OBSERVED_DET_RAND, turnInfoFor(state, f));
+    },
+  });
   tickRoundEffects(fs, noopLog);
   tickGuardTimers(fs, noopLog);
   tickUncertainties(state);
   syncShenhunStatusFlags(state);
-  for (let s = 0; s < 2; s++) {
-    const f = fs[s];
-    const foe = fs[1 - s];
-    if (!f || f.hp <= 0 || !foe || foe.hp <= 0) continue;
-    const notKoDrops = (f.effects || []).filter(e => e.kind === 'pending' && e.spec?.op === 'notKoStatDownOrSwitchBlock');
-    for (const p of notKoDrops) {
-      if (foe !== p.spec.target) continue;
-      const actCtx = makeObservedContext(state, f, foe, {side: s}, data);
-      if ((!actCtx.canStage(foe, p.spec.delta) || actCtx.blocksStatDown?.(foe)) && p.spec.switchBlockTurns > 0) {
-        foe.effects.push({
-          id: p.id, kind: 'turn', turns: p.spec.switchBlockTurns, hits: null, shield: null,
-          bind: 'foe', spec: {op: 'switchBlock'},
-        });
-      }
+  resolvePendingNotKoStatDrops(
+    state,
+    fs,
+    fs,
+    createSkillActionContextFactory(state, noopLog, null, data, {observed: true, observedEndSnapshots: evidenceEndSnaps}),
+    noopLog,
+  );
+  clearPendingEffects(fs);
+  // Keep authoritative end-of-turn stages/HP if snapshots were supplied (live hydration mode).
+  if (endSnaps) {
+    for (let s = 0; s < 2; s++) {
+      syncObservedSnapshotToFighter(fs[s], endSnaps[s], {syncEffects: false});
     }
   }
-  clearPendingEffects(fs);
 
   // 8) Merge authoritative server effects (e.g. id:48 status immunity, sign counters) AFTER tick
   for (let s = 0; s < 2; s++) {
     const snap = observedTurn.endSnapshots?.[s];
     syncObservedSnapshotToFighter(fs[s], snap, {syncEffects: true});
+    if (snap?.authSideState && snap.hp > 0 && Array.isArray(state.sideState)) {
+      state.sideState[s] ??= {};
+      const authXin = snap.authSideState.xinMarkTurns;
+      if (authXin != null && (authXin > 0 || state.sideState[s].xinMarkGrantRound !== state.round)) {
+        state.sideState[s].xinMarkTurns = authXin;
+        if (authXin <= 0) delete state.sideState[s].xinMarkGrantRound;
+      }
+    }
     if (Array.isArray(snap?.teamTraitPatches) && Array.isArray(state.teams?.[s])) {
       for (const patch of snap.teamTraitPatches) {
         const mate = state.teams[s].find(m => m && m.monsterId === patch.monsterId);

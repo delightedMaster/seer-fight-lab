@@ -1,6 +1,6 @@
-// Meta Batch 13 skill SideEffects (8 effects; #4358 杰特洛 1140/2349/547/1953/1773/1772 -> simulator/spirits/4358-jieteluo.mjs):
+// Meta Batch 13 skill SideEffects (7 effects; #4358 杰特洛 1140/2349/547/1953/1773/1772 -> simulator/spirits/4358-jieteluo.mjs):
 // #3886 冰魄·柯尔德 (7): 2265, 2268, 1482, 2143, 2266, 914, 1478
-// #3507 冥王·苍月影 (1): 1980
+// (#3507 冥王·苍月影 1980 -> simulator/spirits/3507-cangyueying.mjs)
 import {
   STAT_KEYS,
   addStage,
@@ -24,8 +24,6 @@ export const META_BATCH13_SHAPES = {
   2266: 'p',    // 为对手附加自身攻击值{0}%的肃霜之禁 (37810: [15])
   914:  'Dtc',  // 若对手处于{0}状态则{1}回合内{2}%令对手使用的技能无效 (37810: [5, 1, 100])
   1478: 't',    // 下{0}回合令对手无法主动切换精灵 (26781: [2])
-  // #3507 冥王·苍月影 (1)
-  1980: 'nt',   // 造成的攻击伤害若低于{0}则{1}回合内免疫并反弹自身受到的异常状态 (36574: [280, 2])
 };
 
 const eng = (idx) => engineStatusFromClient(idx);
@@ -206,23 +204,6 @@ function createMetaBatch13Effects(h = null) {
       c.log?.(`${c.target.name} ${turns} 回合内无法主动切换精灵`);
       return true;
     }, '令对手无法主动切换精灵'),
-
-    // ==================== #3507 冥王·苍月影 (1) ====================
-
-    // 1980: 造成的攻击伤害若低于{0}则{1}回合内免疫并反弹自身受到的异常状态
-    // Attack damage is read from `c.dealt` (same field as 1843-style thresholds in
-    // conditional-triggered.mjs / meta-batch10a.mjs).
-    1980: after((c, a) => {
-      if (!c.self || c.hit === false) return false;
-      const dealt = c.dealt ?? c.attackDamage ?? 0;
-      if (!(dealt < a[0])) return false;
-      grantTurnEffect(h, c.self, 191, a[1], {
-        reflectStatus: true,
-        spec: {op: 'reflectStatus'},
-      });
-      c.log?.(`${c.self.name} 造成的攻击伤害低于 ${a[0]}，${a[1]} 回合内免疫并反弹受到的异常状态`);
-      return true;
-    }, '低伤免疫并反弹异常状态'),
   };
 }
 

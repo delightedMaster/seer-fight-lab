@@ -189,14 +189,16 @@ export const dilu4903 = defineSpirit({
     },
 
     diluAfterAttack(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
+      if (ctx.approx || !ctx.foe) return false;
       const st = ensureTraitState(ctx.self);
       const round = ctx.state?.round ?? 0;
       if (ctx.dealt > 300) {
         st['dilu:highDmg'] = { k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0 };
-        const amt = Math.floor(ctx.foe.maxHp / 3);
-        drainFrom(ctx, ctx.foe, amt, 'percent');
-      } else if (ctx.dealt === 0 && ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp) {
+        if (ctx.foe.hp > 0) {
+          const amt = Math.floor(ctx.foe.maxHp / 3);
+          drainFrom(ctx, ctx.foe, amt, 'percent');
+        }
+      } else if (ctx.foe.hp > 0 && ctx.dealt === 0 && ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp) {
         const foeHp = ctx.foe.hp;
         const { removed: d } = drainFrom(ctx, ctx.foe, foeHp, 'percent');
         ctx.log(`${ctx.self.name} 低血 0 攻伤触发反吸对手当前体力 100%（造成 ${d} 点百分比伤害）`);

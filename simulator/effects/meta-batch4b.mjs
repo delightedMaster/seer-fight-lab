@@ -1,6 +1,7 @@
 // Meta Top 30 Batch 4B skill SideEffects:
 // 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
 import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, devilCurseLayers, addDevilCurse} from './ops.mjs';
 export {devilCurseLayers, addDevilCurse};
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
@@ -115,7 +116,18 @@ export function buildMetaBatch4B(h) {
       h.grantTurn(c.self, 1300, a[0], {spec: {op: 'onHighHitStatusOrClear', thresh: a[2], count: a[3]}});
     }),
     1302: after((c, a) => {
-      if (roll(c, a[1])) {
+      const falseOps = [{fighter: c.self, delta: a[0]}];
+      if (c.target?.stages) {
+        for (const k of STAT_KEYS) {
+          const pos = Number(c.target.stages[k] ?? 0);
+          if (pos > 0) {
+            falseOps.push({fighter: c.target, delta: -pos, keys: [k]});
+            falseOps.push({fighter: c.self, delta: pos, keys: [k]});
+          }
+        }
+      }
+      const doubled = reconcileObservedStageRoll(c, a[1], [{fighter: c.self, delta: a[0] * 2}], falseOps);
+      if (doubled) {
         h.buffAll(c, a[0] * 2, c.self);
       } else {
         h.buffAll(c, a[0], c.self);
@@ -221,7 +233,7 @@ export function buildMetaBatch4B(h) {
     }),
     // =================== 镇世神岳·玄武 (4995) ===================
     165: after((c, a) => {
-      h.grantTurn(c.self, 165, a[0], {spec: {op: 'turnEndDefBuff', delta: a[1]}});
+      h.turnAura(c, 165, a[0], {op: 'stageVec', vec: [0, a[1], 0, a[1], 0, 0]});
     }),
     1119: {
       hooks: ['skillEffect'],

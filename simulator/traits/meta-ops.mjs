@@ -1,5 +1,6 @@
 // Meta Top 20 Batch 1 soul primitives & predicates (圣甲·盖亚 410, 艾夏拉 959, 伽玛星魂 1959, 柯尔霍德 2150).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {clearStageSign, applyChanneledDamage, clearMoveSlotsPp, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 
@@ -109,13 +110,8 @@ export function installMetaPrimitives(PRIMITIVES) {
     inkalosHitCounter(_node, ctx) {
       if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
       const dealt = ctx.dealt ?? 0;
-      const pool = STAT_KEYS.slice();
-      const pick3 = [];
-      for (let i = 0; i < 3 && pool.length; i++) {
-        const j = Math.floor(ctx.random() * pool.length);
-        pick3.push(pool.splice(j, 1)[0]);
-      }
       if (dealt < 280) {
+        const pick3 = pickObservedStageKeys(ctx, ctx.self, STAT_KEYS, 3, 1);
         for (const k of pick3) addStage(ctx.self, k, 1);
         const avail = (ctx.foe.moves || []).filter(m => m.pp > 0);
         if (avail.length) {
@@ -126,6 +122,7 @@ export function installMetaPrimitives(PRIMITIVES) {
         return true;
       }
       if (dealt > 280) {
+        const pick3 = pickObservedStageKeys(ctx, ctx.foe, STAT_KEYS, 3, -1);
         for (const k of pick3) {
           if (ctx.canStage?.(ctx.foe, -1) !== false) addStage(ctx.foe, k, -1);
         }

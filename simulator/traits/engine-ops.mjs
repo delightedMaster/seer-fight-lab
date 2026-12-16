@@ -2,6 +2,7 @@
 // (rebirth, lethal-hit survival, heal block, timed shields, skill lockout, flags, power edits).
 // Registered into PRIMITIVES / PREDICATES by install* so primitives.mjs / predicates.mjs stay small.
 import {clearStageSign, addStage, STAT_KEYS} from '../effects/ops.mjs';
+import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {STATUS_DEFS} from '../statuses.mjs';
 import {bothDefenseValue} from './damage-r2-ops.mjs'; // batch 29 r2 (foe defence sum for fixed damage)
 
@@ -224,7 +225,7 @@ export function installEnginePrimitives(PRIMITIVES) {
     randomStage(node, ctx) {
       if (ctx.approx) return false;
       const fighter = node.target === 'foe' ? ctx.foe : ctx.self;
-      const keys = pickDistinct(STAT_KEYS, node.count, ctx.random);
+      const keys = pickObservedStageKeys(ctx, fighter, STAT_KEYS, node.count, node.delta);
       let changed = false;
       for (const key of keys) {
         if (node.delta < 0 && (!ctx.canStage(fighter, node.delta) || ctx.blocksStatDown?.(fighter))) continue;
@@ -240,7 +241,7 @@ export function installEnginePrimitives(PRIMITIVES) {
     // A stat the foe cannot lower (immunity) is skipped on both sides.
     randomMirror(node, ctx) {
       if (ctx.approx) return false;
-      const keys = pickDistinct(STAT_KEYS, node.count, ctx.random);
+      const keys = pickObservedStageKeys(ctx, ctx.foe, STAT_KEYS, node.count, node.delta, {pairedTarget: ctx.self, pairedDelta: -node.delta});
       let changed = false;
       for (const key of keys) {
         if (node.delta < 0 && (!ctx.canStage(ctx.foe, node.delta) || ctx.blocksStatDown?.(ctx.foe))) continue;

@@ -118,3 +118,12 @@ export {
   normalizeWorldWeights,
   weightedAverageWorlds,
 } from './worldline.mjs';
+
+export {
+  pickDistinct,
+  observedStageSnapshot,
+  pickObservedStageKeys,
+  reconcileObservedStageRoll,
+  reconcileObservedBinaryCondition,
+  reconcileObservedHpCondition,
+} from './observed-reconcile.mjs';

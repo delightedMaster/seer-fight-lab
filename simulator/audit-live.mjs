@@ -288,7 +288,12 @@ function runLiveAudit(opts) {
               round: obsInput.round,
               switches: obsInput.switches,
               skills: obsInput.skills,
+              postSkillSwitches: obsInput.postSkillSwitches,
+              itemSides: obsInput.itemSides,
               endSnapshots: null,
+              // Keep read-only evidence for probabilistic aura reconciliation without
+              // allowing the probe to overwrite its simulated stages/HP from snapshots.
+              evidenceEndSnapshots: obsInput.endSnapshots,
               lockedBenchSlots: obsInput.lockedBenchSlots,
             };
             try {

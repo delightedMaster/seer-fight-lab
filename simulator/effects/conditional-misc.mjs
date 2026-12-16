@@ -13,6 +13,7 @@
 //  - 1086: outgoing multiplier while the user's HP is below the foe's (read at the strike, like 1360).
 import {applyOutgoingAmp} from './ops.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
+import {reconcileObservedHpCondition} from '../kernel/observed-reconcile.mjs';
 
 export const MISC_SHAPES = {
   1014: 'df', 893: 'd', 1397: 'df', 1326: 'd', 1910: 'd', 760: '', 795: 'pp', 1086: 'p',
@@ -25,9 +26,18 @@ export function buildConditionalMisc(h) {
   const allDoubled = (id, cond) => defs.set(id, {hooks: ['afterAttack'], label: '全属性变化', apply(c, a) {
     return h.buffAll(c, a[0] * (cond(c, a) ? 2 : 1), c.self);
   }});
-  allDoubled(1014, (c, a) => c.self.hp > c.self.maxHp / a[1]);
-  allDoubled(893, c => c.self.hp === c.self.maxHp);
-  allDoubled(1397, (c, a) => c.self.hp < c.self.maxHp / a[1]);
+  const allDoubledHp = (id, hpPred) => defs.set(id, {hooks: ['afterAttack'], label: '全属性变化', apply(c, a) {
+    const doubled = reconcileObservedHpCondition(
+      c,
+      (sh, th) => hpPred(sh, th, c, a),
+      [{fighter: c.self, delta: a[0] * 2}],
+      [{fighter: c.self, delta: a[0]}],
+    );
+    return h.buffAll(c, a[0] * (doubled ? 2 : 1), c.self);
+  }});
+  allDoubledHp(1014, (sh, _th, c, a) => sh > c.self.maxHp / a[1]);
+  allDoubledHp(893, (sh, _th, c) => sh === c.self.maxHp);
+  allDoubledHp(1397, (sh, _th, c, a) => sh < c.self.maxHp / a[1]);
   allDoubled(1326, c => c.self.shield > 0);
   allDoubled(1910, c => c.self.barrier > 0);
 

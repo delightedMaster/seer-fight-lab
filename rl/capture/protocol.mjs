@@ -85,6 +85,7 @@ export const ABSENCE_CLEARED_TRAIT_KEYS = [
   'counter:huanggu',
   'counter:starDial',
   'counter:chenlv',
+  'ds:compute',
 ];
 
 const SHENHUN_BIT_ITEMS = [
@@ -663,8 +664,17 @@ export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAll
     }
     const prevZyLd = fighter.monsterId === 4421 ? Number(fighter.traitState?.['zy:ld']?.n ?? 0) : 0;
     for (const [tk, tv] of Object.entries(traitState)) {
-      fighter.traitState[tk] = structuredClone(tv);
-      fighter._serverTs[tk] = structuredClone(tv);
+      if (tk === 'wudao:state' && fighter.traitState?.[tk]) {
+        const prev = fighter.traitState[tk];
+        const evolvedInLive = prev.n !== tv.n;
+        const nextB = evolvedInLive ? Math.max(0, (prev.b ?? 0) - 1) : (prev.b ?? 0);
+        const merged = { ...structuredClone(tv), b: nextB, l: prev.l ?? 0, steps: prev.steps ?? 0 };
+        fighter.traitState[tk] = merged;
+        fighter._serverTs[tk] = structuredClone(tv);
+      } else {
+        fighter.traitState[tk] = structuredClone(tv);
+        fighter._serverTs[tk] = structuredClone(tv);
+      }
       fighter._serverClearedTraitKeys.delete(tk);
     }
     if (fighter.monsterId === 4421) {

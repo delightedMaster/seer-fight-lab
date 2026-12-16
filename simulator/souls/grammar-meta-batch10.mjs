@@ -1,9 +1,10 @@
 // Meta Batch 10 soul compiler (Core +4, Sparring +3):
 import {registerSoulCompiler} from './compiler-registry.mjs';
-// 圣灵谱尼 (5000 / effectIcon:753), 光之惩戒·英卡洛斯 (3577 / effectIcon:881),
+// 圣灵谱尼 (5000 / effectIcon:753),
 // 启灵元神 (3986 / effectIcon:1246), 玛洛迪斯 (3739 / effectIcon:1017),
 // 讳迹·米修莉 (4808 / effectIcon:1999), 洪荒·列奥尼达进阶 (4125 / effectIcon:2051),
 // 圣光格劳瑞进阶 (4004 / effectIcon:2121).
+// (#3577 光之惩戒·英卡洛斯 -> simulator/spirits/3577-guangtang-inkalos.mjs)
 
 function compilePuni5000(text) {
   if (!text.includes('虚无：') || !text.includes('轮回') || !text.includes('圣洁') || !text.includes('永恒：')) return null;
@@ -18,23 +19,6 @@ function compilePuni5000(text) {
       {hook: 'turnStart', op: 'puniTurnStart'},
       {hook: 'onDamaged', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'puniOnDamaged'}]},
       {hook: 'battlePhaseEnd', op: 'puniBattlePhaseEnd'},
-    ],
-  };
-}
-
-function compileGuangtang3577(text) {
-  if (!text.includes('光之惩戒形态') || !text.includes('圣光祝福')) return null;
-  return {
-    supported: true,
-    families: ['meta-guangtang-3577'],
-    assumptions: [
-      '光之惩戒·英卡洛斯（881）：开战进入光之惩戒形态；自身攻击结束时，伤害>280则附敌1/3最大体力粉伤且令敌下回合属性技无效，伤害<280则吸敌1/3最大体力且下回合攻技必暴；首次受致死伤获圣光祝福',
-    ],
-    rules: [
-      {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangPriority'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangModifyOutgoing'}]},
-      {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangAfterSkill'}]},
-      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangBattlePhaseEnd'}]},
     ],
   };
 }
@@ -130,7 +114,6 @@ function compileGelaorui4004(text) {
 export function compileMetaBatch10Soul(text) {
   return (
     compilePuni5000(text)
-    ?? compileGuangtang3577(text)
     ?? compileQiling3986(text)
     ?? compileMaluodisi3739(text)
     ?? compileMixiuli4808(text)

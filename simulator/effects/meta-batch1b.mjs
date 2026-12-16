@@ -1,5 +1,6 @@
 // Meta Top 20 Batch 1B skill SideEffects (战之狂热·英卡洛斯 3586, 圣光灵神 3311, 乔列尼德 3524).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {
   STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage, drainFrom,
 } from './ops.mjs';
@@ -414,7 +415,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     // 5层 光辉审判 (125 [2,250], 626 [1,1]): 2回合被攻击伤害上限250 + 随机1项能力+1
     if (layers >= 5) {
       h.grantTurn(c.self, 125, 2, {spec: {op: 'incoming', kind: 'attack', cap: 250}});
-      const [pickedStat] = h.pickSome(STAT_KEYS, 1, c.random);
+      const [pickedStat] = pickObservedStageKeys(c, c.self, STAT_KEYS, 1, 1);
       if (pickedStat) {
         addStage(c.self, pickedStat, 1);
         c.log(`${c.self.name} 的 1 项能力变化 +1`);

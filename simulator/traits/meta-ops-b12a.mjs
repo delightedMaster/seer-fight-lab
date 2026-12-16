@@ -8,8 +8,8 @@ registerStayStateKeys([
 ]);
 // 1. #4749 对神兵器肯扎特 (effectIcon:1953)
 // 2. #3291 瀚宇星皇 (effectIcon:622)
-// 3. #4732 闪光皮神 (effectIcon:1930)
-// 4. #4942 极度冰凌·阿克希亚 (effectIcon:2141)
+// 3. #4942 极度冰凌·阿克希亚 (effectIcon:2141)
+// (#4732 闪光皮神 -> simulator/spirits/4732-pishen.mjs)
 import {
   STAT_KEYS,
   addStage,
@@ -863,150 +863,7 @@ export function triggerXinghuangFury(self, target, move, state, data, opts = {})
   return {triggered: true, chance, dealt, killed, furyId};
 }
 
-// ==================== 3. #4732 闪光皮神 (effectIcon:1930) ====================
-
-export function isPishenFighter(fighter) {
-  return hasTraitOp(fighter, 'pishenBattleStart')
-    || hasTraitOp(fighter, 'pishenModifyOutgoing')
-    || (fighter?.monsterId === 4732 && fighter?.soul?.id === 'effectIcon:1930');
-}
-
-/**
- * 统计己方其他存活精灵带来的增伤/减伤/吸血百分比总和（boss有效）：
- * 常规队友 +5%/只（常规5只最高 25%）；皮皮 +10%、比波 +11%、波克尔 +12%。
- */
-export function pishenAliveAlliesBonusPct(self, state = null) {
-  if (!self || !state) return 0;
-  const side = findSide(state, self);
-  if (side < 0 || !Array.isArray(state.teams?.[side])) return 0;
-  let sum = 0;
-  for (const m of state.teams[side]) {
-    if (!m || m === self || m.hp <= 0) continue;
-    if (m.monsterId === 10 || m.monsterId === 3295 || m.name === '皮皮') sum += 10;
-    else if (m.monsterId === 11 || m.name === '比波') sum += 11;
-    else if (m.monsterId === 12 || m.name === '波克尔') sum += 12;
-    else sum += 5;
-  }
-  return sum;
-}
-
-export function pishenFeathersOf(state, side) {
-  return state?.sideState?.[side]?.pishenFeathers ?? 0;
-}
-
-export function pishenBattleStart(...args) {
-  const {ctx, self} = resolveArgs(...args);
-  const state = ctx?.state ?? null;
-  if (!self || !state || !isPvp(ctx, state)) return false;
-  if (ctx?.approx) return false;
-  const side = findSide(state, self);
-  if (side < 0) return false;
-  const ss = ensureSideState(state, side);
-  ss.pishenFeathers = 7;
-  ss.pishenFeathersInit = true;
-  ctx?.log?.(`${self.name} 战斗开始获得 7 片神羽`);
-  return true;
-}
-
-export function pishenModifyOutgoing(...args) {
-  const {ctx, self} = resolveArgs(...args);
-  if (!ctx || !self || !isAttackMove(ctx)) return false;
-  const pct = pishenAliveAlliesBonusPct(self, ctx.state);
-  if (!(pct > 0)) return false;
-  ensureOutgoingMul(ctx);
-  applyOutgoingAmp(ctx, pct, {extra: true});
-  return true;
-}
-
-export function pishenModifyIncoming(...args) {
-  const {ctx, self} = resolveArgs(...args);
-  if (!ctx || !self || !isAttackMove(ctx)) return false;
-  const pct = pishenAliveAlliesBonusPct(self, ctx.state);
-  if (!(pct > 0)) return false;
-  ctx.incomingMul = (typeof ctx.incomingMul === 'number' ? ctx.incomingMul : 1) * Math.max(0, 1 - pct / 100);
-  return true;
-}
-
-export function pishenAfterSkill(...args) {
-  const {ctx, self, foe} = resolveArgs(...args);
-  if (!ctx) return false;
-  const selfReal = self ?? ctx.attacker ?? ctx.self ?? null;
-  const foeReal = foe ?? getFoe(ctx) ?? ctx.defender ?? null;
-  if (!selfReal || !isAttackMove(ctx)) return false;
-
-  let fired = false;
-  // ① 红伤吸血（boss有效）：floor(dealt * sumPct / 100)
-  const dealt = ctx.dealt ?? 0;
-  const pct = pishenAliveAlliesBonusPct(selfReal, ctx.state);
-  if (dealt > 0 && pct > 0 && selfReal.hp > 0) {
-    const healAmt = Math.floor((dealt * pct) / 100);
-    if (healAmt > 0) {
-      const gained = safeHeal(ctx, selfReal, healAmt);
-      if (gained > 0) ctx.log?.(`${selfReal.name} 魂印吸取恢复 ${gained} 点体力`);
-      fired = true;
-    }
-  }
-
-  // ② 神羽为 0 且为攻击技能，命中后 100% 令对手睡眠 (status 8)（PvP）
-  const state = ctx.state ?? null;
-  if (isPvp(ctx, state) && ctx.hit !== false && foeReal && foeReal.hp > 0) {
-    const side = findSide(state, selfReal);
-    const ss = side >= 0 ? state?.sideState?.[side] : null;
-    if (ss && ss.pishenFeathersInit && (ss.pishenFeathers ?? 0) === 0) {
-      const sleepId = 8;
-      if (!ctx.blocksStatus?.(foeReal, sleepId)) {
-        const res = applyStatusResult(foeReal, sleepId, null, ctx.log ?? (() => {}), selfReal, ctx.random ?? Math.random);
-        if (res?.succeeded) fired = true;
-      } else {
-        ctx.log?.(`${foeReal.name} 免疫异常，${STATUS_DEFS[sleepId]?.name ?? '睡眠'}未生效`);
-      }
-    }
-  }
-  return fired;
-}
-
-export function pishenTurnEnd(...args) {
-  const {ctx, self} = resolveArgs(...args);
-  const state = ctx?.state ?? null;
-  if (!self || self.hp <= 0 || !state || !isPvp(ctx, state)) return false;
-  if (ctx?.approx) return false;
-  const side = findSide(state, self);
-  if (side < 0) return false;
-  const feathers = pishenFeathersOf(state, side);
-  if (!(feathers > 0)) return false;
-  const gained = safeHeal(ctx, self, 50 * feathers);
-  if (gained > 0) ctx?.log?.(`${self.name} 凭借 ${feathers} 片神羽恢复 ${gained} 点体力`);
-  return gained > 0;
-}
-
-/**
- * 闪光皮神场下神羽救援（回合结束阶段由 engine.mjs 调用）：
- * 若己方背包有皮神存活且不在场，且在场队友 0 < active.hp < active.maxHp / 2 且 active.hp < ppi.hp 且 feathers >= 1，
- * 消耗 1 片神羽将 active.hp 直接增至 Math.min(active.maxHp, ppi.hp)（无视禁疗/减疗）。
- */
-export function runPishenBenchFeatherRescue(state, side, log = null) {
-  if (!state || side < 0 || side > 1 || !isPvp(null, state)) return false;
-  const ss = state.sideState?.[side];
-  const feathers = ss?.pishenFeathers ?? 0;
-  if (feathers < 1) return false;
-
-  const active = state.fighters?.[side];
-  if (!active || active.hp <= 0) return false;
-  const team = state.teams?.[side];
-  if (!Array.isArray(team)) return false;
-
-  const ppi = team.find((m) => m && m !== active && m.hp > 0 && isPishenFighter(m));
-  if (!ppi) return false;
-
-  if (active.hp * 2 >= active.maxHp || active.hp >= ppi.hp) return false;
-
-  ss.pishenFeathers = feathers - 1;
-  const targetHp = Math.min(effectiveMaxHpOf(active), ppi.hp);
-  const gain = Math.max(0, targetHp - active.hp);
-  active.hp = targetHp;
-  log?.(`${ppi.name} 消耗 1 片神羽（剩余 ${ss.pishenFeathers}），将 ${active.name} 体力直接增加至 ${active.hp}（+${gain}，无视禁疗/减疗）`);
-  return true;
-}
+// (#4732 闪光皮神 -> simulator/spirits/4732-pishen.mjs)
 
 // ==================== 4. #4942 极度冰凌·阿克希亚 (effectIcon:2141) ====================
 
@@ -1211,12 +1068,6 @@ export const META_B12A_PRIMITIVES = {
   xinghuangModifyIncoming: wrap(xinghuangModifyIncoming),
   xinghuangModifyOutgoing: wrap(xinghuangModifyOutgoing),
   xinghuangPriority: wrap(xinghuangPriority),
-  // #4732 闪光皮神 (1930)
-  pishenBattleStart: wrap(pishenBattleStart),
-  pishenModifyOutgoing: wrap(pishenModifyOutgoing),
-  pishenModifyIncoming: wrap(pishenModifyIncoming),
-  pishenAfterSkill: wrap(pishenAfterSkill),
-  pishenTurnEnd: wrap(pishenTurnEnd),
   // #4942 极度冰凌·阿克希亚 (2141)
   akeTurnStart: wrap(akeTurnStart),
   akeModifyOutgoing: wrap(akeModifyOutgoing),

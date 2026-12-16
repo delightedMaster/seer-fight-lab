@@ -169,6 +169,16 @@ export function foeReductionAuraMul(auraEntries) {
  * Execute the 11-phase attack red-damage pipeline against `target`.
  * Returns `{amount, preShieldAmount, blocked, canReflect, critReflected, phases}` before HP loss.
  */
+export function resolveObservedZeroDamageBlock(target, attacker, { state, crit = false, log = () => {}, ctx = null } = {}) {
+  return resolveGaiaWudaoBlock(target, attacker, 1, {
+    state,
+    crit: Boolean(crit),
+    canReflect: false,
+    log,
+    ctx,
+  });
+}
+
 export function runAttackDamagePipeline({
   baseAmount,
   self,

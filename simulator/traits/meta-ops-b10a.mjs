@@ -5,10 +5,9 @@ export {effectiveMaxHpOf};
 
 registerStayStateKeys([
   'puniElemNullFoe', 'puniXuwu', 'puniAlwaysFirstRound', 'puniSamsaraArmedRound', 'puni1240Charges', 'puni1240Denom',
-  'gtBlessAtkHits', 'gtFoeStatusBlockRound', 'gtNextCritRound', 'gtBlessArmedRound',
 ]);
 // #5000 圣灵谱尼 (effectIcon:753)
-// #3577 光之惩戒·英卡洛斯 (effectIcon:881)
+// #3577 光之惩戒·英卡洛斯 -> simulator/spirits/3577-guangtang-inkalos.mjs
 // #3986 启灵元神 (effectIcon:1246)
 // #3739 玛洛迪斯 (effectIcon:1017)
 import {
@@ -187,64 +186,6 @@ export function puniResolveSamsaraTurnEnd(fighter, state, log) {
   }
   log?.(`${fighter.name}「轮回」结算：恢复至本回合初始体力（${fighter.hp}/${fighter.maxHp}）、PP 与能力等级`);
   return true;
-}
-
-// ==================== 2) #3577 光之惩戒·英卡洛斯 (effectIcon:881) ====================
-
-export function hasGuangtangSoul(fighter) {
-  return hasTraitOp(fighter, 'guangtangPriority');
-}
-
-/** 常驻免疫能力下降（PvP）。 */
-export function guangtangBlocksStatDown(fighter, state = null) {
-  return (state?.boss ?? 0) === 0 && hasGuangtangSoul(fighter);
-}
-
-/** 攻击克制倍数下限为 2（PvP）。 */
-export function guangtangMinTypeMultiplier(attacker, state) {
-  if ((state?.boss ?? 0) !== 0 || !hasGuangtangSoul(attacker)) return null;
-  return 2;
-}
-
-/** 圣光庇佑免死（PvP，仅战斗阶段有效，每场 1 次，触发当回合内多次致死均锁 1 血）。 */
-export function guangtangTryHolyBlessingSurvive(fighter, state, inBattlePhase, log) {
-  if (!fighter || (state?.boss ?? 0) !== 0 || !inBattlePhase || !hasGuangtangSoul(fighter)) return false;
-  const ts = ensureTs(fighter);
-  const round = state?.round ?? 0;
-  if (ts.gtBlessArmedRound === round) {
-    fighter.hp = 1;
-    log?.(`${fighter.name} 圣光庇佑本回合持续生效，保留 1 点体力`);
-    return true;
-  }
-  if (!ts.gtBlessUsed) {
-    ts.gtBlessUsed = true;
-    ts.gtBlessArmedRound = round;
-    fighter.hp = 1;
-    log?.(`${fighter.name} 触发圣光庇佑，受致命伤害保留 1 点体力`);
-    return true;
-  }
-  return false;
-}
-
-/** 对手（光螳螂）上回合 >280 红伤令己方本回合属性技能无效。 */
-export function guangtangFoeStatusBlocked(_actor, opponent, state) {
-  if (!opponent?.traitState || state?.round == null) return false;
-  return opponent.traitState.gtFoeStatusBlockRound === state.round;
-}
-
-/** 光螳螂上回合 <280 红伤令本回合攻击必定致命一击。 */
-export function guangtangHasNextCrit(attacker, state) {
-  if (!attacker?.traitState || state?.round == null) return false;
-  return attacker.traitState.gtNextCritRound === state.round;
-}
-
-/** 离场清除光螳螂在场增益与封属标记。 */
-export function guangtangClearOnLeave(fighter) {
-  if (!fighter?.traitState) return;
-  delete fighter.traitState.gtBlessAtkHits;
-  delete fighter.traitState.gtFoeStatusBlockRound;
-  delete fighter.traitState.gtNextCritRound;
-  delete fighter.traitState.gtBlessArmedRound;
 }
 
 // ==================== 3) #3986 启灵元神 (effectIcon:1246) ====================
@@ -731,101 +672,6 @@ export const META_B10A_PRIMITIVES = {
     },
   },
 
-  // ---------- #3577 光之惩戒·英卡洛斯 ----------
-  guangtangPriority: {
-    apply(_node, ctx) {
-      if (!ctx.self) return false;
-      ctx.priorityAdd = (ctx.priorityAdd ?? 0) + 1;
-      if (typeof ctx.priority === 'number') ctx.priority += 1;
-      return true;
-    },
-  },
-
-  guangtangModifyOutgoing: {
-    apply(_node, ctx) {
-      const self = ctx.self;
-      if (!self || ![1, 2].includes(Number(ctx.move?.Category))) return false;
-      if ((self.traitState?.gtBlessAtkHits ?? 0) > 0) {
-        applyOutgoingAmp(ctx, 150);
-        if (!ctx.approx) ctx.log?.(`${self.name} 圣光庇佑生效，本次攻击伤害提升 150%`);
-        return true;
-      }
-      return false;
-    },
-  },
-
-  guangtangAfterSkill: {
-    apply(_node, ctx) {
-      const self = ctx.self;
-      const foe = ctx.foe ?? ctx.target;
-      if (!self || ctx.approx) return false;
-      if (![1, 2].includes(Number(ctx.move?.Category))) return false;
-
-      const ts = ensureTs(self);
-      let consumedBless = false;
-      if ((ts.gtBlessAtkHits ?? 0) > 0) {
-        ts.gtBlessAtkHits = Math.max(0, ts.gtBlessAtkHits - 1);
-        consumedBless = true;
-      }
-
-      if (self.hp <= 0) return consumedBless;
-      const dealt = ctx.dealt ?? 0;
-      const round = ctx.state?.round ?? 0;
-
-      if (dealt > 280) {
-        if (foe && foe.hp > 0) {
-          const amt = Math.floor(foe.maxHp / 3);
-          if (amt > 0) {
-            const n = applyChanneledDamage(ctx, foe, amt, 'percent');
-            ctx.log?.(`${self.name} 攻击伤害高于 280，对 ${foe.name} 附加 ${n} 点百分比伤害`);
-          }
-        }
-        ts.gtFoeStatusBlockRound = round + 1;
-        ctx.log?.(`${self.name} 令对手下回合属性技能无效`);
-        return true;
-      }
-
-      if (dealt < 280) {
-        if (foe && foe.hp > 0) {
-          const amt = Math.floor(foe.maxHp / 3);
-          if (amt > 0) {
-            const removed = applyChanneledDamage(ctx, foe, amt, 'percent');
-            const gained = typeof ctx.heal === 'function'
-              ? ctx.heal(self, amt)
-              : (() => {
-                  const before = self.hp;
-                  self.hp = Math.min(self.maxHp, self.hp + amt);
-                  return self.hp - before;
-                })();
-            ctx.log?.(`${self.name} 攻击伤害低于 280，吸取 ${foe.name} ${removed} 点体力（恢复 ${gained} 点）`);
-          }
-        }
-        ts.gtNextCritRound = round + 1;
-        ctx.log?.(`${self.name} 下回合攻击必定致命一击`);
-        return true;
-      }
-
-      return consumedBless;
-    },
-  },
-
-  guangtangBattlePhaseEnd: {
-    apply(_node, ctx) {
-      const self = ctx.self;
-      if (!self || self.hp <= 0 || ctx.approx) return false;
-      const ts = self.traitState;
-      const round = ctx.state?.round ?? 0;
-      if (ts?.gtBlessArmedRound === round) {
-        self.statuses = [];
-        ts.gtBlessAtkHits = 3;
-        delete ts.gtBlessArmedRound;
-        ctx.log?.(`${self.name} 圣光庇佑战阶结束结算：解除自身全部异常状态，下 3 次攻击伤害提升 150%`);
-        return true;
-      }
-      return false;
-    },
-  },
-
   // ---------- #3986 启灵元神 ----------
   qilingBattleStart: {
     apply(_node, ctx) {
@@ -995,22 +841,16 @@ export function installMetaB10APrimitives(PRIMITIVES) {
   }
 }
 
-// Boss-valid status/statDown immunities (圣灵谱尼 圣洁 & 启灵元神 神启) + 光螳螂 PvP 免弱
+// Boss-valid status/statDown immunities (圣灵谱尼 圣洁 & 启灵元神 神启)
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b10a:puni',
   ({ fighter }) => puniBlocksStatus(fighter), { priority: 140 });
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b10a:qiling',
   ({ fighter, battle }) => qilingBlocksStatus(fighter, battle), { priority: 150 });
-registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:guangtang',
-  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && guangtangBlocksStatDown(fighter, battle), { priority: 90 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:puni',
   ({ fighter }) => puniBlocksStatDown(fighter), { priority: 110 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b10a:qiling',
   ({ fighter, battle }) => qilingBlocksStatDown(fighter, battle), { priority: 120 });
 registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:puniSamsara',
   ({ fighter, state, foeActed, log }) => puniTrySamsaraSurvive(fighter, state, foeActed, log), { priority: 10 });
-registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:guangtangHolyBlessing',
-  ({ fighter, state, log }) => guangtangTryHolyBlessingSurvive(fighter, state, true, log), { priority: 20 });
-registerRule(RULE_CHANNELS.FORCE_CRIT, 'b10a:guangtangNextCrit',
-  ({ fighter, state }) => guangtangHasNextCrit(fighter, state), { priority: 30 });
 registerRule(RULE_CHANNELS.FORCE_CRIT, 'b10a:maluodisiNextCrit',
   ({ fighter, state }) => maluodisiHasNextCrit(fighter, state), { priority: 40 });

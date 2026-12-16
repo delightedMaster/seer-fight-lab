@@ -403,7 +403,10 @@ function advanceObservedTurn(turnRec, ti, {
     }
     const curSlot = state.active[sIdx];
     const f = state.teams[sIdx][curSlot];
-    const snap = turnRec.state?.[sName] || hpRec;
+    const rawStateSnap = turnRec.state?.[sName] || null;
+    const snap = (rawStateSnap && state._battleHasSigns && !Array.isArray(rawStateSnap.signs) && Number(rawStateSnap.hp ?? 0) > 0)
+      ? {...rawStateSnap, signs: []}
+      : (rawStateSnap || hpRec);
     const rawPetList = sIdx === 0 ? pPets : ePets;
     applyPetSnapshot(f, snap, rawPetList[curSlot], ctx.monsterById, {
       revealAllMoves: sIdx === sideIdx || obsMode !== 'live',
@@ -447,6 +450,9 @@ export function translateBattleReplay(rawBattle, ctx, {side = 'player', obsMode 
   const {
     sideIdx, foeIdx, pPets, ePets, K, liveView, state, encCtx,
   } = initBattleTranslation(battle, ctx, {side, obsMode, requireStartedForStarterMeta: false});
+  state._battleHasSigns = (battle.turns || []).some(
+    t => Array.isArray(t?.state?.player?.signs) || Array.isArray(t?.state?.enemy?.signs),
+  );
 
   const buildLabels = () => {
     const f = state.teams[sideIdx][state.active[sideIdx]];
