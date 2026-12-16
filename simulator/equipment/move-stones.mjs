@@ -21,6 +21,12 @@ if (IS_NODE) {
 
 export const MOVE_STONE_ID_BASE = 900000;
 export const MOVE_STONE_ID_MAX = 999999;
+// Live Seer server Skill Stone ID range: 100000..299999
+//   category = Math.floor(id / 100000) (1 = physical, 2 = special)
+//   effectId = Math.floor((id % 100000) / 1000) || 1 (0 -> default slot 1, 1..7)
+//   stoneId  = id % 1000 (1..105 in move_stones.json)
+export const LIVE_MOVE_STONE_ID_MIN = 100001;
+export const LIVE_MOVE_STONE_ID_MAX = 299999;
 
 export const PEAK_SKILL_STONE_KEYS = Object.freeze(['shenmi_s', 'jixie_s', 'dian_s']);
 
@@ -95,7 +101,15 @@ function loadDefaultStoneMap() {
 }
 
 export function isMoveStoneMoveId(id) {
-  return Number.isInteger(id) && id > MOVE_STONE_ID_BASE && id <= MOVE_STONE_ID_MAX;
+  if (!Number.isInteger(id)) return false;
+  if (id > MOVE_STONE_ID_BASE && id <= MOVE_STONE_ID_MAX) return true;
+  if (id >= LIVE_MOVE_STONE_ID_MIN && id <= LIVE_MOVE_STONE_ID_MAX) {
+    const cat = Math.floor(id / 100000);
+    const effRaw = Math.floor((id % 100000) / 1000);
+    const stoneId = id % 1000;
+    return (cat === 1 || cat === 2) && effRaw >= 0 && effRaw <= 7 && stoneId >= 1 && stoneId <= 105;
+  }
+  return false;
 }
 
 export function encodeMoveStoneMoveId(stoneId, category = 1, effectId = 1) {
@@ -109,6 +123,13 @@ export function encodeMoveStoneMoveId(stoneId, category = 1, effectId = 1) {
 
 export function decodeMoveStoneMoveId(id) {
   if (!isMoveStoneMoveId(id)) return null;
+  if (id >= LIVE_MOVE_STONE_ID_MIN && id <= LIVE_MOVE_STONE_ID_MAX) {
+    const category = Math.floor(id / 100000) === 2 ? 2 : 1;
+    const effRaw = Math.floor((id % 100000) / 1000);
+    const effectId = effRaw === 0 ? 1 : effRaw;
+    const stoneId = id % 1000;
+    return {stoneId, category, effectId};
+  }
   const offset = id - MOVE_STONE_ID_BASE;
   const stoneId = Math.floor(offset / 100);
   const rem = offset % 100;

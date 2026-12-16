@@ -77,6 +77,14 @@ export const RULE_CHANNELS = Object.freeze({
   ON_FOE_SKILL_COMPLETE: 'onFoeSkillComplete',
   /** Synchronous attacker use-level hooks fired when a chosen skill is voided/negated, misses, or is blind-cancelled. */
   ON_SKILL_FAILED: 'onSkillFailed',
+  /** Guard queried by `TypePipeline` before mutating a fighter's elemental type (e.g. 4995 Xuanwu). */
+  BLOCK_TYPE_CHANGE: 'blockTypeChange',
+  /** Returns forced-first tier (0..N, max taken) for a fighter's move (e.g. 5000 Puni Eternal tier=3). */
+  FORCED_FIRST_TIER: 'forcedFirstTier',
+  /** Additive priority delta summed across registered rules (e.g. Gelaonsi status -, Uranus bloodPact +2, 4800 Wuzhu -2). */
+  PRIORITY_DELTA: 'priorityDelta',
+  /** Returns true when actor's positive priority / forced-first must be zeroed (e.g. SE #2479 low-HP priority block). */
+  PRIORITY_BLOCK: 'priorityBlock',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -163,6 +171,29 @@ export function queryRuleMax(channel, query, { floor = true } = {}) {
     }
   }
   return best;
+}
+
+/**
+ * Sum all finite additive deltas returned by registered rules on `channel`.
+ * Used by `PRIORITY_DELTA` where multiple independent modifiers add linearly.
+ * @param {string} channel
+ * @param {Object} query
+ * @param {{collect?: Array<{id: string, delta: number}>}} [options]
+ * @returns {number}
+ */
+export function queryRuleSum(channel, query, options = {}) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0) return 0;
+  const collect = Array.isArray(options?.collect) ? options.collect : null;
+  let total = 0;
+  for (let i = 0; i < list.length; i++) {
+    const val = list[i].fn(query);
+    if (typeof val === 'number' && val !== 0 && Number.isFinite(val)) {
+      total += val;
+      if (collect) collect.push({ id: list[i].id, delta: val });
+    }
+  }
+  return total;
 }
 
 /**

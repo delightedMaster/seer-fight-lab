@@ -378,3 +378,7 @@ export function installMetaB7APrimitives(PRIMITIVES) {
 
 export function validateMetaB7APrimitive() {}
 
+registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b7a:uranusBloodPact',
+  ({ fighter, move }) => (move && fighter?.traitState?.['uranus:bloodPact']?.n > 0 && [1, 2].includes(Number(move.Category)) ? 2 : 0),
+  { priority: 30 });
+

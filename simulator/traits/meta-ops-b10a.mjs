@@ -854,6 +854,8 @@ registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b10a:puniSamsara',
   ({ fighter, state, foeActed, log }) => puniTrySamsaraSurvive(fighter, state, foeActed, log), { priority: 10 });
 registerRule(RULE_CHANNELS.FORCE_CRIT, 'b10a:maluodisiNextCrit',
   ({ fighter, state }) => maluodisiHasNextCrit(fighter, state), { priority: 40 });
+registerRule(RULE_CHANNELS.FORCED_FIRST_TIER, 'b10a:puniAlwaysFirst',
+  ({ fighter, state }) => (puniHasSoulAlwaysFirst(fighter, state?.round) ? 3 : 0), { priority: 30 });
 registerRule(RULE_CHANNELS.ON_SKILL_FAILED, 'b10a:maluodisiOnMiss',
   ({ self, state, ctx, reason }) => {
     if (reason !== 'miss' || !self || self.hp <= 0 || (state?.boss ?? 0) !== 0) return false;

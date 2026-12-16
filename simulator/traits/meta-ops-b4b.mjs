@@ -561,3 +561,5 @@ registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:xuanwuImmuneKill',
 
 registerRule(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, 'b4b:xuanwuOnFoeSkillComplete',
   ({ ctx, actorMovedFirst }) => onFoeSkillCompleteB4B(ctx, actorMovedFirst), { priority: 100 });
+registerRule(RULE_CHANNELS.BLOCK_TYPE_CHANGE, 'b4b:xuanwuBlockTypeStrip',
+  ({ state, target, source }) => xuanwuBlocksTypeStrip(state, target, source), { priority: 10 });

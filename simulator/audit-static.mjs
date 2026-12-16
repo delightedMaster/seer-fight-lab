@@ -199,6 +199,20 @@ export function runStaticAudit() {
     }
   }
 
+  // 5b. Raw fighter .type write barrier (all elemental type mutations must flow through kernel/type-pipeline.mjs)
+  const rawTypeWriteViolations = [];
+  const rawTypeWriteRe = /\b(?:fighter|target|self|foe|opp|actor|defender|victim|mate|member|ally|f|pf|sf|lf|c\.self|c\.target|ctx\.self|ctx\.target)\.type\s*=(?!=)/;
+  for (const [rel, src] of simContents) {
+    if (rel === 'kernel/type-pipeline.mjs') continue;
+    const lines = src.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (rawTypeWriteRe.test(line)) {
+        rawTypeWriteViolations.push({ file: rel, line: idx + 1, text: line.trim() });
+      }
+    }
+  }
+
   // 6. meta-top20.json structural integrity (dynamically scales to any number of spirits)
   const metaRosterIssues = [];
   const metaPath = path.join(SIM_ROOT, 'meta-top20.json');
@@ -241,6 +255,7 @@ export function runStaticAudit() {
     tsAliasViolations.length === 0 &&
     directSpiritImportViolations.length === 0 &&
     rawStageWriteViolations.length === 0 &&
+    rawTypeWriteViolations.length === 0 &&
     metaRosterIssues.length === 0;
 
   return {
@@ -252,6 +267,7 @@ export function runStaticAudit() {
     tsAliasViolations,
     directSpiritImportViolations,
     rawStageWriteViolations,
+    rawTypeWriteViolations,
     metaRosterIssues,
     ok,
   };
@@ -282,12 +298,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(`  FAIL raw .stages element write violations (${report.rawStageWriteViolations.length}):`);
     for (const v of report.rawStageWriteViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
   }
+  if (report.rawTypeWriteViolations.length) {
+    console.error(`  FAIL raw fighter .type write violations (${report.rawTypeWriteViolations.length}):`);
+    for (const v of report.rawTypeWriteViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
+  }
   if (report.metaRosterIssues.length) {
     console.error(`  FAIL meta-top20.json issues (${report.metaRosterIssues.length}):`);
     for (const i of report.metaRosterIssues) console.error(`    - ${i}`);
   }
   if (report.ok) {
-    console.log('[audit:static] ALL CHECKS PASSED (0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 0 direct spirit imports, 0 raw stage writes, 0 roster errors)');
+    console.log('[audit:static] ALL CHECKS PASSED (0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 0 direct spirit imports, 0 raw stage writes, 0 raw type writes, 0 roster errors)');
   } else {
     process.exitCode = 1;
   }

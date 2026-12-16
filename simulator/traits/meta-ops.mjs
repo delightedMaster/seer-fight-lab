@@ -1,5 +1,6 @@
 // Meta Top 20 Batch 1 soul primitives & predicates (圣甲·盖亚 410, 艾夏拉 959, 伽玛星魂 1959, 柯尔霍德 2150).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {setFighterType} from '../kernel/type-pipeline.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {clearStageSign, applyChanneledDamage, clearMoveSlotsPp, addStage, STAT_KEYS} from '../effects/ops.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
@@ -205,8 +206,7 @@ export function installMetaPrimitives(PRIMITIVES) {
       // 若持有神途之熠，解除异常并变身神灵系（type 223）
       if (shentuLayers(ctx.self) > 0) {
         ctx.self.statuses = [];
-        if (ctx.self.baseType == null) ctx.self.baseType = ctx.self.type;
-        ctx.self.type = 223;
+        setFighterType(ctx.state, ctx.self, 223, {source: ctx.self, ignoreBlock: true, ignoreTypeLock: true});
         ctx.log(`${ctx.self.name} 携带神途之熠重生，解除异常并转化为神灵系`);
       }
       return true;

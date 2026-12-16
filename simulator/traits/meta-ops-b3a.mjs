@@ -425,3 +425,9 @@ export function liuhunGuOnHeal(state, f, healed, hurtFn, restoreFn) {
 
 registerRule(RULE_CHANNELS.NON_RED_SOUL_SURVIVE, 'b3a:qiao4186',
   ({ fighter, amount, hpBefore }) => fighter?.monsterId === 4186 && amount >= hpBefore, { priority: 10 });
+registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b3a:wuji4800Wuzhu',
+  ({ fighter, foe, move }) => (
+    move && foe?.monsterId === 4800 && (fighter?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu')
+      ? -2
+      : 0
+  ), { priority: 40 });
