@@ -25,6 +25,7 @@ import {
   unregisterRule,
   queryRuleAny,
   applyRuleMultipliers,
+  applyRuleDamageCaps,
   listRules,
   BATTLE_EVENTS,
   registerEventWatcher,
@@ -694,5 +695,73 @@ test('Live-capture priority Round 2 regressions: 4500 1994/红鳞, 4358 免弱, 
     const next = stepBattle(s, [31844, 38634], realData);
     assert.equal(next.fighters[1].type, 65, 'stepBattle must revert 3311 type to 65 when shentu halves to 0');
     assert.equal(next.fighters[0]._roundPriority, 3, '3577 +3 priority must NOT be zeroed by 2603 after 3311 reverts');
+  }
+});
+
+test('RuleCenter Batch 15 channels: SKILL_DAMAGE_CAP, ON_FOE_SKILL_COMPLETE, and ON_SKILL_FAILED', () => {
+  // 1. Unit check for applyRuleDamageCaps (lowest cap wins; respects priority order)
+  const capCh = '__test_dmg_cap';
+  registerRule(capCh, 'cap_hi', () => ({ cap: 300, label: 'hi' }), { priority: 10 });
+  registerRule(capCh, 'cap_lo', () => ({ cap: 180, label: 'lo' }), { priority: 20 });
+  try {
+    const res = applyRuleDamageCaps(capCh, {}, 500);
+    assert.equal(res.amount, 180);
+    assert.equal(res.capped, true);
+    assert.equal(res.anyCapPresent, true);
+    const ignored = applyRuleDamageCaps(capCh, { ignoreDamageCap: true }, 500);
+    assert.equal(ignored.amount, 500);
+    assert.equal(ignored.capped, false);
+    assert.equal(ignored.anyCapPresent, true);
+  } finally {
+    unregisterRule(capCh, 'cap_hi');
+    unregisterRule(capCh, 'cap_lo');
+  }
+
+  // 2. Integration check with 4633 (SKILL_DAMAGE_CAP + ON_SKILL_FAILED + ON_FOE_SKILL_COMPLETE)
+  const realData = loadData(defaultDataRoot());
+  const kl = {
+    monsterId: 4633,
+    moveIds: [37300, 28700, 28701, 37304, 28702], // 90 + 160 = W=250
+    soul: { mode: 'model', id: 'effectIcon:1839' },
+    stats: { hp: 1000, atk: 200, def: 300, spAtk: 500, spDef: 300, spd: 400 },
+  };
+  const foe = {
+    monsterId: 5000,
+    moveIds: [31143, 17912, 25678, 25679, 31141],
+    soul: { mode: 'off' },
+    stats: { hp: 1000, atk: 200, def: 300, spAtk: 900, spDef: 300, spd: 300 },
+  };
+
+  // 2a. SKILL_DAMAGE_CAP caps incoming attack damage to W=250 when foe has no stat-down at turnStart
+  {
+    let s = createBattle({ seed: 101, mode: 'experimental', fighters: [kl, foe] }, realData);
+    s = stepBattle(s, [28700, 31141], realData); // 4633 uses 腐魂汲生 (prio+1), 5000 uses 160-power 神灵之触
+    assert.ok(s.fighters[0].hp >= 750, `4633 should take <= 250 red dmg (got hp=${s.fighters[0].hp})`);
+  }
+
+  // 2b. ON_SKILL_FAILED fires on voided status move (4633 still drains W=250 when 渐溃之心 is blocked by blockStatus)
+  {
+    let s = createBattle({ seed: 102, mode: 'experimental', fighters: [kl, foe] }, realData);
+    s.fighters[0].hp = 500;
+    s.fighters[1].effects.push({
+      id: 9998, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self',
+      spec: { op: 'blockStatus', chance: 100, actsOn: 'foe' },
+    });
+    s = stepBattle(s, [28701, { type: 'item', item: 'pp' }], realData);
+    assert.equal(s.fighters[0].hp, 750, '4633 must still heal W=250 via ON_SKILL_FAILED when status move is voided');
+    assert.equal(s.fighters[1].hp, 750, 'foe must take W=250 fixed drain from voided 4633 action');
+  }
+
+  // 2c. ON_FOE_SKILL_COMPLETE fires even when 4633 is controlled; when foe is status-immune, double-state doubles heal (400) & reduces status turns (-2, floor 1)
+  {
+    let s = createBattle({ seed: 103, mode: 'experimental', fighters: [kl, foe] }, realData);
+    s.fighters[0].hp = 400;
+    s.fighters[0].stages.spd = -1;
+    s.fighters[0].statuses.push({ id: 5, turns: 4 }); // 麻痹 4 turns (control)
+    s.fighters[1].effects.push({ id: 48, kind: 'turn', turns: 3, hits: null, shield: null, bind: 'self', spec: { op: 'immuneStatus' } });
+    s = stepBattle(s, [37300, 25679], realData); // 4633 paralyzed, 5000 uses status move
+    assert.equal(s.fighters[0].hp, 800, 'double-state fallback heal must restore 400 HP (400 -> 800)');
+    // 4 -> -2 (ON_FOE_SKILL_COMPLETE) -> 2 -> -1 (end-of-turn tick) -> 1
+    assert.equal(s.fighters[0].statuses[0]?.turns, 1, 'double-state fallback must reduce status turns by 2 before turn-end tick');
   }
 });

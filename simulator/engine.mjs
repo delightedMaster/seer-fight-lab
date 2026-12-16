@@ -36,7 +36,7 @@ import {createDamageResult} from './damage-result.mjs';
 import {forcedFirst, FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredSkillState, effectiveMaxHpOf} from './traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleMax, runRuleHooks, applyRuleMultipliers} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleMax, runRuleHooks, applyRuleMultipliers, applyRuleDamageCaps} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
 import {
@@ -64,7 +64,7 @@ import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentu
 import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {qiao2028FlushPendingPink, liuhunGuOnHeal} from './traits/meta-ops-b3a.mjs';
-import {dihuangTaoBenchTarget, onFoeSkillCompleteWeiershi} from './traits/meta-ops-b3b.mjs';
+import {dihuangTaoBenchTarget} from './traits/meta-ops-b3b.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import {
   snapshotBenchResources, syncBenchGuard,
@@ -96,7 +96,7 @@ import {
 } from './traits/meta-ops-b9a.mjs';
 import {
   zhaoyunHasWushuang, zhaoyunBlocksStatus, zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, zhaoyunTickTurnEnd, zhaoyunOnDefeated,
-  sateConsumeDustOnHit, sateDamageCapAndHeal,
+  sateConsumeDustOnHit,
   xieyanOnSelfAttackHit, xieyanBlocksClearOnFoeNoSkill, procXieyanMarksAfterDamage, flushXieyanAnnihilateEnd,
 } from './traits/meta-ops-b9b.mjs';
 import {
@@ -180,7 +180,7 @@ import {
 } from './traits/meta-ops-b4a.mjs';
 import {
   hasAliveXuanwuInBag, xuanwuBlocksTypeStrip, hasBafangZhenwudi,
-  onStatusChanceXuanwu, onFoeSkillCompleteB4B,
+  onStatusChanceXuanwu,
   isDuelDefeatActive, syncDuelCrisis, isDuelImmobilized,
   resolveDuelMoveConversion, onFighterLeaveDuel, tickDuelDefeatDurations,
   interceptInstantKill, executeInstantKill,
@@ -1106,11 +1106,19 @@ function createBattleDamageSystem(state, log, data = null, {
     }
     if (channel === 'attribute' && amount > 0 && m.source) {
       const attrEff = state?.data && m.moveType != null ? effectiveness(m.moveType, f.type, state.data) : 1;
-      amount = sateDamageCapAndHeal(f, m.source, null, amount, attrEff, {
-        state, data: state?.data ?? data, ignoreDamageCap: false,
+      const attrCapRes = applyRuleDamageCaps(RULE_CHANNELS.SKILL_DAMAGE_CAP, {
+        attacker: m.source,
+        defender: f,
+        move: m.move ?? null,
+        channel: 'attribute',
+        effectiveness: attrEff,
+        ignoreDamageCap: Boolean(m.ignoreDamageCap),
+        state,
+        data: state?.data ?? data,
         healFn: (who, amt) => (state ? restoreWithTraits(state, who, amt) : restore(who, amt)),
         log: emitLog,
-      });
+      }, amount);
+      amount = attrCapRes.amount;
     }
     if (!isPink && f.traits?.length && n > 0) {
       const foeF = fSide >= 0 ? fs[1 - fSide] : (m.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
@@ -3172,17 +3180,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         log(`${self.name} 的「${move.Name}」因对手魂印失效`,{side:i,moveId:move.ID});
         tryNegatedCritDefenseBreak();
         if (!retryWeiershi('voided')) {
-        runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
-        if (self.hp > 0 && target.hp > 0 && self.traits?.length && [1, 2].includes(Number(move.Category))) {
-          const blockedAfterOps = new Set(['diluAfterAttack']);
-          const blockedRules = self.traits.filter(t => blockedAfterOps.has(t.op) || t.then?.some?.(n => blockedAfterOps.has(n.op)));
-          if (blockedRules.length) {
-            emit('afterAttack', effectContext(state, log, damage, self, target, {
-              turnIndex: moveTurnIndex, move, side: i, dealt: 0, crit: false, hit: false,
-              movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio, slot, attackBlocked: true,
-            }, data), blockedRules);
-          }
-        }
+        runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx, attackBlocked: [1, 2].includes(Number(move.Category))});
         if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
         continue;
         }
@@ -3247,17 +3245,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           procSpecTriggers(target, trigCtx, 'foeAttack');
         }
         if (!retryWeiershi('voided')) {
-        runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
-        if (self.hp > 0 && target.hp > 0 && self.traits?.length && [1, 2].includes(Number(move.Category))) {
-          const blockedAfterOps = new Set(['diluAfterAttack']);
-          const blockedRules = self.traits.filter(t => blockedAfterOps.has(t.op) || t.then?.some?.(n => blockedAfterOps.has(n.op)));
-          if (blockedRules.length) {
-            emit('afterAttack', effectContext(state, log, damage, self, target, {
-              turnIndex: moveTurnIndex, move, side: i, dealt: 0, crit: false, hit: false,
-              movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio, slot, attackBlocked: true,
-            }, data), blockedRules);
-          }
-        }
+        runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx, attackBlocked: [1, 2].includes(Number(move.Category))});
         if (isXinghuangFighter(self) && target.hp > 0) triggerXinghuangFury(self, target, move, state, data, {ctx: effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data), random: () => battleRandom(state), log, turnIndex: moveTurnIndex, movedFirst: actorMovedFirst});
         continue;
         }
@@ -3333,11 +3321,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         const missCtx = effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, dealt:0, hit:false, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data);
         runRegisteredSpecOpsForPhase(self, SPEC_OP_PHASES.MISS, missCtx);
         consumePuni1240Charge(self, target, missCtx);
-        if (self.hp > 0 && self.traits?.length) {
-          const missAfterOps = new Set(['guangtangAfterSkill', 'maluodisiAfterSkill']);
-          const missRules = self.traits.filter(t => missAfterOps.has(t.op) || t.then?.some?.(n => missAfterOps.has(n.op)));
-          if (missRules.length) emit('afterSkill', missCtx, missRules);
-        }
+        runRuleHooks(RULE_CHANNELS.ON_SKILL_FAILED, {
+          self, target, move, state, ctx: missCtx, reason: 'miss', slot, attackBlocked: false,
+        });
         maluodisiTreeSeaOnFoeSkill(state, 1 - i, move, self, {
           damage, log, clearRound: t => clearRoundEffects(t),
           canStage: (w, d) => canStageForFighter(state, w, d, { self: target, target: self }),
@@ -3354,6 +3340,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     if (!bafangActive && !wuweiForceExec && blindCancelsAttack(self, move, () => battleRandom(state), log)) {
       state.lastTurnSkillFailed[i] = true;
+      const blindCtx = effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, dealt:0, hit:false, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}, data);
+      runRuleHooks(RULE_CHANNELS.ON_SKILL_FAILED, {
+        self, target, move, state, ctx: blindCtx, reason: 'blind', slot, attackBlocked: false,
+      });
       continue;
     }
     // 技能命中时（时点一览 §5.1）：攻击技能命中即解除睡眠，早于技效时与变威力判定；闪避未触发类（如 1235）在技效时断回合前结算
@@ -3988,8 +3978,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved });
     if (target.hp > 0) {
       const foeDoneCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: attackResolved, crit: critHit, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
-      onFoeSkillCompleteB4B(foeDoneCtx, actorMovedFirst);
-      onFoeSkillCompleteWeiershi(foeDoneCtx);
+      runRuleHooks(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, {
+        self: target, foe: self, move, state, ctx: foeDoneCtx, actorMovedFirst,
+      });
       if (Number(move.Category) === 4) tryHandle1311OnFoeStatusMove(target, self, foeDoneCtx);
       if ([1, 2].includes(Number(move.Category))) tryHandle1372OnFoeAttack(target, self, foeDoneCtx);
     }

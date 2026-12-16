@@ -18,6 +18,7 @@ import './3788-hunyuan-tianzun.mjs';
 import './4163-peitefeide.mjs';
 import './4358-jieteluo.mjs';
 import './4622-xituo.mjs';
+import './4633-kelaolifei.mjs';
 import './4643-beiliante.mjs';
 import './4677-starsoul.mjs';
 import './4717-younasi.mjs';

@@ -9,10 +9,9 @@
  *      - failCount >= 1: 回合末恢复最大体力 × 20% × failCount；
  *      - failCount >= 2: 当回合先制 +failCount；
  *      - failCount === 3: 回合初消除对手回合类效果并吸取对手全技能 1 点 PP。
- * - 专属核心技能 SideEffects:
+ * - 专属核心技能 SideEffects (SE #547 归入 effects/meta-shared.mjs):
  *   - 1140: {0} 回合内对手使用攻击技能则 {1} (`onFoeAttackInflictStatus`)
  *   - 2349: 对手处于能力下降状态时先制 +3
- *   - 547:  使敌我双方同时 {0} {1} 回合
  *   - 1953: 对手处于能力下降状态则威力提升 {0}%
  *   - 1773: 附加双方能力下降等级总和 × {0} 固定伤害
  *   - 1772: 附加对手能力下降等级总和 × {0} 固定伤害（旧第五 35814）
@@ -278,21 +277,6 @@ export const jieteluo4358 = defineSpirit({
         if (!hasAnyStageDown(c.target)) return false;
         c.priorityAdd = (c.priorityAdd ?? 0) + 3;
         return true;
-      },
-    },
-
-    // 547: 使敌我双方同时{0}{1}回合 (38358: [35, 4] -> 超频 4t)
-    547: {
-      shape: 'Dt',
-      label: '双方同时附异常',
-      after(c, a) {
-        if (!c.self || !c.target) return false;
-        const sid = eng(a[0]);
-        const turns = a[1];
-        if (sid == null) return false;
-        const selfOk = c.self.hp > 0 ? safePutStatus(c, 'self', sid, turns) : false;
-        const foeOk = c.target.hp > 0 ? safePutStatus(c, 'foe', sid, turns) : false;
-        return selfOk || foeOk;
       },
     },
 

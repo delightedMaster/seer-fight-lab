@@ -40,11 +40,18 @@ flowchart TD
 
 ## 二、分步实操指南
 
-### Step 1：核对原始数据与实机机制
+### Step 1：核对原始数据、实机抓包与机制文档
 
-1. **查客户端原始数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及 5 个核心技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数。
-2. **查现有效果覆盖与共享边界**：先运行 `npm run audit:meta` 或检索 `simulator/effects/registry.mjs`、`simulator/effects/meta-shared.mjs` 与 `simulator/spirits/`，已支持的通用 `SideEffect` **直接复用**；**多只精灵共用的 `SideEffect`（`>=2` 只）必须放入 `simulator/effects/meta-shared.mjs`**，单精灵插件 `sideEffects` 仅登记该精灵独有的效果 ID（`npm run audit:meta` 会自动拦截归属冲突）。跨精灵通用工具（`effectiveMaxHpOf`、`applyTypedSoulDamage`、`calcTypeEffectiveness`、`healSafe`、`fighterSide`）统一从 `../kernel/index.mjs` 导入，禁止跨精灵插件互引。
-3. **查机制与时点红线**：
+1. **查客户端原始数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及核心/战术技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数（含 `Bosseffective` 标定）。
+2. **查实机抓包并沉淀精灵机制文档（`docs/mechanics-reference/monsters/<精灵名>.md`）**：
+   - 先检索 `seer-fight-record/captures/`（或 `SEER_CAPTURES_DIR`）中是否已有该精灵的实机抓包录像，逐回合核对先手权、锁伤/护盾/套装先后顺序、能力等级变化、异常转移与回合末扣血数值，将验证结果按规范沉淀为该精灵机制文档并更新 [docs/mechanics-reference/README.md](../mechanics-reference/README.md)（样板见 [腐坏幽魔·克劳里菲.md](../mechanics-reference/monsters/腐坏幽魔·克劳里菲.md)）。
+   - 精灵机制文档必须包含两项标准收口章节：
+     - **「实机抓包时点核验总表」**：逐条列明核验机制、实机录像文件名与回合、实测数值/现象及实锤结论（无抓包的边界统一显式标注`按解包文本推断，待实战复核`）；
+     - **「节点执行顺序总览」**：按单回合标准时点树列出该精灵全部魂印、技能词条、快照点、绑定对象（`bind: 'self'` / `'foe'`）与受击侧拦截顺序，作为写插件与审视内核通道的直接蓝图。
+3. **查内核通道与现有效果共享边界**：
+   - 依 §三 判断新精灵是否需要扩充公共内核通道或新时点；若有跨精灵共性需求，须规划在同一次改动中连同 `engine.mjs` 老精灵硬编码一并迁入。
+   - 先运行 `npm run audit:meta` 或检索 `simulator/effects/registry.mjs`、`simulator/effects/meta-shared.mjs` 与 `simulator/spirits/`，已支持的通用 `SideEffect` **直接复用**；**多只精灵共用的 `SideEffect`（`>=2` 只）必须放入 `simulator/effects/meta-shared.mjs`**，单精灵插件 `sideEffects` 仅登记该精灵独有的效果 ID（`npm run audit:meta` 会自动拦截归属冲突）。跨精灵通用工具（`effectiveMaxHpOf`、`applyTypedSoulDamage`、`calcTypeEffectiveness`、`healSafe`、`fighterSide`）统一从 `../kernel/index.mjs` 导入，禁止跨精灵插件互引。
+4. **查机制与时点红线**：
    - [时点一览](../mechanics-reference/timings/时点一览.md)：确认各子句所属标准时点（含 `actionStart` / `onSkillHit` / `afterAttackDamage` / `actionEnd` / `roundEndBeforeTick` / `roundEndAfterTick`）。
    - [术语一览·七：伤害类型](../mechanics-reference/glossary/07-伤害类型.md)：红伤 11 阶段管线、粉伤 6 步独立管线（抗性 → 免疫/反弹 → 免减 → 增粉 → 锁粉 → 护罩）、普通抗性上限 35%。
    - [术语一览·一：回血续航类](../mechanics-reference/glossary/01-回血续航类.md)：吸血恢复量与对手实际受到的粉伤解耦；普通回血在 0 血时不触发。

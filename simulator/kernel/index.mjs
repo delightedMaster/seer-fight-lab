@@ -16,6 +16,7 @@ export {
   queryRuleFactors,
   runRuleHooks,
   applyRuleMultipliers,
+  applyRuleDamageCaps,
   listRules,
 } from './rule-center.mjs';
 

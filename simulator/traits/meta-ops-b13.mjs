@@ -402,3 +402,14 @@ registerRule(RULE_CHANNELS.IGNORE_FOE_PRIORITY, 'b13:keerdeJisha',
     return cap > 0 && foePriority <= cap;
   },
   { priority: 50 });
+
+// 3886 冰魄·柯尔德（1971）肃霜之禁：攻击方造成的技能伤害无法超过肃霜之禁点数（可被无视伤害限制穿透）
+registerRule(RULE_CHANNELS.SKILL_DAMAGE_CAP, 'b13:keerdeSushuangCap',
+  ({ attacker, defender, amount, channel, ignoreDamageCap, state, log }) => {
+    if (channel !== 'attack' || (state?.boss ?? 0) !== 0 || !attacker) return null;
+    const cap = keerdeSushuangOf(attacker);
+    if (!(cap > 0)) return null;
+    const res = keerdeApplyIncomingSkillCap(state, attacker, defender, amount, log, { ignoreDamageLimit: ignoreDamageCap });
+    return { amount: res.amount, capped: res.capped, capPresent: true };
+  },
+  { priority: 120 });

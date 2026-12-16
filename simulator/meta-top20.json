@@ -82,6 +82,7 @@
     {"rank": 72, "id": 4840, "name": "霞冠·星礼", "soulId": "effectIcon:2033", "isAdv": 0, "coreMoveIds": [38161, 29197, 29198, 38162, 38163], "limit": null, "batch": 14, "role": "sparring"},
     {"rank": 73, "id": 4853, "name": "梅赫维特", "soulId": "effectIcon:2038", "isAdv": 0, "coreMoveIds": [29215, 38171, 29216, 38172, 38173], "limit": null, "batch": 14, "role": "sparring"},
     {"rank": 74, "id": 4355, "name": "终末大天使", "soulId": "effectIcon:1579", "isAdv": 0, "coreMoveIds": [35796, 27925, 27926, 35794, 35797], "limit": null, "batch": 14, "role": "sparring"},
-    {"rank": 75, "id": 4648, "name": "星光·鲁斯王", "soulId": "effectIcon:1848", "isAdv": 0, "coreMoveIds": [37383, 28738, 10020, 37387, 37381, 28737, 37385], "limit": null, "batch": 14, "role": "sparring"}
+    {"rank": 75, "id": 4648, "name": "星光·鲁斯王", "soulId": "effectIcon:1848", "isAdv": 0, "coreMoveIds": [37383, 28738, 10020, 37387, 37381, 28737, 37385], "limit": null, "batch": 14, "role": "sparring"},
+    {"rank": 76, "id": 4633, "name": "腐坏幽魔·克劳里菲", "soulId": "effectIcon:1839", "isAdv": 0, "coreMoveIds": [37300, 28700, 28701, 37304, 28702, 37302, 37303, 28699, 37301], "limit": null, "tier": "限外", "batch": 15, "role": "sparring"}
   ]
 }

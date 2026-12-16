@@ -1559,7 +1559,9 @@ export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect)) continue;
     if (effect.spec?.attacksOnly && ![1, 2].includes(Number(ctx.move?.Category))) continue;
-    const observedStageGate = Boolean(ctx.observed && effect.gate === 'skill' && effect.spec?.op === 'stageVec');
+    // 433/448 stageVec 回合类效果在实机中位于「回合类效果(伤害前)生效」（晚于当回合技能的 1. 技能效果时点如 835 反转弱化与 812 快照，
+    // 实机抓包 T142135 T16 实锤 835 速-2→+2 后再由 433 降至 +1），故在普通对战与观测回放中统一在 afterAttack 相位触发。
+    const isStageVecGate = Boolean(effect.gate === 'skill' && effect.spec?.op === 'stageVec');
     if (effect.spec?.op === 'customSkillAura') {
       // 2320 must resolve after the action's own skillEffect/afterAttack hooks. In particular,
       // 38020's 1237 clears both fighters' stages; running this aura earlier loses the drop.
@@ -1567,7 +1569,7 @@ export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
       if (effectPhase !== phase) continue;
       runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
     } else if (effect.gate === 'skill') {
-      const effectPhase = observedStageGate ? 'afterAttack' : 'preSkill';
+      const effectPhase = isStageVecGate ? 'afterAttack' : 'preSkill';
       if (effectPhase !== phase) continue;
       // skillGate() already fired an aura granted by this action's own afterAttack hook.
       if (phase === 'afterAttack' && fighter._actionSkillGateIds?.has(effect.id)) continue;

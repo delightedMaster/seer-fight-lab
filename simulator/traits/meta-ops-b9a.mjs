@@ -618,3 +618,10 @@ registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b9a:suojie',
   ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && suojieBlocksStatus(fighter, id), { priority: 70 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b9a:moruier',
   ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && moruierBlocksStatDown(fighter, battle), { priority: 70 });
+registerRule(RULE_CHANNELS.SKILL_DAMAGE_CAP, 'b9a:moruierDamageCap',
+  ({ defender, amount, channel, ignoreDamageCap, state, log }) => {
+    if (channel !== 'attack' || !defender?.traitState) return null;
+    if (defender.traitState['moruier:capRound'] !== (state?.round ?? -1)) return null;
+    const next = moruierDamageCap(defender, amount, { state, isSkillAttackDmg: true, ignoreDamageCap, log });
+    return { amount: next, capped: next < amount, capPresent: true };
+  }, { priority: 100 });

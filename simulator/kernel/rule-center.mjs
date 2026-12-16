@@ -71,6 +71,12 @@ export const RULE_CHANNELS = Object.freeze({
   INTERCEPT_ATTACK_BLOCK: 'interceptAttackBlock',
   /** Synchronous reaction hooks fired when a fighter's positive stat stages are cleared or stolen. */
   ON_STAT_UP_CLEARED: 'onStatUpCleared',
+  /** Skill-damage cap interceptors in Phase 8 CAP (covers both attack damage and attribute damage). */
+  SKILL_DAMAGE_CAP: 'skillDamageCap',
+  /** Synchronous defender reaction hooks fired after opponent completes a skill (attack or status, even if defender is controlled). */
+  ON_FOE_SKILL_COMPLETE: 'onFoeSkillComplete',
+  /** Synchronous attacker use-level hooks fired when a chosen skill is voided/negated, misses, or is blind-cancelled. */
+  ON_SKILL_FAILED: 'onSkillFailed',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -216,6 +222,61 @@ export function runRuleHooks(channel, query) {
     if (list[i].fn(query)) fired = true;
   }
   return fired;
+}
+
+/**
+ * Sequentially run skill-damage cap rules on `channel` (e.g. `RULE_CHANNELS.SKILL_DAMAGE_CAP`).
+ * Each rule receives `{ ...query, amount: cur }` and may return:
+ *   - `null` / `undefined`: no cap applied
+ *   - finite non-negative `number` (a cap value): clamps `cur = Math.min(cur, Math.floor(val))` when `!query.ignoreDamageCap`
+ *   - `{ amount?: number, cap?: number, capped?: boolean, log?: string }`: stateful cap result (e.g. heal-on-cap / decay-on-cap)
+ * @param {string} channel
+ * @param {Object} query
+ * @param {number} amount
+ * @returns {{amount: number, capped: boolean, anyCapPresent: boolean}}
+ */
+export function applyRuleDamageCaps(channel, query, amount) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0 || !(amount > 0)) {
+    return { amount, capped: false, anyCapPresent: false };
+  }
+  let cur = amount;
+  let anyCapPresent = false;
+  let capped = false;
+  const ignore = Boolean(query?.ignoreDamageCap);
+  for (let i = 0; i < list.length; i++) {
+    const res = list[i].fn({ ...query, amount: cur });
+    if (res == null) continue;
+    if (typeof res === 'number' && Number.isFinite(res) && res >= 0) {
+      const cap = Math.floor(res);
+      anyCapPresent = true;
+      if (!ignore && cur > cap) {
+        cur = cap;
+        capped = true;
+      }
+    } else if (typeof res === 'object') {
+      if (res.capPresent || res.capped || (typeof res.cap === 'number' && Number.isFinite(res.cap))) {
+        anyCapPresent = true;
+      }
+      if (!ignore) {
+        if (typeof res.amount === 'number' && Number.isFinite(res.amount)) {
+          const next = Math.max(0, Math.floor(res.amount));
+          if (next < cur) {
+            cur = next;
+            capped = true;
+          }
+        } else if (typeof res.cap === 'number' && Number.isFinite(res.cap) && res.cap >= 0) {
+          const cap = Math.floor(res.cap);
+          if (cur > cap) {
+            cur = cap;
+            capped = true;
+          }
+        }
+        if (res.capped) capped = true;
+      }
+    }
+  }
+  return { amount: cur, capped: capped || cur < amount, anyCapPresent };
 }
 
 /**

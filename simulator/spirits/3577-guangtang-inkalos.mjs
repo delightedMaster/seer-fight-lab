@@ -165,6 +165,14 @@ export const guangtang3577 = defineSpirit({
       priority: 20,
       fn: ({ actor, opponent, state }) => guangtangFoeStatusBlocked(actor, opponent, state),
     },
+    [RULE_CHANNELS.ON_SKILL_FAILED]: {
+      priority: 100,
+      fn: ({ self, state, ctx, reason }) => {
+        if (reason !== 'miss' || !self || self.hp <= 0 || (state?.boss ?? 0) !== 0) return false;
+        if (!hasGuangtangSoul(self)) return false;
+        return guangtang3577.primitives.guangtangAfterSkill(null, ctx);
+      },
+    },
   },
 
   primitives: {

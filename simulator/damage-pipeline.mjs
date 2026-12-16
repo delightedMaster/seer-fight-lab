@@ -9,13 +9,12 @@
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleFactors} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleFactors, applyRuleDamageCaps} from './kernel/rule-center.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
 import {qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
 import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
-import {moruierDamageCap, sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
-import {sateDamageCapAndHeal} from './traits/meta-ops-b9b.mjs';
+import {sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
 import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
 import {gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
@@ -24,7 +23,7 @@ import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from 
 import {incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
 import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
-import {keerdeApplyIncomingSkillCap, keerdeOnSkillDamageReduced} from './traits/meta-ops-b13.mjs';
+import {keerdeOnSkillDamageReduced} from './traits/meta-ops-b13.mjs';
 import {weiyueTeamAtkAmpPct} from './traits/meta-ops-b14.mjs';
 import {foeAtkTurnCap, consume2383NextAtkAmpPct} from './effects/meta-batch14.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
@@ -428,29 +427,29 @@ export function runAttackDamagePipeline({
   }
   const capReflect = applyCapAndReflectSpec(target, amount, {ignoreDamageCap: effectiveIgnoreCap, log});
   amount = capReflect.amount;
-  // 3613 芳馨·茉蕊儿觉醒：选攻锁 1/3 攻击伤害；4354 狂沙之主·萨特进阶：高半血锁 1/2 或 1/4 且限伤时先回 1/2 体力
-  amount = moruierDamageCap(target, amount, {state, isSkillAttackDmg: true, ignoreDamageCap: effectiveIgnoreCap, log});
-  amount = sateDamageCapAndHeal(target, self, move, amount, strike.factor ?? 1, {
+  // 统一技能锁伤通道（SKILL_DAMAGE_CAP）：涵盖茉蕊儿/萨特/冰魄柯尔德/腐坏克劳里菲等响应攻击或属性伤害的锁伤
+  const ruleCapRes = applyRuleDamageCaps(RULE_CHANNELS.SKILL_DAMAGE_CAP, {
+    attacker: self,
+    defender: target,
+    move,
+    channel: 'attack',
+    effectiveness: strike.factor ?? 1,
+    ignoreDamageCap: effectiveIgnoreCap,
     state,
     data,
-    ignoreDamageCap: effectiveIgnoreCap,
     healFn: (who, amt) => {
       const before = who.hp;
       who.hp = Math.min(who.maxHp, who.hp + Math.max(0, Math.floor(amt)));
       return who.hp - before;
     },
     log,
-  });
+  }, amount);
+  amount = ruleCapRes.amount;
   // 4444 冥灾鬼烙 800：对手使用属性技能后下 2 回合造成伤害上限 250
   const atkCap800 = consumeFoeAtkCap(self, log);
   if (!effectiveIgnoreCap && atkCap800 != null && amount > atkCap800) {
     amount = atkCap800;
     log(`${self.name} 受伤害上限限制，本次伤害不超过 ${atkCap800} 点`);
-  }
-  // 3886 冰魄·柯尔德（1971）肃霜之禁：攻击方造成的技能伤害无法超过肃霜之禁点数（可被无视伤害限制穿透）
-  const sushuangCap = keerdeApplyIncomingSkillCap(state, self, target, amount, log, {ignoreDamageLimit: effectiveIgnoreCap});
-  if (sushuangCap.capped) {
-    amount = sushuangCap.amount;
   }
   // 4648 星光·闪击 1897：回合型攻击伤害上限（可被无视伤害限制穿透）
   const turnCap1897 = foeAtkTurnCap(self);
@@ -459,7 +458,7 @@ export function runAttackDamagePipeline({
     log(`${self.name} 受「星光·闪击」限伤，本次攻击伤害不超过 ${turnCap1897} 点`);
   }
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
-  if (effectiveIgnoreCap && capSpecsPresent && preCap !== uncappedIfBypassed) {
+  if (effectiveIgnoreCap && (capSpecsPresent || ruleCapRes.anyCapPresent) && (preCap !== uncappedIfBypassed || ruleCapRes.anyCapPresent)) {
     log(`${self.name} 无视了伤害上限限制`);
   }
   strike.damageCapped = amount < preCap;

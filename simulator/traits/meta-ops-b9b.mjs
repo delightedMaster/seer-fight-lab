@@ -710,3 +710,12 @@ registerRule(RULE_CHANNELS.IMMUNE_PINK, 'b9b:xieyan',
     log?.(`${fighter.name} 形态免疫了本次${channel === 'percent' ? '百分比' : '固定'}伤害`);
     return true;
   }, { priority: 20 });
+registerRule(RULE_CHANNELS.SKILL_DAMAGE_CAP, 'b9b:sateDamageCap',
+  ({ attacker, defender, move, amount, channel, effectiveness, ignoreDamageCap, state, data, healFn, log }) => {
+    if (channel !== 'attack' && channel !== 'attribute') return null;
+    if (!hasSateSoul(defender, state) || defender.traitState?.['sate:highHpCapRound'] !== (state?.round ?? -1)) return null;
+    const next = sateDamageCapAndHeal(defender, attacker, move, amount, effectiveness ?? 1, {
+      state, data, ignoreDamageCap, healFn, log,
+    });
+    return { amount: next, capped: next < amount, capPresent: true };
+  }, { priority: 110 });
