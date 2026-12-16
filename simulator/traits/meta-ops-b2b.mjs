@@ -286,7 +286,10 @@ export function installMetaB2BPrimitives(PRIMITIVES) {
       const foeMove = ctx.foeMove;
       if ((!foeMove || foeMove.item || foeMove.switch != null) && ctx.foe?.hp > 0) {
         if (n < 5) ctx.self.traitState['counter:ningjie'].n = Math.max(0, n - 1);
-        if (applyStatusResult(ctx.foe, 25, 2 + bonus, ctx.log, ctx.self, ctx.random).succeeded) return true;
+        const inflicted = ctx.observed
+          ? Boolean(ctx.observedStatusSucceeded?.(ctx.foe, 25))
+          : applyStatusResult(ctx.foe, 25, 2 + bonus, ctx.log, ctx.self, ctx.random).succeeded;
+        if (inflicted) return true;
         ctx.self.effects.push({
           id: 2072, kind: 'turn', turns: 2 + bonus, hits: null, shield: null, bind: 'self', origin: 'soul',
           spec: {op: 'ningjieOptimalType'},

@@ -354,12 +354,16 @@ export function procSpecStatUpCleared(victim, attacker, clearedCount, ctx) {
     const hits = fx.spec?.hits ?? 1;
     let inflicted = false;
     if (attacker.hp > 0 && sid != null) {
-      const chance = rawChance < 100 ? consumeStatusChanceBoost(victim, rawChance, log) : rawChance;
-      const blocked = rawChance < 100 && Boolean(ctx?.onStatusChance?.(victim, attacker, chance)?.blocked);
-      if (!blocked && random() * 100 < chance && !ctx?.blocksStatus?.(attacker, sid)) {
-        inflicted = applyStatus(attacker, sid, null, log, victim, false, random);
-      } else if (victim?._miZhouResistCap) {
-        victim._miZhouResistCap = 0;
+      if (ctx?.observed) {
+        inflicted = Boolean(ctx.observedStatusSucceeded?.(attacker, sid));
+      } else {
+        const chance = rawChance < 100 ? consumeStatusChanceBoost(victim, rawChance, log) : rawChance;
+        const blocked = rawChance < 100 && Boolean(ctx?.onStatusChance?.(victim, attacker, chance)?.blocked);
+        if (!blocked && random() * 100 < chance && !ctx?.blocksStatus?.(attacker, sid)) {
+          inflicted = applyStatus(attacker, sid, null, log, victim, false, random);
+        } else if (victim?._miZhouResistCap) {
+          victim._miZhouResistCap = 0;
+        }
       }
     }
     if (!inflicted) {
@@ -459,12 +463,16 @@ export function procTimedSpecEffects(fighter, ctx, timing) {
       const reduce = effect.spec.reduce ?? 0;
       let inflicted = false;
       if (ctx.target?.hp > 0 && sid != null) {
-        const chance = rawChance < 100 ? consumeStatusChanceBoost(fighter, rawChance, ctx.log) : rawChance;
-        const blocked = rawChance < 100 && Boolean(ctx.onStatusChance?.(fighter, ctx.target, chance)?.blocked);
-        if (!blocked && ctx.random() * 100 < chance && !ctx.blocksStatus?.(ctx.target, sid)) {
-          inflicted = applyStatus(ctx.target, sid, null, ctx.log, fighter, false, ctx.random);
-        } else if (fighter?._miZhouResistCap) {
-          fighter._miZhouResistCap = 0;
+        if (ctx.observed) {
+          inflicted = Boolean(ctx.observedStatusSucceeded?.(ctx.target, sid));
+        } else {
+          const chance = rawChance < 100 ? consumeStatusChanceBoost(fighter, rawChance, ctx.log) : rawChance;
+          const blocked = rawChance < 100 && Boolean(ctx.onStatusChance?.(fighter, ctx.target, chance)?.blocked);
+          if (!blocked && ctx.random() * 100 < chance && !ctx.blocksStatus?.(ctx.target, sid)) {
+            inflicted = applyStatus(ctx.target, sid, null, ctx.log, fighter, false, ctx.random);
+          } else if (fighter?._miZhouResistCap) {
+            fighter._miZhouResistCap = 0;
+          }
         }
       }
       if (!inflicted && reduce > 0) {

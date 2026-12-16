@@ -366,8 +366,18 @@ export const hunyuanPlugin = defineSpirit({
       shape: '',
       after(c) {
         const chance = isXinDead(c.self) ? 100 : 50;
+        const turns = c.movedFirst ? 2 : 3;
+        if (c.observed && chance > 0 && chance < 100) {
+          c.recordUncertain?.({
+            kind: 'hunyuan821',
+            side: c.side,
+            slot: c.state?.active?.[c.side] ?? 0,
+            prob: chance / 100,
+            turns,
+          });
+          return;
+        }
         if (roll(c, chance)) {
-          const turns = c.movedFirst ? 2 : 3;
           c.self.effects.push({ id: 821, kind: 'round', turns, hits: null, shield: null, bind: 'self' });
           c.log(`${c.self.name} 2 回合内回合类效果无法被消除`);
         }

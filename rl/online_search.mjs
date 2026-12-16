@@ -677,6 +677,10 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
       sim.result = null;
     }
 
+    if (Array.isArray(state.uncertainEvents) && state.uncertainEvents.length) {
+      applyUncertainEventsToWorld(sim, state.uncertainEvents, rng);
+    }
+
     const selfLv = cloneLiveView(liveView);
     const foeLv = buildFoeLiveView(sim, liveView, sideIdx);
     const mem = sideIdx === 0 ? [selfLv, foeLv] : [foeLv, selfLv];
@@ -684,6 +688,74 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
   }
 
   return worlds;
+}
+
+/**
+ * Realize unobservable probabilistic beliefs (`state.uncertainEvents`) independently
+ * per determinized MCTS world according to their posterior probabilities.
+ */
+function applyUncertainEventsToWorld(sim, uncertainEvents, rng) {
+  const hasTeams = isTeamBattle(sim);
+  for (const evt of uncertainEvents) {
+    if (!evt || !evt.kind) continue;
+    const s = evt.side;
+    if (s !== 0 && s !== 1) continue;
+    const activeSlot = hasTeams ? (sim.active?.[s] ?? 0) : 0;
+    if (evt.slot != null && evt.slot !== activeSlot) continue;
+    const f = hasTeams ? sim.teams?.[s]?.[activeSlot] : sim.fighters?.[s];
+    if (!f || f.hp <= 0) continue;
+
+    if (evt.kind === 'hunyuan821') {
+      if (rng() < (evt.prob ?? 0.5)) {
+        f.effects ??= [];
+        if (!f.effects.some(e => e && e.id === 821)) {
+          f.effects.push({
+            id: 821, kind: 'round', turns: Math.max(1, evt.turns ?? 1),
+            hits: null, shield: null, bind: 'self', inferredFromHistory: true,
+          });
+        }
+      }
+    } else if (evt.kind === 'sorenTurnStart') {
+      if (rng() < (evt.prob ?? 0.5)) {
+        f.traitState ??= {};
+        f.traitState['soren:atkBlock'] = {k: 'times', a: 1, p: 0, l: 1, b: evt.bornRound ?? (sim.round ?? 0), e: 0};
+      }
+    } else if (evt.kind === 'oscarBlock') {
+      f.traitState ??= {};
+      if (rng() < (evt.prob ?? 0.5)) {
+        // Worldline where Oscar missed previous turn's 50% blockStatus -> guaranteed 100% this turn!
+        f.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: (sim.round ?? 0) + 1, e: 0};
+      } else {
+        f.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0};
+      }
+    } else if (evt.kind === 'effect921BlockStatus') {
+      if (rng() < (evt.prob ?? 0.5)) {
+        f.effects ??= [];
+        if (!f.effects.some(e => e && e.id === 921 && e.spec?.op === 'blockStatus')) {
+          f.effects.push({
+            id: 921, kind: 'turn', turns: Math.max(1, evt.turns ?? 1),
+            hits: null, shield: null, bind: 'target', inferredFromHistory: true,
+            spec: {op: 'blockStatus', chance: 100},
+          });
+        }
+      }
+    } else if (evt.kind === 'randomTurnDuration') {
+      const minT = Number(evt.minTurns ?? 1);
+      const maxT = Number(evt.maxTurns ?? minT);
+      const sampledTotal = minT + Math.floor(rng() * (Math.max(minT, maxT) - minT + 1));
+      const elapsed = Math.max(0, (sim.round ?? 0) - Number(evt.bornRound ?? 0));
+      const remaining = sampledTotal - elapsed;
+      if (Array.isArray(f.effects)) {
+        if (remaining <= 0) {
+          f.effects = f.effects.filter(e => !(e && e.id === evt.effectId));
+        } else {
+          for (const e of f.effects) {
+            if (e && e.id === evt.effectId) e.turns = remaining;
+          }
+        }
+      }
+    }
+  }
 }
 
 function terminalWinProb(result, sideIdx) {

@@ -196,12 +196,16 @@ export function installMetaB4APrimitives(PRIMITIVES) {
         }
         let applied = false;
         if (anyCleared && ctx.foe?.hp > 0) {
-          for (let i = 0; i < n; i++) {
-            const pickIdx = Math.floor(ctx.random() * statusPool.length);
-            const sid = statusPool.splice(pickIdx, 1)[0];
-            const blocked = ctx.blocksStatus?.(ctx.foe, sid);
-            const r = blocked ? {succeeded: false} : applyStatusResult(ctx.foe, sid, null, ctx.log, ctx.self, ctx.random);
-            applied ||= r.succeeded;
+          if (ctx.observed) {
+            applied = Boolean(ctx.observedStatusSucceeded?.(ctx.foe, statusPool));
+          } else {
+            for (let i = 0; i < n; i++) {
+              const pickIdx = Math.floor(ctx.random() * statusPool.length);
+              const sid = statusPool.splice(pickIdx, 1)[0];
+              const blocked = ctx.blocksStatus?.(ctx.foe, sid);
+              const r = blocked ? {succeeded: false} : applyStatusResult(ctx.foe, sid, null, ctx.log, ctx.self, ctx.random);
+              applied ||= r.succeeded;
+            }
           }
         }
         if (anyCleared && !applied && ctx.foe?.hp > 0) {

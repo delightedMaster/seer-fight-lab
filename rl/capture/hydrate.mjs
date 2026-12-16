@@ -313,6 +313,9 @@ export function syncReplayStateToLiveState(replaySim, state) {
   if (Array.isArray(replaySim.qilingBanished)) {
     state.qilingBanished = structuredClone(replaySim.qilingBanished);
   }
+  state.uncertainEvents = Array.isArray(replaySim.uncertainEvents) && replaySim.uncertainEvents.length
+    ? structuredClone(replaySim.uncertainEvents)
+    : [];
   if (Array.isArray(state._serverSideState) || Array.isArray(state._serverClearedSideKeys)) {
     state.sideState ??= [{}, {}];
     for (let s = 0; s < 2; s++) {
@@ -423,6 +426,9 @@ export function hydrateSimState(live, ctx, seed) {
   }
   if (Array.isArray(liveState.qilingBanished)) {
     sim.qilingBanished = structuredClone(liveState.qilingBanished);
+  }
+  if (Array.isArray(liveState.uncertainEvents) && liveState.uncertainEvents.length) {
+    sim.uncertainEvents = structuredClone(liveState.uncertainEvents);
   }
   sim.round = liveState.round ?? 0;
   sim.result = null;
