@@ -40,6 +40,7 @@ import {
 import {
   HISTORY_LEN,
   capturePreStepSnapshot,
+  cloneLiveView,
   commitPostStepMemory,
 } from './live-memory.mjs';
 import {
@@ -61,22 +62,6 @@ function mulberry32(seed) {
 
 function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
-}
-
-function cloneLiveView(lv) {
-  if (!lv) return null;
-  return {
-    K: lv.K,
-    revealed: [...lv.revealed],
-    lastSeenHp: [...lv.lastSeenHp],
-    lastSeenMaxHp: [...lv.lastSeenMaxHp],
-    revealedMoves: lv.revealedMoves.map(s => new Set(s)),
-    selfCastCounts: [...(lv.selfCastCounts || [])],
-    foeCastCounts: [...(lv.foeCastCounts || [])],
-    speedRel: new Map(lv.speedRel || []),
-    history: (lv.history || []).map(h => ({...h})),
-    lastTurn: lv.lastTurn ? {...lv.lastTurn} : null,
-  };
 }
 
 /**

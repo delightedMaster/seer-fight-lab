@@ -910,6 +910,49 @@ class TranslateTests(unittest.TestCase):
             self.assertAlmostEqual(self0_t2[idx], 0.0, places=5)
         self.assertAlmostEqual(foe0_t2[160], 0.0, places=5)
 
+    def test_explicit_snapshot_id_prevents_last_live_race(self):
+        """`encode_live` returns explicit `snapshot_id`; `search_start` resolves it even after newer snapshots arrive."""
+        battle = _sample_battle()
+        mid_base = {k: v for k, v in battle.items() if k != "result"}
+        mid_base["result"] = None
+        snap_r1 = {**mid_base, "turns": [], "_live": {"trigger": "battle_begin"}}
+        snap_over = {**battle, "_live": {"trigger": "battle_end"}}
+
+        with CaptureTranslator() as tr:
+            res_r1 = tr.encode_live(snap_r1, side="player", obs_mode="live")
+            sid_r1 = res_r1.get("snapshot_id")
+            self.assertTrue(isinstance(sid_r1, str) and sid_r1.startswith("snap_"))
+
+            # Overwrite implicit `_lastLive` with a finished battle snapshot (`_lastLive = None`)
+            res_over = tr.encode_live(snap_over, side="player", obs_mode="live")
+            self.assertIsNone(res_over.get("snapshot_id"))
+
+            # Starting search with explicit `sid_r1` must still resolve the R1 snapshot cleanly
+            step0 = tr.search_start(
+                snapshot_id=sid_r1,
+                options={"mode": "1ply", "numWorlds": 1, "topA": 3, "topB": 2},
+                side="player",
+                obs_mode="live",
+            )
+            self.assertTrue(step0.get("ok"))
+            self.assertFalse(step0.get("done"))
+            self.assertIsNotNone(step0.get("session_id"))
+            tr.search_cancel(step0["session_id"])
+
+    def test_advisor_server_decoupled_from_overlay_gui(self):
+        """Importing `advisor_server` in a clean process must not pull in `overlay_advisor` or `tkinter`."""
+        import subprocess
+
+        code = (
+            "import sys; sys.path.insert(0, r'" + str(RL_DIR) + "'); "
+            "import advisor_server; "
+            "assert 'overlay_advisor' not in sys.modules; "
+            "assert 'tkinter' not in sys.modules; "
+            "print('DECOUPLED_OK')"
+        )
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+        self.assertIn("DECOUPLED_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

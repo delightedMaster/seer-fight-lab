@@ -34,9 +34,9 @@ RL_DIR = Path(__file__).resolve().parent
 if str(RL_DIR) not in sys.path:
     sys.path.insert(0, str(RL_DIR))
 
+from advisor_config import DEFAULT_CKPT, DEFAULT_WILD_CKPT
 from bp_engine import LiveBPAdvisor
 from capture_translator import LiveAdvisorEngine
-from overlay_advisor import DEFAULT_CKPT, DEFAULT_WILD_CKPT
 from search_engine import SearchConfig
 
 
