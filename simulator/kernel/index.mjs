@@ -13,6 +13,7 @@ export {
   unregisterRule,
   queryRuleAny,
   queryRuleMax,
+  queryRuleSum,
   queryRuleFactors,
   runRuleHooks,
   applyRuleMultipliers,
@@ -167,3 +168,17 @@ export {
   stealStatUps,
   reflectStatDowns,
 } from './stage-pipeline.mjs';
+
+export {
+  isTypeChangeBlocked,
+  setFighterType,
+  revertFighterType,
+  syncObservedType,
+  tickShentuTypeDecay,
+} from './type-pipeline.mjs';
+
+export {
+  FORCED_FIRST_BONUS,
+  computeActionPriority,
+  resolveRoundPrioritiesPipeline,
+} from './priority-pipeline.mjs';

@@ -1007,18 +1007,17 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
       return true;
     }),
 
-    // 1799 (八荒极龙赦 [chance, st, hits]): 后出手时 chance% 令对手进入 st(10=混乱)，未触发则挂对手下 hits 次攻击技无效
+    // 1799 (八荒极龙赦 / 弑神协议·瞬 [chance, st, hits]): 后出手时 chance% 令对手进入 st，未触发则挂对手下 hits 次攻击技无效
     1799: after((c, a) => {
+      if (!isMovedLast(c)) return false;
       const sid = eng(a[1]);
-      const inflicted = Boolean(
-        isMovedLast(c) && sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null),
-      );
+      const inflicted = Boolean(sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null));
       if (inflicted) return true;
       h.grantTurn(c.self, 1799, null, {
         countBased: true,
         spec: {op: 'blockAttack', chance: 100, actsOn: 'foe', left: a[2]},
       });
-      c.log?.(`${c.self.name} 异常未触发，令对手下 ${a[2]} 次使用的攻击技能无效`);
+      c.log?.(`${c.self.name} 后出手异常未触发，令对手下 ${a[2]} 次使用的攻击技能无效`);
       return true;
     }),
   };

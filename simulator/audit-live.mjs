@@ -18,8 +18,8 @@
  *
  * Usage:
  *   node simulator/audit-live.mjs [--dir <path>] [--spirit <id>] [--battle <substr>] [--turn <N>]
- *                                 [--trace-phase] [--trace-limit <N>] [--verbose]
- *                                 [--update-baseline] [--no-baseline]
+ *                                 [--trace-phase] [--trace-prio] [--trace-type] [--trace-limit <N>]
+ *                                 [--verbose] [--update-baseline] [--no-baseline]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -225,6 +225,8 @@ function parseArgs(argv) {
     battle: null,
     turn: null,
     tracePhase: false,
+    tracePrio: false,
+    traceType: false,
     traceLimit: 0,
     verbose: false,
     updateBaseline: false,
@@ -239,6 +241,8 @@ function parseArgs(argv) {
     else if (a === '--battle' && argv[i + 1]) opts.battle = String(argv[++i]);
     else if (a === '--turn' && argv[i + 1]) opts.turn = Number(argv[++i]);
     else if (a === '--trace-phase') opts.tracePhase = true;
+    else if (a === '--trace-prio') opts.tracePrio = true;
+    else if (a === '--trace-type') opts.traceType = true;
     else if (a === '--trace-limit' && argv[i + 1]) opts.traceLimit = Number(argv[++i]) || 0;
     else if (a === '--verbose' || a === '-v') opts.verbose = true;
     else if (a === '--update-baseline') opts.updateBaseline = true;
@@ -355,6 +359,8 @@ function runLiveAudit(opts) {
   const spiritStats = new Map(); // monsterId -> {name, prioChecked, prioMiss, stagesChecked, stagesMiss, stagesCharNoise, typeChecked, typeMiss}
   const phaseTraces = [];
   const phaseAttribution = new Map(); // bucket -> count
+  const prioTraces = [];
+  const typeTraces = [];
 
   const bumpSpirit = (id, name, field) => {
     if (!id) return;
@@ -433,7 +439,7 @@ function runLiveAudit(opts) {
                 const orderProbe = cloneBattleState(replaySim);
                 ensureProbeMoveUsable(orderProbe.fighters[0], move0);
                 ensureProbeMoveUsable(orderProbe.fighters[1], move1);
-                const pred = previewTurnOrder(orderProbe, [move0, move1], ctx.data);
+                const pred = previewTurnOrder(orderProbe, [move0, move1], ctx.data, {explain: opts.tracePrio});
                 if (pred && pred.first != null && !pred.speedTie) {
                   totals.orderAllChecked++;
                   if (pred.first === actualFirst) totals.orderAllMatch++;
@@ -450,7 +456,7 @@ function runLiveAudit(opts) {
                       bumpSpirit(f0.monsterId, f0.name, 'prioMiss');
                       bumpSpirit(f1.monsterId, f1.name, 'prioMiss');
                       const key = `${relKey}#T${turnNo}:orderPrio`;
-                      mismatches.set(key, {
+                      const rec = {
                         key,
                         metric: 'orderPrio',
                         file: relKey,
@@ -458,7 +464,19 @@ function runLiveAudit(opts) {
                         matchup: `${f0.monsterId}:${f0.name} vs ${f1.monsterId}:${f1.name}`,
                         expected: actualFirst === 0 ? `P(${move0}) first` : `E(${move1}) first`,
                         got: `${pred.first === 0 ? 'P' : 'E'} first (prio ${p0} vs ${p1})`,
-                      });
+                      };
+                      mismatches.set(key, rec);
+                      if (opts.tracePrio) {
+                        prioTraces.push({
+                          file: relKey,
+                          turn: turnNo,
+                          matchup: rec.matchup,
+                          expected: rec.expected,
+                          got: rec.got,
+                          priorities: [p0, p1],
+                          explanations: pred.explanations || [[], []],
+                        });
+                      }
                     }
                   }
                 }
@@ -545,8 +563,8 @@ function runLiveAudit(opts) {
                 }
               }
 
-              // Type-shift parity
-              if (Number(snap.type) > 0 && Number(pf.type) > 0) {
+              // Type-shift parity (only when live packet actually observed this fighter's type)
+              if (snap.hasAuthType !== false && Number(snap.type) > 0 && Number(pf.type) > 0) {
                 totals.typeChecked++;
                 bumpSpirit(pf.monsterId, pf.name, 'typeChecked');
                 if (Number(pf.type) === Number(snap.type)) {
@@ -563,6 +581,20 @@ function runLiveAudit(opts) {
                     expected: `type=${snap.type}`,
                     got: `type=${pf.type}`,
                   });
+                  if (opts.traceType) {
+                    typeTraces.push({
+                      file: relKey,
+                      turn: turnNo,
+                      side: s,
+                      matchup: `${pf.monsterId}:${pf.name} (side ${s}) vs ${opp?.monsterId ?? 0}:${opp?.name ?? ''}`,
+                      preType: replaySim.fighters?.[s]?.type ?? null,
+                      baseType: pf.baseType ?? null,
+                      simType: Number(pf.type),
+                      liveType: Number(snap.type),
+                      skills: (obsInput.skills || []).map(sk => `S${sk.side}:${sk.moveId}:${ctx.moveById.get(Number(sk.moveId))?.Name || ''}(dmg=${sk.damage})`),
+                      switches: (obsInput.switches || []).map(sw => `S${sw.side}->${sw.slot}`),
+                    });
+                  }
                 }
               }
             }
@@ -633,6 +665,8 @@ function runLiveAudit(opts) {
     spiritStats,
     phaseTraces,
     phaseAttribution,
+    prioTraces,
+    typeTraces,
   };
 }
 
@@ -652,7 +686,7 @@ function main() {
     process.exit(0);
   }
 
-  const {totals, mismatches, crashes, spiritStats, phaseTraces, phaseAttribution} = res;
+  const {totals, mismatches, crashes, spiritStats, phaseTraces, phaseAttribution, prioTraces, typeTraces} = res;
   const stagesCleanChecked = Math.max(0, totals.stagesChecked - totals.stagesCharNoise);
   const stagesCleanMiss = Math.max(0, (totals.stagesChecked - totals.stagesMatch) - totals.stagesCharNoise);
   console.log(`[audit:live] Root: ${res.root}`);
@@ -730,6 +764,32 @@ function main() {
           .join(' -> ');
         console.log(`    phases: ${traj}`);
       }
+    }
+  }
+
+  if (opts.tracePrio) {
+    const defaultLimit = (opts.battle || opts.turn != null || opts.spirit != null) ? 100 : 25;
+    const limit = opts.traceLimit > 0 ? opts.traceLimit : defaultLimit;
+    const shown = prioTraces.slice(0, limit);
+    console.log(`\n[audit:live] Priority Divergence Traces (showing ${shown.length}/${prioTraces.length}):`);
+    const fmtBreak = (list) => (list || [])
+      .map(b => `${b.source}${b.delta >= 0 ? '+' : ''}${b.delta}${b.detail ? `(${b.detail})` : ''}`)
+      .join(' + ');
+    for (const tr of shown) {
+      console.log(`  [prio] ${tr.file} T${tr.turn} | ${tr.matchup} | live=${tr.expected} vs sim=${tr.got}`);
+      console.log(`    P0(${tr.priorities[0]}): ${fmtBreak(tr.explanations[0])}`);
+      console.log(`    P1(${tr.priorities[1]}): ${fmtBreak(tr.explanations[1])}`);
+    }
+  }
+
+  if (opts.traceType) {
+    const defaultLimit = (opts.battle || opts.turn != null || opts.spirit != null) ? 100 : 25;
+    const limit = opts.traceLimit > 0 ? opts.traceLimit : defaultLimit;
+    const shown = typeTraces.slice(0, limit);
+    console.log(`\n[audit:live] Type-Shift Divergence Traces (showing ${shown.length}/${typeTraces.length}):`);
+    for (const tr of shown) {
+      console.log(`  [type] ${tr.file} T${tr.turn} | ${tr.matchup} | pre=${tr.preType} base=${tr.baseType} sim=${tr.simType} live=${tr.liveType}`);
+      console.log(`    skills=${tr.skills.join(' ; ') || 'none'} | switches=${tr.switches.join(',') || 'none'}`);
     }
   }
 

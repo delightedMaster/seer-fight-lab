@@ -617,6 +617,7 @@ export function applySideSignPatch(state, side, sideStatePatch, hasAuthSigns) {
 
 export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAllMoves = true, state = null, side = null} = {}) {
   if (!fighter) return;
+  fighter._hasAuthType = false;
   if (snap) {
     if (snap.max_hp) fighter.maxHp = Math.max(1, Number(snap.max_hp));
     if (snap.hp != null) fighter.hp = Math.max(0, Number(snap.hp));
@@ -718,10 +719,12 @@ export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAll
     }
     if (snap.btl_elemtype) {
       fighter.type = Number(snap.btl_elemtype);
+      fighter._hasAuthType = true;
     } else if (fighter.monsterId === 3311 && Array.isArray(snap.signs)) {
       const sg227 = snap.signs.find(x => Number(x.id) === 227);
       if (sg227) {
         fighter.type = Number(sg227.lv ?? 0) >= 100 ? 223 : 65;
+        fighter._hasAuthType = true;
       }
     }
     if (validSkills(snap.skills).length) {

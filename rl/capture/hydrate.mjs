@@ -238,6 +238,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
     }
     if (!f) continue;
     const actType = (turnRec.actions || []).find(a => a.side === sName && a.action_type === 'skill' && a.pet_type)?.pet_type;
+    const hasAuthType = Boolean((actType && Number(actType) > 0) || f._hasAuthType);
     if (actType && Number(actType) > 0) f.type = Number(actType);
     const authEffects = (f.effects || []).filter(e => e && !e.inferredFromHistory);
     endSnapshots[sIdx] = {
@@ -248,6 +249,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       barrier: f.barrier,
       statuses: f.statuses,
       type: f.type,
+      hasAuthType,
       moves: Array.isArray(f.moves) ? f.moves.map(m => ({id: m.id, pp: m.pp, maxPp: m.maxPp})) : null,
       effects: authEffects,
       traitState: f._serverTs && Object.keys(f._serverTs).length ? structuredClone(f._serverTs) : null,

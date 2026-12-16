@@ -26,6 +26,7 @@ import {
 import { resolveObservedZeroDamageBlock } from './damage-pipeline.mjs';
 import { emit, traitBlocks, traitCritImmunity } from './traits/index.mjs';
 import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.mjs';
+import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/type-pipeline.mjs';
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './traits/meta-ops-b2a.mjs';
@@ -179,7 +180,7 @@ function syncObservedSnapshotToFighter(f, snap, { syncEffects = false } = {}) {
   if (Array.isArray(snap.statuses)) {
     f.statuses = snap.statuses.map(s => ({ ...s }));
   }
-  if (snap.type) f.type = Number(snap.type);
+  if (snap.type && snap.hasAuthType !== false) syncObservedType(f, snap.type);
   if (Array.isArray(snap.moves) && Array.isArray(f.moves)) {
     const byId = new Map(snap.moves.map(m => [Number(m.id), m]));
     for (const fm of f.moves) {
@@ -424,6 +425,7 @@ export function createObservedEngine(deps) {
     });
     for (let s = 0; s < 2; s++) {
       const f = fs[s];
+      tickShentuTypeDecay(f);
       if (f && f.hp > 0 && f.traits?.length) {
         emit('turnStart', makeObservedContext(state, f, fs[1 - s], { side: s, observedEndSnapshots: endSnaps }, data), f.traits);
       }
@@ -624,6 +626,16 @@ export function createObservedEngine(deps) {
         if (xinRec.n <= 0) {
           xinRec.deathRound = state.round;
           target.traitState['xin:pendingExpel'] = { k: 'mark', a: 1, p: 0, l: 0, b: state.round + 1, e: 0 };
+        }
+      }
+
+      // Effect 2365 (王·龙予狂宴): 下 2 次使用攻击技能时将对手变为龙系（切换还原）
+      if ((cat === 1 || cat === 2) && target.hp > 0) {
+        const makeDragonFx = (self.effects || []).find(e => !e.delay && e.spec?.op === 'nextAttackMakeDragon' && e.spec.left > 0);
+        if (makeDragonFx) {
+          makeDragonFx.spec.left -= 1;
+          if (makeDragonFx.spec.left <= 0) self.effects = self.effects.filter(e => e !== makeDragonFx);
+          setFighterType(state, target, 15, { source: self, temp: true });
         }
       }
 

@@ -1280,3 +1280,5 @@ registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b12b:liumengHope',
     log?.(`${target.name} 受己方「希望」保护，免疫秒杀！`);
     return true;
   }, { priority: 20 });
+registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b12b:gelaonsiFoeStatus',
+  ({ fighter, move }) => gelaonsiFoeStatusPriorityDelta(fighter, move), { priority: 20 });

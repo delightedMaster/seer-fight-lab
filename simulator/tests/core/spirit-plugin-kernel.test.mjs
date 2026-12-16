@@ -7,6 +7,7 @@ import { parseEffects } from '../../effects/validation.mjs';
 import { SKILL_EFFECTS } from '../../effects/registry.mjs';
 import { PRIMITIVES } from '../../traits/primitives.mjs';
 import { executeInstantKill } from '../../traits/meta-ops-b4b.mjs';
+import { isMoveStoneMoveId, resolveMoveStoneMove } from '../../equipment/move-stones.mjs';
 import {
   decodeStageCharacteristic,
   detectCharStageNoise,
@@ -31,8 +32,14 @@ import {
   unregisterEventWatcher,
   drainBattleEvents,
   queryRuleMax,
+  queryRuleSum,
   queryRuleFactors,
   ensureTraitState,
+  setFighterType,
+  revertFighterType,
+  tickShentuTypeDecay,
+  computeActionPriority,
+  FORCED_FIRST_BONUS,
   createEmptyStages,
   applyStageDeltas,
   applyStageDeltaAll,
@@ -604,4 +611,88 @@ test('AuditLive Pillar 4: Eid=34/35 characteristic noise separation & --trace-ph
     },
   }, realData);
   assert.deepEqual(seenPhases, ['afterSwitch', 'afterTurnStart', 'afterSkill', 'afterSkill', 'afterTurnEnd', 'afterRoundTick']);
+});
+
+test('TypePipeline & PriorityPipeline kernels: guarded type shifts, RuleCenter priority channels, explain breakdown, live skill-stone IDs', () => {
+  // 1. TypePipeline blocks opponent type shift via RULE_CHANNELS.BLOCK_TYPE_CHANGE & supports revert + shentu decay
+  const blockId = 'test:blockType';
+  registerRule(RULE_CHANNELS.BLOCK_TYPE_CHANGE, blockId, ({ target, source }) => target?.id === 't1' && source?.id === 's1');
+  try {
+    const tgt = { id: 't1', name: 'Target', type: 110 };
+    const src = { id: 's1', name: 'Source' };
+    const blocked = setFighterType({}, tgt, 8, { source: src });
+    assert.equal(blocked.blocked, true);
+    assert.equal(tgt.type, 110);
+
+    const allowed = setFighterType({}, tgt, 8, { source: { id: 's2' }, temp: true });
+    assert.equal(allowed.blocked, false);
+    assert.equal(tgt.type, 8);
+    assert.equal(tgt.baseType, 110);
+    assert.equal(tgt._tempDragonType, true);
+
+    const rev = revertFighterType(tgt);
+    assert.equal(rev.changed, true);
+    assert.equal(tgt.type, 110);
+    assert.equal(tgt._tempDragonType, undefined);
+
+    const shentu = { monsterId: 3311, name: '圣光灵神', type: 223, traitState: { 'counter:shentu': { n: 1 } } };
+    assert.equal(tickShentuTypeDecay(shentu), true);
+    assert.equal(shentu.type, 65);
+    assert.equal(shentu.traitState['counter:shentu'].n, 0);
+  } finally {
+    unregisterRule(RULE_CHANNELS.BLOCK_TYPE_CHANGE, blockId);
+  }
+
+  // 2. PriorityPipeline: RuleCenter PRIORITY_DELTA / FORCED_FIRST_TIER / PRIORITY_BLOCK + explain mode
+  const dId = 'test:prioDelta';
+  const fId = 'test:forcedTier';
+  const bId = 'test:prioBlock';
+  registerRule(RULE_CHANNELS.PRIORITY_DELTA, dId, ({ fighter }) => (fighter.tag === 'boosted' ? 2 : 0));
+  registerRule(RULE_CHANNELS.FORCED_FIRST_TIER, fId, ({ fighter }) => (fighter.tag === 'forced' ? 3 : 0));
+  registerRule(RULE_CHANNELS.PRIORITY_BLOCK, bId, ({ fighter }) => fighter.tag === 'blocked');
+  try {
+    const move = { ID: 1, Name: 'TestMove', Priority: 1, Category: 1, SideEffect: [] };
+    const res1 = computeActionPriority({
+      state: { round: 1 },
+      fs: [{ tag: 'boosted', moves: [{ id: 1, pp: 5 }], effects: [], statuses: [] }, { moves: [], effects: [], statuses: [] }],
+      side: 0,
+      move,
+      explain: true,
+    });
+    assert.equal(res1.value, 3);
+    assert.ok(res1.breakdown.some(b => b.source === 'rule:test:prioDelta' && b.delta === 2));
+
+    const res2 = computeActionPriority({
+      state: { round: 1 },
+      fs: [{ tag: 'forced', moves: [{ id: 1, pp: 5 }], effects: [], statuses: [] }, { moves: [], effects: [], statuses: [] }],
+      side: 0,
+      move,
+      explain: true,
+    });
+    assert.equal(res2.value, 1 + 3 * FORCED_FIRST_BONUS);
+    assert.equal(res2.tier, 3);
+
+    const res3 = computeActionPriority({
+      state: { round: 1 },
+      fs: [{ tag: 'blocked', moves: [{ id: 1, pp: 5 }], effects: [], statuses: [] }, { moves: [], effects: [], statuses: [] }],
+      side: 0,
+      move,
+      explain: true,
+    });
+    assert.equal(res3.value, 0);
+    assert.ok(res3.breakdown.some(b => b.source === 'priorityBlock'));
+  } finally {
+    unregisterRule(RULE_CHANNELS.PRIORITY_DELTA, dId);
+    unregisterRule(RULE_CHANNELS.FORCED_FIRST_TIER, fId);
+    unregisterRule(RULE_CHANNELS.PRIORITY_BLOCK, bId);
+  }
+
+  // 3. Live Seer server skill-stone IDs (100025, 100070, 106025, 200025) resolve cleanly
+  assert.equal(isMoveStoneMoveId(100025), true);
+  assert.equal(isMoveStoneMoveId(200025), true);
+  assert.equal(isMoveStoneMoveId(106025), true);
+  assert.equal(resolveMoveStoneMove(200025)?.Category, 2);
+  assert.equal(resolveMoveStoneMove(200025)?.Priority, 0);
+  assert.equal(resolveMoveStoneMove(106025)?.stoneEffectId, 6);
+  assert.equal(resolveMoveStoneMove(100070)?.stoneId, 70);
 });

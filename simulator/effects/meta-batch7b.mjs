@@ -3,6 +3,7 @@
 import {STAT_KEYS, clearStageSign, hasStatDown} from './ops.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {addDongtianji, convertDongtianjiToBiantianji, getBiantianjiTurns, isHighestPpAttackMove} from '../traits/meta-ops-b7b.mjs';
+import {setFighterType} from '../kernel/type-pipeline.mjs';
 
 export const META_BATCH7B_SHAPES = {
   // 黄月英 (4971)
@@ -122,10 +123,10 @@ export function buildMetaBatch7B(h) {
     2626: onUse((c) => {
       const biantianIgnore = getBiantianjiTurns(c.self) > 0 && isHighestPpAttackMove(c.self, c.slot);
       if ((!isStatusSkillCurrentlyBlocked(c.target, c.self) && !biantianIgnore) || c.target.hp <= 0) return false;
-      c.target.baseType ??= c.target.type;
-      c.target.type = 13;
-      c.target._tempDragonType = true;
-      c.log(`${c.target.name} ${biantianIgnore ? '触发变天机' : '属性技能处于无效状态'}，系别变为暗影系`);
+      const shiftRes = setFighterType(c.state, c.target, 13, {source: c.self, temp: true, log: c.log});
+      if (!shiftRes.blocked) {
+        c.log(`${c.target.name} ${biantianIgnore ? '触发变天机' : '属性技能处于无效状态'}，系别变为暗影系`);
+      }
       return true;
     }),
 

@@ -7,6 +7,7 @@ import {clearStageSign, clearMoveSlotsPp, typeComponents} from './ops.mjs';
 import {engineStatusFromClient, STATUS_DEFS, CLIENT_STATUS_NAMES} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
+import {setFighterType} from '../kernel/type-pipeline.mjs';
 
 export const META_BATCH7A_SHAPES = {
   // 萨瑞卡 (3637)
@@ -297,10 +298,10 @@ export function buildMetaBatch7A(h) {
     2255: after((c, a) => {
       if (c.target.hp <= 0) return false;
       const hadType = sharesTypeComponent(c.target.type, a[0], c.state?.data);
-      c.target.baseType ??= c.target.type;
-      c.target.type = a[0];
-      c.target._tempDragonType = true;
-      c.log(`${c.target.name} 的属性变为系别 ${a[0]}`);
+      const shiftRes = setFighterType(c.state, c.target, a[0], {source: c.self, temp: true, log: c.log});
+      if (!shiftRes.blocked) {
+        c.log(`${c.target.name} 的属性变为系别 ${a[0]}`);
+      }
       if (hadType) {
         c.target._nextSkillNegated = true;
         c.log(`${c.target.name} 原带该系别，下次使用的技能无效`);

@@ -6,6 +6,7 @@ import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mj
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 import {materializeUncertainty, registerUncertaintyKind} from '../kernel/worldline.mjs';
+import {setFighterType} from '../kernel/type-pipeline.mjs';
 
 registerUncertaintyKind('effect921BlockStatus', {
   materialize(state, value, fact, context = {}) {
@@ -393,14 +394,17 @@ export function buildMetaBatch4A(h) {
     }},
     2057: after((c, a) => {
       // 天道宁论为属性技（Category=4），c.rawFactor 恒为 1，需按自身属性对对手属性的克制倍数判定是否为对手天敌
-      const isAdv = (c.effectiveness && c.state?.data && c.self?.type != null && c.target?.type != null)
-        ? c.effectiveness(c.self.type, c.target.type) > 1
+      // 实机实证（battle_seq1_20261212T141124 T28 / T220554 T32）：对手系别被剥离为普通系(8)后，「天敌」仍按原属性(baseType)判定
+      const tgtType = c.target?.type === 8 && c.target?.baseType != null ? c.target.baseType : c.target?.type;
+      const isAdv = (c.effectiveness && c.state?.data && c.self?.type != null && tgtType != null)
+        ? c.effectiveness(c.self.type, tgtType) > 1
         : (c.rawFactor ?? 1) > 1;
       h.buffAll(c, isAdv ? a[0] * 2 : a[0], c.self);
     }),
     2058: prio((c) => {
-      const isAdv = (c.effectiveness && c.state?.data && c.self?.type != null && c.target?.type != null)
-        ? c.effectiveness(c.self.type, c.target.type) > 1
+      const tgtType = c.target?.type === 8 && c.target?.baseType != null ? c.target.baseType : c.target?.type;
+      const isAdv = (c.effectiveness && c.state?.data && c.self?.type != null && tgtType != null)
+        ? c.effectiveness(c.self.type, tgtType) > 1
         : (c.rawFactor ?? 1) > 1;
       if (isAdv) c.priorityAdd += 1;
     }),
@@ -429,9 +433,8 @@ export function buildMetaBatch4A(h) {
         if (c.target.type === 8) return false;
         const stripped = typeComponents(c.target.type, c.state?.data?.types ?? c.state?.data);
         const count = Math.max(1, stripped.length);
-        if (!c.target.typeLocked) {
-          c.target.baseType ??= c.target.type;
-          c.target.type = 8;
+        const stripRes = setFighterType(c.state, c.target, 8, {source: c.self, temp: true, log: c.log});
+        if (!stripRes.blocked) {
           c.log(`${c.self.name} 剥夺了 ${c.target.name} 的系别（变为普通系）`);
         }
         recordYanjiuTypeStrip(c.self, count, c.log);

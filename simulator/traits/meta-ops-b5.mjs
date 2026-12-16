@@ -1,5 +1,6 @@
 // Meta Batch 5 soul primitives: 圣光灵神SP (13311 / effectIcon:2162) — 神魂之器.
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {setFighterType} from '../kernel/type-pipeline.mjs';
 import {hasStatusImmunity} from '../statuses.mjs';
 import {registerStayStateKeys, fighterSide as findFighterSide} from './spirit-helpers.mjs';
 export {findFighterSide};
@@ -124,8 +125,7 @@ export function shenhunTriggerLethalTransform(state, fighter, immuneAmt, damageF
   if (virtual && sh.items.length <= 1) return false;
   const removed = sh.items.pop();
   sh.removed.push(removed);
-  if (fighter.baseType == null) fighter.baseType = fighter.type;
-  fighter.type = 223;
+  setFighterType(state, fighter, 223, {source: fighter, ignoreBlock: true, ignoreTypeLock: true});
   log?.(`${fighter.name} ${virtual ? '触发神念净世斩视为受到致死伤害' : '免疫受到的致死伤害'}，本次在场变为神灵系并移除神魂之器「${SHENHUN_LABELS[removed]}」（剩余 ${sh.items.length} 项）`);
   if (!virtual && immuneAmt > 0) {
     shenhunApplyRecoil(state, fighter, immuneAmt, damageFn, log);

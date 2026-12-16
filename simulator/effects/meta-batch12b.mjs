@@ -3,6 +3,7 @@
 // #3407 格劳恩斯（觉醒） (11; 2093 in 12A): 1089, 1229, 2478, 2479, 2480, 2481, 2483, 2484, 2485, 2486, 2487
 // #4761 琉梦 (8): 2200, 1687, 2173, 2158, 1785, 2302, 2304, 2305
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS,
   addStage,
@@ -925,3 +926,6 @@ registerSpecOps([
   'foeLowHpPriorityBlock',
   'immuneReflectControl',
 ], runMetaBatch12BSpecOp);
+
+registerRule(RULE_CHANNELS.PRIORITY_BLOCK, 'b12b:se2479FoeLowHp',
+  ({ fighter, foe }) => has2479FoeLowHpPriorityBlock(fighter, foe), { priority: 30 });

@@ -1,14 +1,14 @@
-import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, stageMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom, isVariablePower, getMoveById} from './engine.mjs';
-import {isControlled, hasPriorityBlock, blocksFifthSkill, incomingStatusAmpMultipliers, modifyOutgoingPowerForStatus} from './statuses.mjs';
+import {stepBattle, effectiveness, strikeEffectiveness, parseEffects, stabMultiplier, accuracyStageMultiplier, stagedStat, actingSpeed, attackStat, defenseStat, attackRollRaw, actingOrder, challengerOf, bothForcedFirst, peekBattleRandom, isVariablePower, getMoveById} from './engine.mjs';
+import {isControlled, blocksFifthSkill, incomingStatusAmpMultipliers, modifyOutgoingPowerForStatus} from './statuses.mjs';
 import {traitApprox, traitHasPassive} from './traits/index.mjs';
-import {auraOutgoingEntries, auraIgnoresFoeUp, auraPriority, foeAuraForcesMiss, moveHasPriorityHook, movePriorityAdd, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier, attackMoveBlockedByAura, convertAttackDamageActive} from './effects/registry.mjs';
+import {auraOutgoingEntries, auraIgnoresFoeUp, foeAuraForcesMiss, applySkillHook, effectsHaveHook, attackDamageFloor, consumeOutgoingAuraCharges, gemPowerBonus, gemAccuracyModifier, attackMoveBlockedByAura, convertAttackDamageActive} from './effects/registry.mjs';
 import {
   resolveGemEffects, GEM_NI_MING,
   characteristicHardnessMul, characteristicOffenseMul, characteristicAccuracyMul,
 } from './equipment/index.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {computeAmpPhase, computeAmpExtraPhase, halvingMultiplier, foeReductionAuraMul} from './damage-pipeline.mjs';
-import {forcedFirst, FORCED_FIRST_BONUS} from './effects/conditional-crit-priority.mjs';
+import {computeActionPriority} from './kernel/priority-pipeline.mjs';
 import {hasStatUp, GAME_STAT_KEYS} from './effects/ops.mjs';
 import {IGNORE_FOE_UP_IDS} from './effects/conditional-stage.mjs';
 export const STRATEGY_VERSION='matrix-rollout-0.1';
@@ -192,40 +192,21 @@ function spendsPp(fighter,action){
 const noBlow = () => ({dealt:0, heal:0, recoil:0, strikeDamage:0, attacked:false, connected:false});
 export function actionPriorityValue(state, action, side, data, {commitNext = false, random = null, foeAction = null} = {}) {
   if (action?.item) return Infinity;
-  const fighter = state.fighters[side];
   const move = Number.isInteger(action) ? moveById(data, action) : null;
-  let value = move?.Priority ?? -999;
-  if (!move) return value;
-  if (fighter.nextPriority) {
-    value += fighter.nextPriority;
-    if (commitNext) delete fighter.nextPriority;
-  }
-  const bonus = auraPriority(fighter, move, state.fighters[1 - side]);
-  if (bonus) value += bonus;
-  let tier = forcedFirst(fighter, move);
-  const slot = fighter.moves.find(m => m.id === action);
-  const gemEffects = resolveGemEffects(slot?.gemId, data?.gems);
-  if (moveHasPriorityHook(move)) {
-    const foe = state.fighters[1 - side];
-    // approx: a percent priority chance (482) counts as taken when its chance is at least 50.
-    const foeMove = Number.isInteger(foeAction) ? moveById(data, foeAction) : null;
-    const ctx = {self: fighter, target: foe, foe, move, slot, foeMove, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
-    Object.defineProperty(ctx, 'foeCounters', {get: () => effectiveness(foe.type, fighter.type, data) > 1});
-    const fromMove = movePriorityAdd(move, ctx);
-    if (fromMove) value += fromMove;
-    tier = Math.max(tier, ctx.forcedTier ?? 0);
-  }
-  if (effectsHaveHook(gemEffects, 'priority')) {
-    const foe = state.fighters[1 - side];
-    const ctx = {self: fighter, target: foe, foe, move, slot, priorityAdd: 0, random: random || (() => 0), log() {}, approx: true};
-    applySkillHook('priority', gemEffects, ctx);
-    value += ctx.priorityAdd;
-  }
-  value += FORCED_FIRST_BONUS * tier;
-  // Batch 29: the move is passed so move-scoped priority (attack-only, first round) is predicted like the engine.
-  if (fighter.traits?.length) value += traitApprox(fighter, state.fighters[1 - side], 'priority', state, {move, nextRound: true}).priorityAdd;
-  if (hasPriorityBlock(fighter, state.fighters[1 - side]) && value > 0) value = 0;
-  return value;
+  if (!move) return -999;
+  return computeActionPriority({
+    state,
+    fs: state.fighters,
+    side,
+    move,
+    data,
+    consumeNext: commitNext,
+    approx: true,
+    random,
+    foeAction,
+    getMoveById: moveById,
+    effectiveness,
+  });
 }
 /** Effect 39: expected PP after the round-start drain, and the chance each side still has PP to act. Does not mutate. */
 export function roundStartExpectation(fighters, actions, data) {
