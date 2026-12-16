@@ -17,7 +17,9 @@
  *     until absorbed via `--update-baseline`.
  *
  * Usage:
- *   node simulator/audit-live.mjs [--dir <path>] [--spirit <id>] [--verbose] [--update-baseline] [--no-baseline]
+ *   node simulator/audit-live.mjs [--dir <path>] [--spirit <id>] [--battle <substr>] [--turn <N>]
+ *                                 [--trace-phase] [--trace-limit <N>] [--verbose]
+ *                                 [--update-baseline] [--no-baseline]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +35,176 @@ const DEFAULT_BASELINE_PATH = path.join(REPO_ROOT, 'docs', 'live-parity-baseline
 // Compare the 5 authoritative battle stats (atk/def/spAtk/spDef/spd);
 // live snapshots omit or zero-fill accuracy in most server packets.
 const STAGE_KEYS = ['atk', 'def', 'spAtk', 'spDef', 'spd'];
+
+const CHAR_34_NAMES = ['反抗', '反驳', '忽略', '草率', '慌张'];
+const CHAR_35_NAMES = ['反击', '抵抗', '反攻', '坚韧', '借风'];
+
+/**
+ * Decode stage-mutating pet characteristics (`status === 1` with `effect_id === 34` or `35`)
+ * from a live capture pet record.
+ * - Eid=34 (反抗/反驳/忽略/草率/慌张): when hit by special attack, 5%~14% chance foe stat -1.
+ * - Eid=35 (反击/抵抗/反攻/坚韧/借风): when hit by any attack, 5%~14% chance self stat +1.
+ */
+export function decodeStageCharacteristic(pet) {
+  for (const ef of pet?.effects || []) {
+    if (Number(ef?.status) !== 1) continue;
+    const eid = Number(ef.effect_id ?? ef.eid ?? 0);
+    if (eid !== 34 && eid !== 35) continue;
+    const args = Array.isArray(ef.args) ? ef.args : [];
+    const statIdx = args.length >= 2 ? Math.floor(Number(args[0] ?? 0) / 256) : 0;
+    const pct = args.length >= 2
+      ? Math.floor(Number(args[1] ?? 0) / 256)
+      : Math.floor(Number(args[0] ?? 0) / 256);
+    if (statIdx < 0 || statIdx >= STAGE_KEYS.length) continue;
+    return {
+      eid,
+      name: (eid === 34 ? CHAR_34_NAMES : CHAR_35_NAMES)[statIdx] || `Eid=${eid}`,
+      statIdx,
+      statKey: STAGE_KEYS[statIdx],
+      delta: eid === 34 ? -1 : 1,
+      pct,
+    };
+  }
+  return null;
+}
+
+/**
+ * Detect whether a stage divergence is an exact single-stat `±1` RNG artifact of
+ * an equipped `Eid=34` (foe -1 on special attack) or `Eid=35` (self +1 on attack)
+ * characteristic, separating unobservable characteristic RNG noise from simulator bugs.
+ */
+export function detectCharStageNoise({ side, selfChar, oppChar, skills, moveById, liveStages, simStages }) {
+  if (!liveStages || !simStages) return null;
+  const diffs = {};
+  for (const k of STAGE_KEYS) {
+    const d = Number(liveStages[k] ?? 0) - Number(simStages[k] ?? 0);
+    if (d !== 0) diffs[k] = d;
+  }
+  const keys = Object.keys(diffs);
+  if (keys.length !== 1) return null;
+  const statKey = keys[0];
+  const delta = diffs[statKey];
+  const skillList = Array.isArray(skills) ? skills : [];
+
+  if (selfChar?.eid === 35 && selfChar.statKey === statKey && delta === 1) {
+    const hitByOppAtk = skillList.some(sk => {
+      if (sk.side !== 1 - side || sk.failed) return false;
+      const cat = Number(moveById?.get(Number(sk.moveId))?.Category ?? 0);
+      return cat === 1 || cat === 2;
+    });
+    if (hitByOppAtk) {
+      return { eid: 35, name: selfChar.name, holderSide: side, statKey, delta: 1, pct: selfChar.pct };
+    }
+  }
+
+  if (oppChar?.eid === 34 && oppChar.statKey === statKey && delta === -1) {
+    const hitOppWithSpec = skillList.some(sk => {
+      if (sk.side !== side || sk.failed) return false;
+      const cat = Number(moveById?.get(Number(sk.moveId))?.Category ?? 0);
+      return cat === 2;
+    });
+    if (hitOppWithSpec) {
+      return { eid: 34, name: oppChar.name, holderSide: 1 - side, statKey, delta: -1, pct: oppChar.pct };
+    }
+  }
+
+  return null;
+}
+
+function formatPhaseLabel(p) {
+  if (p.phase === 'afterSkill') {
+    const tag = p.moveName ? `${p.moveId}:${p.moveName}` : String(p.moveId ?? '');
+    const flags = [p.failed ? 'fail' : '', p.voided ? 'void' : '', p.crit ? 'crit' : ''].filter(Boolean).join(',');
+    return `afterSkill[${p.skillIndex}](S${p.side}:${tag}${flags ? ':' + flags : ''})`;
+  }
+  if (p.phase === 'afterPostSwitch') return `afterPostSwitch[${p.skillIndex}]`;
+  return p.phase;
+}
+
+function shortPhaseBucket(p) {
+  if (p.phase === 'afterSkill') return `afterSkill[${p.skillIndex}]`;
+  if (p.phase === 'afterPostSwitch') return `afterPostSwitch[${p.skillIndex}]`;
+  return p.phase;
+}
+
+/**
+ * Attribute a stage divergence to its earliest/decisive execution phase along the
+ * `preTurn -> afterSwitch -> afterTurnStart -> afterSkill[i] -> afterTurnEnd -> afterRoundTick`
+ * trajectory.
+ */
+export function classifyStagePhaseTrace({ preStages, phases, liveStages, side, charNoise }) {
+  const normPre = normalizeStages(preStages);
+  const normLive = normalizeStages(liveStages);
+  const steps = [{ phase: 'preTurn', bucketLabel: 'preTurn', label: 'preTurn', stages: normPre, changed: false }];
+  let prev = normPre;
+  const changes = [];
+  for (const p of phases || []) {
+    const cur = normalizeStages(p.stages?.[side]);
+    const changed = !stagesEqual(prev, cur);
+    const step = {
+      phase: p.phase,
+      bucketLabel: shortPhaseBucket(p),
+      label: formatPhaseLabel(p),
+      stages: cur,
+      changed,
+    };
+    steps.push(step);
+    if (changed) changes.push(step);
+    prev = cur;
+  }
+
+  if (charNoise) {
+    return {
+      bucket: `charNoise:Eid=${charNoise.eid}`,
+      detail: `${charNoise.name}(${charNoise.statKey}${charNoise.delta > 0 ? '+' : ''}${charNoise.delta},${charNoise.pct}%)`,
+      steps,
+      changes,
+    };
+  }
+
+  if (changes.length === 0) {
+    return {
+      bucket: 'noSimChange',
+      detail: 'sim stages stayed at preTurn while live changed',
+      steps,
+      changes,
+    };
+  }
+
+  if (stagesEqual(normPre, normLive)) {
+    return {
+      bucket: `simOnlyChange@${changes[0].bucketLabel}`,
+      detail: `live stayed at preTurn, sim changed at ${changes[0].label}`,
+      steps,
+      changes,
+    };
+  }
+
+  // Check if sim moved from preTurn to match live at an intermediate phase and a later phase mutated it away
+  let lastMatchedIdx = -1;
+  for (let i = 1; i < steps.length - 1; i++) {
+    if (stagesEqual(steps[i].stages, normLive)) lastMatchedIdx = i;
+  }
+  if (lastMatchedIdx > 0) {
+    const divergedStep = steps.slice(lastMatchedIdx + 1).find(st => !stagesEqual(st.stages, normLive));
+    if (divergedStep) {
+      return {
+        bucket: `divergedAfterMatch@${divergedStep.bucketLabel}`,
+        detail: `matched at ${steps[lastMatchedIdx].label}, diverged at ${divergedStep.label}`,
+        steps,
+        changes,
+      };
+    }
+  }
+
+  const lastChange = changes[changes.length - 1];
+  return {
+    bucket: `bothChanged@${lastChange.bucketLabel}`,
+    detail: `both live & sim changed from preTurn; last sim change at ${lastChange.label}`,
+    steps,
+    changes,
+  };
+}
 
 function ensureProbeMoveUsable(fighter, moveId) {
   if (!fighter || !moveId) return;
@@ -50,6 +222,10 @@ function parseArgs(argv) {
   const opts = {
     dir: null,
     spirit: null,
+    battle: null,
+    turn: null,
+    tracePhase: false,
+    traceLimit: 0,
     verbose: false,
     updateBaseline: false,
     useBaseline: true,
@@ -60,6 +236,10 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--dir' && argv[i + 1]) opts.dir = argv[++i];
     else if (a === '--spirit' && argv[i + 1]) opts.spirit = Number(argv[++i]);
+    else if (a === '--battle' && argv[i + 1]) opts.battle = String(argv[++i]);
+    else if (a === '--turn' && argv[i + 1]) opts.turn = Number(argv[++i]);
+    else if (a === '--trace-phase') opts.tracePhase = true;
+    else if (a === '--trace-limit' && argv[i + 1]) opts.traceLimit = Number(argv[++i]) || 0;
     else if (a === '--verbose' || a === '-v') opts.verbose = true;
     else if (a === '--update-baseline') opts.updateBaseline = true;
     else if (a === '--no-baseline') opts.useBaseline = false;
@@ -142,6 +322,10 @@ function runLiveAudit(opts) {
     return {skipped: true, reason: 'No captures directory found (set SEER_CAPTURES_DIR or clone seer-fight-record alongside repo)'};
   }
   let files = collectBattleFiles(root);
+  if (opts.battle) {
+    const needle = opts.battle.toLowerCase();
+    files = files.filter(f => path.relative(root, f).replace(/\\/g, '/').toLowerCase().includes(needle));
+  }
   if (opts.limit > 0) files = files.slice(0, opts.limit);
 
   const ctx = createTranslatorContext();
@@ -159,6 +343,7 @@ function runLiveAudit(opts) {
     orderAllMatch: 0,
     stagesChecked: 0,
     stagesMatch: 0,
+    stagesCharNoise: 0,
     typeChecked: 0,
     typeMatch: 0,
   };
@@ -167,13 +352,15 @@ function runLiveAudit(opts) {
   const coveredReady = new Set();
   const mismatches = new Map(); // key -> detail object (gated metrics: orderPrio, type, stages)
   const crashes = [];
-  const spiritStats = new Map(); // monsterId -> {name, prioChecked, prioMiss, stagesChecked, stagesMiss, typeChecked, typeMiss}
+  const spiritStats = new Map(); // monsterId -> {name, prioChecked, prioMiss, stagesChecked, stagesMiss, stagesCharNoise, typeChecked, typeMiss}
+  const phaseTraces = [];
+  const phaseAttribution = new Map(); // bucket -> count
 
   const bumpSpirit = (id, name, field) => {
     if (!id) return;
     let rec = spiritStats.get(id);
     if (!rec) {
-      rec = {id, name: name || String(id), prioChecked: 0, prioMiss: 0, stagesChecked: 0, stagesMiss: 0, typeChecked: 0, typeMiss: 0};
+      rec = {id, name: name || String(id), prioChecked: 0, prioMiss: 0, stagesChecked: 0, stagesMiss: 0, stagesCharNoise: 0, typeChecked: 0, typeMiss: 0};
       spiritStats.set(id, rec);
     }
     rec[field] += 1;
@@ -201,10 +388,13 @@ function runLiveAudit(opts) {
     totals.validBattles++;
     battleKeys.push(relKey);
 
-    for (const side of ['player', 'enemy']) {
-      for (const p of battle?.players?.[side]?.pets || []) {
+    const charBySidePet = [new Map(), new Map()];
+    for (const [sideIdx, sideName] of [[0, 'player'], [1, 'enemy']]) {
+      for (const p of battle?.players?.[sideName]?.pets || []) {
         const id = Number(p.pet_id ?? 0);
         if (readyIds.has(id)) coveredReady.add(id);
+        const ch = decodeStageCharacteristic(p);
+        if (ch && id) charBySidePet[sideIdx].set(id, ch);
       }
     }
 
@@ -216,6 +406,7 @@ function runLiveAudit(opts) {
         onTurnAudit({turnRec, replaySim, obsInput}) {
           totals.turns++;
           const turnNo = Number(turnRec.turn ?? 0);
+          if (opts.turn != null && turnNo !== opts.turn) return;
           const invErr = assertReplayInvariants(replaySim);
           if (invErr) {
             totals.invariantErrors++;
@@ -303,8 +494,10 @@ function runLiveAudit(opts) {
               crashes.push({key: `${relKey}#T${turnNo}:probeReplay`, detail: err?.message || String(err)});
               return;
             }
+            const stageMissSides = [];
             for (let s = 0; s < 2; s++) {
               const pf = probe.fighters?.[s];
+              const opp = probe.fighters?.[1 - s];
               const snap = obsInput.endSnapshots?.[s];
               if (!pf || !snap || !readyIds.has(pf.monsterId)) continue;
               if (opts.spirit != null && pf.monsterId !== opts.spirit) continue;
@@ -320,16 +513,35 @@ function runLiveAudit(opts) {
                   totals.stagesMatch++;
                 } else {
                   bumpSpirit(pf.monsterId, pf.name, 'stagesMiss');
+                  const charNoise = detectCharStageNoise({
+                    side: s,
+                    selfChar: charBySidePet[s].get(pf.monsterId) ?? null,
+                    oppChar: opp ? (charBySidePet[1 - s].get(opp.monsterId) ?? null) : null,
+                    skills: obsInput.skills,
+                    moveById: ctx.moveById,
+                    liveStages: snap.stages,
+                    simStages: pf.stages,
+                  });
+                  if (charNoise) {
+                    totals.stagesCharNoise++;
+                    bumpSpirit(pf.monsterId, pf.name, 'stagesCharNoise');
+                  }
                   const key = `${relKey}#T${turnNo}:S${s}:stages`;
-                  mismatches.set(key, {
+                  const rec = {
                     key,
                     metric: 'stages',
                     file: relKey,
                     turn: turnNo,
+                    side: s,
                     matchup: `${pf.monsterId}:${pf.name} (side ${s})`,
                     expected: fmtStages(normalizeStages(snap.stages)),
                     got: fmtStages(normalizeStages(pf.stages)),
-                  });
+                    charNoise,
+                  };
+                  mismatches.set(key, rec);
+                  if (opts.tracePhase) {
+                    stageMissSides.push({ side: s, pf, snap, charNoise, rec });
+                  }
                 }
               }
 
@@ -354,6 +566,52 @@ function runLiveAudit(opts) {
                 }
               }
             }
+
+            if (opts.tracePhase && stageMissSides.length) {
+              const tracedPhases = [];
+              const traceProbe = cloneBattleState(replaySim);
+              const preStages = [
+                normalizeStages(replaySim.fighters?.[0]?.stages),
+                normalizeStages(replaySim.fighters?.[1]?.stages),
+              ];
+              replayObservedTurn(traceProbe, {
+                ...probeInput,
+                onPhaseSnapshot(phase, snapshot) {
+                  tracedPhases.push({ phase, ...snapshot });
+                },
+              }, ctx.data);
+              for (const item of stageMissSides) {
+                const attr = classifyStagePhaseTrace({
+                  preStages: preStages[item.side],
+                  phases: tracedPhases,
+                  liveStages: item.snap.stages,
+                  side: item.side,
+                  charNoise: item.charNoise,
+                });
+                phaseAttribution.set(attr.bucket, (phaseAttribution.get(attr.bucket) || 0) + 1);
+                phaseTraces.push({
+                  file: relKey,
+                  turn: turnNo,
+                  side: item.side,
+                  matchup: item.rec.matchup,
+                  live: item.rec.expected,
+                  sim: item.rec.got,
+                  pre: fmtStages(preStages[item.side]),
+                  charNoise: item.charNoise,
+                  skills: (obsInput.skills || []).map((sk, idx) => ({
+                    idx,
+                    side: sk.side,
+                    moveId: sk.moveId,
+                    moveName: ctx.moveById.get(Number(sk.moveId))?.Name || '',
+                    damage: sk.damage,
+                    failed: Boolean(sk.failed),
+                    voided: Boolean(sk.voided),
+                    crit: Boolean(sk.crit),
+                  })),
+                  ...attr,
+                });
+              }
+            }
           }
         },
       });
@@ -373,6 +631,8 @@ function runLiveAudit(opts) {
     mismatches,
     crashes,
     spiritStats,
+    phaseTraces,
+    phaseAttribution,
   };
 }
 
@@ -392,7 +652,9 @@ function main() {
     process.exit(0);
   }
 
-  const {totals, mismatches, crashes, spiritStats} = res;
+  const {totals, mismatches, crashes, spiritStats, phaseTraces, phaseAttribution} = res;
+  const stagesCleanChecked = Math.max(0, totals.stagesChecked - totals.stagesCharNoise);
+  const stagesCleanMiss = Math.max(0, (totals.stagesChecked - totals.stagesMatch) - totals.stagesCharNoise);
   console.log(`[audit:live] Root: ${res.root}`);
   console.log(
     `[audit:live] Replayed ${totals.validBattles} battles (${totals.turns} turns) in ${dtSec}s | ` +
@@ -409,6 +671,9 @@ function main() {
     `  stages    (5-stat boosts) : ${totals.stagesMatch}/${totals.stagesChecked} (${pct(totals.stagesMatch, totals.stagesChecked)}) | miss=${totals.stagesChecked - totals.stagesMatch}`,
   );
   console.log(
+    `  stages    (excl. Eid34/35): ${totals.stagesMatch}/${stagesCleanChecked} (${pct(totals.stagesMatch, stagesCleanChecked)}) | miss=${stagesCleanMiss} (charNoise=${totals.stagesCharNoise})`,
+  );
+  console.log(
     `  type      (type shifts)   : ${totals.typeMatch}/${totals.typeChecked} (${pct(totals.typeMatch, totals.typeChecked)}) | miss=${totals.typeChecked - totals.typeMatch}`,
   );
 
@@ -421,8 +686,9 @@ function main() {
     if (topSpirits.length) {
       console.log('\nTop spirits by divergence count:');
       for (const s of topSpirits) {
+        const noiseTag = s.stagesCharNoise ? ` (noise=${s.stagesCharNoise})` : '';
         console.log(
-          `  #${s.id} ${s.name.padEnd(12)} | prioMiss=${s.prioMiss}/${s.prioChecked} | stagesMiss=${s.stagesMiss}/${s.stagesChecked} | typeMiss=${s.typeMiss}/${s.typeChecked}`,
+          `  #${s.id} ${s.name.padEnd(12)} | prioMiss=${s.prioMiss}/${s.prioChecked} | stagesMiss=${s.stagesMiss}/${s.stagesChecked}${noiseTag} | typeMiss=${s.typeMiss}/${s.typeChecked}`,
         );
       }
     }
@@ -430,7 +696,39 @@ function main() {
     if (sampleDiffs.length) {
       console.log('\nSample divergences (first 20):');
       for (const d of sampleDiffs) {
-        console.log(`  [${d.metric}] ${d.file} T${d.turn} | ${d.matchup} | live=${d.expected} vs sim=${d.got}`);
+        const noiseStr = d.charNoise ? ` [noise:Eid=${d.charNoise.eid} ${d.charNoise.name} ${d.charNoise.statKey}${d.charNoise.delta > 0 ? '+' : ''}${d.charNoise.delta}]` : '';
+        console.log(`  [${d.metric}] ${d.file} T${d.turn} | ${d.matchup} | live=${d.expected} vs sim=${d.got}${noiseStr}`);
+      }
+    }
+  }
+
+  if (opts.tracePhase) {
+    console.log(`\n[audit:live] Stage Divergence Phase Attribution (${phaseTraces.length} mismatches):`);
+    const sortedBuckets = [...phaseAttribution.entries()].sort((a, b) => b[1] - a[1]);
+    for (const [bucket, count] of sortedBuckets) {
+      console.log(`  ${bucket.padEnd(36)} : ${String(count).padStart(4)} (${pct(count, phaseTraces.length)})`);
+    }
+    const defaultLimit = (opts.battle || opts.turn != null || opts.spirit != null) ? 100 : 20;
+    const limit = opts.traceLimit > 0 ? opts.traceLimit : defaultLimit;
+    const shown = phaseTraces.slice(0, limit);
+    if (shown.length) {
+      console.log(`\nPhase traces (showing ${shown.length}/${phaseTraces.length}):`);
+      for (const tr of shown) {
+        const noiseStr = tr.charNoise ? ` [noise:Eid=${tr.charNoise.eid} ${tr.charNoise.name}]` : '';
+        console.log(`  [trace] ${tr.file} T${tr.turn} | ${tr.matchup} | ${tr.bucket}${noiseStr}`);
+        console.log(`    live=${tr.live} vs sim=${tr.sim} (pre=${tr.pre})`);
+        if (tr.skills.length) {
+          const skStr = tr.skills.map(sk => {
+            const flags = [sk.failed ? 'fail' : '', sk.voided ? 'void' : '', sk.crit ? 'crit' : ''].filter(Boolean).join(',');
+            return `[${sk.idx}] S${sk.side} ${sk.moveId}:${sk.moveName}(dmg=${sk.damage}${flags ? ',' + flags : ''})`;
+          }).join(' | ');
+          console.log(`    skills: ${skStr}`);
+        }
+        const traj = tr.steps
+          .map((st, idx) => `${idx === 0 || st.changed ? (st.changed ? '*' : '') : ''}${st.label}=${fmtStages(st.stages)}`)
+          .filter((_s, idx) => idx === 0 || idx === tr.steps.length - 1 || tr.steps[idx].changed)
+          .join(' -> ');
+        console.log(`    phases: ${traj}`);
       }
     }
   }
@@ -463,7 +761,7 @@ function main() {
     process.exit(0);
   }
 
-  if (opts.useBaseline && opts.spirit == null && opts.limit === 0 && fs.existsSync(opts.baselinePath)) {
+  if (opts.useBaseline && opts.spirit == null && opts.battle == null && opts.turn == null && opts.limit === 0 && fs.existsSync(opts.baselinePath)) {
     const baseline = JSON.parse(fs.readFileSync(opts.baselinePath, 'utf8'));
     const baseBattles = new Set(baseline.battles || []);
     const known = new Set(baseline.knownMismatches || []);
@@ -505,4 +803,6 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main();
+}
