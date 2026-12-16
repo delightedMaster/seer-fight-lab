@@ -8,6 +8,7 @@ import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM
 import {parseEffects, registerEffectShape, unregisterEffectShape} from './validation.mjs';
 import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
+import {registerUncertaintyKind} from '../kernel/worldline.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
 import {runHitSpec, putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {EXECUTE_SPEC_OPS, runExecuteSpec} from './conditional-execute.mjs';
@@ -236,6 +237,42 @@ function rollTurns(min, max, random) {
   return min + Math.floor(random() * (max - min + 1));
 }
 
+registerUncertaintyKind('randomTurnDuration', {
+  materialize(state, value, fact) {
+    const side = Number(fact.side);
+    const slot = fact.slot != null ? Number(fact.slot) : (state?.active?.[side] ?? 0);
+    const f = state?.teams?.[side]?.[slot] ?? state?.fighters?.[side];
+    if (!f) return;
+    const effectId = fact.meta?.effectId;
+    if (effectId == null || !Array.isArray(f.effects)) return;
+    const elapsed = Math.max(0, (state?.round ?? 0) - Number(fact.bornRound ?? 0));
+    const remaining = Number(value) - elapsed;
+    if (remaining <= 0) {
+      f.effects = f.effects.filter(e => !(e && e.id === effectId));
+    } else {
+      for (const e of f.effects) if (e && e.id === effectId) e.turns = remaining;
+    }
+  },
+  lifecycle: { tickTurns: true, clearOnSwitchOut: true },
+});
+
+function recordRandomTurnDuration(ctx, args, effectId) {
+  if (!ctx?.observed || args[0] === args[1]) return;
+  const minTurns = Number(args[0]);
+  const maxTurns = Number(args[1]);
+  const count = Math.max(1, maxTurns - minTurns + 1);
+  const outcomes = [];
+  for (let t = minTurns; t <= maxTurns; t++) outcomes.push({ value: t, p: 1 / count });
+  ctx.recordUncertainty?.('randomTurnDuration', {
+    side: ctx.side,
+    slot: ctx.state?.active?.[ctx.side] ?? 0,
+    bornRound: ctx.round,
+    turns: maxTurns + 1,
+    outcomes,
+    meta: { effectId, minTurns, maxTurns },
+  });
+}
+
 reg(21, {hooks: ['afterAttack'], apply(ctx, args) {
   const turns = rollTurns(args[0], args[1], ctx.random);
   const effect = grantTurn(ctx.self, 21, turns + 1, {
@@ -243,34 +280,14 @@ reg(21, {hooks: ['afterAttack'], apply(ctx, args) {
     born: ctx.round,
     spec: {op: 'damageReflect', divisor: args[2]},
   });
-  if (ctx.observed && args[0] !== args[1]) {
-    ctx.recordUncertain?.({
-      kind: 'randomTurnDuration',
-      side: ctx.side,
-      slot: ctx.state?.active?.[ctx.side] ?? 0,
-      effectId: 21,
-      minTurns: Number(args[0]),
-      maxTurns: Number(args[1]),
-      turns: Number(args[1]) + 1,
-    });
-  }
+  recordRandomTurnDuration(ctx, args, 21);
   announceTurn(ctx, ctx.self, 21, turns);
   return true;
 }});
 
 reg(41, {hooks: ['afterAttack'], apply(ctx, args) {
   const turns = rollTurns(args[0], args[1], ctx.random);
-  if (ctx.observed && args[0] !== args[1]) {
-    ctx.recordUncertain?.({
-      kind: 'randomTurnDuration',
-      side: ctx.side,
-      slot: ctx.state?.active?.[ctx.side] ?? 0,
-      effectId: 41,
-      minTurns: Number(args[0]),
-      maxTurns: Number(args[1]),
-      turns: Number(args[1]) + 1,
-    });
-  }
+  recordRandomTurnDuration(ctx, args, 41);
   return applyRound(ctx, [turns], 41);
 }});
 

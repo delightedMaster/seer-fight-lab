@@ -102,3 +102,19 @@ export {
   applyTypedSoulDamage,
   drainFrom,
 } from '../effects/ops.mjs';
+
+export {
+  WORLDLINE_MAX_WORLDS,
+  registerUncertaintyKind,
+  unregisterUncertaintyKind,
+  getUncertaintyHandler,
+  listUncertaintyKinds,
+  normalizeUncertaintyFact,
+  uncertaintyOutcomeEntries,
+  splitUncertaintyWorlds,
+  applyWorldlineAssignment,
+  materializeUncertainty,
+  rollUncertaintyBranch,
+  normalizeWorldWeights,
+  weightedAverageWorlds,
+} from './worldline.mjs';

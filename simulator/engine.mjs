@@ -38,6 +38,7 @@ import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredTurnStat
 import {RULE_CHANNELS, queryRuleAny, queryRuleMax, applyRuleMultipliers} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
+import {getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact} from './kernel/worldline.mjs';
 import './spirits/index.mjs';
 registerStayStatePrefixes(['se906:']);
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
@@ -4640,94 +4641,74 @@ function tagObservedEffects(fighters) {
   }
 }
 
-function recordUncertainEvent(state, evt) {
-  if (!state || !evt || !evt.kind) return;
-  state.uncertainEvents ??= [];
-  const rec = {
-    bornRound: state.round ?? 0,
-    ...evt,
-  };
-  // Deduplicate same (kind, side, slot, effectId) keeping the freshest belief
-  state.uncertainEvents = state.uncertainEvents.filter(
-    e => !(e.kind === rec.kind && e.side === rec.side && e.slot === rec.slot && (e.effectId ?? null) === (rec.effectId ?? null)),
-  );
-  state.uncertainEvents.push(rec);
+function recordUncertainty(state, kindOrFact, fields = null) {
+  if (!state) return null;
+  const raw = fields ? {kind: kindOrFact, ...fields} : {...kindOrFact};
+  if (!raw.kind) return null;
+  const fact = normalizeUncertaintyFact(raw, 0);
+  fact.bornRound = raw.bornRound ?? fact.bornRound ?? state.round ?? 0;
+  state.uncertainties ??= [];
+  state.uncertainties = state.uncertainties.filter(e => e && e.key !== fact.key);
+  state.uncertainties.push(fact);
+  return fact;
 }
 
-function clearUncertainEventsForSlot(state, side, slot) {
-  if (!Array.isArray(state?.uncertainEvents) || !state.uncertainEvents.length) return;
-  state.uncertainEvents = state.uncertainEvents.filter(
-    e => !(e.side === side && e.slot === slot),
-  );
+function clearUncertaintiesForSlot(state, side, slot) {
+  if (!Array.isArray(state?.uncertainties) || !state.uncertainties.length) return;
+  state.uncertainties = state.uncertainties.filter(fact => {
+    if (!fact || fact.side !== side || fact.slot !== slot) return true;
+    const handler = getUncertaintyHandler(fact.kind);
+    return handler?.lifecycle?.clearOnSwitchOut === false;
+  });
 }
 
 /**
- * Collapse uncertain hidden-outcome beliefs whenever real-packet actions provide decisive evidence.
+ * Generic evidence checkpoint: registered kind handlers decide whether a real-packet
+ * action resolves a hidden-outcome belief (return `{value}` to materialize, `{drop:true}`
+ * to discard, or nothing to keep).
  */
-function collapseUncertainEventsOnSkill(state, act, sIdx, foeIdx, cat, dealt) {
-  if (!Array.isArray(state?.uncertainEvents) || !state.uncertainEvents.length) return;
+function collapseUncertaintiesOnSkill(state, act, sIdx, foeIdx, cat, dealt) {
+  if (!Array.isArray(state?.uncertainties) || !state.uncertainties.length) return;
   const self = state.fighters?.[sIdx];
   const target = state.fighters?.[foeIdx];
   const selfSlot = state.active?.[sIdx] ?? 0;
   const foeSlot = state.active?.[foeIdx] ?? 0;
+  const round = state.round ?? 0;
   const keep = [];
-
-  for (const evt of state.uncertainEvents) {
-    // 1. Soren turn-start 50% atkBlock vs 50% red50Round:
-    //    Any non-failed attack move landing on Soren resolves (and consumes) atkBlock!
-    if (evt.kind === 'sorenTurnStart' && evt.side === foeIdx && evt.slot === foeSlot && (cat === 1 || cat === 2) && !act.failed) {
-      // Whether dealt===0 (atkBlock absorbed & spent) or dealt>0 (no atkBlock), the belief collapses cleanly.
+  for (const fact of state.uncertainties) {
+    const handler = getUncertaintyHandler(fact.kind);
+    let resolution;
+    if (handler && typeof handler.onObservedAction === 'function') {
+      resolution = handler.onObservedAction({
+        state, fact, act, self, target,
+        selfSide: sIdx, selfSlot, foeSide: foeIdx, foeSlot,
+        cat, dealt, round,
+      });
+    }
+    if (resolution && resolution.drop) continue;
+    if (resolution && Object.prototype.hasOwnProperty.call(resolution, 'value')) {
+      materializeUncertainty(state, fact.kind, resolution.value, fact, {mode: 'evidence', state});
       continue;
     }
-
-    // 2. Oscar turn-start 50% blockStatus vs 50% guaranteeBlock=1:
-    //    If the opponent attempted a status skill on the same round, we immediately observe which branch occurred!
-    if (evt.kind === 'oscarBlock' && evt.side === foeIdx && evt.slot === foeSlot && cat === 4 && evt.bornRound === (state.round ?? 0)) {
-      if (target) {
-        target.traitState ??= {};
-        if (act.voided || act.failed) {
-          // Oscar DID roll blockStatus this turn -> guaranteeBlock stays 0 next turn
-          target.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0};
-        } else {
-          // Opponent's status skill succeeded -> Oscar missed blockStatus -> next turn 100% guaranteed!
-          target.traitState['oscar:guaranteeBlock'] = {k: 'mark', a: 1, p: 0, l: 0, b: (state.round ?? 0) + 1, e: 0};
-        }
-      }
-      continue;
-    }
-
-    // 3. Effect 921 uncertain blockStatus on `self` (sIdx):
-    //    If `self` used a status skill, collapse based on whether it was voided or succeeded.
-    if (evt.kind === 'effect921BlockStatus' && evt.side === sIdx && evt.slot === selfSlot && cat === 4 && evt.bornRound < (state.round ?? 0)) {
-      if (act.voided && self) {
-        self.effects ??= [];
-        self.effects.push({
-          id: 921, kind: 'turn', turns: Math.max(1, evt.turns ?? 1), hits: null, shield: null,
-          bind: 'target', inferredFromHistory: true, spec: {op: 'blockStatus', chance: 100},
-        });
-      }
-      continue;
-    }
-
-    keep.push(evt);
+    keep.push(fact);
   }
-  state.uncertainEvents = keep;
+  state.uncertainties = keep;
 }
 
-function tickUncertainEvents(state) {
-  if (!Array.isArray(state?.uncertainEvents) || !state.uncertainEvents.length) return;
+function tickUncertainties(state) {
+  if (!Array.isArray(state?.uncertainties) || !state.uncertainties.length) return;
   const keep = [];
-  for (const evt of state.uncertainEvents) {
-    if (evt.turns == null) {
-      keep.push(evt);
+  for (const fact of state.uncertainties) {
+    if (!fact) continue;
+    const handler = getUncertaintyHandler(fact.kind);
+    if (handler?.lifecycle?.tickTurns === false || fact.turns == null) {
+      keep.push(fact);
       continue;
     }
-    const nextTurns = evt.turns - 1;
-    if (nextTurns > 0) {
-      keep.push({...evt, turns: nextTurns});
-    }
+    const nextTurns = Number(fact.turns) - 1;
+    if (nextTurns > 0) keep.push({...fact, turns: nextTurns});
   }
-  state.uncertainEvents = keep;
+  state.uncertainties = keep;
 }
 
 function makeObservedContext(state, self, target, extra, data) {
@@ -4751,7 +4732,7 @@ function makeObservedContext(state, self, target, extra, data) {
     if (Array.isArray(statusIds)) return statusIds.some(id => endIds.has(Number(id)));
     return endIds.has(Number(statusIds));
   };
-  ctx.recordUncertain = (evt) => recordUncertainEvent(state, evt);
+  ctx.recordUncertainty = (kind, fields) => recordUncertainty(state, kind, fields);
   return ctx;
 }
 
@@ -4846,7 +4827,7 @@ export function replayObservedSwitch(state, side, toSlot, options = {}) {
 
   if (toSlot !== prevSlot) {
     const outgoing = team[prevSlot];
-    clearUncertainEventsForSlot(state, side, prevSlot);
+    clearUncertaintiesForSlot(state, side, prevSlot);
     ensureSideState(state, side).lastOutSlot = prevSlot;
     if (forced && !expelled) {
       if (outgoing) {
@@ -4993,7 +4974,7 @@ export function replayObservedTurn(state, observedTurn, data) {
     }
 
     // Collapse uncertain beliefs if this observed action provides decisive evidence
-    collapseUncertainEventsOnSkill(state, act, sIdx, foeIdx, cat, dealt);
+    collapseUncertaintiesOnSkill(state, act, sIdx, foeIdx, cat, dealt);
 
     // Consume charge-based block auras BEFORE skipping failed moves!
     // When a status move was observed voided/failed, allow probabilistic blockStatus auras to consume charges.
@@ -5267,7 +5248,7 @@ export function replayObservedTurn(state, observedTurn, data) {
   }
   tickRoundEffects(fs, noopLog);
   tickGuardTimers(fs, noopLog);
-  tickUncertainEvents(state);
+  tickUncertainties(state);
   syncShenhunStatusFlags(state);
   for (let s = 0; s < 2; s++) {
     const f = fs[s];

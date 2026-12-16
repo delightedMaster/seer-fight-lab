@@ -18,12 +18,49 @@ import {
   registerSoulCompiler,
   ensureTraitState,
   ensureSideStateObj,
+  materializeUncertainty,
+  registerUncertaintyKind,
+  rollUncertaintyBranch,
 } from '../kernel/index.mjs';
 import { clearStageSign } from '../effects/ops.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 
 const eng = (idx) => engineStatusFromClient(idx);
+
+registerUncertaintyKind('oscarBlock', {
+  materialize(state, value, fact, context = {}) {
+    const side = Number(fact.side);
+    const slot = fact.slot != null ? Number(fact.slot) : (state?.active?.[side] ?? 0);
+    const f = state?.teams?.[side]?.[slot] ?? state?.fighters?.[side];
+    if (!f) return;
+    f.traitState ??= {};
+    const round = Number(fact.bornRound ?? state?.round ?? 0);
+    if (value) {
+      f.traitState['oscar:guaranteeBlock'] = { k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0 };
+      if (context?.mode === 'live') {
+        const foeSide = Number(fact.meta?.foeSide ?? (1 - side));
+        const foeSlot = fact.meta?.foeSlot ?? state?.active?.[foeSide] ?? 0;
+        const foe = state?.teams?.[foeSide]?.[foeSlot] ?? state?.fighters?.[foeSide];
+        if (foe) {
+          foe.effects ??= [];
+          foe.effects.push({
+            id: fact.meta?.soulId ?? 1030, kind: 'turn', turns: 1, hits: null, shield: null,
+            bind: 'target', origin: 'soul', spec: { op: 'blockStatus', chance: 100 },
+          });
+        }
+      }
+    } else {
+      f.traitState['oscar:guaranteeBlock'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0 };
+    }
+  },
+  onObservedAction({ fact, act, cat, foeSide, foeSlot, round }) {
+    if (fact.side !== foeSide || fact.slot !== foeSlot || cat !== 4 || fact.bornRound !== round) return;
+    if (act.voided || act.failed) return { value: 1 };
+    return { value: 0 };
+  },
+  lifecycle: { tickTurns: true, clearOnSwitchOut: true },
+});
 
 // =================== 星界圣令加护 (effectDes:561-563 / SE 2556) ===================
 export const OSCAR_BLESSINGS = [
@@ -133,28 +170,21 @@ export const oscar3425 = defineSpirit({
       const prevGuar = st['oscar:guaranteeBlock'];
       const guarActive = prevGuar?.a === 1 && (!node.nextRoundOnly || prevGuar.b === round);
       const guaranteed = has2125 || guarActive;
-      const chance = guaranteed ? 100 : 50;
-      if (ctx.observed && !guaranteed) {
-        ctx.recordUncertain?.({
-          kind: 'oscarBlock',
-          side: ctx.side,
-          slot: ctx.state?.active?.[ctx.side] ?? 0,
+      const fields = {
+        side: ctx.side,
+        slot: ctx.state?.active?.[ctx.side] ?? 0,
+        bornRound: round,
+        turns: 2,
+        meta: {
+          soulId: node.soulId ?? 1030,
           foeSide: 1 - ctx.side,
           foeSlot: ctx.state?.active?.[1 - ctx.side] ?? 0,
-          soulId: node.soulId ?? 1030,
-          prob: 0.5,
-          turns: 2,
-        });
-        return true;
-      }
-      if (ctx.random() * 100 < chance) {
-        st['oscar:guaranteeBlock'] = { k: 'mark', a: 0, p: 0, l: 0, b: 0, e: 0 };
-        ctx.foe.effects.push({
-          id: node.soulId ?? 1030, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul',
-          spec: { op: 'blockStatus', chance: 100 },
-        });
+        },
+      };
+      if (guaranteed) {
+        materializeUncertainty(ctx.state, 'oscarBlock', 1, fields, { mode: 'live', log: ctx.log, state: ctx.state });
       } else {
-        st['oscar:guaranteeBlock'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0 };
+        rollUncertaintyBranch(ctx, 'oscarBlock', 0.5, fields);
       }
       return true;
     },

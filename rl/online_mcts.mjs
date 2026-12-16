@@ -19,6 +19,7 @@ import {
   getLegalActionMask,
   numActionsForTeamSize,
 } from './encoder.mjs';
+import {normalizeWorldWeights} from '../simulator/kernel/worldline.mjs';
 
 function mulberry32(seed) {
   let a = (seed >>> 0) || 1;
@@ -384,26 +385,34 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     }
   }
 
+  function getRootWorldWeights() {
+    const entries = roots.map((r, idx) => (r ? {weight: worlds?.[idx]?.weight ?? 1} : {weight: 0}));
+    return normalizeWorldWeights(entries);
+  }
+
   function computeAggregatedRootMatrix() {
     const nA = rootCandA.length;
     const nB = rootCandB.length;
     const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
     const qMat = Array.from({length: nA}, () => new Array(nB).fill(baseWp));
     const nMat = Array.from({length: nA}, () => new Array(nB).fill(0));
+    const rootWeights = getRootWorldWeights();
     for (let i = 0; i < nA; i++) {
       for (let j = 0; j < nB; j++) {
         let sumV = 0;
-        let sumN = 0;
-        for (const r of roots) {
+        let sumW = 0;
+        for (let rIdx = 0; rIdx < roots.length; rIdx++) {
+          const r = roots[rIdx];
           if (!r || !r.jointVisits) continue;
           const cnt = r.jointVisits[i][j];
           if (cnt > 0) {
-            sumV += r.jointValueSum[i][j] / cnt;
-            sumN += 1;
+            const wg = rootWeights[rIdx] ?? 0;
+            sumV += (r.jointValueSum[i][j] / cnt) * wg;
+            sumW += wg;
             nMat[i][j] += cnt;
           }
         }
-        qMat[i][j] = sumN > 0 ? sumV / sumN : baseWp;
+        qMat[i][j] = sumW > 0 ? sumV / sumW : baseWp;
       }
     }
     return {qMat, nMat};
@@ -466,12 +475,13 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     const evs = new Array(nA).fill(0);
     if (rootFoeForcedSwitch) {
       const baseWp = clamp(((rootVal ?? 0) + 1) * 0.5, 0, 1);
-      const activeRoots = roots.filter(Boolean);
-      if (!activeRoots.length) return false;
+      if (!roots.some(Boolean)) return false;
+      const rootWeights = getRootWorldWeights();
       for (let w = 0; w < roots.length; w++) {
         if (!roots[w]) continue;
         const wr = evaluateSingleWorldRoot(roots[w], rootOppProbsByWorld[w], baseWp, 200);
-        for (let i = 0; i < nA; i++) evs[i] += wr.qByIdx[i] / activeRoots.length;
+        const wg = rootWeights[w] ?? 0;
+        for (let i = 0; i < nA; i++) evs[i] += wr.qByIdx[i] * wg;
       }
     } else {
       const {qMat} = computeAggregatedRootMatrix();
@@ -555,21 +565,23 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       const sumQ = new Array(nA).fill(0);
       const sumV = new Array(nA).fill(0);
       let sumNash = 0;
+      const rootWeights = getRootWorldWeights();
       for (let w = 0; w < roots.length; w++) {
         const wr = evaluateSingleWorldRoot(roots[w], rootOppProbsByWorld[w], baseWp, 600);
         worldResults.push(wr);
-        sumNash += wr.nashVal;
+        const wg = rootWeights[w] ?? 0;
+        sumNash += wr.nashVal * wg;
         for (let i = 0; i < nA; i++) {
-          sumQ[i] += wr.qByIdx[i];
+          sumQ[i] += wr.qByIdx[i] * wg;
+          // Visit counts stay raw totals across worlds (mirrors non-forced path & equal-weight legacy).
           sumV[i] += wr.visitsByIdx[i];
         }
       }
-      const wCnt = Math.max(1, worldResults.length);
       for (let i = 0; i < nA; i++) {
-        qByAction[rootCandA[i]] = sumQ[i] / wCnt;
+        qByAction[rootCandA[i]] = sumQ[i];
         visitsMap[String(rootCandA[i])] = Math.round(sumV[i]);
       }
-      nashVal = sumNash / wCnt;
+      nashVal = sumNash;
       oppWeights = worldResults[0]?.oppWeights || [1.0];
       qMatForReport = worldResults[0]?.qMat || [];
       reportCandB = roots[0]?.candB || rootCandB;
@@ -887,9 +899,14 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     rootOppProbsByWorld = oppProbsList.map(pr => Array.from(pr || []));
     rootOppProbsAvg = new Array(numActions).fill(0);
     if (oppProbsList.length > 0) {
-      for (const pr of oppProbsList) {
+      const oppWorldWeights = normalizeWorldWeights(oppProbsList.map((_, idx) => ({
+        weight: worlds?.[idx]?.weight ?? 1,
+      })));
+      for (let w = 0; w < oppProbsList.length; w++) {
+        const pr = oppProbsList[w] || [];
+        const wg = oppWorldWeights[w] ?? 0;
         for (let a = 0; a < Math.min(numActions, pr.length); a++) {
-          rootOppProbsAvg[a] += Number(pr[a] ?? 0) / oppProbsList.length;
+          rootOppProbsAvg[a] += Number(pr[a] ?? 0) * wg;
         }
       }
     }
@@ -970,6 +987,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         keepFoeAuras: Boolean(options.keepFoeAuras),
         stateIsHydrated: Boolean(options.stateIsHydrated),
         bpOppPool: options.bpOppPool || null,
+        uncertainties: options.uncertainties,
         seed: baseSeed,
       });
       rootFoeForcedSwitch = Boolean(hasPendingRootFoeForcedSwitch?.(state, sideIdx));
