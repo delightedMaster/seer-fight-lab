@@ -1,0 +1,151 @@
+"""High-power pure-NN milestone round-robin for R5 PPO (sports / wild).
+
+Screens upd0050/0100/0150/0200 and their EMA checkpoints (plus optional best_6v6.pt)
+against R5 and R4 on the exact official 1024g mirrored core teams/seeds. Selection
+only; bots and Sparring verification follow for the top candidates.
+"""
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import time
+from pathlib import Path
+
+import torch
+
+from benchmark_4way import load_compat_model, make_mirrored_teams, play_matchup
+from env import SeerVecEnv
+
+RL_DIR = Path(__file__).resolve().parent
+ROOT = RL_DIR / "checkpoints_v7_flywheel"
+
+
+def candidate_paths(rule_mode: str, include_best: bool = False):
+    ppo = ROOT / "r5_ppo" / rule_mode
+    out = {
+        "R4": ROOT / f"{rule_mode}_r4" / f"flywheel_r4_{rule_mode}_bc_6v6.pt",
+        "R5": ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
+    }
+    if include_best and (ppo / "best_6v6.pt").exists():
+        out["best"] = ppo / "best_6v6.pt"
+    for u in (50, 100, 150, 200):
+        out[f"u{u:03d}"] = ppo / f"upd{u:04d}_6v6.pt"
+        out[f"e{u:03d}"] = ppo / f"ema_upd{u:04d}_6v6.pt"
+    return out
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
+    p.add_argument("--include-best", action="store_true")
+    p.add_argument("--games", type=int, default=1024)
+    p.add_argument("--workers", type=int, default=32)
+    p.add_argument("--envs-per-worker", type=int, default=4)
+    p.add_argument("--cpu", action="store_true")
+    args = p.parse_args()
+
+    mode = args.rule_mode
+    device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
+    build_profile = RL_DIR / "checkpoints_v6_67p" / mode / f"build_profile_{mode}.json"
+    out_dir = ROOT / "r5_ppo_audit"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = candidate_paths(mode, include_best=args.include_best)
+    for name, path in paths.items():
+        if not path.exists():
+            raise FileNotFoundError(f"{name}: {path}")
+
+    total_pairs = len(paths) * (len(paths) - 1) // 2
+    print("=" * 100, flush=True)
+    print(f"R5 PPO MILESTONE ROUND ROBIN | mode={mode} | games={args.games} | candidates={len(paths)} | "
+          f"pairs={total_pairs}", flush=True)
+    print("=" * 100, flush=True)
+
+    with SeerVecEnv(
+        num_workers=args.workers,
+        envs_per_worker=args.envs_per_worker,
+        team_size=6,
+        rule_mode=mode,
+        build_mode="resist_only",
+        build_profile=str(build_profile) if build_profile.exists() else None,
+        obs_mode="live",
+        pool_mode="core_vs_sparring",
+        sparring_rate=0.0,
+        sparring_max=2,
+    ) as env:
+        models = {}
+        for name, path in paths.items():
+            m, _ = load_compat_model(path, env.dims, device, env_info=env.info)
+            models[name] = m
+            print(f"[audit] loaded {name:5s}: {path.name}", flush=True)
+
+        teams, seeds = make_mirrored_teams(
+            env.roster, args.games, rule_mode=mode, seed=20261207, allowed_indices=env.core_indices
+        )
+        names = list(paths.keys())
+        matrix = {n: {} for n in names}
+        t_all = time.perf_counter()
+        for i, (a, b) in enumerate(itertools.combinations(names, 2), 1):
+            t0 = time.perf_counter()
+            r = play_matchup(env, a, b, teams, seeds, models, device)
+            mat = {
+                "wins": r["wins"], "draws": r["draws"], "losses": r["losses"],
+                "games": r["games"], "score": r["score"],
+                "win_rate": r["win_rate"], "draw_rate": r["draw_rate"], "loss_rate": r["loss_rate"],
+                "avg_steps": r["avg_steps"], "elapsed_s": time.perf_counter() - t0,
+            }
+            matrix[a][b] = mat
+            matrix[b][a] = {
+                "wins": r["losses"], "draws": r["draws"], "losses": r["wins"],
+                "games": r["games"], "score": 1.0 - r["score"],
+                "win_rate": r["loss_rate"], "draw_rate": r["draw_rate"], "loss_rate": r["win_rate"],
+                "avg_steps": r["avg_steps"], "elapsed_s": mat["elapsed_s"], "derived": True,
+            }
+            print(
+                f"[{i:2d}/{total_pairs}] {a:5s} vs {b:5s} | score={r['score']*100:6.2f}% "
+                f"(W{r['wins']:3d}/D{r['draws']:2d}/L{r['losses']:3d}) | {mat['elapsed_s']:5.1f}s",
+                flush=True,
+            )
+
+        # Average score across all opponents; direct H2H vs anchors.
+        rows = []
+        for n in names:
+            scores = [matrix[n][o]["score"] for o in names if o != n]
+            wins = sum(matrix[n][o]["wins"] for o in names if o != n)
+            draws = sum(matrix[n][o]["draws"] for o in names if o != n)
+            losses = sum(matrix[n][o]["losses"] for o in names if o != n)
+            rows.append({
+                "name": n,
+                "avg_score": sum(scores) / len(scores),
+                "vs_R4": matrix[n].get("R4", {}).get("score"),
+                "vs_R5": matrix[n].get("R5", {}).get("score"),
+                "wins": wins, "draws": draws, "losses": losses,
+            })
+        rows.sort(key=lambda x: -x["avg_score"])
+        print(f"\n=== MILESTONE RANKING ({mode}, {args.games}g core avg score vs other {len(names)-1} candidates) ===", flush=True)
+        print("Rank Model | AvgScore | vsR4  | vsR5  | Total W/D/L", flush=True)
+        for i, row in enumerate(rows, 1):
+            vs_r4 = f"{row['vs_R4']*100:5.2f}%" if row['vs_R4'] is not None else "  --- "
+            vs_r5 = f"{row['vs_R5']*100:5.2f}%" if row['vs_R5'] is not None else "  --- "
+            print(
+                f"{i:2d}   {row['name']:5s} | {row['avg_score']*100:7.2f}% | "
+                f"{vs_r4} | {vs_r5} | "
+                f"W{row['wins']}/D{row['draws']}/L{row['losses']}",
+                flush=True,
+            )
+
+        out = {
+            "rule_mode": mode,
+            "games": args.games,
+            "candidates": {k: str(v) for k, v in paths.items()},
+            "matrix": matrix,
+            "ranking": rows,
+            "elapsed_s": time.perf_counter() - t_all,
+        }
+        out_path = out_dir / f"{mode}_milestones_{args.games}g.json"
+        out_path.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"\n[audit] Saved -> {out_path}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

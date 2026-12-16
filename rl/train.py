@@ -792,7 +792,22 @@ def train(args: argparse.Namespace) -> None:
                 p_ema.requires_grad_(False)
 
         league = LeaguePool(max_recent=args.league_max_recent, max_pinned=args.league_max_pinned)
-        league.add(model.state_dict(), pinned=True, tag="init")
+        seeded_milestones: list[str] = []
+        if args.resume and not args.reset_update:
+            for ms_path in sorted(ckpt_dir.glob(f"upd*{suffix}.pt")):
+                try:
+                    ms_loaded, ms_meta = load_checkpoint(ms_path, torch.device("cpu"))
+                    ms_upd = int(ms_meta.get("update", -1))
+                    if 0 < ms_upd < start_update - 1:
+                        ms_tmp = SeerEntityTransformer(**model.config)
+                        load_state_dict_compat(ms_tmp, ms_loaded.state_dict(), src_meta=ms_meta, dst_meta=env0.info)
+                        league.add(ms_tmp.state_dict(), pinned=True, tag=f"upd{ms_upd}")
+                        seeded_milestones.append(ms_path.name)
+                except Exception as exc:
+                    print(f"[seer-rl] Warning: skipped seeding league milestone {ms_path.name}: {exc}", flush=True)
+        league.add(model.state_dict(), pinned=True, tag=f"upd{start_update - 1}" if args.resume and not args.reset_update else "init")
+        if seeded_milestones:
+            print(f"[seer-rl] PFSP League warm-started with {len(seeded_milestones)} prior milestone(s): {seeded_milestones}", flush=True)
         print(
             f"[seer-rl] PFSP League: max_pinned={args.league_max_pinned} (pin_every={args.league_pin_every}), "
             f"max_recent={args.league_max_recent} (snap_every={args.snapshot_interval}), "
