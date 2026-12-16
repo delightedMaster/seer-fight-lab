@@ -13,6 +13,7 @@ export {
   unregisterRule,
   queryRuleAny,
   queryRuleMax,
+  queryRuleFactors,
   runRuleHooks,
   applyRuleMultipliers,
   listRules,

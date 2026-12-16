@@ -17,6 +17,7 @@
  *   - 2300: 攻击伤害被限制（被免疫/抵挡/吸收）时 {0}% 概率令对手陷入 {1} (from meta-batch2a.mjs)
  */
 import {
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
 } from '../kernel/index.mjs';
@@ -34,9 +35,6 @@ import {
   putStatus,
   rollStatusChance,
 } from '../effects/conditional-status.mjs';
-import {
-  resolveGaia4947ShengzhidaoBlock,
-} from '../traits/meta-ops-b8.mjs';
 
 export const GAIA_1967_ASSUMPTION = '灭战神决·盖亚（1967）：每次登场开启血之道武道，按血→邪→天→血轨迹衍化（完成一轮回满 PP）；血/邪/天三道分别在场前10回合、对手在场>2回合、非暴击时于规范挡伤时点抵挡攻击并衍化，逆转轨迹时改为挡伤并反弹当次攻击伤害 100% 的百分比伤害（不计入正转存伤）。';
 
@@ -84,7 +82,6 @@ export function evolveWudao(f, ctx) {
  */
 export function resolveGaiaWudaoBlock(target, attacker, amount, { state, crit = false, canReflect = true, log, ctx }) {
   if ((state?.boss ?? 0) !== 0 || !(amount > 0)) return { blocked: false };
-  if (target?.monsterId === 4947) return resolveGaia4947ShengzhidaoBlock(target, attacker, amount, { state, log });
   if (!target?.traits?.length || target.monsterId !== 4766) return { blocked: false };
   const wd = getWudao(target);
   if (!wd) return { blocked: false };
@@ -137,6 +134,14 @@ export const miezhanGaia4766 = defineSpirit({
   families: ['meta-gaia-1967'],
   assumptions: [GAIA_1967_ASSUMPTION],
   compilerPriority: 200,
+
+  rules: {
+    [RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK]: {
+      priority: 10,
+      fn: ({ target, attacker, amount, state, crit, canReflect, log, ctx }) =>
+        Boolean(resolveGaiaWudaoBlock(target, attacker, amount, { state, crit, canReflect, log, ctx }).blocked),
+    },
+  },
 
   primitives: {
     // =================== 灭战神决·盖亚 (1967) ===================

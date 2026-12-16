@@ -26,6 +26,7 @@ import {
   unregisterEventWatcher,
   drainBattleEvents,
   queryRuleMax,
+  queryRuleFactors,
   ensureTraitState,
 } from '../../kernel/index.mjs';
 
@@ -57,8 +58,46 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3577:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b10a:maluodisiNextCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b11b:yingzhengJunlin'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('spirit:4946:rule:forceMustHit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('b10b:mixiuliMustHit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('b11a:huanyuanMustHit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('b11b:yingzhengMustHit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_SKILL_EXECUTION).includes('spirit:4946:rule:forceSkillExecution'));
+  assert.ok(listRules(RULE_CHANNELS.MIN_TYPE_MULTIPLIER).includes('spirit:3577:rule:minTypeMultiplier'));
+  assert.ok(listRules(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL).includes('spirit:3577:rule:blocksFoeStatusSkill'));
+  assert.ok(listRules(RULE_CHANNELS.PRE_SKILL_HIT).includes('spirit:3507:rule:preSkillHit'));
+  assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('spirit:4946:rule:onStatusChance'));
+  assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('b14:mhwtStatusChance'));
+  assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4946:rule:onPostTurnEnd'));
+  assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('b8:buwuTurnEnd'));
+  assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('b2b:qionghuaOutgoing'));
+  assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('b10b:mixiuli817Incoming'));
+  assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:4717:rule:ampExtraMultiplier'));
+  assert.ok(listRules(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE).includes('spirit:4717:rule:immuneAttackDamage'));
+  assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('spirit:4766:rule:interceptAttackBlock'));
+  assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('b8:gaia4947ShengzhidaoBlock'));
   assert.ok(listSpiritPlugins().some(p => p.id === 3788));
   assert.ok(listSpiritPlugins().some(p => p.id === 4762));
+
+  // Verify queryRuleMax({ floor: false }) and queryRuleFactors semantics
+  const fCh = '__test_float_max';
+  const mCh = '__test_extra_factors';
+  registerRule(fCh, 'f1', () => 1.5, { priority: 10 });
+  registerRule(fCh, 'f2', () => 2.25, { priority: 20 });
+  registerRule(mCh, 'm1', () => 1.2, { priority: 10 });
+  registerRule(mCh, 'm2', () => 1, { priority: 20 });
+  registerRule(mCh, 'm3', () => 2, { priority: 30 });
+  try {
+    assert.equal(queryRuleMax(fCh, {}), 2);
+    assert.equal(queryRuleMax(fCh, {}, { floor: false }), 2.25);
+    assert.deepEqual(queryRuleFactors(mCh, {}), [1.2, 2]);
+  } finally {
+    unregisterRule(fCh, 'f1');
+    unregisterRule(fCh, 'f2');
+    unregisterRule(mCh, 'm1');
+    unregisterRule(mCh, 'm2');
+    unregisterRule(mCh, 'm3');
+  }
 });
 
 test('defineSpirit + registerSpiritPlugin: single-file plugin wires timings, rules, events, sideEffects, specOps, state, and cleanly unmounts', () => {

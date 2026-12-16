@@ -959,3 +959,5 @@ registerRule(RULE_CHANNELS.PINK_OUTGOING_SCALE, 'b14:weiyue',
   ({ source, state }) => weiyuePinkDamageMul(source, state), { priority: 10 });
 registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b14:lusiwangRevive',
   ({ fighter, state, log, clearRound, data }) => lusiwangTryLethalRevive(fighter, state, log, clearRound, data), { priority: 40 });
+registerRule(RULE_CHANNELS.ON_STATUS_CHANCE, 'b14:mhwtStatusChance',
+  ({ state, attacker, chance, log }) => mhwtObserveFoeStatusChance(state, attacker, chance, log), { priority: 20 });

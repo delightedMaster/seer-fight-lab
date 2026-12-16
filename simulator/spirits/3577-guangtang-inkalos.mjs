@@ -157,6 +157,14 @@ export const guangtang3577 = defineSpirit({
       priority: 30,
       fn: ({ fighter, state }) => guangtangHasNextCrit(fighter, state),
     },
+    [RULE_CHANNELS.MIN_TYPE_MULTIPLIER]: {
+      priority: 20,
+      fn: ({ attacker, state }) => guangtangMinTypeMultiplier(attacker, state) ?? 0,
+    },
+    [RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL]: {
+      priority: 20,
+      fn: ({ actor, opponent, state }) => guangtangFoeStatusBlocked(actor, opponent, state),
+    },
   },
 
   primitives: {

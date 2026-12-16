@@ -34,6 +34,11 @@ test('static audit: 0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 
     `Found forbidden fighter.ts alias assignment (breaks cloneBattleState): ${JSON.stringify(report.tsAliasViolations)}`,
   );
   assert.deepEqual(
+    report.directSpiritImportViolations,
+    [],
+    `Found forbidden direct spirit-plugin import (route via RuleCenter/EventCenter/SpecOpRegistry instead): ${JSON.stringify(report.directSpiritImportViolations)}`,
+  );
+  assert.deepEqual(
     report.metaRosterIssues,
     [],
     `Found meta-top20.json structural issues: ${JSON.stringify(report.metaRosterIssues)}`,

@@ -10,6 +10,7 @@ import {
   clearStageSign,
   stagedStatOf,
 } from './ops.mjs';
+import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {STATUS_DEFS, applyStatus, engineStatusFromClient} from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
@@ -880,3 +881,6 @@ export function buildMetaBatch10B(h) {
 }
 
 export const META_BATCH10B_EFFECTS = createMetaBatch10BEffects(null);
+
+registerRule(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER, 'b10b:mixiuli817Incoming',
+  ({ defender, state }) => mixiuli817IncomingMul(defender, state), { priority: 20 });

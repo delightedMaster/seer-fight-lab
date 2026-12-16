@@ -899,3 +899,5 @@ export function installMetaB10BPrimitives(PRIMITIVES) {
 
 registerRule(RULE_CHANNELS.CAP_FOE_ATK_PRIORITY_ZERO, 'b10b:gelaorui',
   ({ fighter, state }) => gelaoruiFoeAtkPriCappedZero(fighter, state), { priority: 10 });
+registerRule(RULE_CHANNELS.FORCE_MUST_HIT, 'b10b:mixiuliMustHit',
+  ({ fighter, state }) => mixiuliHasMustHit(fighter, state), { priority: 30 });

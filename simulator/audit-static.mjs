@@ -166,7 +166,26 @@ export function runStaticAudit() {
     }
   }
 
-  // 4. meta-top20.json structural integrity (dynamically scales to any number of spirits)
+  // 4. Direct spirit-plugin import barrier (no core module or sibling plugin may import individual simulator/spirits/<id>-*.mjs)
+  const directSpiritImportViolations = [];
+  for (const [rel, src] of simContents) {
+    if (rel === 'spirits/index.mjs') continue;
+    const isSpiritPlugin = rel.startsWith('spirits/');
+    const lines = src.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      const specMatch = line.match(/(?:import|export)\s+(?:[\s\S]*?\bfrom\s+)?['"]([^'"]+)['"]/);
+      if (!specMatch) continue;
+      const spec = specMatch[1];
+      const importsIndividualSpirit = /(?:^|\/)spirits\/(?!index\.mjs(?:\?|$))[^'"]+\.mjs/.test(spec);
+      const importsSiblingSpirit = isSpiritPlugin && /^\.\/(?!index\.mjs(?:\?|$))\d+-[^'"]+\.mjs/.test(spec);
+      if (importsIndividualSpirit || importsSiblingSpirit) {
+        directSpiritImportViolations.push({ file: rel, line: idx + 1, text: line.trim() });
+      }
+    }
+  }
+
+  // 5. meta-top20.json structural integrity (dynamically scales to any number of spirits)
   const metaRosterIssues = [];
   const metaPath = path.join(SIM_ROOT, 'meta-top20.json');
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
@@ -206,6 +225,7 @@ export function runStaticAudit() {
     deadSpecOps.length === 0 &&
     orphanedBareFields.length === 0 &&
     tsAliasViolations.length === 0 &&
+    directSpiritImportViolations.length === 0 &&
     metaRosterIssues.length === 0;
 
   return {
@@ -215,6 +235,7 @@ export function runStaticAudit() {
     deadSpecOps,
     orphanedBareFields,
     tsAliasViolations,
+    directSpiritImportViolations,
     metaRosterIssues,
     ok,
   };
@@ -237,12 +258,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(`  FAIL fighter.ts alias violations (${report.tsAliasViolations.length}):`);
     for (const v of report.tsAliasViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
   }
+  if (report.directSpiritImportViolations.length) {
+    console.error(`  FAIL direct spirit-plugin import violations (${report.directSpiritImportViolations.length}):`);
+    for (const v of report.directSpiritImportViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
+  }
   if (report.metaRosterIssues.length) {
     console.error(`  FAIL meta-top20.json issues (${report.metaRosterIssues.length}):`);
     for (const i of report.metaRosterIssues) console.error(`    - ${i}`);
   }
   if (report.ok) {
-    console.log('[audit:static] ALL CHECKS PASSED (0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 0 roster errors)');
+    console.log('[audit:static] ALL CHECKS PASSED (0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 0 direct spirit imports, 0 roster errors)');
   } else {
     process.exitCode = 1;
   }

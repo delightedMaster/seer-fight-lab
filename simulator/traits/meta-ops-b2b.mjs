@@ -305,3 +305,5 @@ registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b2b:blocks',
   ({ fighter, random }) => metaBatch2BBlocks(fighter, 'status', random), { priority: 20 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b2b:blocks',
   ({ fighter, random }) => metaBatch2BBlocks(fighter, 'statDown', random), { priority: 30 });
+registerRule(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER, 'b2b:qionghuaOutgoing',
+  ({ attacker }) => qionghuaOutgoingMul(attacker), { priority: 10 });
