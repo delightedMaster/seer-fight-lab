@@ -6,6 +6,7 @@ import {
   STAT_KEYS, addStage, applyChanneledDamage, applyOutgoingAmp,
   clearMoveSlotsPp, clearStageSign, hasStatUp,
 } from './ops.mjs';
+import {stealStatUps} from '../kernel/stage-pipeline.mjs';
 import {STATUS_DEFS, engineStatusFromClient} from '../statuses.mjs';
 import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
@@ -112,16 +113,7 @@ export function buildMetaBatch9B(h) {
     // 784: 若本回合击败对手则将对手的能力强化效果转移到自己身上
     784: after((c) => {
       if (!(c.targetHpBefore > 0 && c.target?.hp <= 0) || c.koEffectsBlocked) return false;
-      let moved = false;
-      const canUp = c.canStage ? c.canStage(c.self, 1) : true;
-      for (const k of STAT_KEYS) {
-        const val = c.target.stages?.[k] ?? 0;
-        if (val > 0) {
-          if (canUp) addStage(c.self, k, val);
-          c.target.stages[k] = 0;
-          moved = true;
-        }
-      }
+      const { moved } = stealStatUps(c, c.target, c.self, { respectLock: false });
       if (moved) c.log(`${c.self.name} 击败对手，将 ${c.target.name} 的能力提升转移至自身`);
       return moved;
     }),

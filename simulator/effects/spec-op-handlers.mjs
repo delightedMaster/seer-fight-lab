@@ -2,6 +2,7 @@
 // Kept isolated in this module so engine.mjs / damage-pipeline.mjs / statuses.mjs / ops.mjs / conditional-stage.mjs
 // only need minimal single-line helper hooks.
 import {applyStatus, consumeStatusChanceBoost, STATUS_DEFS} from '../statuses.mjs';
+import {hasLockStatDownOn, hasLockStatUpOn} from '../kernel/stage-pipeline.mjs';
 import {
   addStage,
   applyChanneledDamage,
@@ -35,14 +36,12 @@ export function consumeEffectCharge(fighter, effect) {
 
 // 1. lockStatDown (4000 2075 / 4676 1684) + existing forbidClearReverseStatDown
 export function hasLockStatDown(fighter) {
-  return (fighter?.effects || []).some(
-    e => isActiveEffect(e) && (e.spec?.op === 'lockStatDown' || e.spec?.op === 'forbidClearReverseStatDown'),
-  );
+  return hasLockStatDownOn(fighter);
 }
 
 // 2. lockStatUp (4946 1683 / 4500 1995 / 4643 2169)
 export function hasLockStatUp(fighter) {
-  return (fighter?.effects || []).some(e => isActiveEffect(e) && e.spec?.op === 'lockStatUp');
+  return hasLockStatUpOn(fighter);
 }
 
 // 3. ignoreAttackImmune (4930 1926 / 13311 1926): 下 N 次攻击无视攻击免疫

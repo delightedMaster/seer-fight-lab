@@ -20,6 +20,7 @@ import {
   RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
+  applyStageDeltaAll,
 } from '../kernel/index.mjs';
 import {
   STAT_KEYS,
@@ -62,7 +63,7 @@ export function evolveWudao(f, ctx) {
   ctx.log?.(`${f.name} 的武道衍化为「${names[nextPath]}」`);
   if (rec.b > 0) {
     rec.b -= 1;
-    for (const k of STAT_KEYS) f.stages[k] = Math.min(6, (f.stages[k] ?? 0) + 1);
+    applyStageDeltaAll(ctx, f, 1, { ignoreImmunity: true });
     ctx.log?.(`${f.name} 衍化武道触发全属性+1`);
   }
   rec.steps = ((rec.steps ?? 0) + 1) % 3;

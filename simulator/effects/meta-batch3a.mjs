@@ -1,5 +1,6 @@
 // Meta BP Batch 3A skill SideEffects: 镇世·乔特鲁德 (4186), 无极圣武 (4800), 混沌地王莱茵哈特 (3516).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp} from './ops.mjs';
+import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
@@ -79,13 +80,7 @@ export function grantWuzhu(target, turns, log) {
 }
 
 function reverseSelfStatDown(c) {
-  let flipped = false;
-  for (const k of STAT_KEYS) {
-    if ((c.self.stages[k] ?? 0) < 0) {
-      c.self.stages[k] = -c.self.stages[k];
-      flipped = true;
-    }
-  }
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }

@@ -4,6 +4,12 @@ import {
   applyChanneledDamage, applyChanneledDamageResult, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
   clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
 } from './ops.mjs';
+import {
+  applyStageDeltas,
+  applyStageDeltaAll,
+  reverseStatDowns,
+  stealStatUps,
+} from '../kernel/stage-pipeline.mjs';
 import {pickObservedStageKeys, reconcileObservedHpCondition} from '../kernel/observed-reconcile.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
 import {parseEffects, registerEffectShape, unregisterEffectShape} from './validation.mjs';
@@ -483,11 +489,7 @@ reg(505, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(521, {hooks: ['afterAttack'], apply(ctx) {
-  let changed = false;
-  for (const key of STAT_KEYS) if (ctx.self.stages[key] < 0) {
-    ctx.self.stages[key] = -ctx.self.stages[key];
-    changed = true;
-  }
+  const { changed } = reverseStatDowns(ctx, ctx.self, { respectLock: false });
   ctx.log(changed ? `${ctx.self.name} 的能力下降被反转` : `${ctx.self.name} 没有可反转的能力下降`); return changed;
 }});
 
@@ -860,26 +862,15 @@ function activeTurn(effect) {
  * Used by effects 433 / 448 / 585. Raises always apply; each drop is checked against immunity.
  */
 function applyStageVector(ctx, fighter, vec) {
-  const parts = [];
-  let changed = false;
-  let blockedDown = false;
-  let blockedUp = false;
-  const hasNeg = vec.some(d => d < 0);
-  const vectorBlocksDown = hasNeg && Boolean(!ctx.canStage(fighter, -1) || ctx.blocksStatDown?.(fighter));
+  const deltaMap = {};
   vec.forEach((delta, index) => {
-    if (!delta) return;
-    if (delta < 0 && (vectorBlocksDown || !ctx.canStage(fighter, delta))) {
-      blockedDown = true;
-      return;
-    }
-    if (delta > 0 && !ctx.canStage(fighter, delta)) {
-      blockedUp = true;
-      return;
-    }
     const key = GAME_STAT_KEYS[index];
-    const before = fighter.stages[key];
-    changed = addStage(fighter, key, delta) !== before || changed;
-    parts.push(`${gameStatName(index)}${delta > 0 ? '+' : ''}${delta}`);
+    if (delta && key) deltaMap[key] = delta;
+  });
+  const { changed, blockedDown, blockedUp, applied } = applyStageDeltas(ctx, fighter, deltaMap);
+  const parts = applied.map(({ key, delta }) => {
+    const idx = GAME_STAT_KEYS.indexOf(key);
+    return `${gameStatName(idx)}${delta > 0 ? '+' : ''}${delta}`;
   });
   if (blockedDown) ctx.log(`${fighter.name} 免疫能力下降，部分能力变化未生效`);
   if (blockedUp) ctx.log(`${fighter.name} 无法进行能力提升，部分能力变化未生效`);
@@ -998,24 +989,20 @@ function turnAura(ctx, id, turns, spec) {
 }
 
 function buffAll(ctx, base, fighter = ctx.self, onDownBlocked) {
-  let delta = base;
+  const delta = base;
   if (!Number.isInteger(delta) || delta === 0) {
     ctx.log(`${fighter.name} 全属性没有变化`);
     return false;
   }
-  if (delta < 0 && (!ctx.canStage(fighter, delta) || ctx.blocksStatDown?.(fighter))) {
+  const { changed, blockedDown, blockedUp } = applyStageDeltaAll(ctx, fighter, delta);
+  if (blockedDown) {
     ctx.log(`${fighter.name} 免疫能力下降，全属性变化未生效`);
     onDownBlocked?.();
     return false;
   }
-  if (delta > 0 && !ctx.canStage(fighter, delta)) {
+  if (blockedUp) {
     ctx.log(`${fighter.name} 无法进行能力提升，全属性变化未生效`);
     return false;
-  }
-  let changed = false;
-  for (const key of STAT_KEYS) {
-    const before = fighter.stages[key];
-    changed = addStage(fighter, key, delta) !== before || changed;
   }
   ctx.log(`${fighter.name} 全属性变化 ${delta > 0 ? '+' : ''}${delta}`);
   return changed;
@@ -1050,18 +1037,9 @@ reg(77, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(85, {hooks: ['afterAttack'], apply(ctx) {
-  let moved = false;
-  const canBoostSelf = ctx.canStage(ctx.self, 1);
-  for (const key of STAT_KEYS) {
-    const up = ctx.target.stages[key];
-    if (up > 0) {
-      if (canBoostSelf) addStage(ctx.self, key, up);
-      ctx.target.stages[key] = 0;
-      moved = true;
-    }
-  }
+  const { moved, gainerBlocked } = stealStatUps(ctx, ctx.target, ctx.self, { respectLock: false });
   ctx.log(moved
-    ? (canBoostSelf ? `${ctx.target.name} 的能力提升转移到 ${ctx.self.name}` : `${ctx.target.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`)
+    ? (!gainerBlocked ? `${ctx.target.name} 的能力提升转移到 ${ctx.self.name}` : `${ctx.target.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`)
     : `${ctx.target.name} 没有可转移的能力提升`);
   return moved;
 }});

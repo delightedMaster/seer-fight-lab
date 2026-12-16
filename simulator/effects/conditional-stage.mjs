@@ -13,6 +13,7 @@
 //    damage formula. Effects 195 (双防) and 494 (all stats) differ only in the text; damage reads def / spDef only.
 import {STAT_KEYS, GAME_STAT_KEYS, applyOutgoingAmp} from './ops.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
+import {clearStagesDetailed, doubleStages} from '../kernel/stage-pipeline.mjs';
 import {hasLockStatDown, hasLockStatUp, procSpecStatUpCleared} from './spec-op-handlers.mjs';
 
 export const STAGE_SHAPES = {
@@ -36,22 +37,14 @@ const gameVec = map => GAME_STAT_KEYS.map(key => map[key] ?? 0);
 const selfUpCount = c => STAT_KEYS.filter(k => c.self.stages[k] > 0).length;
 
 export function doubleUp(fighter) {
-  let changed = false;
-  for (const key of STAT_KEYS) {
-    const stage = fighter.stages[key];
-    if (stage <= 0) continue;
-    fighter.stages[key] = Math.min(6, stage * 2);
-    changed = changed || fighter.stages[key] !== stage;
-  }
-  return changed;
+  return doubleStages(fighter, 'up');
 }
 
 /** Each op returns {stat: amount} for what it moved (empty when nothing happened). Logging happens inside. */
 export function takeFoeUp(c) {
   if (hasLockStatUp(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被吸取`); return {}; }
-  const got = positives(c.target);
-  if (!count(got)) { c.log(`${c.target.name} 没有可吸取的能力提升`); return {}; }
-  for (const key of Object.keys(got)) c.target.stages[key] = 0;
+  const { changed, clearedMap: got } = clearStagesDetailed(c.target, 'up', { ignoreLock: true, trackClearedCount: false });
+  if (!changed) { c.log(`${c.target.name} 没有可吸取的能力提升`); return {}; }
   c.log(`${c.target.name} 的能力提升被吸取`);
   c.h.applyStageVector(c, c.self, gameVec(got));
   procSpecStatUpCleared(c.target, c.self, count(got), c);
@@ -87,9 +80,9 @@ export function clearSelfDown(c) {
     c.log(`${c.self.name} 当前无法解除能力下降状态`);
     return {};
   }
-  const got = negatives(c.self);
-  if (!count(got)) { c.log(`${c.self.name} 没有可解除的能力下降`); return {}; }
-  for (const key of Object.keys(got)) c.self.stages[key] = 0;
+  const { changed, clearedMap } = clearStagesDetailed(c.self, 'down', { ignoreLock: true, trackClearedCount: false });
+  if (!changed) { c.log(`${c.self.name} 没有可解除的能力下降`); return {}; }
+  const got = Object.fromEntries(Object.entries(clearedMap).map(([k, v]) => [k, -v]));
   c.log(`${c.self.name} 的能力下降被解除`);
   return got;
 }

@@ -1,6 +1,7 @@
 // Meta Top 20 Batch 1B skill SideEffects (战之狂热·英卡洛斯 3586, 圣光灵神 3311, 乔列尼德 3524).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
+import {clearStagesDetailed, copyStages} from '../kernel/stage-pipeline.mjs';
 import {
   STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage, drainFrom,
 } from './ops.mjs';
@@ -311,9 +312,8 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   def(2612, '消除双方能力提升与下降，每消除项附加固定伤害', ['afterAttack'], (c, a) => {
     let count = 0;
     for (const f of [c.self, c.target]) {
-      for (const k of STAT_KEYS) {
-        if (f.stages[k] !== 0) { f.stages[k] = 0; count++; }
-      }
+      const res = clearStagesDetailed(f, 'both', { ignoreLock: true, trackClearedCount: false });
+      count += res.clearedKeys.length;
     }
     if (!count) return false;
     const fixed = Math.floor(count / Math.max(1, a[0])) * a[1];
@@ -443,7 +443,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   // ---- 乔列尼德 (3524) ----
   def(2329, '复制对手能力等级，总和增加获逆命之威，否则附加荒古之慑', ['afterAttack'], (c) => {
     const beforeSum = STAT_KEYS.reduce((s, k) => s + c.self.stages[k], 0);
-    for (const k of STAT_KEYS) c.self.stages[k] = c.target.stages[k];
+    copyStages(c.target, c.self);
     const afterSum = STAT_KEYS.reduce((s, k) => s + c.self.stages[k], 0);
     c.log(`${c.self.name} 复制了 ${c.target.name} 的能力等级`);
     if (afterSum > beforeSum) {

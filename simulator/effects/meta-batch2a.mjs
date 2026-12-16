@@ -1,5 +1,6 @@
 // Meta Top 20 Batch 2A skill SideEffects: 灭战神决·盖亚 (4766), 混元天尊 (3788), 武心婵 (4500).
 import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp} from './ops.mjs';
+import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 
@@ -53,13 +54,7 @@ export function grantTriScales(f, log) {
 }
 
 function reverseSelfStatDown(c) {
-  let flipped = false;
-  for (const k of STAT_KEYS) {
-    if ((c.self.stages[k] ?? 0) < 0) {
-      c.self.stages[k] = -c.self.stages[k];
-      flipped = true;
-    }
-  }
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }

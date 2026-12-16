@@ -2,7 +2,8 @@
 // 灵巢之主·索杰德尔 (4599 / effectIcon:1805), 混沌魔君索伦森 (3414 / effectIcon:728),
 // 芳馨·茉蕊儿觉醒 (3613 / effectIcon:1825).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {STAT_KEYS, applyChanneledDamage, clearStageSign, hasStatUp} from '../effects/ops.mjs';
+import {STAT_KEYS, addStage, applyChanneledDamage, clearStageSign, hasStatUp} from '../effects/ops.mjs';
+import {clampStageTo, createEmptyStages} from '../kernel/stage-pipeline.mjs';
 import {registerStayStateKeys} from './spirit-helpers.mjs';
 import {registerUncertaintyKind, rollUncertaintyBranch} from '../kernel/worldline.mjs';
 
@@ -204,9 +205,9 @@ export function applySuojieEntryHandoffs(state, side, ctx) {
         }
       }
       if (pending.negStages && Object.keys(pending.negStages).length > 0) {
-        if (!f.stages) f.stages = {atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0};
+        if (!f.stages) f.stages = createEmptyStages();
         for (const [k, v] of Object.entries(pending.negStages)) {
-          if (v < 0) f.stages[k] = clamp((f.stages[k] ?? 0) + v, -6, 6);
+          if (v < 0) addStage(f, k, v);
         }
       }
       ctx?.log?.(`${f.name} 登场承接了灵巢之主传递的异常状态与能力下降`);
@@ -290,10 +291,8 @@ export function sorenClampFoeStages(self, foe, state, log) {
   let changed = false;
   for (const k of STAT_KEYS) {
     const selfStage = self.stages?.[k] ?? 0;
-    const foeStage = foe.stages?.[k] ?? 0;
     const limit = forbidUp ? Math.min(selfStage, 0) : selfStage;
-    if (foeStage > limit) {
-      foe.stages[k] = limit;
+    if (clampStageTo(foe, k, limit)) {
       changed = true;
     }
   }

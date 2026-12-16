@@ -136,7 +136,7 @@ export function zhaoyunOnHitSkill(self, foe, state, ctx) {
     const picked = pickObservedStageKeys(ctx, foe, STAT_KEYS, count, -1, {pairedTarget: self, pairedDelta: 1});
     for (const k of picked) {
       if ((foe.stages?.[k] ?? 0) > -6) {
-        foe.stages[k] -= 1;
+        addStage(foe, k, -1);
         addStage(self, k, 1);
         stolen += 1;
       }
