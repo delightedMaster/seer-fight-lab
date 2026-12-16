@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadData, defaultDataRoot } from '../../data.mjs';
-import { createBattle, stepBattle, cloneBattleState } from '../../engine.mjs';
+import { createBattle, stepBattle, cloneBattleState, replayObservedTurn } from '../../engine.mjs';
 import { compileSoulText } from '../../souls/compile.mjs';
 import { parseEffects } from '../../effects/validation.mjs';
 import { SKILL_EFFECTS } from '../../effects/registry.mjs';
@@ -407,4 +407,67 @@ test('StagePipeline kernel: unified guarded deltas, single-check drop immunity, 
   const clr = clearStagesDetailed(from, 'both', { ignoreLock: true });
   assert.equal(clr.clearedKeys.length, 6);
   assert.equal(clr.totalStages, 12);
+});
+
+test('ObservedEngine shares round-end lifecycle phases (TEAM_TURN_END, roundEndBeforeTick, roundEndAfterTick) with stepBattle', () => {
+  const realData = loadData(defaultDataRoot());
+  const trace = [];
+  const SYNTH_OBS_ID = 999998;
+  const OBS_NEEDLE = '观测同步测试精灵专属魂印999998';
+  const synthPlugin = defineSpirit({
+    id: SYNTH_OBS_ID,
+    slug: 'synth-obs',
+    name: '观测同步测试精灵',
+    soulTextIncludes: OBS_NEEDLE,
+    timings: {
+      roundEndBeforeTick(ctx) {
+        const fx = (ctx.self.effects || []).find(e => e.spec?.op === 'obsTickProbe');
+        trace.push(`beforeTick:${fx?.turns ?? 'none'}`);
+      },
+      roundEndAfterTick(ctx) {
+        const fx = (ctx.self.effects || []).find(e => e.spec?.op === 'obsTickProbe');
+        trace.push(`afterTick:${fx?.turns ?? 'none'}`);
+      },
+    },
+    events: {
+      [BATTLE_EVENTS.TEAM_TURN_END]: {
+        priority: 99,
+        fn(ev) {
+          trace.push(`teamTurnEnd:${ev?.payload?.side}`);
+        },
+      },
+    },
+  });
+  registerSpiritPlugin(synthPlugin, { replace: true });
+  try {
+    const compiled = compileSoulText(OBS_NEEDLE);
+    assert.equal(compiled.supported, true);
+    const f0 = {
+      monsterId: 3577,
+      moveIds: [31844, 26032, 31845, 31846, 31847],
+      soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 500, def: 300, spAtk: 200, spDef: 300, spd: 500 },
+    };
+    const f1 = {
+      monsterId: 3788,
+      moveIds: [26542, 32910, 26543, 32911, 32912],
+      soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 200, def: 300, spAtk: 200, spDef: 300, spd: 200 },
+    };
+    const s = createBattle({ seed: 202, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[0].traits = compiled.rules;
+    s.fighters[0].effects.push({ id: 999998, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', spec: { op: 'obsTickProbe' } });
+    replayObservedTurn(s, {
+      round: 1,
+      switches: [],
+      skills: [
+        { side: 0, moveId: 31844, damage: 100, failed: false, voided: false, crit: false },
+        { side: 1, moveId: 26542, damage: 80, failed: false, voided: false, crit: false },
+      ],
+      endSnapshots: null,
+    }, realData);
+    assert.deepEqual(trace, ['teamTurnEnd:0', 'teamTurnEnd:1', 'beforeTick:2', 'afterTick:1']);
+  } finally {
+    unregisterSpiritPlugin(SYNTH_OBS_ID);
+  }
 });
