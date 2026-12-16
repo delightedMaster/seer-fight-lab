@@ -1,5 +1,10 @@
-import fs from 'node:fs';
-import {fileURLToPath} from 'node:url';
+const IS_NODE = typeof process !== 'undefined' && Boolean(process.versions?.node);
+let fs = null;
+let fileURLToPath = null;
+if (IS_NODE) {
+  fs = (await import('node:fs')).default;
+  ({fileURLToPath} = await import('node:url'));
+}
 
 /**
  * Spirit Characteristic (精灵特性) system for Seer Peak PvP.
@@ -91,8 +96,15 @@ export const CHARACTERISTICS = Object.freeze({
 });
 
 /** Default Peak characteristics loaded from simulator/spirit-loadouts.json (68 spirits with a curated characteristic; null/omitted stays unset). */
-const SPIRIT_LOADOUTS_PATH = fileURLToPath(new URL('../spirit-loadouts.json', import.meta.url));
-const SPIRIT_LOADOUTS = JSON.parse(fs.readFileSync(SPIRIT_LOADOUTS_PATH, 'utf8')).spirits ?? {};
+const SPIRIT_LOADOUTS = (() => {
+  if (!IS_NODE) return {};
+  try {
+    const SPIRIT_LOADOUTS_PATH = fileURLToPath(new URL('../spirit-loadouts.json', import.meta.url));
+    return JSON.parse(fs.readFileSync(SPIRIT_LOADOUTS_PATH, 'utf8')).spirits ?? {};
+  } catch {
+    return {};
+  }
+})();
 export const FIXED_CHARACTERISTICS_36P = Object.freeze(Object.fromEntries(
   Object.values(SPIRIT_LOADOUTS)
     .filter((entry) => entry?.characteristic)

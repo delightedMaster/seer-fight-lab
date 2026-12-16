@@ -9,9 +9,15 @@
  *
  * Peak default 3-stone pool: 神秘石之力-S (70), 机械石之力-S (30), 电石之力-S (25).
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+const IS_NODE = typeof process !== 'undefined' && Boolean(process.versions?.node);
+let fs = null;
+let path = null;
+let fileURLToPath = null;
+if (IS_NODE) {
+  fs = (await import('node:fs')).default;
+  path = (await import('node:path')).default;
+  ({fileURLToPath} = await import('node:url'));
+}
 
 export const MOVE_STONE_ID_BASE = 900000;
 export const MOVE_STONE_ID_MAX = 999999;
@@ -71,12 +77,14 @@ function loadDefaultStoneMap() {
   const map = new Map();
   let list = FALLBACK_STONES;
   try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const jsonPath = path.resolve(here, '../../data/client-decoded/move_stones.json');
-    if (fs.existsSync(jsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-      const arr = parsed?.data?.MoveStones?.MoveStone;
-      if (Array.isArray(arr) && arr.length) list = arr;
+    if (IS_NODE) {
+      const here = path.dirname(fileURLToPath(import.meta.url));
+      const jsonPath = path.resolve(here, '../../data/client-decoded/move_stones.json');
+      if (fs.existsSync(jsonPath)) {
+        const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        const arr = parsed?.data?.MoveStones?.MoveStone;
+        if (Array.isArray(arr) && arr.length) list = arr;
+      }
     }
   } catch {
     // fallback to built-in Peak S-rank stones
