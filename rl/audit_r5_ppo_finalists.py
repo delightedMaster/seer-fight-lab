@@ -21,16 +21,23 @@ def resolve_finalists(
     from_milestones: Path | None,
     top_k: int,
     exclude: set[str] | None = None,
+    extra_ckpts: list[str] | None = None,
 ):
     ppo = FLYWHEEL_ROOT / "r5_ppo" / rule_mode
     known = {
         "R4": FLYWHEEL_ROOT / f"{rule_mode}_r4" / f"flywheel_r4_{rule_mode}_bc_6v6.pt",
         "R5": FLYWHEEL_ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
         "best": ppo / "best_6v6.pt",
+        "champ": ppo / "champion_6v6.pt",
     }
-    for u in range(50, 1001, 50):
+    for u in range(50, 2001, 50):
         known[f"u{u:03d}"] = ppo / f"upd{u:04d}_6v6.pt"
         known[f"e{u:03d}"] = ppo / f"ema_upd{u:04d}_6v6.pt"
+    for spec in (extra_ckpts or []):
+        if "=" not in spec:
+            raise ValueError(f"--extra-ckpt must be NAME=PATH, got '{spec}'")
+        name, raw_path = spec.split("=", 1)
+        known[name.strip()] = Path(raw_path.strip())
 
     skip = exclude if exclude is not None else {"R4", "R5"}
     if candidates:
@@ -59,7 +66,9 @@ def main():
     p.add_argument("--candidates", type=str, default=None, help="Comma-separated candidate names, e.g. e400,u400")
     p.add_argument("--from-milestones", type=str, default=None, help="Path to milestones JSON to pick top-k PPO finalists")
     p.add_argument("--exclude", type=str, default="R4,R5", help="Comma-separated anchors to exclude when picking from milestones")
+    p.add_argument("--extra-ckpt", action="append", default=[], help="Extra candidate NAME=PATH (repeatable)")
     p.add_argument("--tag", type=str, default="", help="Optional output filename tag (e.g. 400)")
+    p.add_argument("--out", type=str, default="", help="Optional explicit output JSON path")
     p.add_argument("--top-k", type=int, default=2)
     p.add_argument("--games", type=int, default=256)
     p.add_argument("--sparring-games", type=int, default=256)
@@ -80,6 +89,7 @@ def main():
         Path(args.from_milestones) if args.from_milestones else None,
         args.top_k,
         exclude=exclude,
+        extra_ckpts=args.extra_ckpt,
     )
 
     with SeerVecEnv(
@@ -135,7 +145,8 @@ def main():
                       f"(W{r['wins']}/D{r['draws']}/L{r['losses']})", flush=True)
 
         tag_part = f"_{args.tag}" if args.tag else ""
-        out = out_dir / f"{mode}_finalists{tag_part}_{args.games}g.json"
+        out = Path(args.out) if args.out else (out_dir / f"{mode}_finalists{tag_part}_{args.games}g.json")
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\n[gate] Saved -> {out}", flush=True)
 
