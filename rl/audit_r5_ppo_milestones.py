@@ -21,15 +21,27 @@ RL_DIR = Path(__file__).resolve().parent
 ROOT = RL_DIR / "checkpoints_v7_flywheel"
 
 
-def candidate_paths(rule_mode: str, include_best: bool = False):
+def candidate_paths(
+    rule_mode: str,
+    milestones: list[int] | None = None,
+    anchors: list[str] | None = None,
+    include_best: bool = False,
+):
     ppo = ROOT / "r5_ppo" / rule_mode
-    out = {
+    known_anchors = {
         "R4": ROOT / f"{rule_mode}_r4" / f"flywheel_r4_{rule_mode}_bc_6v6.pt",
         "R5": ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
+        "u200": ppo / "upd0200_6v6.pt",
+        "e200": ppo / "ema_upd0200_6v6.pt",
     }
+    out = {}
+    for a in (anchors if anchors is not None else ["R4", "R5"]):
+        if a not in known_anchors:
+            raise ValueError(f"Unknown anchor '{a}'. Known: {sorted(known_anchors)}")
+        out[a] = known_anchors[a]
     if include_best and (ppo / "best_6v6.pt").exists():
         out["best"] = ppo / "best_6v6.pt"
-    for u in (50, 100, 150, 200):
+    for u in (milestones if milestones is not None else [50, 100, 150, 200]):
         out[f"u{u:03d}"] = ppo / f"upd{u:04d}_6v6.pt"
         out[f"e{u:03d}"] = ppo / f"ema_upd{u:04d}_6v6.pt"
     return out
@@ -38,7 +50,10 @@ def candidate_paths(rule_mode: str, include_best: bool = False):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
+    p.add_argument("--milestones", type=str, default="50,100,150,200", help="Comma-separated update milestones")
+    p.add_argument("--anchors", type=str, default="R4,R5", help="Comma-separated anchors (R4,R5,u200,e200)")
     p.add_argument("--include-best", action="store_true")
+    p.add_argument("--tag", type=str, default="", help="Optional output filename tag (e.g. 400)")
     p.add_argument("--games", type=int, default=1024)
     p.add_argument("--workers", type=int, default=32)
     p.add_argument("--envs-per-worker", type=int, default=4)
@@ -46,11 +61,13 @@ def main():
     args = p.parse_args()
 
     mode = args.rule_mode
+    milestones = [int(x.strip()) for x in args.milestones.split(",") if x.strip()]
+    anchors = [x.strip() for x in args.anchors.split(",") if x.strip()]
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
     build_profile = RL_DIR / "checkpoints_v6_67p" / mode / f"build_profile_{mode}.json"
     out_dir = ROOT / "r5_ppo_audit"
     out_dir.mkdir(parents=True, exist_ok=True)
-    paths = candidate_paths(mode, include_best=args.include_best)
+    paths = candidate_paths(mode, milestones=milestones, anchors=anchors, include_best=args.include_best)
     for name, path in paths.items():
         if not path.exists():
             raise FileNotFoundError(f"{name}: {path}")
@@ -119,17 +136,20 @@ def main():
                 "avg_score": sum(scores) / len(scores),
                 "vs_R4": matrix[n].get("R4", {}).get("score"),
                 "vs_R5": matrix[n].get("R5", {}).get("score"),
+                "vs_e200": matrix[n].get("e200", {}).get("score"),
+                "vs_u200": matrix[n].get("u200", {}).get("score"),
                 "wins": wins, "draws": draws, "losses": losses,
             })
         rows.sort(key=lambda x: -x["avg_score"])
         print(f"\n=== MILESTONE RANKING ({mode}, {args.games}g core avg score vs other {len(names)-1} candidates) ===", flush=True)
-        print("Rank Model | AvgScore | vsR4  | vsR5  | Total W/D/L", flush=True)
+        print("Rank Model | AvgScore | vsR5  | vsE200 | vsU200 | Total W/D/L", flush=True)
         for i, row in enumerate(rows, 1):
-            vs_r4 = f"{row['vs_R4']*100:5.2f}%" if row['vs_R4'] is not None else "  --- "
             vs_r5 = f"{row['vs_R5']*100:5.2f}%" if row['vs_R5'] is not None else "  --- "
+            vs_e200 = f"{row['vs_e200']*100:5.2f}%" if row['vs_e200'] is not None else "  --- "
+            vs_u200 = f"{row['vs_u200']*100:5.2f}%" if row['vs_u200'] is not None else "  --- "
             print(
                 f"{i:2d}   {row['name']:5s} | {row['avg_score']*100:7.2f}% | "
-                f"{vs_r4} | {vs_r5} | "
+                f"{vs_r5} | {vs_e200} | {vs_u200} | "
                 f"W{row['wins']}/D{row['draws']}/L{row['losses']}",
                 flush=True,
             )
@@ -142,7 +162,8 @@ def main():
             "ranking": rows,
             "elapsed_s": time.perf_counter() - t_all,
         }
-        out_path = out_dir / f"{mode}_milestones_{args.games}g.json"
+        tag_part = f"_{args.tag}" if args.tag else ""
+        out_path = out_dir / f"{mode}_milestones{tag_part}_{args.games}g.json"
         out_path.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\n[audit] Saved -> {out_path}", flush=True)
 
