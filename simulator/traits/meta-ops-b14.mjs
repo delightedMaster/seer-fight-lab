@@ -25,7 +25,7 @@ registerOnLeaveHandler('b14:mhwtOnLeave', (f, switchCtx) => {
   }
   mhwtOnLeave(switchCtx.state, switchCtx.side ?? -1, f, switchCtx.foe, reason, switchCtx.log);
 });
-import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult} from '../statuses.mjs';
 import {hasLockStatUp, hasLockStatDown} from '../effects/spec-op-handlers.mjs';
 
 function sideOf(state, fighter) {
@@ -784,13 +784,13 @@ export function archangelTriggerKuanshu(self, state, ctx) {
   if (ts.archangelKuanshuRound === round) return false;
   ts.archangelKuanshuRound = round;
 
-  const hasNeg = (self.statuses || []).some(s => STATUS_DEFS[s.id]?.tab !== 3);
-  const amt = Math.floor(maxHp / 3) * (hasNeg ? 2 : 1);
+  const hasAbnormal = (self.statuses || []).length > 0;
+  const amt = Math.floor(maxHp / 3) * (hasAbnormal ? 2 : 1);
   const g = healSafe(ctx, self, amt);
-  if (hasNeg && Array.isArray(self.statuses)) {
+  if (hasAbnormal && Array.isArray(self.statuses)) {
     self.statuses = self.statuses.filter(s => s.id !== 6 && s.id !== 7); // 疲惫=6, 害怕=7
   }
-  emitLog(ctx, `${self.name} 触发「宽恕之刻」，恢复 ${g} 点体力${hasNeg ? '并解除疲惫、害怕状态' : ''}`);
+  emitLog(ctx, `${self.name} 触发「宽恕之刻」，恢复 ${g} 点体力${hasAbnormal ? '并解除疲惫、害怕状态' : ''}`);
   return true;
 }
 

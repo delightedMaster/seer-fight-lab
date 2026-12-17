@@ -130,9 +130,7 @@ export function swapSuojieMingHun(f, log) {
 export function recordLeftStatusesForSide(state, side, fighter) {
   if (!state || (side !== 0 && side !== 1) || !fighter) return [];
   const ids = [...new Set(
-    (fighter.statuses || [])
-      .filter(s => STATUS_DEFS[s.id]?.tab !== 3)
-      .map(s => s.id),
+    (fighter.statuses || []).map(s => s.id),
   )];
   const ss = ensureSideState(state, side);
   ss.lastLeftStatuses = ids;
@@ -172,7 +170,6 @@ export function suojieCheckIncomingPowerThreshold(state, target, attacker, move,
 export function suojieOnKoTransfer(state, killer, victim, foeSide, log) {
   if (!state || !hasSuojieSoul(killer, state) || !victim || (foeSide !== 0 && foeSide !== 1)) return false;
   const statuses = (victim.statuses || [])
-    .filter(s => STATUS_DEFS[s.id]?.tab !== 3)
     .map(s => ({id: s.id, turns: s.turns ?? null}));
   const negStages = {};
   for (const k of STAT_KEYS) {

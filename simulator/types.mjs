@@ -110,7 +110,6 @@
  * @property {number} [attackDamageImmuneTurns]
  * @property {number} [mustCritHits]
  * @property {number} [mustCritTurns]
- * @property {number} [resistImmuneTurns]
  * @property {Object | null} [soul]
  * @property {Array<Object>} [traits]
  * @property {Record<string, any>} traitState Single source of truth for per-fighter soul/trait state (never alias `.ts`)

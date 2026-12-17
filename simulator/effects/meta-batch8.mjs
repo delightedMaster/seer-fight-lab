@@ -40,10 +40,10 @@ export function buildMetaBatch8(h) {
 
     // 2145: 解除并附加给对手自身所处的异常状态，解除成功则对手{0}回合内技能命中效果失效
     2145: after((c, a) => {
-      const negs = (c.self.statuses || []).filter(s => STATUS_DEFS[s.id]?.tab !== 3);
-      if (!negs.length) return false;
-      c.self.statuses = (c.self.statuses || []).filter(s => STATUS_DEFS[s.id]?.tab === 3);
-      for (const st of negs) {
+      const sts = [...(c.self.statuses || [])];
+      if (!sts.length) return false;
+      c.self.statuses = [];
+      for (const st of sts) {
         if (c.target.hp > 0) putStatus(c, 'foe', st.id, st.turns ?? null);
       }
       if (c.target.hp > 0) {

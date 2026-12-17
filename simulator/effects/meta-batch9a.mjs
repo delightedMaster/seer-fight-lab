@@ -5,7 +5,7 @@
 import {
   STAT_KEYS, applyChanneledDamage, applyOutgoingAmp, clearStageSign, hasStatDown, hasStatUp,
 } from './ops.mjs';
-import {STATUS_DEFS, engineStatusFromClient} from '../statuses.mjs';
+import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {reverseFoeUp, takeFoeUp} from './conditional-stage.mjs';
 import {hasLockStatUp} from './spec-op-handlers.mjs';
@@ -333,7 +333,7 @@ export function buildMetaBatch9A(h) {
     // 1680: 若对手未处于异常状态，附加{0}点真实伤害
     1680: after((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
-      const hasAbnormal = (c.target.statuses || []).some(s => STATUS_DEFS[s.id]?.tab !== 3);
+      const hasAbnormal = (c.target.statuses || []).length > 0;
       if (hasAbnormal) return false;
       const dealt = applyChanneledDamage(c, c.target, a[0], 'trueDamage');
       c.log?.(`${c.target.name} 未处于异常状态，受到 ${dealt} 点真实伤害`);

@@ -1019,3 +1019,10 @@ test('translateLiveSnapshot infers 4421 Zhao Yun zy:ldImm when Sign 24 Longdan r
   translateLiveSnapshot(mkSnap([1, 1, 1], 3), ctx, {side: 'player', obsMode: 'live'});
   assert.equal(ctx._lastLive.state.fighters[1].traitState['zy:ldImm'], undefined, 'zy:ldImm expires after 2 turns without gain');
 });
+
+test('translateStatusesAndEffects maps client cid 21 to status 39 (抵抗异常) and NOT effect 48', async () => {
+  const {translateStatusesAndEffects} = await import('./capture/protocol.mjs');
+  const res = translateStatusesAndEffects([{id: 21, turns: 2}], [], 1000, 4766);
+  assert.deepEqual(res.statuses, [{id: 39, turns: 2}]);
+  assert.equal(res.effects.some(e => e.id === 48), false, 'cid 21 must not produce effect 48 immunity');
+});
