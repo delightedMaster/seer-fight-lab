@@ -188,6 +188,41 @@ test('未触发则: failed chance, false condition and immunity all run the alte
   assert.equal(blocked.fighters[0].mustCritTurns, 2);
 });
 
+test('SE 1040 settles at unbeatenEnd: after foe stage-steal, clearable by round-clear, skipped if caster dies', () => {
+  // 1) A moves first with SE 1040 (0% status -> +1 all at unbeatenEnd); B moves second with SE 1012 (steal stages).
+  // B must steal A's pre-turn +2 (not +3), then A gets +1 at unbeatenEnd.
+  const s1 = lab({
+    ...FIRST,
+    moves: [fx(1040, [0, 7, 1]), {...fx(1012, [300]), ID: 2}],
+  });
+  s1.state.fighters[0].stages.atk = 2;
+  s1.state.fighters[0].stages.def = 2;
+  const r1 = stepBattle(s1.state, [1, 2], s1.data);
+  assert.equal(r1.fighters[1].stages.atk, 2);
+  assert.equal(r1.fighters[1].stages.def, 2);
+  assert.equal(r1.fighters[0].stages.atk, 1);
+  assert.equal(r1.fighters[0].stages.def, 1);
+
+  // 2) B clears round effects (SE 889) before unbeatenEnd -> wipes A's pending SE 1040 (no +1 all) and counts as cleared.
+  const s2 = lab({
+    ...FIRST,
+    moves: [fx(1040, [0, 7, 1]), {...fx(889, [0]), ID: 2}],
+  });
+  const r2 = stepBattle(s2.state, [1, 2], s2.data);
+  assert.equal(r2.fighters[0].stages.def, 0);
+  assert.equal(r2.fighters[0].statuses.some(s => s.id === 5), true);
+
+  // 3) A dies to B's counterattack before unbeatenEnd -> SE 1040 does not trigger.
+  const s3 = lab({
+    ...FIRST,
+    moves: [fx(1040, [0, 7, 1]), {ID: 2, Name: '重击', Category: 1, Type: 1, Power: 200, MustHit: 1, MaxPP: 10, SideEffect: [], SideEffectArg: []}],
+  });
+  s3.state.fighters[0].hp = 1;
+  const r3 = stepBattle(s3.state, [1, 2], s3.data);
+  assert.equal(r3.fighters[0].hp, 0);
+  assert.equal(r3.fighters[0].stages.def, 0);
+});
+
 test('status index mapping is by name and unmapped indexes are rejected', () => {
   assert.equal(engineStatusFromClient(0), 5);   // 麻痹
   assert.equal(engineStatusFromClient(1), 1);   // 中毒

@@ -474,7 +474,7 @@ function turnInfoFor(state, fighter) {
  * every clearable 回合类 effect bound to it: legacy 'round' and 'turn' kinds, timed or delayed. Count-based effects
  * (次数类: countBased) and trait / soul / equipment effects (origin) are never removed.
  */
-const isClearableRound = (e, force = false) => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin && (force || !e.spec?.ignoreClearFoeRound);
+const isClearableRound = (e, force = false) => (e.kind === 'round' || e.kind === 'turn' || (e.kind === 'pending' && e.spec?.clearableRound)) && !e.countBased && !e.origin && (force || !e.spec?.ignoreClearFoeRound);
 // Timed grants kept as fighter counters (grantAttackImmune / grantMustCrit with turns). Only skill effects set them.
 const ROUND_COUNTER_FIELDS = ['attackImmuneTurns', 'attackDamageImmuneTurns', 'mustCritTurns'];
 function isActionImmobilized(fighter) {
@@ -4298,8 +4298,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         f.hp = targetHp;
         log(`${f.name} 回合结束后触发体力重置，体力变为 ${targetHp}`);
       }
-      const notKoDrops = (f.effects || []).filter(e => e.kind === 'pending' && e.spec?.op === 'notKoStatDownOrSwitchBlock');
-      if (notKoDrops.length) {
+      const hasPendingNotKo = (f.effects || []).some(e => e.kind === 'pending' && (e.spec?.op === 'notKoStatDownOrSwitchBlock' || e.spec?.op === 'notKoStatusOrAllStatUp'));
+      if (hasPendingNotKo) {
         resolvePendingNotKoStatDrops(state, fs, [f], (holder, other, extra) => effectContext(state, log, damage, holder, other, extra, data), log);
       }
       if (fSide >= 0 && f.traits?.length) {
