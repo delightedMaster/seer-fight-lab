@@ -15,17 +15,24 @@ FLYWHEEL_ROOT = RL_DIR / "checkpoints_v7_flywheel"
 BOTS = ["teacher", "teacher_d1", "heuristic", "peak_script"]
 
 
-def resolve_finalists(rule_mode: str, candidates: str | None, from_milestones: Path | None, top_k: int):
+def resolve_finalists(
+    rule_mode: str,
+    candidates: str | None,
+    from_milestones: Path | None,
+    top_k: int,
+    exclude: set[str] | None = None,
+):
     ppo = FLYWHEEL_ROOT / "r5_ppo" / rule_mode
     known = {
         "R4": FLYWHEEL_ROOT / f"{rule_mode}_r4" / f"flywheel_r4_{rule_mode}_bc_6v6.pt",
         "R5": FLYWHEEL_ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
         "best": ppo / "best_6v6.pt",
     }
-    for u in (50, 100, 150, 200):
+    for u in range(50, 1001, 50):
         known[f"u{u:03d}"] = ppo / f"upd{u:04d}_6v6.pt"
         known[f"e{u:03d}"] = ppo / f"ema_upd{u:04d}_6v6.pt"
 
+    skip = exclude if exclude is not None else {"R4", "R5"}
     if candidates:
         names = [c.strip() for c in candidates.split(",") if c.strip()]
     elif from_milestones is not None:
@@ -33,7 +40,7 @@ def resolve_finalists(rule_mode: str, candidates: str | None, from_milestones: P
         names = [
             row["name"]
             for row in data["ranking"]
-            if row["name"] not in ("R4", "R5")
+            if row["name"] not in skip
         ][:top_k]
     else:
         names = ["e200", "u200"]
@@ -49,8 +56,10 @@ def resolve_finalists(rule_mode: str, candidates: str | None, from_milestones: P
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
-    p.add_argument("--candidates", type=str, default=None, help="Comma-separated candidate names, e.g. e200,u200")
+    p.add_argument("--candidates", type=str, default=None, help="Comma-separated candidate names, e.g. e400,u400")
     p.add_argument("--from-milestones", type=str, default=None, help="Path to milestones JSON to pick top-k PPO finalists")
+    p.add_argument("--exclude", type=str, default="R4,R5", help="Comma-separated anchors to exclude when picking from milestones")
+    p.add_argument("--tag", type=str, default="", help="Optional output filename tag (e.g. 400)")
     p.add_argument("--top-k", type=int, default=2)
     p.add_argument("--games", type=int, default=256)
     p.add_argument("--sparring-games", type=int, default=256)
@@ -64,11 +73,13 @@ def main():
     build_profile = RL_DIR / "checkpoints_v6_67p" / mode / f"build_profile_{mode}.json"
     out_dir = FLYWHEEL_ROOT / "r5_ppo_audit"
     out_dir.mkdir(parents=True, exist_ok=True)
+    exclude = {x.strip() for x in args.exclude.split(",") if x.strip()}
     finalists = resolve_finalists(
         mode,
         args.candidates,
         Path(args.from_milestones) if args.from_milestones else None,
         args.top_k,
+        exclude=exclude,
     )
 
     with SeerVecEnv(
@@ -123,7 +134,8 @@ def main():
                 print(f"  {name} vs {bot:11s}: {r['score']*100:6.2f}% "
                       f"(W{r['wins']}/D{r['draws']}/L{r['losses']})", flush=True)
 
-        out = out_dir / f"{mode}_finalists_{args.games}g.json"
+        tag_part = f"_{args.tag}" if args.tag else ""
+        out = out_dir / f"{mode}_finalists{tag_part}_{args.games}g.json"
         out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\n[gate] Saved -> {out}", flush=True)
 
