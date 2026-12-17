@@ -26,6 +26,7 @@ def candidate_paths(
     milestones: list[int] | None = None,
     anchors: list[str] | None = None,
     include_best: bool = False,
+    extra_ckpts: list[str] | None = None,
 ):
     ppo = ROOT / "r5_ppo" / rule_mode
     known_anchors = {
@@ -33,8 +34,14 @@ def candidate_paths(
         "R5": ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
         "u200": ppo / "upd0200_6v6.pt",
         "e200": ppo / "ema_upd0200_6v6.pt",
+        "champ": ppo / "champion_6v6.pt",
     }
     out = {}
+    for spec in (extra_ckpts or []):
+        if "=" not in spec:
+            raise ValueError(f"--extra-ckpt must be NAME=PATH, got '{spec}'")
+        name, raw_path = spec.split("=", 1)
+        out[name.strip()] = Path(raw_path.strip())
     for a in (anchors if anchors is not None else ["R4", "R5"]):
         if a not in known_anchors:
             raise ValueError(f"Unknown anchor '{a}'. Known: {sorted(known_anchors)}")
@@ -51,9 +58,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--rule-mode", choices=["sports", "wild"], default="sports")
     p.add_argument("--milestones", type=str, default="50,100,150,200", help="Comma-separated update milestones")
-    p.add_argument("--anchors", type=str, default="R4,R5", help="Comma-separated anchors (R4,R5,u200,e200)")
+    p.add_argument("--anchors", type=str, default="R4,R5", help="Comma-separated anchors (R4,R5,u200,e200,champ)")
+    p.add_argument("--extra-ckpt", action="append", default=[], help="Extra candidate NAME=PATH (repeatable)")
     p.add_argument("--include-best", action="store_true")
     p.add_argument("--tag", type=str, default="", help="Optional output filename tag (e.g. 400)")
+    p.add_argument("--out", type=str, default="", help="Optional explicit output JSON path")
     p.add_argument("--games", type=int, default=1024)
     p.add_argument("--workers", type=int, default=32)
     p.add_argument("--envs-per-worker", type=int, default=4)
@@ -67,7 +76,13 @@ def main():
     build_profile = RL_DIR / "checkpoints_v6_67p" / mode / f"build_profile_{mode}.json"
     out_dir = ROOT / "r5_ppo_audit"
     out_dir.mkdir(parents=True, exist_ok=True)
-    paths = candidate_paths(mode, milestones=milestones, anchors=anchors, include_best=args.include_best)
+    paths = candidate_paths(
+        mode,
+        milestones=milestones,
+        anchors=anchors,
+        include_best=args.include_best,
+        extra_ckpts=args.extra_ckpt,
+    )
     for name, path in paths.items():
         if not path.exists():
             raise FileNotFoundError(f"{name}: {path}")
@@ -163,7 +178,8 @@ def main():
             "elapsed_s": time.perf_counter() - t_all,
         }
         tag_part = f"_{args.tag}" if args.tag else ""
-        out_path = out_dir / f"{mode}_milestones{tag_part}_{args.games}g.json"
+        out_path = Path(args.out) if args.out else (out_dir / f"{mode}_milestones{tag_part}_{args.games}g.json")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\n[audit] Saved -> {out_path}", flush=True)
 
