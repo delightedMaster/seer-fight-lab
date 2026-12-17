@@ -4391,9 +4391,10 @@ export function previewTurnOrder(state, actions, data, { explain = false } = {})
     aCtx.forceExpel = () => false;
     return aCtx;
   });
+  const selected = resolveSubmittedActions(probe, fs, actions, data);
   for (let s = 0; s < 2; s++) {
     if (fs[s]?.hp > 0 && fs[s]?.traits?.length) {
-      const tCtx = effectContext(probe, log, damage, fs[s], fs[1 - s], { side: s }, data);
+      const tCtx = effectContext(probe, log, damage, fs[s], fs[1 - s], { side: s, selectedMove: selected[s] }, data);
       tCtx.heal = () => 0;
       tCtx.applyPink = () => 0;
       tCtx.applyTrue = () => 0;
@@ -4402,7 +4403,6 @@ export function previewTurnOrder(state, actions, data, { explain = false } = {})
       emit('turnStart', tCtx, fs[s].traits);
     }
   }
-  const selected = resolveSubmittedActions(probe, fs, actions, data);
   const prioRes = resolveRoundPriorities(fs, selected, probe, data, damage, log, true, explain);
   const priority = explain ? prioRes.priorities : prioRes;
   const extraExplain = explain ? { explanations: prioRes.explanations } : {};

@@ -216,9 +216,10 @@ export function buildMetaBatch3B(h) {
       const st = ensureTs(c.self);
       const prevRec = st['dihuang:role'];
       const prevRole = dihuangRole(c.self);
-      const nextRole = prevRole === 0 ? 1 : 0;
+      const subEmpty = st['dihuang:subDead']?.a === 1;
+      const nextRole = subEmpty ? prevRole : (prevRole === 0 ? 1 : 0);
       const bonus = prevRec?.p ?? 0;
-      if (bonus > 0) {
+      if (!subEmpty && bonus > 0) {
         if (prevRole === 0) {
           c.self.stats.atk = Math.max(1, (c.self.stats.atk ?? 0) - bonus);
           c.self.stats.spd = (c.self.stats.spd ?? 0) + bonus;
@@ -231,7 +232,7 @@ export function buildMetaBatch3B(h) {
       const altType = nextRole === 0 ? 78 : 74; // 圣灵 战斗(78) / 战斗 自然(74)
       const hits = nextRole === 0 ? a[0] : a[1];
       h.grantTurn(c.self, 2581, null, {hits, spec: {op: 'bestAltType', types: [altType]}});
-      c.log(`${c.self.name} 切换主位为「${nextRole === 0 ? '帝皇之钺' : '帝皇之御'}」`);
+      if (!subEmpty) c.log(`${c.self.name} 切换主位为「${nextRole === 0 ? '帝皇之钺' : '帝皇之御'}」`);
     }),
     2582: after(() => {}), // handled by canUseMoveSlot (exempt from PP check)
     2583: after((c) => {

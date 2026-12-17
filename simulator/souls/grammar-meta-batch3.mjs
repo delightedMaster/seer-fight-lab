@@ -58,6 +58,7 @@ function compileDihuang2149(text) {
     {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'dihuangAfterAttack'}]},
     {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'dihuangAfterSkill'}]},
     {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'dihuangAfterHit'}]},
+    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'dihuangOnKo'}]},
     {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'dihuangTurnEnd'}]},
   ];
   return {supported: true, rules, families: ['meta-dihuang-2149'], assumptions: [DIHUANG_2149_ASSUMPTION]};

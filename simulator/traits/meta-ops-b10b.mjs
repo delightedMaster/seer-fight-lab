@@ -314,6 +314,9 @@ export function gelaoruiTreatsAsNoStatus(fighter) {
 
 export function gelaoruiClearOnLeave(fighter) {
   if (!fighter?.traitState) return;
+  fighter.traitState.glOwnerEntryAtkConvert = false;
+  fighter.traitState.glOwnerEntryStatusPara = false;
+  fighter.traitState.glEntryNoSkillWatch = false;
   if ((fighter.traitState.glThunder || 0) < 6) {
     fighter.traitState.glThunder = 0;
     fighter.traitState.glLockFoeStatusHit = false;
@@ -342,11 +345,13 @@ export function gelaoruiOnFoeSkillTrigger(actor, move, defender, ctx) {
   if (!actor || !move || actor.hp <= 0) return false;
   if (!isPvp(ctx, ctx?.state)) return false;
   const ats = actor.traitState;
-  if (!ats) return false;
+  const dts = defender?.traitState;
+  if (!ats && !dts) return false;
   const cat = Number(move.Category);
 
-  if ((cat === 1 || cat === 2) && ats.glEntryAtkConvert) {
-    ats.glEntryAtkConvert = false;
+  if ((cat === 1 || cat === 2) && (ats?.glEntryAtkConvert || dts?.glOwnerEntryAtkConvert)) {
+    if (ats) ats.glEntryAtkConvert = false;
+    if (dts) dts.glOwnerEntryAtkConvert = false;
     const statuses = actor.statuses || [];
     if (!statuses.length) return false;
     const totalTurns = statuses.reduce((acc, s) => acc + Math.max(1, s.turns ?? 1), 0);
@@ -368,8 +373,9 @@ export function gelaoruiOnFoeSkillTrigger(actor, move, defender, ctx) {
     return true;
   }
 
-  if (cat === 4 && ats.glEntryStatusPara) {
-    ats.glEntryStatusPara = false;
+  if (cat === 4 && (ats?.glEntryStatusPara || dts?.glOwnerEntryStatusPara)) {
+    if (ats) ats.glEntryStatusPara = false;
+    if (dts) dts.glOwnerEntryStatusPara = false;
     ctx?.log?.(`${actor.name} 使用属性技能触发格劳瑞登场效果，尝试附加 1 回合麻痹`);
     inflictStatusViaSoul(ctx, defender, actor, 5, 1);
     return true;
@@ -758,6 +764,10 @@ export const META_B10B_PRIMITIVES = {
       const foe = getFoe(ctx);
       if (!self || ctx.approx || !isPvp(ctx)) return false;
       const layers = gelaoruiAddDivineThunder(self, 1, ctx.log);
+      const ts = ensureTs(self);
+      ts.glOwnerEntryAtkConvert = true;
+      ts.glOwnerEntryStatusPara = true;
+      ts.glEntryNoSkillWatch = true;
       if (foe && foe.hp > 0) {
         if (layers > 0) gelaoruiAddRongguang(foe, layers, ctx.log);
         const fts = ensureTs(foe);
@@ -869,7 +879,7 @@ export const META_B10B_PRIMITIVES = {
         fired = true;
       }
 
-      if (foe?.traitState?.glEntryNoSkillWatch) {
+      if (foe && (foe.traitState?.glEntryNoSkillWatch || ts.glEntryNoSkillWatch)) {
         const selfSide = ctx.side != null && ctx.side >= 0 ? ctx.side : findSide(ctx.state, self);
         const foeSide = selfSide === 0 ? 1 : selfSide === 1 ? 0 : findSide(ctx.state, foe);
         const choiceKind = foeSide >= 0 ? ctx.state?._roundChoiceKinds?.[foeSide] : null;
@@ -879,7 +889,8 @@ export const META_B10B_PRIMITIVES = {
           && choiceKind !== 'attack'
           && choiceKind !== 'status';
         if (didNotUseSkill) {
-          foe.traitState.glEntryNoSkillWatch = false;
+          ensureTs(foe).glEntryNoSkillWatch = false;
+          ts.glEntryNoSkillWatch = false;
           foe.traitState.glAtkPriCapZeroRound = round + 1;
           ctx.log?.(`${foe.name} 本回合未使用技能，下回合攻击技能先制无法高于 0`);
           fired = true;

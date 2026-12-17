@@ -108,6 +108,7 @@ export function starSoulPrio(_node, ctx) {
     const hasXingzhe = (ctx.self?.statuses || []).some((s) => s.id === 33);
     if (hasXingzhe && !hasXingci) effCat = 2;
     else if (hasXingci && !hasXingzhe) effCat = 1;
+    if (effCat !== Number(ctx.move.Category)) ctx.effectiveCategory = effCat;
   }
   if (effCat === 2) {
     ctx.priorityAdd += 1;

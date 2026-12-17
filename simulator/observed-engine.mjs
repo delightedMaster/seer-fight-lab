@@ -23,6 +23,7 @@ import {
   attackMoveBlockedByAura,
   clearPendingEffects,
 } from './effects/registry.mjs';
+import { consumeNextSkillPriorityBonus } from './effects/meta-batch10b.mjs';
 import { resolveObservedZeroDamageBlock } from './damage-pipeline.mjs';
 import { emit, traitBlocks, traitCritImmunity } from './traits/index.mjs';
 import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.mjs';
@@ -287,14 +288,27 @@ export function createObservedEngine(deps) {
     return ctx;
   }
 
-  function triggerObservedLethalSurvive(state, victim, attacker, data) {
+  function triggerObservedLethalSurvive(state, victim, attacker, data, evidenceSnap = null) {
     if (!victim || victim.hp <= 0) return;
     const foeActed = true;
+    const victimSide = state.fighters.indexOf(victim);
+    if (victim.monsterId === 3311 && evidenceSnap?.traitState?.['counter:shentu']?.n > 0) {
+      const curN = victim.traitState?.['counter:shentu']?.n ?? 0;
+      if (curN <= 0) {
+        victim.traitState ??= {};
+        victim.traitState['counter:shentu'] = structuredClone(evidenceSnap.traitState['counter:shentu']);
+      }
+    }
     if (queryRuleAny(RULE_CHANNELS.LETHAL_SURVIVE, { fighter: victim, state, foeActed, log: noopLog, clearRound: () => {}, data })) return;
     if (victim.traits?.length) {
+      if (victim.monsterId === 13311 && victim.type !== 223) {
+        const surviveCtx = makeObservedContext(state, victim, attacker, { side: victimSide, damageAmount: victim.hp }, data);
+        emit('surviveLethal', surviveCtx, victim.traits);
+        if (victim.type === 223) return;
+      }
       const savedHp = victim.hp;
       victim.hp = 0;
-      const koCtx = makeObservedContext(state, victim, attacker, { side: state.fighters.indexOf(victim) }, data);
+      const koCtx = makeObservedContext(state, victim, attacker, { side: victimSide }, data);
       emit('onKo', koCtx, victim.traits);
       if (victim.hp <= 0) victim.hp = savedHp;
     }
@@ -408,6 +422,10 @@ export function createObservedEngine(deps) {
 
     // 2) Start-of-round aura activation (promotes `delay: 1` auras from prior turn) + turnStart hooks
     const foeNoDmgPreRound = [state.sideState?.[0]?.foeNoDmgStatusTurns ?? 0, state.sideState?.[1]?.foeNoDmgStatusTurns ?? 0];
+    const preShenhunLen = [
+      Array.isArray(state.sideState?.[0]?.shenhun?.items) ? state.sideState[0].shenhun.items.length : null,
+      Array.isArray(state.sideState?.[1]?.shenhun?.items) ? state.sideState[1].shenhun.items.length : null,
+    ];
     for (const f of fs) {
       if (!f) continue;
       if (!Array.isArray(f.effects)) f.effects = [];
@@ -423,15 +441,6 @@ export function createObservedEngine(deps) {
       const sIdx = fs.indexOf(fighter);
       return makeObservedContext(state, fighter, fs[1 - sIdx], { side: sIdx, observedEndSnapshots: endSnaps }, data);
     });
-    for (let s = 0; s < 2; s++) {
-      const f = fs[s];
-      tickShentuTypeDecay(f);
-      if (f && f.hp > 0 && f.traits?.length) {
-        emit('turnStart', makeObservedContext(state, f, fs[1 - s], { side: s, observedEndSnapshots: endSnaps }, data), f.traits);
-      }
-    }
-    emitPhase?.('afterTurnStart');
-
     const preTurnHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
     const skills = observedTurn.skills || [];
     const postSkillSwitches = observedTurn.postSkillSwitches || [];
@@ -445,6 +454,14 @@ export function createObservedEngine(deps) {
       if (sw && !sw.forced) return { switch: sw.slot };
       return null;
     });
+    for (let s = 0; s < 2; s++) {
+      const f = fs[s];
+      tickShentuTypeDecay(f);
+      if (f && f.hp > 0 && f.traits?.length) {
+        emit('turnStart', makeObservedContext(state, f, fs[1 - s], { side: s, selectedMove: selectedMoves[s], observedEndSnapshots: endSnaps }, data), f.traits);
+      }
+    }
+    emitPhase?.('afterTurnStart');
     const firstSide = skills[0]?.side ?? challengerOf(state);
     const firstOrder = [firstSide, 1 - firstSide];
     turnPlans.set(state, {
@@ -461,6 +478,16 @@ export function createObservedEngine(deps) {
     const lastObservedHp = [null, null];
     const preRoundHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
     const roundDealtTo = [0, 0];
+
+    // Consume one-shot priority bonuses (nextPriority & SE 994 nextSkillPriorityBonus) for sides
+    // that selected a skill this round — mirrors stepBattle's priority resolution phase BEFORE
+    // turn skills run (so any new bonus granted during this turn's actions persists to next turn).
+    for (let s = 0; s < 2; s++) {
+      const mv = selectedMoves[s];
+      if (!mv || mv.item || mv.switch != null || !fs[s]) continue;
+      if (fs[s].nextPriority) delete fs[s].nextPriority;
+      consumeNextSkillPriorityBonus(fs[s]);
+    }
 
     // 3) Chronological skill actions
     for (let ai = 0; ai < skills.length; ai++) {
@@ -597,10 +624,11 @@ export function createObservedEngine(deps) {
       const selfHadStatUpBefore = Object.values(preSelfStages).some(v => Number(v) > 0);
       const selfClearedStatUpAfter = endSelfStages
         && Object.values(endSelfStages).every(v => Number(v ?? 0) <= 0);
+      const selfCostOneHp3586 = target.monsterId === 3586 && dealt < effTargetHpBefore && targetHpAfter === 1;
       const survivedRedLethal =
         dealt > 0 &&
         effTargetHpBefore > 0 &&
-        ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= effTargetHpBefore || (effTargetHpBefore > 1 && targetHpAfter === 1))) ||
+        ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= effTargetHpBefore || (!selfCostOneHp3586 && effTargetHpBefore > 1 && targetHpAfter === 1))) ||
           (targetHpAfter == null && dealt >= effTargetHpBefore && (endFoeHp ?? 0) > 0));
       // 3586 战之狂热·英卡洛斯受粉伤致死触发圣战祝福（如 4766 战·归真复元 0 红伤但 1/3 粉伤斩杀残血 3586，触发即时消强断回合+回半血）
       const survived3586PinkLethal =
@@ -612,7 +640,19 @@ export function createObservedEngine(deps) {
         (endFoeHp ?? 0) >= targetHpBefore + Math.floor(target.maxHp * 0.4) &&
         selfHadStatUpBefore &&
         selfClearedStatUpAfter;
-      const survivedLethal = survivedRedLethal || survived3586PinkLethal;
+      // 4950 帝皇之戎两命（红伤+粉伤/吸取合计致死，如 4354 枯骨遗沙镇红伤+250汲取斩杀主位，
+      // 副位即时接管主位并回满血：受高额红伤后 targetHpAfter 反而恢复至满血 maxHp）
+      const survived4950PinkLethal =
+        !survivedRedLethal &&
+        target.monsterId === 4950 &&
+        target.traitState?.['dihuang:subDead']?.a !== 1 &&
+        dealt > 0 &&
+        effTargetHpBefore > 0 &&
+        (target.shield ?? 0) < dealt &&
+        dealt >= Math.floor(effTargetHpBefore * 0.5) &&
+        targetHpAfter != null &&
+        targetHpAfter >= target.maxHp;
+      const survivedLethal = survivedRedLethal || survived3586PinkLethal || survived4950PinkLethal;
       if (targetHpAfter != null) {
         target.hp = Math.max(0, Math.min(target.maxHp, targetHpAfter));
       } else if (dealt >= targetHpBefore && (endFoeHp ?? 1) <= 0) {
@@ -673,6 +713,8 @@ export function createObservedEngine(deps) {
       } else if (!wuweiForceExecObs && (cat === 1 || cat === 2) && zhaoyunDisableFoeAtkHitEffects(target)) {
         hitEffectsDisabled = true;
       } else if (!wuweiForceExecObs && cat === 4 && gelaoruiBlocksFoeStatusHitEffects(self, target)) {
+        hitEffectsDisabled = true;
+      } else if (!wuweiForceExecObs && act.hitEffectsDisabled) {
         hitEffectsDisabled = true;
       }
 
@@ -801,7 +843,7 @@ export function createObservedEngine(deps) {
       runActionPostAuraPhase({ self, target, actx, attackResolved: true });
       if (survivedLethal && !lethalTriggered[foeIdx]) {
         lethalTriggered[foeIdx] = true;
-        triggerObservedLethalSurvive(state, target, self, data);
+        triggerObservedLethalSurvive(state, target, self, data, evidenceEndSnaps?.[foeIdx] ?? null);
       }
       runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved: cat === 1 || cat === 2 });
       runActionEndHooksPhase({ self, actx, data, getMoveById });
@@ -864,18 +906,28 @@ export function createObservedEngine(deps) {
     // 4) Fallback lethal-survive check for non-skill (pink/DoT) endure/rebirth observed in endSnapshots
     for (let s = 0; s < 2; s++) {
       const f = fs[s];
-      const snap = observedTurn.endSnapshots?.[s];
+      const snap = evidenceEndSnaps?.[s];
       if (!f || !snap || lethalTriggered[s]) continue;
       const endHp = snap.hp != null ? Number(snap.hp) : f.hp;
-      const typeShiftedToDivine = f.monsterId === 3311 && Number(snap.type) === 223 && !f.traitState?.['once:lingshenRebirth'];
+      const shentuRebirthed = f.monsterId === 3311 && f.type !== 223 && snap.traitState?.['counter:shentu']?.p === 1;
+      const shenhunConsumed =
+        f.monsterId === 13311 &&
+        f.type !== 223 &&
+        preShenhunLen[s] != null &&
+        Array.isArray(snap.authSideState?.shenhun?.items) &&
+        snap.authSideState.shenhun.items.length < preShenhunLen[s];
+      const typeShiftedToDivine =
+        (f.monsterId === 3311 && Number(snap.type) === 223 && !f.traitState?.['once:lingshenRebirth']) ||
+        shentuRebirthed ||
+        shenhunConsumed;
       const maxHpDroppedKongyuan = f.monsterId === 4586 && f.maxHp > 0 && snap.maxHp > 0 && (f.maxHp - Number(snap.maxHp) >= 190) && !f.traitState?.kongyuanBlasphemy;
-      const survivedAtOne = preTurnHp[s] > 1 && endHp === 1 && skills.some(a => a.side !== s && a.damage > 0);
+      const survivedAtOne = f.monsterId !== 3586 && preTurnHp[s] > 1 && endHp === 1 && skills.some(a => a.side !== s && a.damage > 0);
       const halfHp = Math.floor(f.maxHp / 2);
       const zhanRevived = f.monsterId === 3586 && !f.traitState?.gtBlessUsed && preTurnHp[s] > 0 && preTurnHp[s] < halfHp && endHp === halfHp
-        && !skills.some(a => a.side === s && Number(a.skillId) === 26057);
+        && !skills.some(a => a.side === s && Number(a.moveId ?? a.skillId) === 26057);
       if (typeShiftedToDivine || maxHpDroppedKongyuan || survivedAtOne || zhanRevived) {
         lethalTriggered[s] = true;
-        triggerObservedLethalSurvive(state, f, fs[1 - s], data);
+        triggerObservedLethalSurvive(state, f, fs[1 - s], data, snap);
       }
     }
 
@@ -983,6 +1035,9 @@ export function createObservedEngine(deps) {
         if (authXin != null && (authXin > 0 || state.sideState[s].xinMarkGrantRound !== state.round)) {
           state.sideState[s].xinMarkTurns = authXin;
           if (authXin <= 0) delete state.sideState[s].xinMarkGrantRound;
+        }
+        if (snap.authSideState.shenhun) {
+          state.sideState[s].shenhun = structuredClone(snap.authSideState.shenhun);
         }
       }
       if (Array.isArray(snap?.teamTraitPatches) && Array.isArray(state.teams?.[s])) {
