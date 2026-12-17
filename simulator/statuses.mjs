@@ -27,7 +27,7 @@ export const STATUS_DEFS = {
   14: {id:14, name:'束缚', tab:2, control:false, onEnd:'bind', blocksPriority:true},
   15: {id:15, name:'失神', tab:2, control:false},
   16: {id:16, name:'冰封', tab:1, control:true, onEnd:'ice'},
-  17: {id:17, name:'瘫痪', tab:1, control:true, blocksSwitch:true},
+  17: {id:17, name:'瘫痪', tab:1, control:true, restricted:true, blocksSwitch:true},
   18: {id:18, name:'失明', tab:2, control:false},
   19: {id:19, name:'易燃', tab:2, control:false},
   20: {id:20, name:'焚烬', tab:1, control:true, onEnd:'ash'},
@@ -48,7 +48,8 @@ export const STATUS_DEFS = {
   35: {id:35, name:'渐冻', tab:3, control:false},
   36: {id:36, name:'狂暴', tab:3, control:false},
   37: {id:37, name:'星赎', tab:3, control:false},
-  38: {id:38, name:'凝滞', tab:3, control:false, blocksSwitch:true},
+  38: {id:38, name:'凝滞', tab:2, control:false, restricted:true, blocksSwitch:true},
+  39: {id:39, name:'抵抗异常', tab:3, control:false},
 };
 
 export const STAR_AFFILIATED_STATUS_IDS = Object.freeze([29, 33, 37]);
@@ -78,7 +79,7 @@ export const STATUS_INFLICT = {
 };
 
 // Client paramType 1 (effectInfo) status names by index; '' / 'XX' are unused slots. Mapped to engine ids by name.
-export const CLIENT_STATUS_NAMES = ('麻痹|中毒|烧伤||寄生|冻伤|害怕|疲惫|睡眠|石化|混乱|衰弱|山神守护|易燃|狂暴|冰封|流血|XX|XX|瘫痪|失明|XX|焚烬|诅咒|烈焰诅咒|致命诅咒|虚弱诅咒|感染|束缚|失神|沉默|臣服|凝滞|星赐|星哲|超频|沸涌|砥砺|星赎|神游|空定|狂信|雷解|渐冻|魇昧').split('|');
+export const CLIENT_STATUS_NAMES = ('麻痹|中毒|烧伤||寄生|冻伤|害怕|疲惫|睡眠|石化|混乱|衰弱|山神守护|易燃|狂暴|冰封|流血|XX|XX|瘫痪|失明|抵抗异常|焚烬|诅咒|烈焰诅咒|致命诅咒|虚弱诅咒|感染|束缚|失神|沉默|臣服|凝滞|星赐|星哲|超频|沸涌|砥砺|星赎|神游|空定|狂信|雷解|渐冻|魇昧').split('|');
 
 /** Engine status id for a client status index, or null when the engine does not model that status. */
 export function engineStatusFromClient(index) {
@@ -102,8 +103,7 @@ function battleRandomOrThrow(random) {
 }
 
 export function hasStatusImmunity(fighter) {
-  return (fighter?.resistImmuneTurns ?? 0) > 0
-    || (fighter?.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
+  return (fighter?.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
 }
 
 export function hasControlImmunity(fighter) {
@@ -359,9 +359,10 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
     if (resPct > 0 && battleRandomOrThrow(random)() * 100 < resPct) {
       const heroPrecept = fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
       if (!heroPrecept) {
-        const immTurns = Number.isInteger(turns) && turns > 0 ? turns : 2;
-        fighter.resistImmuneTurns = Math.max(fighter.resistImmuneTurns ?? 0, immTurns);
-        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}并获得 ${immTurns} 回合异常免疫`);
+        if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+        fighter.statuses = fighter.statuses.filter((s) => s.id !== 39);
+        fighter.statuses.push({id: 39, turns: 2});
+        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}并进入 2 回合抵抗异常`);
       } else {
         log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了${def.name}`);
       }
@@ -440,8 +441,10 @@ export function addWeaknessLayer(fighter, log, source, reflected, random, {ignor
     if (resPct > 0 && rng() * 100 < resPct) {
       const heroPrecept = fighter?.traitState?.['wuji:heroPrecept']?.a === 1;
       if (!heroPrecept) {
-        fighter.resistImmuneTurns = Math.max(fighter.resistImmuneTurns ?? 0, 2);
-        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱并获得 2 回合异常免疫`);
+        if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+        fighter.statuses = fighter.statuses.filter((s) => s.id !== 39);
+        fighter.statuses.push({id: 39, turns: 2});
+        log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱并进入 2 回合抵抗异常`);
       } else {
         log(`${fighter.name} 触发异常抗性（${resPct}%），免疫了衰弱`);
       }

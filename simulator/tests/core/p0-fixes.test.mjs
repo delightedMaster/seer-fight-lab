@@ -3,12 +3,13 @@ import test, {describe} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {createBattle, stepBattle, cloneBattleState, defaultStats, effectiveness, applyPinkDamage, clearRoundEffects, tickGuardTimers} from '../../engine.mjs';
+import {createBattle, stepBattle, cloneBattleState, defaultStats, effectiveness, applyPinkDamage, clearRoundEffects} from '../../engine.mjs';
 import {AWAKEN_RACES, resolveAwakenedMonster, buildPresetStats} from '../../stat-presets.mjs';
 import {loadData, defaultDataRoot} from '../../data.mjs';
 import {buildPeakFighterConfig} from '../../../rl/builds.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
-import {applyStatus, addWeaknessLayer, hasStatusImmunity, STATUS_DEFS} from '../../statuses.mjs';
+import {applyStatus, addWeaknessLayer, hasStatusImmunity, STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, tickStatusDurations, setStatusAttemptObserver} from '../../statuses.mjs';
+import {keerhuode3432} from '../../spirits/3432-keerhuode.mjs';
 import {longyanIgnoresShield} from '../../traits/meta-ops-b7a.mjs';
 import {hasComputeLimit} from '../../spirits/4797-ds001.mjs';
 import {dihuangRole} from '../../effects/meta-batch3b.mjs';
@@ -459,10 +460,22 @@ test('P0 #5a: pink damage pipeline applies resistance and reductions BEFORE amp 
 });
 
 // ============================================================================
-// P0 #6: 异常抗性触发后赋予「异常免疫」回合窗口（抗断回合、下场清零、英雄之诫除外）
+// P0 #6: 异常抗性触发后赋予「抵抗异常」(id: 39, client 21, tab: 3) 2回合附属类异常
 // ============================================================================
-test('P0 #6: status resistance proc grants resistImmuneTurns window immune to clearRoundEffects, ticks down, and resets on switch', () => {
-  const data = makeSyntheticData();
+test('P0 #6: status resistance proc inflicts 抵抗异常 (id 39, client 21, tab 3) without status immunity, survives clearRoundEffects, ticks via tickStatusDurations, resets on switch, and interacts with 4004/3432', () => {
+  // 0) Client status mapping & STATUS_DEFS metadata
+  assert.equal(CLIENT_STATUS_NAMES[21], '抵抗异常');
+  assert.equal(engineStatusFromClient(21), 39);
+  assert.equal(STATUS_DEFS[39]?.name, '抵抗异常');
+  assert.equal(STATUS_DEFS[39]?.tab, 3);
+  assert.equal(STATUS_DEFS[39]?.control, false);
+
+  const data = makeSyntheticData([
+    mv(1, {Power: 150}),
+    mv(2, {Category: 4, Power: 0}),
+    mv(3, {Category: 4, Power: 0, SideEffect: [2548], SideEffectArg: [100, 100]}), // 4004 解除双方异常+真伤/非异常吸血
+    mv(4, {Category: 4, Power: 0}),
+  ]);
   const teamA = [
     {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}, resistance: {primary: 8, primaryPct: 100, secondary: 7, secondaryPct: 0, otherPct: 0}},
     {monsterId: 903, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 200}},
@@ -474,59 +487,91 @@ test('P0 #6: status resistance proc grants resistImmuneTurns window immune to cl
   const b0 = createBattle({seed: 201, mode: 'experimental', teams: [teamA, teamB]}, data);
   const fA = b0.fighters[0];
   const fB = b0.fighters[1];
-  assert.equal(fA.resistImmuneTurns, 0);
   assert.equal(hasStatusImmunity(fA), false);
 
-  // 1) Resisting primary status (睡眠 id=8, explicit 2 turns) grants 2-turn resistImmuneTurns
-  const logs = [];
-  const res1 = applyStatus(fA, 8, 2, msg => logs.push(msg), fB, false, () => 0.1);
-  assert.equal(res1, false, '100% 睡眠抗性应拦截睡眠');
-  assert.equal(fA.resistImmuneTurns, 2, '抵抗 2 回合睡眠应赋予 2 回合异常抗性免疫');
-  assert.equal(hasStatusImmunity(fA), true, 'hasStatusImmunity 应识别抗性免疫窗口');
-  assert.ok(logs.some(l => l.includes('获得 2 回合异常免疫')));
+  // 1) Resisting primary status (睡眠 id=8, even with explicit 3 turns) inserts deduplicated {id: 39, turns: 2}
+  //    and MUST NOT fire statusAttemptObserver (so 天堂极龙兽 does not trigger on 抵抗异常)
+  const observedAttempts = [];
+  setStatusAttemptObserver((victim, stId, applied) => observedAttempts.push({victim, stId, applied}));
+  try {
+    const logs = [];
+    const res1 = applyStatus(fA, 8, 3, msg => logs.push(msg), fB, false, () => 0.1);
+    assert.equal(res1, false, '100% 睡眠抗性应拦截睡眠');
+    assert.deepEqual(fA.statuses, [{id: 39, turns: 2}], '抗性触发应直接进入 2 回合抵抗异常 (id 39)');
+    assert.equal(hasStatusImmunity(fA), false, '抵抗异常 (id 39) 不应赋予异常免疫');
+    assert.equal(observedAttempts.length, 0, '进入抵抗异常不得触发 statusAttemptObserver');
+    assert.ok(logs.some(l => l.includes('免疫了睡眠并进入 2 回合抵抗异常')));
 
-  // 2) While window is active, a different status with 0% resistance (害怕 id=7) is ALSO blocked
+    // Re-triggering resistance refreshes deduplicated {id: 39, turns: 2}
+    fA.statuses[0].turns = 1;
+    const res1b = applyStatus(fA, 8, 2, () => {}, fB, false, () => 0.1);
+    assert.equal(res1b, false);
+    assert.deepEqual(fA.statuses, [{id: 39, turns: 2}], '再次触发抗性应去重刷新为 2 回合抵抗异常');
+  } finally {
+    setStatusAttemptObserver(null);
+  }
+
+  // 2) While 抵抗异常 (id 39) is active, a different status with 0% resistance (害怕 id=7) STILL lands!
   const res2 = applyStatus(fA, 7, 2, () => {}, fB, false, () => 0.99);
-  assert.equal(res2, false, '抗性免疫窗口期间应免疫其他异常（害怕）');
+  assert.equal(res2, true, '抵抗异常不提供全异常免疫，0% 抗性的害怕应正常命中');
+  fA.statuses = fA.statuses.filter(s => s.id === 39);
 
-  // 3) clearRoundEffects (断回合) must NOT clear resistImmuneTurns
+  // 3) clearRoundEffects (断回合) must NOT clear 抵抗异常 (id 39)
   fA.effects.push({id: 48, kind: 'round', turns: 3});
   clearRoundEffects(fA, () => {});
-  assert.equal(fA.resistImmuneTurns, 2, '断回合不得清除异常抗性免疫窗口');
-  assert.equal(hasStatusImmunity(fA), true);
-
-  // 4) activeToxic (主动毒) and ignoreImmunity bypass resistImmuneTurns
-  const resToxic = applyStatus(fA, 5, 2, () => {}, fB, false, () => 0.99, {activeToxic: true});
-  assert.equal(resToxic, true, '主动毒应穿透抗性异常免疫窗口');
-  fA.statuses = [];
-
-  // 5) tickGuardTimers decrements resistImmuneTurns (2 -> 1 -> 0); after expiry, 0%-resist 害怕 lands
-  tickGuardTimers([fA], () => {});
-  assert.equal(fA.resistImmuneTurns, 1);
-  assert.equal(hasStatusImmunity(fA), true);
-  tickGuardTimers([fA], () => {});
-  assert.equal(fA.resistImmuneTurns, 0);
+  assert.deepEqual(fA.statuses, [{id: 39, turns: 2}], '断回合不得清除抵抗异常');
   assert.equal(hasStatusImmunity(fA), false);
-  const resAfter = applyStatus(fA, 7, 2, () => {}, fB, false, () => 0.99);
-  assert.equal(resAfter, true, '窗口结束后 0% 抗性的害怕应正常命中');
 
-  // 6) Switch-out resets resistImmuneTurns to 0
-  fA.statuses = [];
-  applyStatus(fA, 8, 3, () => {}, fB, false, () => 0.1);
-  assert.equal(fA.resistImmuneTurns, 3);
+  // 4) tickStatusDurations decrements 抵抗异常 (2 -> 1 -> 0)
+  const tickCtx = {damage: () => 0, random: () => 0.5, log: () => {}};
+  tickStatusDurations([fA], tickCtx);
+  assert.deepEqual(fA.statuses, [{id: 39, turns: 1}]);
+  tickStatusDurations([fA], tickCtx);
+  assert.deepEqual(fA.statuses, []);
+
+  // 5) Switch-out clears 抵抗异常
+  applyStatus(fA, 8, 2, () => {}, fB, false, () => 0.1);
+  assert.deepEqual(fA.statuses, [{id: 39, turns: 2}]);
   const bSw = stepBattle(b0, [{type: 'switch', slot: 1}, 2], data);
-  assert.equal(bSw.teams[0][0].resistImmuneTurns, 0, '主动下场应清除异常抗性免疫窗口');
+  assert.deepEqual(bSw.teams[0][0].statuses, [], '主动下场应清除抵抗异常');
 
-  // 7) 英雄之诫 (wuji:heroPrecept) resists without granting resistImmuneTurns
+  // 6) 英雄之诫 (wuji:heroPrecept) resists without granting 抵抗异常
   const fHero = {name: 'Hero', statuses: [], effects: [], resistance: {primary: 8, primaryPct: 55, otherPct: 0}, traitState: {'wuji:heroPrecept': {a: 1}}};
   const rHero = applyStatus(fHero, 8, 2, () => {}, fB, false, () => 0.1);
   assert.equal(rHero, false);
-  assert.equal(fHero.resistImmuneTurns ?? 0, 0, '英雄之诫触发抗性不应赋予全异常免疫窗口');
+  assert.deepEqual(fHero.statuses, [], '英雄之诫触发抗性不应进入抵抗异常');
 
-  // 8) addWeaknessLayer resistance proc also grants 2-turn resistImmuneTurns
-  const fWeak = {name: 'WeakT', statuses: [], effects: [], resistance: {primary: 11, primaryPct: 100, otherPct: 0}};
-  assert.equal(addWeaknessLayer(fWeak, () => {}, fB, false, () => 0.1), false);
-  assert.equal(fWeak.resistImmuneTurns, 2, '抵抗衰弱也应赋予 2 回合异常免疫窗口');
+  // 7) addWeaknessLayer resistance proc also grants deduplicated {id: 39, turns: 2}
+  const fWeak = {name: 'WeakT', statuses: [{id: 39, turns: 1}], effects: [], resistance: {primary: 11, primaryPct: 100, otherPct: 0}};
+  const weakLogs = [];
+  assert.equal(addWeaknessLayer(fWeak, msg => weakLogs.push(msg), fB, false, () => 0.1), false);
+  assert.deepEqual(fWeak.statuses, [{id: 39, turns: 2}], '抵抗衰弱应进入/刷新 2 回合抵抗异常');
+  assert.ok(weakLogs.some(l => l.includes('免疫了衰弱并进入 2 回合抵抗异常')));
+
+  // 8) 4004 (SE 2548) recognizes 抵抗异常 as an abnormal status: clears it, deals true damage, does NOT trigger non-abnormal drain
+  const b4004 = createBattle({
+    seed: 202, mode: 'experimental',
+    fighters: [
+      {monsterId: 901, moveIds: [1, 2, 3, 4], stats: {...BASE, spd: 300}},
+      {monsterId: 902, moveIds: [1, 2, 3, 4], stats: {...BASE, def: 200, spDef: 200, spd: 100}},
+    ],
+  }, data);
+  b4004.fighters[0].hp = 500;
+  b4004.fighters[1].statuses = [{id: 39, turns: 2}];
+  const after4004 = stepBattle(b4004, [3, 2], data);
+  assert.equal(after4004.fighters[1].statuses.some(s => s.id === 39), false, '4004 SE 2548 应解除对手的抵抗异常');
+  assert.equal(after4004.fighters[1].hp, 1000 - 400, '4004 SE 2548 解除抵抗异常后应造成双防100%真伤');
+  assert.equal(after4004.fighters[0].hp, 500, '对手持有抵抗异常视为处于异常状态，4004 不应触发非异常吸体');
+
+  // 9) 3432 柯尔霍德 (korhodeTurnEnd) recognizes 抵抗异常 as an affiliated (tab 3) status and transfers it with mirror
+  const kSelf = {name: '柯尔霍德', hp: 500, maxHp: 1000, statuses: [], moves: [], traitState: {'counter:mirror': {n: 1}}};
+  const kFoe = {name: 'Target', hp: 1000, maxHp: 1000, statuses: [{id: 39, turns: 2}], moves: [], traitState: {}};
+  keerhuode3432.primitives.korhodeTurnEnd(null, {
+    self: kSelf, foe: kFoe, log: () => {}, random: () => 0.1, state: {round: 1},
+    heal: (f, amt) => { const g = Math.min(f.maxHp - f.hp, amt); f.hp += g; return g; },
+  });
+  assert.deepEqual(kFoe.statuses, [], '3432 应将对手的抵抗异常识别为附属类异常并移除');
+  assert.deepEqual(kSelf.statuses, [{id: 39, turns: 2}], '3432 持有弥沦之镜时应转移对手的抵抗异常');
 });
 
 // ============================================================================
@@ -1017,5 +1062,158 @@ test('P0-10: 3425 圣灵守护奥斯卡 740 (+50%增伤/下回合必封) 与 103
 
   assert.equal(d740, Math.floor(dBase * 1.5), `740 下回合应增伤 50% (expected ${Math.floor(dBase * 1.5)}, got ${d740})`);
   assert.equal(d1030, Math.floor(dBase * 2.0), `1030 下回合应增伤 100% (expected ${Math.floor(dBase * 2.0)}, got ${d1030})`);
+});
+
+// 11. STATUS_DEFS 分类修正（凝滞 tab=2 & restricted=true, 瘫痪 restricted=true）及 3432 柯尔霍德不窃取凝滞
+test('P0-11: STATUS_DEFS[38] 凝滞为 tab=2 restricted，STATUS_DEFS[17] 瘫痪为 restricted，3432 不将凝滞视为附属类窃取', () => {
+  assert.equal(STATUS_DEFS[17].name, '瘫痪');
+  assert.equal(STATUS_DEFS[17].tab, 1);
+  assert.equal(STATUS_DEFS[17].restricted, true, '瘫痪应为限制类异常');
+
+  assert.equal(STATUS_DEFS[38].name, '凝滞');
+  assert.equal(STATUS_DEFS[38].tab, 2, '凝滞应归妨碍类 (tab=2)');
+  assert.equal(STATUS_DEFS[38].restricted, true, '凝滞应为限制类异常');
+
+  const kor = cfg(3432, 'effectIcon:2150', [29465, 38551, 38552, 38553, 25652], {
+    stats: {hp: 1500, atk: 200, def: 260, spAtk: 400, spDef: 260, spd: 380},
+  });
+  const foe = dummy({stats: {hp: 2000, atk: 200, def: 260, spAtk: 200, spDef: 260, spd: 150}});
+  const b0 = createBattle({seed: 121, mode: 'experimental', fighters: [kor, foe]}, data);
+  b0.fighters[0].traitState = {'counter:mirror': {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 2}};
+  b0.fighters[1].statuses.push({id: 38, turns: 2}, {id: 31, turns: 2}); // 凝滞(tab=2) + 砥砺(tab=3)
+
+  const b1 = stepBattle(b0, [wait, wait], data);
+  assert.ok(b1.fighters[1].statuses.some(s => s.id === 38), '凝滞(tab=2)不应被 3432 当作附属类清除/窃取');
+  assert.equal(b1.fighters[0].statuses.some(s => s.id === 38), false, '3432 自身不应窃取到凝滞');
+  assert.ok(b1.fighters[0].statuses.some(s => s.id === 31), '3432 应正常窃取对手的附属类异常 砥砺(id=31)');
+  assert.equal(b1.fighters[1].statuses.some(s => s.id === 31), false, '对手的砥砺应被 3432 转移清除');
+});
+
+// 12. 4444 百罗鬼帝 bailuoOnEntry：仅转化有效附属类（排除抵抗异常），且分支2仅在对手无任何异常时触发
+test('P0-12: 4444 百罗鬼帝登场转化附属类(星赐/砥砺)为4回合诅咒，不转化抵抗异常/衰弱且非无异常时不触发鬼祰分支', () => {
+  const bailuoMoves = [38382, 29345, 29346, 38383, 38384];
+  const makeSwitchSetup = (foeStatuses) => {
+    const teamA = [
+      dummy({stats: {hp: 1500, atk: 200, def: 260, spAtk: 200, spDef: 260, spd: 300}}),
+      cfg(4444, 'effectIcon:2085', bailuoMoves, {
+        stats: {hp: 1500, atk: 200, def: 260, spAtk: 400, spDef: 260, spd: 360},
+      }),
+    ];
+    const teamB = [
+      dummy({stats: {hp: 2000, atk: 200, def: 260, spAtk: 200, spDef: 260, spd: 150}}),
+    ];
+    const b0 = createBattle({seed: 122, mode: 'experimental', teams: [teamA, teamB]}, data);
+    // 让百罗第五 PP=5、对手第五 PP=0，便于检验分支2（鬼祰）是否被错误触发
+    const foeFifth = b0.fighters[1].moves.find(m => m.fifth);
+    if (foeFifth) foeFifth.pp = 0;
+    b0.fighters[1].statuses = foeStatuses.map(s => ({...s}));
+    return stepBattle(b0, [{type: 'switch', slot: 1}, wait], data);
+  };
+
+  // a) 对手持有 星赐(29) + 砥砺(31) -> 清除并转化为 4 回合诅咒(21)，不触发鬼祰
+  const bAff = makeSwitchSetup([{id: 29, turns: 3}, {id: 31, turns: 3}]);
+  assert.equal(bAff.fighters[1].statuses.some(s => s.id === 29 || s.id === 31), false, '星赐与砥砺应被清除');
+  const curse = bAff.fighters[1].statuses.find(s => s.id === 21);
+  assert.ok(curse && curse.turns >= 3, '应转化为 4 回合诅咒（回合末扣1后剩3或仍为4）');
+  assert.equal(Object.keys(bAff.fighters[0].traitState?.bailuoMarks || {}).length, 0, '转化附属类后不应触发分支2鬼祰');
+
+  // b) 对手仅持有 抵抗异常(39) -> 不清除、不转诅咒、也不触发分支2鬼祰
+  const bRes = makeSwitchSetup([{id: 39, turns: 3}]);
+  assert.ok(bRes.fighters[1].statuses.some(s => s.id === 39), '抵抗异常(39)不应被百罗鬼帝转化清除');
+  assert.equal(bRes.fighters[1].statuses.some(s => s.id === 21), false, '抵抗异常不应转化为诅咒');
+  assert.equal(Object.keys(bRes.fighters[0].traitState?.bailuoMarks || {}).length, 0, '对手持有抵抗异常时非无异常，不应触发分支2鬼祰');
+
+  // c) 对手仅持有 衰弱(11, tab=2) -> 不清除、不转诅咒、也不触发分支2鬼祰
+  const bWeak = makeSwitchSetup([{id: 11, turns: 3}]);
+  assert.ok(bWeak.fighters[1].statuses.some(s => s.id === 11), '衰弱(tab=2)不应被百罗鬼帝转化清除');
+  assert.equal(bWeak.fighters[1].statuses.some(s => s.id === 21), false, '衰弱不应转化为诅咒');
+  assert.equal(Object.keys(bWeak.fighters[0].traitState?.bailuoMarks || {}).length, 0, '对手持有衰弱时非无异常，不应触发分支2鬼祰');
+
+  // d) 对手完全无异常 -> 触发分支2按第五 PP 差获得鬼祰
+  const bNone = makeSwitchSetup([]);
+  assert.ok(Object.keys(bNone.fighters[0].traitState?.bailuoMarks || {}).length > 0, '对手无任何异常时应触发分支2获得鬼祰');
+});
+
+// 13. SE#2145 转移附属类异常（砥砺/抵抗异常）并触发 disableHitEffects
+test('P0-13: SE#2145 解除并转移附属类异常(砥砺 id=31 / 抵抗异常 id=39)给对手且挂载 disableHitEffects', () => {
+  for (const sid of [31, 39]) {
+    // 13a) 4947 战·盖世破元 (38539, SE#2145 1回合): 先手转移附属类异常并封对手同回合技能命中效果
+    const gaia = cfg(4947, null, [38539, 29457, 29458, 38540, 38541], {
+      stats: {hp: 1500, atk: 200, def: 260, spAtk: 200, spDef: 260, spd: 380},
+    });
+    const foe = dummy({stats: {hp: 2500, atk: 200, def: 300, spAtk: 200, spDef: 300, spd: 100}});
+    const b0 = createBattle({seed: 123, mode: 'experimental', fighters: [gaia, foe]}, data);
+    b0.fighters[0].statuses.push({id: sid, turns: 3});
+
+    const b1 = stepBattle(b0, [38539, 24779], data);
+    assert.equal(b1.fighters[0].statuses.some(s => s.id === sid), false, `SE#2145 应解除自身附属类异常 id=${sid}`);
+    assert.ok(b1.fighters[1].statuses.some(s => s.id === sid), `SE#2145 应将异常 id=${sid} 转移给对手`);
+    assert.ok(
+      b1.events.some(e => e.text.includes('解除并转移自身异常状态') && e.text.includes('技能命中效果失效')),
+      `SE#2145 解除 id=${sid} 成功后应触发 disableHitEffects 日志`,
+    );
+    assert.equal(b1.fighters[1].stages.atk, 0, '对手同回合后手使用强化技能 24779 应因 disableHitEffects 未获得攻击强化');
+
+    // 13b) 4125 末法迪知 (29253, SE#2145 2回合): 回合末仍保留 disableHitEffects 效果
+    const leo = cfg(4125, null, [38247, 29253, 38248, 27344, 38249], {
+      stats: {hp: 1500, atk: 200, def: 260, spAtk: 200, spDef: 260, spd: 380},
+    });
+    const bLeo0 = createBattle({seed: 123, mode: 'experimental', fighters: [leo, foe]}, data);
+    bLeo0.fighters[0].statuses.push({id: sid, turns: 3});
+    const bLeo1 = stepBattle(bLeo0, [29253, wait], data);
+    assert.equal(bLeo1.fighters[0].statuses.some(s => s.id === sid), false, `29253 SE#2145 应解除 id=${sid}`);
+    assert.ok(bLeo1.fighters[1].statuses.some(s => s.id === sid), `29253 SE#2145 应将 id=${sid} 转移给对手`);
+    assert.ok(
+      bLeo1.fighters[1].effects.some(e => e.id === 2145 && e.spec?.op === 'disableHitEffects'),
+      `29253 SE#2145 解除 id=${sid} 成功后应持续挂载 disableHitEffects`,
+    );
+  }
+});
+
+// 14. 附属类异常(抵抗异常 id=39 & 砥砺 id=31) 被 4947 / 4421 / 4354 / 4355 魂印正确识别为异常状态
+test('P0-14: 4947/4421/4354/4355 魂印均将抵抗异常(39)与砥砺(31)识别为异常状态', () => {
+  for (const sid of [39, 31]) {
+    // 14a) 4947 不灭战魂·盖亚 gaia4947TurnStart: 有附属类异常 -> 50%减伤而非30%回血
+    const g4947 = cfg(4947, 'effectIcon:2147', [38539, 29457, 29458, 38540, 38541], {
+      stats: {hp: 1500, atk: 300, def: 260, spAtk: 200, spDef: 260, spd: 300},
+    });
+    const bGaia = createBattle({seed: 124, mode: 'experimental', fighters: [g4947, dummy()]}, data);
+    bGaia.fighters[0].statuses = [{id: sid, turns: 3}];
+    const rGaia = stepBattle(bGaia, [wait, wait], data);
+    assert.equal(rGaia.fighters[0].traitState?.['gaia4947:dmgRed']?.n, 50, `4947 持有 id=${sid} 应触发 50% 减伤分支`);
+    assert.equal(rGaia.fighters[0].traitState?.['gaia4947:bpeHeal'], undefined, `4947 持有 id=${sid} 不应走无异常回血分支`);
+
+    // 14b) 4421 赵云 zhaoyunTurnStart: 有附属类异常 -> 当回合先制 +2（低速也能先于高速对手行动）
+    const zy = cfg(4421, 'effectIcon:1638', [36127, 36130, 28088, 36131, 36132], {
+      stats: {hp: 1500, atk: 300, def: 260, spAtk: 200, spDef: 260, spd: 100},
+    });
+    const fastFoe = dummy({stats: {hp: 2000, atk: 200, def: 260, spAtk: 200, spDef: 260, spd: 400}});
+    const bZy = createBattle({seed: 125, mode: 'experimental', fighters: [zy, fastFoe]}, data);
+    bZy.fighters[0].statuses = [{id: sid, turns: 3}];
+    const rZy = stepBattle(bZy, [28088, 19368], data);
+    assert.equal(rZy.fighters[0].traitState?.['zy:prio2Round'], 1, `4421 持有 id=${sid} 应触发回合开始先制 +2`);
+
+    // 14c) 4354 萨特 sateTurnStart: 低于半血且克制系数满足时清除全部异常（含附属类）
+    const sate = cfg(4354, 'effectIcon:2079', [35788, 27923, 27924, 38118, 38348], {
+      stats: {hp: 1000, atk: 300, def: 260, spAtk: 200, spDef: 260, spd: 300},
+    });
+    const bSate = createBattle({seed: 126, mode: 'experimental', fighters: [sate, dummy()]}, data);
+    bSate.fighters[0].hp = 400; // < maxHp/2
+    bSate.fighters[1].type = 3; // 火系：萨特(109)对其克制 1.5 > 第五对自身 1.125
+    bSate.fighters[0].statuses = [{id: sid, turns: 3}];
+    const rSate = stepBattle(bSate, [wait, wait], data);
+    assert.equal(rSate.fighters[0].statuses.length, 0, `4354 低血满足克制条件时应清除附属类异常 id=${sid}`);
+
+    // 14d) 4355 终末大天使 archangelTriggerKuanshu: 有附属类异常时回血翻倍 (2/3 maxHp)，且不移除非疲惫/害怕状态
+    const arch = cfg(4355, 'effectIcon:1579', [35796, 27925, 27926, 35794, 35797], {
+      stats: {hp: 1200, atk: 200, def: 260, spAtk: 350, spDef: 260, spd: 300},
+    });
+    const bArch = createBattle({seed: 127, mode: 'experimental', fighters: [arch, dummy()]}, data);
+    bArch.fighters[0].hp = 300; // < maxHp/2 (600)
+    bArch.fighters[0].statuses = [{id: sid, turns: 3}];
+    const rArch = stepBattle(bArch, [wait, wait], data);
+    assert.equal(rArch.fighters[0].hp, 1100, `4355 持有 id=${sid} 触发宽恕之刻应回复 2/3 最大体力 (+800 -> 1100)`);
+    assert.ok(rArch.fighters[0].statuses.some(s => s.id === sid), `4355 宽恕之刻仅解除疲惫/害怕，应保留 id=${sid}`);
+  }
 });
 });

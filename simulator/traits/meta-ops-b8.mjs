@@ -7,7 +7,7 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 registerStayStateKeys([
   'gaia4947:shengzhidao', 'gaia4947:dmgRed', 'gaia4947:bpeHeal', 'gaia4947:dmgRec', 'gaia4947:nextAtkPrio',
 ]);
-import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult} from '../statuses.mjs';
 import {isOffFieldTargetBlocked} from '../effects/meta-batch3b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
@@ -29,8 +29,8 @@ function findSide(state, fighter) {
   return -1;
 }
 
-function hasNegativeAbnormal(f) {
-  return (f?.statuses || []).some(s => STATUS_DEFS[s.id]?.tab !== 3);
+function hasAbnormal(f) {
+  return (f?.statuses?.length ?? 0) > 0;
 }
 
 // ==================== 不灭战魂·盖亚 (4947 / 2147) ====================
@@ -214,7 +214,7 @@ export function installMetaB8Primitives(PRIMITIVES) {
     const ts = ensureTs(self);
     const round = state?.round ?? 0;
 
-    if (hasNegativeAbnormal(self)) {
+    if (hasAbnormal(self)) {
       ts['gaia4947:dmgRed'] = {k: 'counter', a: 1, p: 0, l: 2, b: round, e: 0, n: 50};
       ctx.log?.(`${self.name} 回合开始处于异常状态，2 回合内受到的攻击伤害减少 50%`);
     } else {
@@ -358,9 +358,9 @@ export function installMetaB8Primitives(PRIMITIVES) {
     if (!self || self.hp <= 0 || ctx.approx) return false;
     const ppBefore = ctx.ppBefore ?? ctx.slot?.pp ?? 0;
     if (ppBefore > 0) {
-      const hadNeg = hasNegativeAbnormal(self);
-      if (hadNeg) {
-        self.statuses = (self.statuses || []).filter(s => STATUS_DEFS[s.id]?.tab === 3);
+      const hadStatus = hasAbnormal(self);
+      if (hadStatus) {
+        self.statuses = [];
       }
       const existing = (self.effects || []).find(e => !e.delay && e.spec?.op === 'immuneStatusCharges');
       if (existing) existing.spec.left = Math.max(existing.spec.left ?? 0, 1);
@@ -371,7 +371,7 @@ export function installMetaB8Primitives(PRIMITIVES) {
           spec: {op: 'immuneStatusCharges', left: 1},
         });
       }
-      ctx.log?.(`${self.name} 使用非 0 PP 技能，${hadNeg ? '解除异常状态并' : ''}免疫下次受到的异常状态`);
+      ctx.log?.(`${self.name} 使用非 0 PP 技能，${hadStatus ? '解除异常状态并' : ''}免疫下次受到的异常状态`);
       return true;
     }
     return false;
@@ -420,7 +420,7 @@ export function installMetaB8Primitives(PRIMITIVES) {
       }
       if (!wuweiKind) continue;
 
-      if (wuweiKind === 3 && hasNegativeAbnormal(self)) {
+      if (wuweiKind === 3 && hasAbnormal(self)) {
         sl.pp = 0;
         if (foe && foe.hp > 0) {
           foe.effects.push({

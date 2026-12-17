@@ -270,7 +270,7 @@ test('3a. 秘咒Ⅴ 全路径消费：runHitSpec / randomList(176) / meta-batch 
   const sleepRes18 = peakResistance({primary: '疲惫', secondary: '睡眠'}); // 睡眠 18% 副抗（<=25% 秘咒Ⅴ可击穿）
   const flatRes20 = {primary: 6, primaryPct: 20, secondary: 16, secondaryPct: 20, otherPct: 20}; // 全异常 20%（<=25% 可击穿）
   const cases = [
-    {label: '176 randomList', sideEffect: [176], arg: [80], check: f => f.statuses.length > 0, res: flatRes20},
+    {label: '176 randomList', sideEffect: [176], arg: [80], check: f => f.statuses.some(s => s.id !== 39), res: flatRes20},
     {label: '2533 (meta-batch3b)', sideEffect: [2533], arg: [80, 8, 1], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},
     {label: '2530 (meta-batch4a)', sideEffect: [2530], arg: [80, 8], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},
     {label: '2176 (meta-batch4b)', sideEffect: [2176], arg: [80, 8], check: f => f.statuses.some(s => s.id === 8), res: sleepRes18},

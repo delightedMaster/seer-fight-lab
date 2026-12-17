@@ -580,7 +580,6 @@ function ensureGuardFields(fighter) {
   if (fighter.attackDamageImmuneTurns == null) fighter.attackDamageImmuneTurns = 0;
   if (fighter.mustCritHits == null) fighter.mustCritHits = 0;
   if (fighter.mustCritTurns == null) fighter.mustCritTurns = 0;
-  if (fighter.resistImmuneTurns == null) fighter.resistImmuneTurns = 0;
 }
 
 export function addShield(fighter, amount, log) {
@@ -742,7 +741,6 @@ export function tickGuardTimers(fighters, log) {
       ['attackImmuneTurns', '免疫攻击'],
       ['attackDamageImmuneTurns', '免疫攻击伤害'],
       ['mustCritTurns', '必定致命一击'],
-      ['resistImmuneTurns', '异常抗性免疫'],
     ];
     for (const [key, label] of timers) {
       if (fighter[key] <= 0) continue;
@@ -1299,7 +1297,7 @@ function fighter(config,data,mode) {
     hp:stats.hp,maxHp:stats.hp,stages:{atk:0,def:0,spAtk:0,spDef:0,accuracy:0,spd:0},moves,effects:[],statuses:[],
     shield:0,barrier:0,
     attackImmuneHits:0,attackImmuneTurns:0,attackDamageImmuneHits:0,attackDamageImmuneTurns:0,
-    mustCritHits:0,mustCritTurns:0,resistImmuneTurns:0,critResist,lastAttackTakenRound:null,
+    mustCritHits:0,mustCritTurns:0,critResist,lastAttackTakenRound:null,
     ...(resistance ? {resistance} : {}),
     ...(characteristic ? {characteristic} : {}),
   };
@@ -1631,7 +1629,6 @@ function resetFighterOnSwitchOut(f, switchCtx = null) {
   f.attackDamageImmuneTurns = 0;
   f.mustCritHits = 0;
   f.mustCritTurns = 0;
-  f.resistImmuneTurns = 0;
   f.turnsOnField = 0;
   f.shieldLostLastRound = 0;
   f.shieldLostThisRound = 0;

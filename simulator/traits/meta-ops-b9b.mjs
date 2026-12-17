@@ -8,7 +8,7 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 registerStayStateKeys([
   'sate:dust', 'sate:lastFoeCat', 'sate:imm1', 'sate:highHpCapRound', 'sate:lowHpPrioRound', 'sate:gainDustBpeRound',
 ]);
-import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult} from '../statuses.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -25,8 +25,8 @@ function findSide(state, fighter) {
   return -1;
 }
 
-function hasNegativeAbnormal(f) {
-  return (f?.statuses || []).some(s => STATUS_DEFS[s.id]?.tab !== 3);
+function hasAbnormal(f) {
+  return (f?.statuses?.length ?? 0) > 0;
 }
 
 function pickDistinct(items, count, random = Math.random) {
@@ -178,7 +178,7 @@ export function zhaoyunOnHitSkill(self, foe, state, ctx) {
     }
   }
 
-  if (hasNegativeAbnormal(self) && foe.hp > 0) {
+  if (hasAbnormal(self) && foe.hp > 0) {
     const amt = Math.floor(foe.maxHp / 4);
     if (amt > 0) {
       const dealt = applyChanneledDamage(dmgCtx, foe, amt, 'percent');
@@ -536,7 +536,7 @@ export function installMetaB9BPrimitives(PRIMITIVES) {
   PRIMITIVES.zhaoyunTurnStart = (_node, ctx) => {
     const self = ctx.self;
     if (!self || self.hp <= 0 || ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
-    if (hasStatUp(self) || hasStatDown(self) || hasNegativeAbnormal(self)) {
+    if (hasStatUp(self) || hasStatDown(self) || hasAbnormal(self)) {
       ensureTs(self)['zy:prio2Round'] = ctx.state?.round ?? 0;
       ctx.log?.(`${self.name} 回合开始处于能力变化或异常状态，本回合先制 +2`);
       return true;
@@ -616,8 +616,8 @@ export function installMetaB9BPrimitives(PRIMITIVES) {
       const fifthMove = findFifthMove(self, data);
       const fifthType = fifthMove?.Type ?? self.type;
       const effFifthToSelf = calcEffectiveness(fifthType, self.type, data, ctx);
-      if (effSelfToFoe > effFifthToSelf && hasNegativeAbnormal(self)) {
-        self.statuses = (self.statuses || []).filter(s => STATUS_DEFS[s.id]?.tab === 3);
+      if (effSelfToFoe > effFifthToSelf && hasAbnormal(self)) {
+        self.statuses = [];
         ctx.log?.(`${self.name} 对对手克制系数（${effSelfToFoe}）> 第五对自身克制系数（${effFifthToSelf}），清除自身全部异常状态`);
       }
       return true;

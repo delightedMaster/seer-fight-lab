@@ -241,18 +241,17 @@ export function bailuoOnEntry(...args) {
   if (!isPvp(ctx, state)) return;
   if (ctx?.approx || state?.approx || ctx?.isApprox || state?.isApprox) return;
   const log = ctx?.log ?? null;
-  let clearedAny = false;
   const statuses = Array.isArray(foe.statuses) ? [...foe.statuses] : [];
   if (statuses.length > 0) {
-    const toClear = statuses.filter((s) => STATUS_DEFS?.[s.id]?.tab === 2);
+    let clearedAny = false;
+    const toClear = statuses.filter((s) => STATUS_DEFS?.[s.id]?.tab === 3 && s.id !== 39);
     for (const s of toClear) {
       try { clearStatus(foe, s.id); clearedAny = true; } catch {}
     }
     if (clearedAny) {
       try { applyStatus(foe, engineStatusFromClient(23), 4, log ?? (() => {}), self, false, ctx?.random, {convert: true}); } catch {}
     }
-  }
-  if (!clearedAny) {
+  } else {
     const selfFifthPp = (self.moves || []).find((m) => m.fifth)?.pp ?? self.fifthMove?.pp ?? 0;
     const foeFifthPp = (foe.moves || []).find((m) => m.fifth)?.pp ?? foe.fifthMove?.pp ?? 0;
     const diff = selfFifthPp - foeFifthPp;

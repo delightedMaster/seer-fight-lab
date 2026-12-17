@@ -436,9 +436,9 @@ export function createObservedEngine(deps) {
     }
     const endSnaps = observedTurn.endSnapshots ?? null;
     const evidenceEndSnaps = endSnaps ?? observedTurn.evidenceEndSnapshots ?? null;
-    const prevImmune48 = [
-      (fs[0]?.effects || []).some(e => (e.id === 48 || e.id === 191) && (e.turns == null || e.turns > 0)),
-      (fs[1]?.effects || []).some(e => (e.id === 48 || e.id === 191) && (e.turns == null || e.turns > 0)),
+    const prevResist39Turns = [
+      Number((fs[0]?.statuses || []).find(st => Number(st.id) === 39)?.turns ?? 0),
+      Number((fs[1]?.statuses || []).find(st => Number(st.id) === 39)?.turns ?? 0),
     ];
     const skills = observedTurn.skills || [];
     let currentActionIdx = -1;
@@ -451,12 +451,13 @@ export function createObservedEngine(deps) {
           const hasParaResist = Boolean(
             victim?.resistance && ((victim.resistance.byStatusId?.[5] ?? 0) > 0 || (victim.resistance.otherPct ?? 0) > 0),
           );
-          const simHasImm48 = (victim?.effects || []).some(e => (e.id === 48 || e.id === 191) && (e.turns == null || e.turns > 0));
-          const gainedResistImm = !prevImmune48[vSide] && !simHasImm48
-            && (snap.effects || []).some(e => e.id === 48 && e.immuneStatus);
+          const snapResist39 = (snap.statuses || []).find(st => Number(st.id) === 39);
+          const snapResist39Turns = snapResist39 ? Number(snapResist39.turns ?? 1) : 0;
+          const gainedOrRefreshedResist39 = snapResist39Turns >= 1
+            && (prevResist39Turns[vSide] <= 0 || snapResist39Turns >= prevResist39Turns[vSide]);
           const actedAfterOppFirst = currentActionIdx === 0
             && skills.length >= 2 && skills[0].side !== vSide && skills[1].side === vSide && !skills[1].failed;
-          if (hasParaResist && (gainedResistImm || actedAfterOppFirst)) {
+          if (hasParaResist && (gainedOrRefreshedResist39 || actedAfterOppFirst)) {
             obsApplied = false;
           }
         }

@@ -199,11 +199,12 @@ function activeTacticalScore(self, foe, state, data, moveById, selfSide = null) 
   // Control status & status protection (weight protection higher when foe actually has control).
   const foeCtrl = hasControlThreat(foe, moveById, state, foeSide);
   const BENEFICIAL_STATUS = new Set([26, 29, 31, 33]); // 超频, 星赐, 砥砺, 星哲
+  const NEUTRAL_STATUS = new Set([39]); // 抵抗异常
   if (isControlled(self)) {
     s -= 0.14;
   } else if (self.statuses?.length) {
-    const harmful = self.statuses.filter(st => !BENEFICIAL_STATUS.has(st.id)).length;
-    const beneficial = self.statuses.length - harmful;
+    const harmful = self.statuses.filter(st => !BENEFICIAL_STATUS.has(st.id) && !NEUTRAL_STATUS.has(st.id)).length;
+    const beneficial = self.statuses.filter(st => BENEFICIAL_STATUS.has(st.id)).length;
     if (harmful > 0) s -= Math.min(0.055, harmful * 0.022);
     if (beneficial > 0) s += Math.min(0.05, beneficial * 0.022);
   }

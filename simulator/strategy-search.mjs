@@ -59,7 +59,8 @@ function fighterTacticalBonus(self, foe) {
   const buffer = (self.shield || 0) + (self.barrier || 0) * 0.5;
   if (buffer > 0 && self.maxHp > 0) bonus += Math.min(0.15, (buffer / self.maxHp) * 0.18);
   if (isControlled(foe)) bonus += 0.12;
-  if (foe.statuses?.length) bonus += Math.min(0.06, foe.statuses.length * 0.025);
+  const foeStatuses = foe.statuses?.filter((s) => s.id !== 39).length || 0;
+  if (foeStatuses) bonus += Math.min(0.06, foeStatuses * 0.025);
   if ((self.gloryLayers || 0) > 0) bonus += Math.min(6, self.gloryLayers) * 0.035;
   if ((self.mustCritHits || 0) > 0 || (self.mustCritTurns || 0) > 0) bonus += 0.045;
   const hasHitBlock =

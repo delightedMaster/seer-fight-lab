@@ -7,7 +7,7 @@ import {
   clearMoveSlotsPp, clearStageSign, hasStatUp,
 } from './ops.mjs';
 import {stealStatUps} from '../kernel/stage-pipeline.mjs';
-import {STATUS_DEFS, engineStatusFromClient} from '../statuses.mjs';
+import {engineStatusFromClient} from '../statuses.mjs';
 import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {reverseFoeUp} from './conditional-stage.mjs';
@@ -58,7 +58,7 @@ export const META_BATCH9B_SHAPES = {
 
 const eng = idx => engineStatusFromClient(idx);
 const roll = (c, p) => c.random() * 100 < p;
-const hasNegativeAbnormal = f => (f?.statuses || []).some(s => STATUS_DEFS[s.id]?.tab !== 3);
+const hasAbnormal = f => (f?.statuses?.length ?? 0) > 0;
 const isMovedFirst = c => (c.turnIndex != null ? c.turnIndex === 0 : c.movedFirst === true);
 const isMovedLast = c => (c.turnIndex != null ? c.turnIndex > 0 : c.movedFirst === false);
 
@@ -102,8 +102,8 @@ export function buildMetaBatch9B(h) {
       if (!c.target || c.target.hp <= 0) return false;
       const upCnt = STAT_KEYS.filter(k => (c.self.stages?.[k] ?? 0) > 0).length;
       const downCnt = STAT_KEYS.filter(k => (c.self.stages?.[k] ?? 0) < 0).length;
-      const negStatusCnt = (c.self.statuses || []).filter(s => STATUS_DEFS[s.id]?.tab !== 3).length;
-      const cnt = Math.max(upCnt + downCnt + negStatusCnt, zhaoyunLongdan(c.self));
+      const statusCnt = (c.self.statuses || []).length;
+      const cnt = Math.max(upCnt + downCnt + statusCnt, zhaoyunLongdan(c.self));
       if (cnt <= 0) return false;
       const n = applyChanneledDamage(c, c.target, cnt * a[0], 'fixed');
       c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
@@ -188,14 +188,14 @@ export function buildMetaBatch9B(h) {
 
     // 2352: 造成的攻击伤害提升{0}%，对手处于异常状态时效果翻倍
     2352: out((c, a) => {
-      const pct = a[0] * (hasNegativeAbnormal(c.target) ? 2 : 1);
+      const pct = a[0] * (hasAbnormal(c.target) ? 2 : 1);
       return applyOutgoingAmp(c, pct);
     }),
 
     // 2354: 吸取对手{0}点体力，对手不处于异常状态时改为汲取（真实伤害 + 同步回血）
     2354: after((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
-      if (hasNegativeAbnormal(c.target)) {
+      if (hasAbnormal(c.target)) {
         const {removed, gained} = h.skillDrain(c, c.target, a[0], 'fixed');
         h.logDrain(c, removed, gained);
         return removed > 0 || gained > 0;

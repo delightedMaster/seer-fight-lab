@@ -197,8 +197,8 @@ export function translateStatusesAndEffects(statusList, signsList, maxHp, fighte
   for (const s of statusList || []) {
     const cid = Number(s.id);
     const turns = Number(s.turns ?? 1);
-    // Client index 21 (异常免疫) & 17/18 (免疫) map to engine status immunity effect 48
-    if (cid === 21 || cid === 17 || cid === 18) {
+    // Client index 17/18 (免疫) map to engine status immunity effect 48; index 21 is 抵抗异常 (status 39, tab 3).
+    if (cid === 17 || cid === 18) {
       effects.push({id: 48, kind: 'round', turns, immuneStatus: true, _serverAuth: true});
       continue;
     }
