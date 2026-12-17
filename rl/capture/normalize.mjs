@@ -78,11 +78,13 @@ export function findPetSlot(team, {catchTime = 0, petId = 0} = {}) {
 }
 
 export function isActionFailed(act) {
+  if (!act) return false;
+  const res = Array.isArray(act.skill_result) ? act.skill_result : null;
+  const dmg = Number(act.damage ?? 0);
+  const isStatusMove = act.skill_power != null && Number(act.skill_power) === 0;
   return Boolean(
-    act && (
-      (Array.isArray(act.skill_result) && act.skill_result.includes(1) && !act.skill_result.includes(2) && !(Number(act.damage ?? 0) > 0)) ||
-      (Number(act.skill_id ?? 0) > 0 && act.atk_times === 0)
-    ),
+    (res && res.includes(1) && !res.includes(2) && (isStatusMove || !(dmg > 0))) ||
+    (Number(act.skill_id ?? 0) > 0 && act.atk_times === 0),
   );
 }
 

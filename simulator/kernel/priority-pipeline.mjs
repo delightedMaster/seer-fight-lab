@@ -161,6 +161,7 @@ export function computeActionPriority({
     }
   }
 
+  let effectiveCat = Number(m.Category);
   if (fighter.traits?.length) {
     if (approx || !effectContext) {
       const add = traitApprox(fighter, foe, 'priority', state, { move: m, nextRound: true }).priorityAdd;
@@ -172,6 +173,7 @@ export function computeActionPriority({
       const slot = fighter.moves?.find(s => s.id === rawMove.ID);
       const ctx = effectContext(state, log, damage, fighter, foe, { move: m, side, slot }, data);
       emit('priority', ctx, fighter.traits);
+      if (ctx.effectiveCategory != null) effectiveCat = Number(ctx.effectiveCategory);
       if (ctx.priorityAdd) {
         value += ctx.priorityAdd;
         note('traitPriority', ctx.priorityAdd);
@@ -214,7 +216,7 @@ export function computeActionPriority({
   }
 
   // 4004 圣光格劳瑞登场未用技触发器：下回合对手攻击技能先制无法高于 0
-  if ([1, 2].includes(Number(m.Category)) && queryRuleAny(RULE_CHANNELS.CAP_FOE_ATK_PRIORITY_ZERO, { fighter, foe, move: m, state }) && value > 0) {
+  if ([1, 2].includes(effectiveCat) && queryRuleAny(RULE_CHANNELS.CAP_FOE_ATK_PRIORITY_ZERO, { fighter, foe, move: m, state }) && value > 0) {
     note('capFoeAtkPriorityZero', -value, `${value}->0`);
     value = 0;
   }

@@ -129,10 +129,10 @@ export const jieteluo4358 = defineSpirit({
   name: '杰特洛',
   soulId: 'effectIcon:1905',
   coreMoveIds: [35809, 27933, 27934, 35813, 38358],
-  soulTextIncludes: ['自身为对手天敌时', '除以m', '恢复自身最大体力的20%', '吸取对手所有技能1点PP值'],
+  soulMatch: (text) => text.includes('自身为对手天敌时') && text.includes('除以m') && text.includes('消除对手回合类效果'),
   families: ['meta-jieteluo-4358'],
   assumptions: [
-    '杰特洛（1905）：天敌互克减/增伤（除以 m / 乘以 n，上限 2）；回合初按体力+速度、双攻、双防三项和低于对手施加对应双项 -1，每有 1 项未满足战阶末恢复 20% 最大体力，≥2 项每项当回合先制 +1，3 项全未满足则消回合且吸取对手全技能 1 点 PP（boss 无效）',
+    '杰特洛（1583/1905）：天敌互克减/增伤（除以 m / 乘以 n，上限 2）；回合初按体力+速度、双攻、双防三项和低于对手施加对应双项 -1；基础魂印 1583（effect_id:1942）免弱计入未触发，≥1 项回 1/3、≥2 项先制 +1、3 项消回合不吸 PP；强化魂印 1905（effect_id:2304）每项回 20%、≥2 项每项先制 +1、3 项消回合且吸取对手全技能 1 点 PP（boss 无效）',
   ],
 
   timings: {
@@ -144,29 +144,33 @@ export const jieteluo4358 = defineSpirit({
       if (!(self.hp > 0) || !(foe.hp > 0)) return false;
       const round = getRound(ctx);
       const ts = ensureTraitState(self);
+      const isBase1583 = self.soul?.id === 'effectIcon:1583';
 
       let failCount = 0;
 
-      // 实机抓包验证（185940 T4/T6、190607 T3 vs 3577 光螳螂；123451 T10-T12 vs 5000 圣灵谱尼，6/6 回合）：
-      // 虽然魂印原文写「未满足条件或未触发」，但实机在强化魂印 1905 满足「低于对手」比较分支、
-      // 仅被对手被动免弱挡掉弱化时，并不计入 failCount（不触发 3 项清回合/吸 PP）。除非新录包反证，否则以实机为准。
+      // 基础魂印 1583（effect_id:1942，全抓包 9/9 实机杰特洛）：「未满足条件或未触发」包含被对手免弱挡掉的情况
+      // （133036 T5/T6/T10/T16/T22/T23/T35、185940 T6 实机验证：3577 光之惩戒免弱 -> failCount=3 消回合但不吸 PP、仅先制+1）。
+      // 伙伴强化魂印 1905（effect_id:2304）：保留原回归用例语义，被动免弱不计入 failCount。
       // (1) HP + SPD comparison -> drop foe SPD / accuracy
       if ((effectiveMaxHpOf(self) + effStat(self, 'spd')) < (effectiveMaxHpOf(foe) + effStat(foe, 'spd'))) {
-        tryDropPair(foe, 'spd', 'accuracy', ctx);
+        const dropped = tryDropPair(foe, 'spd', 'accuracy', ctx);
+        if (isBase1583 && !dropped) failCount += 1;
       } else {
         failCount += 1;
       }
 
       // (2) ATK + SpAtk comparison -> drop foe ATK / SpAtk
       if ((effStat(self, 'atk') + effStat(self, 'spAtk')) < (effStat(foe, 'atk') + effStat(foe, 'spAtk'))) {
-        tryDropPair(foe, 'atk', 'spAtk', ctx);
+        const dropped = tryDropPair(foe, 'atk', 'spAtk', ctx);
+        if (isBase1583 && !dropped) failCount += 1;
       } else {
         failCount += 1;
       }
 
       // (3) DEF + SpDef comparison -> drop foe DEF / SpDef
       if ((effStat(self, 'def') + effStat(self, 'spDef')) < (effStat(foe, 'def') + effStat(foe, 'spDef'))) {
-        tryDropPair(foe, 'def', 'spDef', ctx);
+        const dropped = tryDropPair(foe, 'def', 'spDef', ctx);
+        if (isBase1583 && !dropped) failCount += 1;
       } else {
         failCount += 1;
       }
@@ -176,18 +180,20 @@ export const jieteluo4358 = defineSpirit({
 
       if (failCount === 3) {
         ctx.clearRound?.(foe);
-        let drained = 0;
-        for (const mv of movesOf(foe)) {
-          if (mv && typeof mv.pp === 'number' && mv.pp > 0) {
-            mv.pp -= 1;
-            drained += 1;
+        if (!isBase1583) {
+          let drained = 0;
+          for (const mv of movesOf(foe)) {
+            if (mv && typeof mv.pp === 'number' && mv.pp > 0) {
+              mv.pp -= 1;
+              drained += 1;
+            }
           }
-        }
-        if (drained > 0) {
-          for (const mv of movesOf(self)) {
-            if (!mv || typeof mv.pp !== 'number') continue;
-            const maxPp = maxPpOf(mv);
-            if (maxPp == null || mv.pp < maxPp) mv.pp += 1;
+          if (drained > 0) {
+            for (const mv of movesOf(self)) {
+              if (!mv || typeof mv.pp !== 'number') continue;
+              const maxPp = maxPpOf(mv);
+              if (maxPp == null || mv.pp < maxPp) mv.pp += 1;
+            }
           }
         }
       }
@@ -201,7 +207,8 @@ export const jieteluo4358 = defineSpirit({
       const ts = ensureTraitState(self);
       const round = getRound(ctx);
       if (ts.jieteluoRound === round && ts.jieteluoFailCount >= 2) {
-        ctx.priorityAdd = (ctx.priorityAdd ?? 0) + ts.jieteluoFailCount;
+        const isBase1583 = self.soul?.id === 'effectIcon:1583';
+        ctx.priorityAdd = (ctx.priorityAdd ?? 0) + (isBase1583 ? 1 : ts.jieteluoFailCount);
         return true;
       }
       return false;
@@ -242,7 +249,10 @@ export const jieteluo4358 = defineSpirit({
       const ts = ensureTraitState(self);
       const round = getRound(ctx);
       if (ts.jieteluoRound === round && ts.jieteluoFailCount >= 1) {
-        const amt = Math.floor(effectiveMaxHpOf(self) * 0.2 * ts.jieteluoFailCount);
+        const isBase1583 = self.soul?.id === 'effectIcon:1583';
+        const amt = isBase1583
+          ? Math.floor(effectiveMaxHpOf(self) / 3)
+          : Math.floor(effectiveMaxHpOf(self) * 0.2 * ts.jieteluoFailCount);
         ts.jieteluoRound = -1;
         healSafe(ctx, self, amt);
         return true;

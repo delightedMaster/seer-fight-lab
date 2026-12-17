@@ -400,7 +400,7 @@ export function translateStatusesAndEffects(statusList, signsList, maxHp, fighte
       }
       case 227:
         if (lv >= 0) {
-          traitState['counter:shentu'] = makeCounter(clampInt(lv % 10, 0, 7));
+          traitState['counter:shentu'] = {...makeCounter(clampInt(lv % 10, 0, 7)), p: lv >= 100 ? 1 : 0};
         }
         continue;
       default:
@@ -509,11 +509,15 @@ export function makeFighter(pet, suitId, {data, monsterById, revealed = true, fo
   const maxHp = Math.max(1, Number(pet.max_hp || mon?.HP || 1000));
   const hp = forceFullHp ? maxHp : Math.max(0, Number(pet.hp ?? maxHp));
   const petType = Number((forceFullHp ? 0 : pet.btl_elemtype) || pet.base?.type || mon?.Type || 1);
+  const soulEff = Array.isArray(pet.effects)
+    ? pet.effects.find(e => Number(e?.status) === 5 && Number(e?.effect_id) > 0)
+    : null;
 
   return {
     monsterId: Number(pet.pet_id ?? 0),
     name: pet.name || mon?.DefName || `PET_${pet.pet_id}`,
     catchTime: Number(pet.catch_time ?? 0),
+    soulEffectId: soulEff ? Number(soulEff.effect_id) : null,
     type: petType,
     level: Number(pet.level || 100),
     hp,

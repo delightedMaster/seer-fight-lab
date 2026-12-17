@@ -87,7 +87,10 @@ export function buildSimFighterConfig(liveF, isSelf, ctx) {
       spd: Math.max(1, Number(liveF?.stats?.spd || 340)),
     },
   };
-  if (entry?.config?.soul) {
+  if (monId === 4358 && liveF?.soulEffectId === 1942) {
+    // 4358 杰特洛 effect_id:1942 对应无伙伴基础魂印 effectIcon:1583（先制+1、3项消回合不吸PP、回1/3）
+    cfg.soul = {id: 'effectIcon:1583', mode: entry?.soulMode || 'complete'};
+  } else if (entry?.config?.soul) {
     cfg.soul = {...entry.config.soul};
   } else if (entry?.soulId) {
     cfg.soul = {id: entry.soulId, mode: entry.soulMode || 'complete'};
@@ -184,6 +187,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
           moveId: sid,
           failed: isActionFailed(a),
           voided: Boolean(Array.isArray(a.skill_result) && a.skill_result.includes(1)),
+          hitEffectsDisabled: Boolean(Array.isArray(a.skill_result) && a.skill_result.includes(2) && !a.skill_result.includes(1)),
           damage: Number(a.damage ?? 0),
           crit: Boolean(a.crit || a.is_crit),
           targetHpAfter: a.target_hp != null ? Number(a.target_hp) : null,
@@ -257,7 +261,12 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       teamTraitPatches: f._teamTraitPatches?.length ? structuredClone(f._teamTraitPatches) : null,
       hasAuthStatuses: Boolean(rawSnap && (rawSnap.statuses != null || rawSnap.signs != null)),
       hasAuthSigns: Boolean(f._hasAuthSigns),
-      authSideState: f._hasAuthSigns ? { xinMarkTurns: state.sideState?.[sIdx]?.xinMarkTurns ?? 0 } : null,
+      authSideState: f._hasAuthSigns
+        ? {
+            xinMarkTurns: state.sideState?.[sIdx]?.xinMarkTurns ?? 0,
+            shenhun: state.sideState?.[sIdx]?.shenhun ? structuredClone(state.sideState[sIdx].shenhun) : null,
+          }
+        : null,
     };
   }
   return {

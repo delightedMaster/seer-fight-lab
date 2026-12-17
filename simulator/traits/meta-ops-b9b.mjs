@@ -633,7 +633,7 @@ export function installMetaB9BPrimitives(PRIMITIVES) {
     let added = 0;
     if (self.traitState?.['sate:lowHpPrioRound'] === round) added += 2;
     if (hasAnqiongDust(self) && [1, 2].includes(Number(ctx.move?.Category))) {
-      added += sateDustPriority(self, ctx.foe, ctx.move, ctx.data ?? ctx.state?.data);
+      added += sateDustPriority(self, ctx.foe ?? ctx.target, ctx.move, ctx.data ?? ctx.state?.data);
     }
     if (added !== 0) {
       ctx.priorityAdd = (ctx.priorityAdd ?? 0) + added;

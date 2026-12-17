@@ -173,14 +173,38 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
         const isLead = (ctx.state?.round ?? 0) === 0 && side >= 0 && ctx.state?.fighters?.[side] === ctx.self && !ctx.self._voluntarySwitchIn;
         dihuangAssignRole(ctx, isLead);
       }
-      // 帝皇之御担任副位（即主位为钺=0）时：登场解除双方异常、2 回合免控、全技能先制+2
-      if (dihuangRole(ctx.self) === 0) {
+      // 帝皇之御担任副位（即主位为钺=0且副位未空缺）时：登场解除双方异常、2 回合免控、全技能先制+2
+      if (dihuangRole(ctx.self) === 0 && st['dihuang:subDead']?.a !== 1) {
         ctx.self.statuses = [];
         if (ctx.foe) ctx.foe.statuses = [];
         ctx.self.effects.push({id: 48, kind: 'round', turns: 2, hits: null, shield: null, bind: 'self'});
         ctx.self.effects.push({id: 2149, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'priority', a: 2}});
         ctx.log(`${ctx.self.name} 副位帝皇之御触发：解除双方异常、2 回合免控且先制+2`);
       }
+      return true;
+    },
+
+    dihuangOnKo(_node, ctx) {
+      if (ctx.approx || !ctx.self) return false;
+      const st = ensureTs(ctx.self);
+      if (st['dihuang:subDead']?.a === 1) return false;
+      const prevRec = st['dihuang:role'];
+      const prevRole = dihuangRole(ctx.self);
+      const nextRole = prevRole === 0 ? 1 : 0;
+      const bonus = prevRec?.p ?? 0;
+      if (bonus > 0) {
+        if (prevRole === 0) {
+          ctx.self.stats.atk = Math.max(1, (ctx.self.stats.atk ?? 0) - bonus);
+          ctx.self.stats.spd = (ctx.self.stats.spd ?? 0) + bonus;
+        } else {
+          ctx.self.stats.spd = Math.max(1, (ctx.self.stats.spd ?? 0) - bonus);
+          ctx.self.stats.atk = (ctx.self.stats.atk ?? 0) + bonus;
+        }
+      }
+      st['dihuang:role'] = {k: 'counter', a: 1, p: bonus, l: 0, b: 0, e: 0, n: nextRole};
+      st['dihuang:subDead'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
+      ctx.self.hp = ctx.self.maxHp;
+      ctx.log?.(`${ctx.self.name} 主位阵亡，副位「${nextRole === 0 ? '帝皇之钺' : '帝皇之御'}」接管主位并恢复全部体力`);
       return true;
     },
 
@@ -193,7 +217,7 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
     },
 
     dihuangOutgoing(_node, ctx) {
-      ctx.ignoreShield = true; // 副位非空时攻击无视护盾
+      if (ctx.self.traitState?.['dihuang:subDead']?.a !== 1) ctx.ignoreShield = true; // 副位非空时攻击无视护盾
       if (dihuangRole(ctx.self) === 0) {
         ctx.outgoingMul *= 1.5;
         return true;
