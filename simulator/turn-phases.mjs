@@ -31,6 +31,9 @@ import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.
 import { BATTLE_EVENTS, emitBattleEvent, drainBattleEvents } from './kernel/event-center.mjs';
 import { SPEC_OP_PHASES, runRegisteredSpecOpsForPhase } from './kernel/spec-op-registry.mjs';
 import { applyStageDeltaAll } from './kernel/stage-pipeline.mjs';
+import { reconcileObservedStageRoll } from './kernel/observed-reconcile.mjs';
+import { engineStatusFromClient } from './statuses.mjs';
+import { putStatus, rollStatusChance } from './effects/conditional-status.mjs';
 import { sorenClampFoeStages } from './traits/meta-ops-b9a.mjs';
 import { sateOnUseAttack, sateObserveFoeSkill } from './traits/meta-ops-b9b.mjs';
 import { puniConsumeElemNullFoe } from './traits/meta-ops-b10a.mjs';
@@ -76,6 +79,31 @@ export function resolvePendingNotKoStatDrops(state, fs, order, makeCtx, log) {
       } else {
         applyStageDeltaAll(actCtx, foe, p.spec.delta, { ignoreImmunity: true });
         log?.(`${foe.name} 全属性变化 ${p.spec.delta}`);
+      }
+    }
+    const notKoStatusOrBuffs = (f.effects || []).filter(e => e.kind === 'pending' && e.spec?.op === 'notKoStatusOrAllStatUp');
+    for (const p of notKoStatusOrBuffs) {
+      if (foe !== p.spec.target) continue;
+      const actCtx = makeCtx(f, foe, { side: fSide }, true);
+      const sid = engineStatusFromClient(p.spec.clientStatus);
+      let wantBuff = false;
+      let obsReconciled = false;
+      if (actCtx.observed && sid != null && foe.hp > 0) {
+        const res = foe.resistance;
+        const hasResist = Boolean(res && (res.otherPct > 0 || res.primary === sid || res.secondary === sid || res.byStatusId?.[sid] > 0));
+        if ((p.spec.chance < 100 || hasResist) && !actCtx.blocksStatus?.(foe, sid)) {
+          obsReconciled = true;
+          wantBuff = reconcileObservedStageRoll(actCtx, hasResist ? 50 : (100 - p.spec.chance), [{ fighter: f, delta: p.spec.delta }], []);
+        }
+      }
+      let inflicted = false;
+      if (!wantBuff && sid != null && (obsReconciled || rollStatusChance(actCtx, Math.min(100, p.spec.chance), { statusId: sid }))) {
+        inflicted = putStatus(actCtx, 'foe', sid, null);
+        if (obsReconciled) inflicted = true;
+      }
+      if (!inflicted && p.spec.delta) {
+        const res = applyStageDeltaAll(actCtx, f, p.spec.delta);
+        if (res.changed > 0) log?.(`${f.name} 未击败对手补偿，全属性变化 +${p.spec.delta}`);
       }
     }
   }

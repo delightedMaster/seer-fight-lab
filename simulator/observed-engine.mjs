@@ -8,6 +8,7 @@
  */
 import {
   STATUS_DEFS,
+  setStatusAttemptObserver,
   tickStatusesOnOpponentActionStart,
   tickStatusDurations,
 } from './statuses.mjs';
@@ -37,7 +38,7 @@ import { isWuweiSoul } from './traits/meta-ops-b8.mjs';
 import { recordLeftStatusesForSide } from './traits/meta-ops-b9a.mjs';
 import { zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, sateConsumeDustOnHit } from './traits/meta-ops-b9b.mjs';
 import { isQilingFighter, qilingClearBanishOnLeave } from './traits/meta-ops-b10a.mjs';
-import { gelaoruiBlocksFoeStatusHitEffects } from './traits/meta-ops-b10b.mjs';
+import { gelaoruiBlocksFoeStatusHitEffects, gelaoruiRecordParalysisEvent } from './traits/meta-ops-b10b.mjs';
 import { kongyuanOnBenchDeathVanish } from './traits/meta-ops-b12b.mjs';
 import { hasAliveXuanwuInBag, hasBafangZhenwudi, onFighterLeaveDuel } from './traits/meta-ops-b4b.mjs';
 import {
@@ -435,6 +436,34 @@ export function createObservedEngine(deps) {
     }
     const endSnaps = observedTurn.endSnapshots ?? null;
     const evidenceEndSnaps = endSnaps ?? observedTurn.evidenceEndSnapshots ?? null;
+    const prevImmune48 = [
+      (fs[0]?.effects || []).some(e => (e.id === 48 || e.id === 191) && (e.turns == null || e.turns > 0)),
+      (fs[1]?.effects || []).some(e => (e.id === 48 || e.id === 191) && (e.turns == null || e.turns > 0)),
+    ];
+    const skills = observedTurn.skills || [];
+    let currentActionIdx = -1;
+    setStatusAttemptObserver((victim, stId, applied) => {
+      let obsApplied = applied;
+      if (obsApplied && stId === 5 && evidenceEndSnaps) {
+        const vSide = fs.indexOf(victim);
+        const snap = vSide >= 0 ? evidenceEndSnaps[vSide] : null;
+        if (snap) {
+          const hasParaResist = Boolean(
+            victim?.resistance && ((victim.resistance.byStatusId?.[5] ?? 0) > 0 || (victim.resistance.otherPct ?? 0) > 0),
+          );
+          const simHasImm48 = (victim?.effects || []).some(e => (e.id === 48 || e.id === 191) && (e.turns == null || e.turns > 0));
+          const gainedResistImm = !prevImmune48[vSide] && !simHasImm48
+            && (snap.effects || []).some(e => e.id === 48 && e.immuneStatus);
+          const actedAfterOppFirst = currentActionIdx === 0
+            && skills.length >= 2 && skills[0].side !== vSide && skills[1].side === vSide && !skills[1].failed;
+          if (hasParaResist && (gainedResistImm || actedAfterOppFirst)) {
+            obsApplied = false;
+          }
+        }
+      }
+      gelaoruiRecordParalysisEvent(state, victim, stId, obsApplied);
+    });
+    try {
     const makeObsCtx = (holder, other, extra) =>
       makeObservedContext(state, holder, other, { ...(extra || {}), observedEndSnapshots: evidenceEndSnaps }, data);
     beginRoundAuras(fs, state.round, fighter => {
@@ -442,7 +471,6 @@ export function createObservedEngine(deps) {
       return makeObservedContext(state, fighter, fs[1 - sIdx], { side: sIdx, observedEndSnapshots: endSnaps }, data);
     });
     const preTurnHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
-    const skills = observedTurn.skills || [];
     const postSkillSwitches = observedTurn.postSkillSwitches || [];
     const itemSides = new Set(observedTurn.itemSides || []);
     const preSwBySide = new Map((observedTurn.switches || []).map(sw => [sw.side, sw]));
@@ -454,14 +482,6 @@ export function createObservedEngine(deps) {
       if (sw && !sw.forced) return { switch: sw.slot };
       return null;
     });
-    for (let s = 0; s < 2; s++) {
-      const f = fs[s];
-      tickShentuTypeDecay(f);
-      if (f && f.hp > 0 && f.traits?.length) {
-        emit('turnStart', makeObservedContext(state, f, fs[1 - s], { side: s, selectedMove: selectedMoves[s], observedEndSnapshots: endSnaps }, data), f.traits);
-      }
-    }
-    emitPhase?.('afterTurnStart');
     const firstSide = skills[0]?.side ?? challengerOf(state);
     const firstOrder = [firstSide, 1 - firstSide];
     turnPlans.set(state, {
@@ -474,6 +494,14 @@ export function createObservedEngine(deps) {
       if (!mv || mv.item || mv.switch != null) return 'none';
       return Number(mv.Category) === 4 ? 'status' : 'attack';
     });
+    for (let s = 0; s < 2; s++) {
+      const f = fs[s];
+      tickShentuTypeDecay(f);
+      if (f && f.hp > 0 && f.traits?.length) {
+        emit('turnStart', makeObservedContext(state, f, fs[1 - s], { side: s, selectedMove: selectedMoves[s], observedEndSnapshots: endSnaps }, data), f.traits);
+      }
+    }
+    emitPhase?.('afterTurnStart');
     const lethalTriggered = [false, false];
     const lastObservedHp = [null, null];
     const preRoundHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
@@ -491,6 +519,7 @@ export function createObservedEngine(deps) {
 
     // 3) Chronological skill actions
     for (let ai = 0; ai < skills.length; ai++) {
+      currentActionIdx = ai;
       const act = skills[ai];
       const sIdx = act.side;
       const foeIdx = 1 - sIdx;
@@ -630,14 +659,16 @@ export function createObservedEngine(deps) {
         effTargetHpBefore > 0 &&
         ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= effTargetHpBefore || (!selfCostOneHp3586 && effTargetHpBefore > 1 && targetHpAfter === 1))) ||
           (targetHpAfter == null && dealt >= effTargetHpBefore && (endFoeHp ?? 0) > 0));
-      // 3586 战之狂热·英卡洛斯受粉伤致死触发圣战祝福（如 4766 战·归真复元 0 红伤但 1/3 粉伤斩杀残血 3586，触发即时消强断回合+回半血）
+      // 3586 战之狂热·英卡洛斯受粉伤致死触发圣战祝福（如 4766 战·归真复元 / 4633 魂印固伤吸取 0 红伤但粉伤斩杀残血 3586，
+      // 触发即时消强断回合+回半血；若后手 3586 自耗血导致回合末略低于半血，仍明显高于受击前残血）
+      const postTargetHp3586 = targetHpAfter ?? endFoeHp ?? 0;
       const survived3586PinkLethal =
         !survivedRedLethal &&
         target.monsterId === 3586 &&
         !target.traitState?.['once:shengzhanBlessing']?.a &&
         targetHpBefore > 0 &&
         targetHpBefore < Math.floor(target.maxHp * 0.45) &&
-        (endFoeHp ?? 0) >= targetHpBefore + Math.floor(target.maxHp * 0.4) &&
+        postTargetHp3586 >= targetHpBefore + Math.floor(target.maxHp * 0.35) &&
         selfHadStatUpBefore &&
         selfClearedStatUpAfter;
       // 4950 帝皇之戎两命（红伤+粉伤/吸取合计致死，如 4354 枯骨遗沙镇红伤+250汲取斩杀主位，
@@ -903,6 +934,7 @@ export function createObservedEngine(deps) {
       if (lastObservedHp[s] === 0 && fs[s]) fs[s].hp = 0;
     }
 
+    currentActionIdx = -1;
     // 4) Fallback lethal-survive check for non-skill (pink/DoT) endure/rebirth observed in endSnapshots
     for (let s = 0; s < 2; s++) {
       const f = fs[s];
@@ -1062,6 +1094,9 @@ export function createObservedEngine(deps) {
     tagObservedEffects(fs);
     turnPlans.delete(state);
     return state;
+    } finally {
+      setStatusAttemptObserver(null);
+    }
   }
 
   return {

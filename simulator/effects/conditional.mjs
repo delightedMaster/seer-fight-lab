@@ -280,6 +280,13 @@ export function buildConditional(h) {
     719: [noko, inflict('foe', A(1), {chance: A(0)})],
     147: [last, inflict('foe', A(1), {chance: A(0)})],
     1040: [noko, (c, a, kk, id) => {
+      if (c.state) {
+        c.self.effects.push({
+          id: 1040, kind: 'pending', turns: 1, hits: null, shield: null, bind: 'self',
+          spec: {op: 'notKoStatusOrAllStatUp', clearableRound: true, chance: a[0], clientStatus: a[1], delta: a[2], target: c.target},
+        });
+        return true;
+      }
       const sid = engineStatusFromClient(a[1]);
       if (c.observed && sid != null && c.target?.hp > 0) {
         const res = c.target.resistance;
