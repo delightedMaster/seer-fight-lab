@@ -22,10 +22,8 @@ import {META_BATCH3A_SHAPES, buildMetaBatch3A} from './meta-batch3a.mjs';
 import {META_BATCH3B_SHAPES, buildMetaBatch3B} from './meta-batch3b.mjs';
 import {META_BATCH4A_SHAPES, buildMetaBatch4A} from './meta-batch4a.mjs';
 import {META_BATCH4B_SHAPES, buildMetaBatch4B} from './meta-batch4b.mjs';
-import {META_BATCH5_SHAPES, buildMetaBatch5} from './meta-batch5.mjs';
 import {META_BATCH6_SHAPES, buildMetaBatch6} from './meta-batch6.mjs';
 import {META_BATCH7A_SHAPES, buildMetaBatch7A} from './meta-batch7a.mjs';
-import {META_BATCH7B_SHAPES, buildMetaBatch7B} from './meta-batch7b.mjs';
 import {META_BATCH8_SHAPES, buildMetaBatch8} from './meta-batch8.mjs';
 import {META_BATCH9A_SHAPES, buildMetaBatch9A} from './meta-batch9a.mjs';
 import {META_BATCH9B_SHAPES, buildMetaBatch9B} from './meta-batch9b.mjs';
@@ -35,7 +33,6 @@ import {META_BATCH11A_SHAPES, buildMetaBatch11A} from './meta-batch11a.mjs';
 import {META_BATCH11B_SHAPES, buildMetaBatch11B} from './meta-batch11b.mjs';
 import {META_BATCH12A_SHAPES, buildMetaBatch12A} from './meta-batch12a.mjs';
 import {META_BATCH12B_SHAPES, buildMetaBatch12B} from './meta-batch12b.mjs';
-import {META_BATCH13_SHAPES, buildMetaBatch13} from './meta-batch13.mjs';
 import {META_BATCH14_SHAPES, buildMetaBatch14} from './meta-batch14.mjs';
 import {META_SHARED_SHAPES, buildMetaShared} from './meta-shared.mjs';
 
@@ -76,10 +73,8 @@ export const SHAPES = {
   ...META_BATCH3B_SHAPES,
   ...META_BATCH4A_SHAPES,
   ...META_BATCH4B_SHAPES,
-  ...META_BATCH5_SHAPES,
   ...META_BATCH6_SHAPES,
   ...META_BATCH7A_SHAPES,
-  ...META_BATCH7B_SHAPES,
   ...META_BATCH8_SHAPES,
   ...META_BATCH9A_SHAPES,
   ...META_BATCH9B_SHAPES,
@@ -89,7 +84,6 @@ export const SHAPES = {
   ...META_BATCH11B_SHAPES,
   ...META_BATCH12A_SHAPES,
   ...META_BATCH12B_SHAPES,
-  ...META_BATCH13_SHAPES,
   ...META_BATCH14_SHAPES,
   ...META_SHARED_SHAPES,
 };
@@ -379,10 +373,8 @@ export function buildConditional(h) {
   for (const [id, def] of Object.entries(buildMetaBatch3B(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch4A(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch4B(h))) defs.set(Number(id), def);
-  for (const [id, def] of Object.entries(buildMetaBatch5(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch6(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch7A(h))) defs.set(Number(id), def);
-  for (const [id, def] of Object.entries(buildMetaBatch7B(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch8(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch9A(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch9B(h))) defs.set(Number(id), def);
@@ -392,7 +384,6 @@ export function buildConditional(h) {
   for (const [id, def] of Object.entries(buildMetaBatch11B(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch12A(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch12B(h))) defs.set(Number(id), def);
-  for (const [id, def] of Object.entries(buildMetaBatch13(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaBatch14(h))) defs.set(Number(id), def);
   for (const [id, def] of Object.entries(buildMetaShared(h))) defs.set(Number(id), def);
   // 即时断回合类 T 条目位于「技能效果时点（技效时）」（初伤公式后、伤害管线前），在对手回合类减伤/锁伤/挡伤/受击触发前消除。
@@ -419,8 +410,8 @@ export function buildConditional(h) {
     143, 453, 485, 548, 624, 652, 733, 743, 766, 777, 794, 801, 805, 827, 835, 868, 872,
     905, 931, 970, 978, 985, 994, 995, 1009, 1010, 1012, 1022, 1025, 1044,
     1052, 1054, 1055, 1056, 1061, 1062, 1099, 1123, 1167, 1170, 1199, 1203, 1207, 1216, 1217,
-    1220, 1221, 1261, 1298, 1347, 1361, 1398, 1471, 1529, 1776, 1880, 1974,
-    2117, 2342, 2360, 2444, 2470, 2492, 2568, 2580, 2612,
+    1220, 1221, 1261, 1298, 1347, 1361, 1398, 1471, 1529, 1776, 1974,
+    2117, 2342, 2360, 2444, 2470, 2568, 2580, 2612,
   ];
   for (const id of immediateStageEffects) {
     const def = defs.get(id);

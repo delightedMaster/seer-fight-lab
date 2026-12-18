@@ -93,6 +93,46 @@ export const RULE_CHANNELS = Object.freeze({
   STAGE_VIEW: 'stageView',
   /** Real-time incoming status rewrite hooks (e.g. 3407 weak->雷解, foe attached->烧伤). */
   STATUS_REWRITE: 'statusRewrite',
+  /** Bench-active immunity bypass for status/statDown/fixed/percent channels. */
+  BENCH_BYPASS_IMMUNITY: 'benchBypassImmunity',
+  /** Off-field-to-on-field effect interceptor (may apply side-state marks and cancel the effect). */
+  OFF_FIELD_INTERCEPT: 'offFieldIntercept',
+  /** Synchronous reaction fired when incoming damage (attack/fixed/percent) is prevented by immunity. */
+  ON_DAMAGE_IMMUNED: 'onDamageImmuned',
+  /** Synchronous reaction fired when an attack's damage is reduced/immuned to 0 by defender mitigation. */
+  ON_ATTACK_ZEROED_BY_DEFENSE: 'onAttackZeroedByDefense',
+  /** Allows choosing/using a move slot regardless of remaining PP. */
+  FREE_PP_SLOT: 'freePpSlot',
+  /** Minimum PP floor retained when a target's skill PP is cleared (`queryRuleMax`). */
+  ON_CLEAR_PP_KEEP: 'onClearPpKeep',
+  /** Blocks probabilistic status infliction attempts based on chance threshold (may also record side marks). */
+  BLOCKS_STATUS_CHANCE: 'blocksStatusChance',
+  /** Pierces defender percentage damage reduction (`queryRuleMax` returning pierce percentage, e.g. 50). */
+  PIERCE_DAMAGE_REDUCTION: 'pierceDamageReduction',
+  /** Synchronous reaction fired when a fighter takes >0 true damage. */
+  ON_TRUE_DAMAGE_TAKEN: 'onTrueDamageTaken',
+  /** Synchronous reaction fired when a tracked defender skill-damage reduction mitigates >0 damage. */
+  ON_SKILL_DAMAGE_REDUCED: 'onSkillDamageReduced',
+  /** Blocks attack-skill side-effect status infliction and stat drops on the defender. */
+  BLOCKS_ATTACK_SIDE_DEBUFF: 'blocksAttackSideDebuff',
+  /** Additive accuracy stage delta summed during hit-chance evaluation (`queryRuleSum`). */
+  ACCURACY_STAGE_DELTA: 'accuracyStageDelta',
+  /** Synchronous reaction fired when an opponent enters the field (initial entry or switch-in). */
+  ON_FOE_ENTRY_REACTION: 'onFoeEntryReaction',
+  /** Synchronous observer fired when a status infliction is attempted on a fighter. */
+  ON_STATUS_ATTEMPT_RECORD: 'onStatusAttemptRecord',
+  /** Synchronous handoff hook fired when a fighter enters the field via switch/handoff. */
+  ON_FIGHTER_ENTER: 'onFighterEnter',
+  /** Synchronous round-lifecycle hook (`phase`: 'sync' | 'preRound' | 'postRound' | 'postPending'). */
+  ON_ROUND_LIFECYCLE: 'onRoundLifecycle',
+  /** Pre-pipeline attack-damage interceptor running after base damage roll and before crit/pipeline. */
+  PRE_DAMAGE_INTERCEPT: 'preDamageIntercept',
+  /** Synchronous post-action reaction fired after `afterFoeAction` for both attacker and defender effects. */
+  ON_AFTER_FOE_ACTION: 'onAfterFoeAction',
+  /** Returns true when a defender's `afterHit` soul hook must still execute even after HP hits 0. */
+  ALLOW_KO_AFTER_HIT: 'allowKoAfterHit',
+  /** Pre-hit status-skill negation check running right before attack-block aura checks. */
+  BLOCKS_STATUS_SKILL_PRE_HIT: 'blocksStatusSkillPreHit',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -142,6 +182,16 @@ export function unregisterRule(channel, id) {
   if (idx < 0) return false;
   list.splice(idx, 1);
   return true;
+}
+
+/**
+ * Return true if at least one rule is registered on `channel`.
+ * @param {string} channel
+ * @returns {boolean}
+ */
+export function hasRuleListeners(channel) {
+  const list = CHANNELS.get(channel);
+  return Boolean(list && list.length > 0);
 }
 
 /**

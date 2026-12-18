@@ -1,4 +1,4 @@
-// Meta BP Batch 3B soul primitives: 帝皇之戎 (2149), 薇尔诗 (2098). (4946 万霆神律·雷伊 migrated to spirits/4946-leiyi.mjs)
+// Meta BP Batch 3B soul primitives: 帝皇之戎 (2149). (4946 -> spirits/4946-leiyi.mjs; 4000 -> spirits/4000-weiershi.mjs)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {applyChanneledDamage, applyOutgoingAmp} from '../effects/ops.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult,
@@ -28,69 +28,15 @@ function teamOf(state, side, fallback) {
   return fallback ? [fallback] : [];
 }
 
-/** Check if Batch 3B souls block status or statDown (薇尔诗 / 帝皇之戎·星皇之佑; 雷伊觉醒由 spirits/4946-leiyi.mjs 注册). */
-export function metaBatch3BBlocks(holder, kind, state = null) {
+/** Check if Batch 3B souls block status or statDown (帝皇之戎·星皇之佑; 4000/4946 migrated to spirits/). */
+export function metaBatch3BBlocks(holder, kind) {
   if (!holder?.traitState) return false;
   // 星皇之佑（effectDes 408）：免疫异常与能力下降；帝皇之戎在队时只能指定帝皇之戎且回合数不会减少
   if (holder.monsterId === 4950 && holder.traitState['dihuang:xhYou']?.a === 1 && (kind === 'status' || kind === 'statDown')) return true;
-  if (holder.monsterId === 4000) {
-    if (state) {
-      const side = state.fighters?.indexOf(holder) ?? -1;
-      if (side >= 0) syncWeiershiTeamMarks(holder, state, side);
-    }
-    if (kind === 'statDown' && holder.traitState['wei:adjDead']?.a === 1) return true;
-    if (kind === 'status' && holder.traitState['wei:gapDead']?.a === 1) return true;
-  }
   return false;
 }
 
-// =================== 薇尔诗 (2098) helpers ===================
-
-/** 实时同步薇尔诗与相邻/隔位/首末位队友的存亡状态（仅在有 teams 时刷新，兼容 1v1 孤立单测）。 */
-export function syncWeiershiTeamMarks(self, state, side) {
-  const st = ensureTs(self);
-  const s = (side != null && side >= 0) ? side : (state?.fighters?.indexOf(self) ?? -1);
-  if (s >= 0 && Array.isArray(state?.teams?.[s])) {
-    const team = state.teams[s].filter(m => !m.vanished);
-    const slot = team.indexOf(self) >= 0 ? team.indexOf(self) : (state.active?.[s] ?? 0);
-    const adj = [team[slot - 1], team[slot + 1]].filter(Boolean);
-    const gap = [team[slot - 2], team[slot + 2]].filter(Boolean);
-    const first = team[0];
-    const last = team[team.length - 1];
-    st['wei:adjAlive'] = {k: 'mark', a: adj.length === 0 || adj.some(m => m.hp > 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-    st['wei:adjDead'] = {k: 'mark', a: adj.some(m => m.hp <= 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-    st['wei:gapDead'] = {k: 'mark', a: gap.some(m => m.hp <= 0) ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-    st['wei:firstDead'] = {k: 'mark', a: first && first.hp <= 0 ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-    st['wei:lastDead'] = {k: 'mark', a: last && last.hp <= 0 ? 1 : 0, p: 0, l: 1, b: 0, e: 0};
-    return {adj, gap, first, last};
-  }
-  // 无 teams 时（1v1），仅在尚未初始化时写入默认值，保留单测手动预设标记
-  if (!st['wei:adjAlive']) st['wei:adjAlive'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-  if (!st['wei:adjDead']) st['wei:adjDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
-  if (!st['wei:gapDead']) st['wei:gapDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
-  if (!st['wei:firstDead']) st['wei:firstDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
-  if (!st['wei:lastDead']) st['wei:lastDead'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
-  return {adj: [], gap: [], first: self, last: self};
-}
-
-/** 4000 薇尔诗 末位存活：对手使用任意技能（攻击或属性）后，自身全技能恢复 1 PP。 */
-export function onFoeSkillCompleteWeiershi(ctx) {
-  if (!ctx || ctx.approx || (ctx.state?.boss ?? 0) !== 0) return false;
-  const self = ctx.self;
-  if (!self || self.hp <= 0 || self.monsterId !== 4000 || !self.traits?.length) return false;
-  const side = ctx.side ?? ctx.state?.fighters?.indexOf(self);
-  syncWeiershiTeamMarks(self, ctx.state, side);
-  if (self.traitState?.['wei:lastDead']?.a === 1) return false;
-  let restored = 0;
-  for (const sl of self.moves || []) {
-    if ((sl.maxPp ?? 0) > sl.pp) {
-      sl.pp += 1;
-      restored++;
-    }
-  }
-  if (restored > 0) ctx.log?.(`${self.name} 末位存活生效：对手使用技能后自身全技能恢复 1 点 PP`);
-  return restored > 0;
-}
+// (#4000 薇尔诗 已迁移至 simulator/spirits/4000-weiershi.mjs)
 
 // =================== 帝皇之戎 helpers ===================
 
@@ -300,94 +246,14 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
       return false;
     },
 
-    // =================== 薇尔诗 (2098) ===================
-    weiershiEntry(_node, ctx) {
-      if (ctx.approx) return false;
-      const marks = ctx.self.traitState ??= {};
-      if (marks['wei:entryImmune']) marks['wei:previousImmune'] = marks['wei:entryImmune'];
-      else delete marks['wei:previousImmune'];
-      delete marks['wei:entryImmune'];
-      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self) ?? 0;
-      const {gap} = syncWeiershiTeamMarks(ctx.self, ctx.state, side);
-      // 隔位存活：登场双方免疫下 1 次异常
-      if (gap.length === 0 || gap.some(m => m.hp > 0)) {
-        for (const f of ctx.state?.fighters || [ctx.self]) {
-          f.effects.push({id: 2098, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul', spec: {op: 'immuneStatusCharges', left: 1}});
-        }
-      }
-      return true;
-    },
-
-    weiershiOutgoing(_node, ctx) {
-      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
-      syncWeiershiTeamMarks(ctx.self, ctx.state, side);
-      // 首位存活：己方全队每损失 1% 体力，自身攻击伤害提升 1%（常规增伤）
-      if (ctx.self.traitState?.['wei:firstDead']?.a !== 1) {
-        const team = (side >= 0 && ctx.state?.teams?.[side]) ? ctx.state.teams[side] : [ctx.self];
-        let totalMax = 0, totalHp = 0;
-        for (const m of team) {
-          if (m.vanished) continue;
-          totalMax += Math.max(1, m.maxHp ?? 1);
-          totalHp += Math.max(0, m.hp ?? 0);
-        }
-        const hpPct = Math.floor((totalHp * 100) / Math.max(1, totalMax));
-        if (hpPct > 0) {
-          applyOutgoingAmp(ctx, hpPct, {extra: false});
-          return true;
-        }
-      }
-      return false;
-    },
-
-    weiershiOnKo(_node, ctx) {
-      if (ctx.approx || !ctx.state) return false;
-      const side = ctx.side ?? ctx.state.fighters?.indexOf(ctx.self);
-      if (side < 0) return false;
-      if (!ctx.state.sideState) ctx.state.sideState = [{}, {}];
-      ctx.state.sideState[side].goldenWanxiang = true;
-      ctx.log(`${ctx.self.name} 阵亡留下「黄金万象」，己方下只登场精灵将消除对手回合与强化并获得 1 回合免控`);
-      return true;
-    },
-
-    weiershiDamageBlock(_node, ctx) {
-      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
-      syncWeiershiTeamMarks(ctx.self, ctx.state, side);
-      if (ctx.channel === 'percent' && ctx.self.traitState?.['wei:firstDead']?.a === 1) { ctx.incomingMul = 0; return true; }
-      if (ctx.channel === 'fixed' && ctx.self.traitState?.['wei:lastDead']?.a === 1) { ctx.incomingMul = 0; return true; }
-      return false;
-    },
-
-    weiershiAfterHit(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      const side = ctx.side ?? ctx.state?.fighters?.indexOf(ctx.self);
-      syncWeiershiTeamMarks(ctx.self, ctx.state, side);
-      // 相邻存活：受到技能伤害后回复 1/3 最大体力并附加溢出量 26% 真伤
-      if (ctx.dealt > 0 && ctx.self.traitState?.['wei:adjAlive']?.a === 1) {
-        const want = Math.floor(ctx.self.maxHp / 3);
-        const gained = ctx.heal(ctx.self, want);
-        const overflow = Math.max(0, want - gained);
-        if (overflow > 0 && ctx.foe.hp > 0) {
-          const td = ctx.damage(ctx.foe, Math.floor(overflow * 0.26), {channel: 'trueDamage', source: ctx.self});
-          if (td > 0) ctx.log(`${ctx.self.name} 溢出回血附加 ${td} 点真实伤害`);
-        }
-        return true;
-      }
-      return false;
-    },
+    // (#4000 薇尔诗 已迁移至 simulator/spirits/4000-weiershi.mjs)
 
   });
 }
 
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b3b:blocks',
-  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'status', battle), { priority: 30 });
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'status'), { priority: 30 });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b3b:blocks',
-  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'statDown', battle), { priority: 40 });
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && metaBatch3BBlocks(fighter, 'statDown'), { priority: 40 });
 registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b3b:lianzhu',
   ({ fighter, state }) => lianzhuBlocksHeal(state, fighter), { priority: 10 });
-registerRule(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, 'b3b:weiershiOnFoeSkillComplete',
-  ({ ctx }) => onFoeSkillCompleteWeiershi(ctx), { priority: 110 });
-registerRule(RULE_CHANNELS.OFF_FIELD_BLOCKED, 'b3b:weiershiOffFieldBlocked', ({ state }) => {
-  if (!state || (state.boss ?? 0) !== 0) return false;
-  const all = Array.isArray(state.teams) ? [...(state.teams[0] || []), ...(state.teams[1] || [])] : (state.fighters || []);
-  return all.some(f => f && f.monsterId === 4000 && f.hp > 0 && !f.vanished && (f.traits?.length > 0 || f.soul?.id === 'effectIcon:2098'));
-}, { priority: 100 });

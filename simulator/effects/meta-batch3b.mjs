@@ -28,25 +28,12 @@ export const META_BATCH3B_SHAPES = {
   2587: 'nt',
   2588: 'pnpp',
   2589: '',
-  // 薇尔诗 (4000)
-  190: 't',
-  412: 'f',
-  1524: '',
+  // 共享 SE（原 4000 批次；专属 SE 已迁至 spirits/4000-weiershi.mjs）
   1767: '',
-  1880: 'tptn',
   1892: 'tnfn',
   1922: 't',
   2075: 't',
   2351: 'dt',
-  2489: '',
-  2490: '',
-  2491: '',
-  2493: 'nnnnnnn',
-  2494: 'nnnn',
-  2495: 'p',
-  2497: '',
-  2500: '',
-  2501: '',
   // 共享 SE（原 4946 批次；专属 2571/2572/2573/2591 已迁至 spirits/4946-leiyi.mjs）
   794: 't',
   927: 'tff',
@@ -299,34 +286,8 @@ export function buildMetaBatch3B(h) {
       },
     },
 
-    // =================== 薇尔诗 (4000) ===================
-    190: after((c, a) => {
-      h.grantTurn(c.self, 190, a[0], {spec: {op: 'onHitClearUp'}});
-    }),
-    412: {
-      hooks: ['afterAttack'],
-      apply(c, a) {
-        if (c.slot && c.self.hp * a[0] < c.self.maxHp && (c.slot.maxPp ?? 0) > c.slot.pp) {
-          c.slot.pp += 1;
-        }
-      },
-    },
-    1524: after((c) => {
-      const { changed: any } = reflectStatDowns(c, c.self, c.target);
-      if (any) {
-        const g = h.skillHeal(c, c.self, c.self.maxHp);
-        c.log(`${c.self.name} 反馈能力下降成功，恢复 ${g} 点体力`);
-      }
-    }),
+    // =================== 共享 SE（原 4000 批次；专属已迁至 spirits/4000-weiershi.mjs） ===================
     1767: out((c) => { c.invertFoeUp = true; }),
-    1880: after((c, a) => {
-      const took = takeFoeUp({...c, h});
-      if (Object.keys(took).length > 0) {
-        h.delayedAura(c, 1880, a[0], {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true});
-      } else if (!hasStatUp(c.target)) {
-        h.delayedAura(c, 1880, a[2], {op: 'priority', a: a[3]});
-      }
-    }),
     1892: after((c, a) => {
       h.grantTurn(c.self, 1892, a[0], {
         spec: {op: 'customSkillAura', kind: 'flatDrainOrTrue', amount: a[1], thresh: a[2], trueDmg: a[3]},
@@ -353,97 +314,6 @@ export function buildMetaBatch3B(h) {
         });
       }
     }),
-    2489: {
-      hooks: ['priority', 'outgoing'],
-      apply(c) {
-        if ((c.target.statuses?.length ?? 0) > 0) {
-          if (c.hook === 'priority') c.priorityAdd += 3;
-          else { c.overrideMoveType = 223; c.forceStab = true; }
-        }
-      },
-    },
-    2490: {
-      hooks: ['priority', 'outgoing'],
-      apply(c) {
-        if ((c.rawFactor ?? 1) < 1) {
-          if (c.hook === 'priority') c.priorityAdd += 3;
-          else { c.overrideMoveType = 223; c.forceStab = true; }
-        }
-      },
-    },
-    2491: {
-      hooks: ['priority', 'outgoing'],
-      apply(c) {
-        if (c.self.traitState?.['mark:ppCleared']?.b === (c.state?.round ?? 0) - 1) {
-          if (c.hook === 'priority') c.priorityAdd += 3;
-          else { c.overrideMoveType = 223; c.forceStab = true; }
-        }
-      },
-    },
-    2493: after((c, a) => {
-      let restored = 0;
-      for (const sl of c.self.moves || []) {
-        const cap = sl.maxPp ?? 5;
-        const add = Math.min(a[0], Math.max(0, cap - sl.pp));
-        sl.pp += add;
-        restored += add;
-      }
-      if (restored > 0 && c.target.hp > 0) {
-        const prioLvl = Math.max(0, Math.floor(c.actionPriority ?? c.move?.Priority ?? 0));
-        const dmg = Math.floor(restored / Math.max(1, a[1])) * a[2] * (2 ** prioLvl);
-        const td = c.damage(c.target, dmg, {channel: 'trueDamage', source: c.self});
-        if (td > 0) c.heal(c.self, td);
-        c.log(`${c.self.name} 恢复 ${restored} 点 PP，附加 ${td} 点真实伤害`);
-      }
-    }),
-    2494: after((c, a) => {
-      const round = c.state.round;
-      const attack = c.self.lastAttackTakenRound === round ? c.self.previousAttackStat
-        : c.self.lastAttackTakenRound === round - 1 ? c.self.lastAttackStat : null;
-      if (attack != null && c.target.hp > 0) {
-        const typeId = (c.move?.SideEffect?.includes(2489) && (c.target.statuses?.length ?? 0) > 0)
-          ? 223
-          : (a[1] || 9);
-        const eff = c.effectiveness ? c.effectiveness(typeId, c.target.type) : 1;
-        const doublings = Math.floor(attack / Math.max(1, a[2])) * Math.max(1, a[3] || 1);
-        const mult = 2 ** doublings;
-        const dmg = Math.floor(a[0] * mult * eff);
-        const fd = dmg > 0 ? h.hurt(c, c.target, {fixed: dmg}, 'attribute') : 0;
-        const typeLabel = typeId === 223 ? '神灵' : (typeId === 9 ? '冰' : `系别${typeId}`);
-        c.log(`${c.self.name} 附加 ${fd} 点${typeLabel}系伤害（克制 ×${eff}）`);
-      }
-    }),
-    2495: after((c, a) => {
-      if (c.self.lastAttackTakenRound !== (c.state?.round ?? 0) - 1) {
-        const amt = Math.floor((c.self.maxHp * a[0]) / 100);
-        c.addShield(c.self, amt);
-        c.addBarrier(c.self, amt);
-      }
-    }),
-    2497: after((c) => {
-      if (c.self.statuses?.length) {
-        const id = c.self.traitState?.['wei:previousImmune']?.n;
-        if (id && c.self.statuses.some(s => s.id === id)) {
-          for (const m of c.state.teams?.[c.side] ?? [c.self]) {
-            m.traitState ??= {};
-            m.traitState[`wei:immune:${id}`] = {k: 'mark', a: 1, l: 1, p: 0, b: 0, e: 0};
-          }
-        }
-        clearStatuses(c.self, c);
-        c.log(`${c.self.name} 解除了自身全部异常状态`);
-      }
-    }),
-    2500: out((c) => {
-      // 自然(20)、光(12)、冰(9)、超能(10)、神灵(223) 最优系别
-      c.bestMoveTypes = [20, 12, 9, 10, 223];
-    }),
-    2501: {
-      hooks: ['voided', 'miss'],
-      apply(c) {
-        c.retryPower = 50 * 2 ** Math.floor(c.self.stats.spAtk / 260);
-        c.log(`${c.self.name} 乐园之初诞以 ${c.retryPower} 威力重新结算`);
-      },
-    },
 
     // =================== 共享 SE（原 4946 批次；专属 2571/2572/2573/2591 在 spirits/4946-leiyi.mjs） ===================
     794: after((c, a) => {

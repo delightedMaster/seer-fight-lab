@@ -13,19 +13,12 @@ function ensureSideState(state, side) {
 }
 
 export const META_BATCH2B_SHAPES = {
-  // 神觉·米斯蒂克 (4676)
+  // 共享 SE（原 4676 批次；专属 1428/1827/1848/2211/2212/2213/2214 已迁至 spirits/4676-misitike.mjs）
   717: 'tff',
   907: 'n',
-  1428: 'ctvvvvvv',
   1684: 't',
-  1827: 'n',
-  1848: '',
   2076: 'tffn',
   2148: 'n',
-  2211: 'ntn',
-  2212: 'tnD',
-  2213: 'p',
-  2214: 'p',
   // 极渊DS-001 (4797)
   886: 'p',
   1808: 'p',
@@ -61,21 +54,6 @@ function ensureTs(f) {
   return f.traitState;
 }
 
-export function chiyongLayers(f) {
-  return Math.max(0, Math.min(3, f?.traitState?.['counter:chiyong']?.n ?? 0));
-}
-
-export function addChiyongLock(target, count, log) {
-  const st = ensureTs(target);
-  const rec = st['counter:chiyong'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  const before = rec.n ?? 0;
-  const overflow = Math.max(0, before + count - 3);
-  rec.n = Math.min(3, before + count);
-  st['counter:chiyong'] = rec;
-  log?.(`${target.name} 获得 ${count} 层蚩庸之锁（当前 ${rec.n}/3 层）`);
-  return overflow;
-}
-
 export function ningjieLayers(f) {
   return Math.max(0, Math.min(5, f?.traitState?.['counter:ningjie']?.n ?? 0));
 }
@@ -96,7 +74,7 @@ export function buildMetaBatch2B(h) {
   const prio = apply => ({hooks: ['priority'], apply});
 
   return {
-    // =================== 神觉·米斯蒂克 (4676) ===================
+    // =================== 共享 SE（原 4676 批次；专属已迁至 spirits/4676-misitike.mjs） ===================
     717: after((c, a) => {
       h.grantTurn(c.self, 717, a[0], {spec: {op: 'customSkillAura', kind: 'lowHpDoubleDrain', frac: a[1], thresh: a[2]}});
       c.log(`${c.self.name} ${a[0]} 回合内使用技能吸取对手最大体力 1/${a[1]}（低血翻倍）`);
@@ -108,32 +86,9 @@ export function buildMetaBatch2B(h) {
       const changed = clearMoveSlotsPp(c.target, picked, c);
       if (changed) c.log(`${c.self.name} 反转成功，令 ${c.target.name} 随机 ${picked.length} 个技能 PP 归零`);
     }),
-    1428: after((c, a) => {
-      if (roll(c, a[0])) h.buffAll(c, -1, c.target);
-      const vec = a.slice(2, 8);
-      h.grantTurn(c.target, 1428, a[1], {spec: {op: 'turnEndStage', vec}});
-      c.log(`${c.target.name} ${a[1]} 回合内每回合结束能力下降`);
-    }),
     1684: after((c, a) => {
       h.grantTurn(c.target, 1684, a[0], {spec: {op: 'lockStatDown'}});
       c.log(`${c.target.name} ${a[0]} 回合内能力下降状态无法被解除或反转`);
-    }),
-    1827: after((c, a) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        if (c.self.hp > 0) {
-          h.grantTurn(c.self, 1827, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, actsOn: 'foe', left: a[0]}});
-        } else if (c.state?.teams) {
-          const foeSide = c.state.fighters?.indexOf(c.target) ?? -1;
-          const nextFoe = foeSide >= 0 ? c.state.teams[foeSide]?.find(m => m !== c.target && m.hp > 0) : null;
-          if (nextFoe) {
-            h.grantTurn(nextFoe, 1827, null, {countBased: true, spec: {op: 'blockStatus', chance: 100, left: a[0]}});
-          }
-        }
-        c.log(`${c.self.name} 击败对手，对手下 ${a[0]} 次属性技能无效`);
-      }
-    }),
-    1848: prio((c) => {
-      if (STAT_KEYS.some(k => (c.target.stages?.[k] ?? 0) < 0)) c.priorityAdd += 2;
     }),
     2076: after((c, a) => {
       h.grantTurn(c.self, 2076, a[0], {
@@ -142,49 +97,6 @@ export function buildMetaBatch2B(h) {
       c.log(`${c.self.name} ${a[0]} 回合内使用技能吸取对手 1/${a[1]}（未减血则回复场下队友 ${a[3]} 体力）`);
     }),
     2148: after((c, a) => { grantTeamStatusImmune(h, c, c.self, 2148, a[0]); }),
-    2211: after((c, a) => {
-      const overflow = addChiyongLock(c.target, a[0], c.log);
-      if (overflow > 0) {
-        h.delayedAura(c, 2211, a[1], {op: 'priority', a: -a[2], actsOn: 'foe'}, c.self);
-        c.log(`蚩庸之锁溢出，${c.target.name} 下 ${a[1]} 回合先制-${a[2]}`);
-      }
-    }),
-    2212: after((c, a) => {
-      h.grantTurn(c.self, 2212, a[0], {spec: {op: 'lowPowerStatusOrBlock', maxPower: a[1], statusIdx: a[2]}});
-      c.log(`${c.self.name} ${a[0]} 回合内对手使用威力≤${a[1]} 攻击时触发异常，否则抵挡`);
-    }),
-    2213: after((c, a) => {
-      if (c.self.hp <= 0) return;
-      const spent = c.self.hp;
-      const grant = Math.floor((spent * a[0]) / 100);
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self);
-      if (side >= 0 && c.state) {
-        const ss = ensureSideState(c.state, side);
-        ss.nextShield = (ss.nextShield ?? 0) + grant;
-        ss.nextBarrier = (ss.nextBarrier ?? 0) + grant;
-      }
-      c.log(`${c.self.name} 消耗全部 ${spent} 点体力，己方下只精灵将获得 ${grant} 点护盾与护罩`);
-      c.damage(c.self, spent, {channel: 'recoil', source: c.self});
-    }),
-    2214: {
-      hooks: ['outgoing', 'afterAttack'],
-      apply(c, a) {
-        const layers = chiyongLayers(c.target);
-        if (layers <= 0) return;
-        const moveCat = m => Number(m._cat ?? m.Category ?? m.category ?? c.data?.movesById?.get?.(m.id)?.Category ?? 0);
-        const atkWithPp = (c.target.moves || []).filter(m => m.pp > 0 && moveCat(m) !== 4);
-        if (c.hook === 'outgoing') {
-          if (atkWithPp.length < layers) {
-            applyOutgoingAmp(c, a[0], {extra: false});
-            c.log(`${c.target.name} 可清零攻击技能不足 ${layers} 个，${c.self.name} 伤害提升 ${a[0]}%`);
-          }
-        } else if (c.hook === 'afterAttack') {
-          const picked = h.pickSome(atkWithPp, layers, c.random);
-          const changed = clearMoveSlotsPp(c.target, picked, c);
-          if (changed) c.log(`蚩庸之锁触发，令 ${c.target.name} ${picked.length} 个攻击技能 PP 归零`);
-        }
-      },
-    },
 
     // =================== 极渊DS-001 (4797) ===================
     886: after((c, a) => {

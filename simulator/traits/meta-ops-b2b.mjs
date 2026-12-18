@@ -1,6 +1,6 @@
-// Meta Top 20 Batch 2B soul primitives: 神觉·米斯蒂克 (1878), 极渊DS-001 (1987), 圣光莫妮卡 (2072), 蓓丽安特 (1844).
+// Meta Top 20 Batch 2B soul primitives: 圣光莫妮卡 (2072). (#4676 神觉·米斯蒂克 -> spirits/4676-misitike.mjs)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {applyChanneledDamage, addStage, STAT_KEYS, typeComponents} from '../effects/ops.mjs';
+import {typeComponents} from '../effects/ops.mjs';
 import {registerOnLeaveHandler} from './spirit-helpers.mjs';
 
 // 圣光莫妮卡：宁界之律 < 5 道下场消失，达到 5 道后层数不再变化（下场保留）
@@ -9,8 +9,8 @@ registerOnLeaveHandler('b2b:ningjie', (f) => {
     delete f.traitState['counter:ningjie'];
   }
 });
-import {applyStatusResult, STATUS_DEFS} from '../statuses.mjs';
-import {addChiyongLock, chiyongLayers, ningjieLayers, qionghuaLayers} from '../effects/meta-batch2b.mjs';
+import {applyStatusResult} from '../statuses.mjs';
+import {ningjieLayers, qionghuaLayers} from '../effects/meta-batch2b.mjs';
 
 export {qionghuaLayers, ningjieLayers};
 
@@ -94,21 +94,6 @@ export function applyNingjieOptimalEffectiveness(baseFactor, effectiveMoveType, 
   return baseFactor;
 }
 
-/** 神觉·米斯蒂克 (1878) & 蚩庸之锁 (277): 判断攻击方当次攻击技能是否被阻断附加异常状态与能力下降。 */
-export function mysticBlocksAttackSideDebuff(attacker, foe) {
-  if (!attacker) return false;
-  const hasEntrySeal = (attacker.effects || []).some(
-    e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'blockAttackStatusAndStatDown',
-  );
-  if (hasEntrySeal) return true;
-  return chiyongLayers(attacker) > 0 && foe?.monsterId !== 4676;
-}
-
-function ensureSideState(state, side) {
-  if (!state.sideState) state.sideState = [{}, {}];
-  return state.sideState[side];
-}
-
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
   return f.traitState;
@@ -131,94 +116,7 @@ export function metaBatch2BBlocks(holder, kind, random, ctxLog) {
 
 export function installMetaB2BPrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, {
-    // =================== 神觉·米斯蒂克 (1878) ===================
-    mysticEntry(_node, ctx) {
-      if (ctx.approx || !ctx.foe) return false;
-      ctx.foe.effects.push({
-        id: 1878, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'target', origin: 'soul',
-        spec: {op: 'blockStatus', chance: 100},
-      });
-      ctx.foe.effects.push({
-        id: 1878, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'target', origin: 'soul',
-        spec: {op: 'blockAttackStatusAndStatDown'},
-      });
-      ensureTs(ctx.self)['mystic:enteredRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
-      ctx.log(`${ctx.self.name} 登场：${ctx.foe.name} 2 回合内属性技能无效且攻击技能无法附加异常与能力下降`);
-      return true;
-    },
-
-    mysticTurnStart(_node, ctx) {
-      if (ctx.approx) return false;
-      const st = ensureTs(ctx.self);
-      const roundNum = ctx.state?.round ?? 0;
-      const ent = st['mystic:enteredRound'];
-      if (ent?.a === 1 && (ent.b === roundNum || ent.b === roundNum - 1)) {
-        ent.a = 0;
-        const foeMove = ctx.foeMove;
-        if (!foeMove || foeMove.item || foeMove.switch != null) {
-          st['mystic:foeNoSkill'] = {k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0};
-        }
-      }
-      return true;
-    },
-
-    mysticBeforeFoeSkill(_node, ctx) {
-      if (ctx.approx || !ctx.foe || !ctx.move || ctx.move.item || ctx.move.switch != null) return false;
-      const pool = [...STAT_KEYS];
-      let dropped = false;
-      for (let i = 0; i < 2 && pool.length; i++) {
-        const j = Math.floor(ctx.random() * pool.length);
-        const k = pool.splice(j, 1)[0];
-        if (ctx.canStage?.(ctx.foe, -1) !== false) {
-          addStage(ctx.foe, k, -1);
-          dropped = true;
-        }
-      }
-      if (!dropped) {
-        const st = ensureTs(ctx.self);
-        st['mystic:halfDmgRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
-        ctx.log(`${ctx.self.name} 弱化未触发，当回合受到伤害减少 50%`);
-        const cat = Number(ctx.move.Category);
-        if (cat === 1 || cat === 2) {
-          ctx.self.effects.push({
-            id: 1878, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
-            spec: {op: 'priority', a: 1},
-          });
-          ctx.self.effects.push({
-            id: 1878, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', delay: true, origin: 'soul',
-            spec: {op: 'sure', allSkills: true},
-          });
-          ctx.log(`${ctx.self.name} 下回合全技能先制+1 且必定命中`);
-        } else if (cat === 4) {
-          const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / 3), 'percent');
-          ctx.foe.effects.push({
-            id: 1878, kind: 'turn', turns: null, hits: 1, shield: null, bind: 'target', origin: 'soul',
-            spec: {op: 'incomingMul', pct: 100, kind: 'attack'},
-          });
-          ctx.log(`${ctx.self.name} 附加 ${dealt} 点百分比伤害且 ${ctx.foe.name} 下次受攻伤提升 100%`);
-        }
-      }
-      return true;
-    },
-
-    mysticHalfDamage(_node, ctx) {
-      if (ctx.self.traitState?.['mystic:halfDmgRound']?.b === (ctx.state?.round ?? 0)) {
-        ctx.incomingMul *= 0.5;
-        return true;
-      }
-      return false;
-    },
-
-    mysticTurnEnd(_node, ctx) {
-      if (ctx.approx || !ctx.foe || ctx.foe.hp <= 0) return false;
-      const mark = ctx.self.traitState?.['mystic:foeNoSkill'];
-      if (mark?.a === 1 && mark.b === (ctx.state?.round ?? 0)) {
-        mark.a = 0;
-        addChiyongLock(ctx.foe, 2, ctx.log);
-        return true;
-      }
-      return false;
-    },
+    // (#4676 神觉·米斯蒂克 已迁移至 simulator/spirits/4676-misitike.mjs)
 
     // =================== 圣光莫妮卡 (2072) ===================
     monicaEntry(_node, ctx) {

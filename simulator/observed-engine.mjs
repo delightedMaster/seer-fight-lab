@@ -34,7 +34,6 @@ import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './traits/meta-ops-b2a.mjs';
-import { hasAliveBenchShenhun } from './traits/meta-ops-b5.mjs';
 import { runLongyanCurse } from './traits/meta-ops-b7a.mjs';
 import { isWuweiSoul } from './traits/meta-ops-b8.mjs';
 import { recordLeftStatusesForSide } from './traits/meta-ops-b9a.mjs';
@@ -857,7 +856,7 @@ export function createObservedEngine(deps) {
         if (target.hp > 0) {
           emit('afterHit', received, target.traits);
           if (dealt > 0) emit('afterDamage', received, target.traits);
-        } else if (dealt > 0 && target.monsterId === 3847) {
+        } else if (dealt > 0 && queryRuleAny(RULE_CHANNELS.ALLOW_KO_AFTER_HIT, { target, attacker: self, dealt, state })) {
           emit('afterHit', received, target.traits);
         }
       }
@@ -1041,7 +1040,7 @@ export function createObservedEngine(deps) {
         const fIdx = fs.indexOf(f);
         if (fIdx < 0) return false;
         const oppIdx = 1 - fIdx;
-        if (!isOffFieldTargetBlocked(state) && hasAliveBenchShenhun(state, oppIdx, 'status')) return false;
+        if (!isOffFieldTargetBlocked(state) && queryRuleAny(RULE_CHANNELS.BENCH_BYPASS_IMMUNITY, { state, side: oppIdx, channel: 'status' })) return false;
         return traitBlocks(f, fs[oppIdx], state, 'status', id, OBSERVED_DET_RAND, turnInfoFor(state, f));
       },
     });

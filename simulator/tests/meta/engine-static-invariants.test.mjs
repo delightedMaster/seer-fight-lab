@@ -10,8 +10,8 @@ import {
   listOnLeaveHandlers,
   runRegisteredOnLeave,
   ensureTraitState,
+  ensureTraitState as ensureTs,
 } from '../../traits/spirit-helpers.mjs';
-import { ensureTs } from '../../traits/meta-ops-b13.mjs';
 import { createBattle, stepBattle, cloneBattleState } from '../../engine.mjs';
 
 test('static audit: 0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, valid meta-top20.json', () => {

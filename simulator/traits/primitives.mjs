@@ -9,11 +9,8 @@ import {installMetaB2APrimitives} from './meta-ops-b2a.mjs';
 import {installMetaB2BPrimitives} from './meta-ops-b2b.mjs';
 import {installMetaB3APrimitives} from './meta-ops-b3a.mjs';
 import {installMetaB3BPrimitives} from './meta-ops-b3b.mjs';
-import {installMetaB4APrimitives} from './meta-ops-b4a.mjs';
 import {installMetaB4BPrimitives} from './meta-ops-b4b.mjs';
-import {installMetaB5Primitives} from './meta-ops-b5.mjs';
 import {installMetaB7APrimitives} from './meta-ops-b7a.mjs';
-import {installMetaB7BPrimitives} from './meta-ops-b7b.mjs';
 import {installMetaB8Primitives} from './meta-ops-b8.mjs';
 import {installMetaB9APrimitives} from './meta-ops-b9a.mjs';
 import {installMetaB9BPrimitives} from './meta-ops-b9b.mjs';
@@ -23,7 +20,6 @@ import {installMetaB11APrimitives} from './meta-ops-b11a.mjs';
 import {installMetaB11BPrimitives} from './meta-ops-b11b.mjs';
 import {installMetaB12APrimitives} from './meta-ops-b12a.mjs';
 import {installMetaB12BPrimitives} from './meta-ops-b12b.mjs';
-import {installMetaB13Primitives} from './meta-ops-b13.mjs';
 import {installMetaB14Primitives} from './meta-ops-b14.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
@@ -418,11 +414,8 @@ installMetaB2APrimitives(PRIMITIVES); // meta top 20 batch 2A souls
 installMetaB2BPrimitives(PRIMITIVES); // meta top 20 batch 2B souls
 installMetaB3APrimitives(PRIMITIVES); // meta BP batch 3A souls
 installMetaB3BPrimitives(PRIMITIVES); // meta BP batch 3B souls
-installMetaB4APrimitives(PRIMITIVES); // meta Top 30 batch 4A souls
 installMetaB4BPrimitives(PRIMITIVES); // meta Top 30 batch 4B souls
-installMetaB5Primitives(PRIMITIVES); // 圣光灵神SP (13311) soul
 installMetaB7APrimitives(PRIMITIVES); // meta batch 7A souls
-installMetaB7BPrimitives(PRIMITIVES); // meta batch 7B souls
 installMetaB8Primitives(PRIMITIVES); // meta batch 8 souls (4947, 4661)
 installMetaB9APrimitives(PRIMITIVES); // meta batch 9A souls (4599, 3414, 3613)
 installMetaB9BPrimitives(PRIMITIVES); // meta batch 9B souls (4421, 4354, 4554)
@@ -432,7 +425,6 @@ installMetaB11APrimitives(PRIMITIVES); // meta batch 11A sparring souls (4444, 4
 installMetaB11BPrimitives(PRIMITIVES); // meta batch 11B sparring souls (4468, 4717, 4163)
 installMetaB12APrimitives(PRIMITIVES); // meta batch 12A sparring souls (4749, 3291, 4732, 4942)
 installMetaB12BPrimitives(PRIMITIVES); // meta batch 12B sparring souls (4586, 3407, 4622, 4761)
-installMetaB13Primitives(PRIMITIVES);
 installMetaB14Primitives(PRIMITIVES); // meta batch 14 sparring souls (4510, 4840, 4853, 4355, 4648)
 
 export function knownPrimitive(op) {

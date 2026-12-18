@@ -24,11 +24,8 @@ export const META_BATCH6_SHAPES = {
   2429: 'n',
   // 乔列尼德(觉) (3524)
   1289: 'n',
-  // 薇尔诗 (4000)
+  // 共享 SE（原 4000 批次；专属 2488/2492/2498 已迁至 spirits/4000-weiershi.mjs）
   1347: 'D',
-  2488: '',
-  2492: 't',
-  2498: 'DDnn',
   // 镇世·乔特鲁德(觉) (4186)
   1414: 'D',
   1665: 'dp',
@@ -167,7 +164,7 @@ export function buildMetaBatch6(h) {
       }
     }),
 
-    // =================== 薇尔诗 (4000) ===================
+    // =================== 共享 SE（原 4000 批次；专属 2488/2492/2498 已迁至 spirits/4000-weiershi.mjs） ===================
     1347: after((c, a) => {
       if (!hasStatUp(c.target)) return;
       if (c.blocksClearStatUp?.(c.target)) {
@@ -183,43 +180,6 @@ export function buildMetaBatch6(h) {
       }
       if (clearFoeStatUps(c, c.target).changed) {
         c.log(`${c.self.name} 反转失败，改为消除 ${c.target.name} 的能力提升状态`);
-      }
-    }),
-    2488: {
-      hooks: ['priority', 'outgoing'],
-      apply(c) {
-        if ((c.state?.prevRoundTrueDmg ?? 0) > 0) {
-          if (c.hook === 'priority') c.priorityAdd += 3;
-          else { c.overrideMoveType = 223; c.forceStab = true; }
-        }
-      },
-    },
-    2492: after((c, a) => {
-      const shieldCleared = (c.self.shield ?? 0) + (c.target.shield ?? 0);
-      const barrierCleared = (c.self.barrier ?? 0) + (c.target.barrier ?? 0);
-      breakShield(c.self, c.target, c);
-      c.self.barrier = 0;
-      breakShield(c.target, c.self, c);
-      c.target.barrier = 0;
-      if (shieldCleared === barrierCleared && c.target.hp > 0) {
-        h.grantTurn(c.target, 2492, a[0], {spec: {op: 'switchBlock'}});
-        h.grantTurn(c.target, 2492, a[0], {spec: {op: 'blockStatus', chance: 100}});
-        c.log(`${c.self.name} 消除护盾与护罩数额相等（${shieldCleared}），${c.target.name} ${a[0]} 回合内无法主动切换且属性技能无效`);
-      }
-    }),
-    // 2498 必须在伤害结算前执行（outgoing），每未触发 1 种异常当次攻击伤害翻倍 1 次（乘算 ×2 / ×4）
-    2498: out((c, a) => {
-      if (c.clearRound(c.target).cleared > 0) {
-        let missed = 0;
-        const s1 = eng(a[0]);
-        if (!s1 || !putStatus(c, 'foe', s1, null)) missed++;
-        const s2 = eng(a[1]);
-        if (!s2 || !putStatus(c, 'foe', s2, null)) missed++;
-        const doublings = Math.floor(missed / Math.max(1, a[2])) * a[3];
-        if (doublings > 0) {
-          c.ampExtraMuls.push(2 ** doublings);
-          c.log(`${c.self.name} 断回合未触发 ${missed} 种异常，当次攻击伤害 ×${2 ** doublings}`);
-        }
       }
     }),
 

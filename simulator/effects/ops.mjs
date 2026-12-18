@@ -4,7 +4,7 @@ import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
 import {createDamageResult} from '../damage-result.mjs';
 import {fighterSide as findFighterSide, effectiveMaxHpOf} from '../traits/spirit-helpers.mjs';
-import {hasAliveBenchShenhun} from '../traits/meta-ops-b5.mjs';
+import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
 export {effectiveMaxHpOf};
 import {
   applyPinkOutgoingAmp,
@@ -168,7 +168,7 @@ export function applyChanneledDamage(ctx, target, amount, channel, extraMeta = n
   const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
     && attSide >= 0
     && !isOffFieldTargetBlocked(ctx.state)
-    && hasAliveBenchShenhun(ctx.state, attSide, effectiveChannel);
+    && queryRuleAny(RULE_CHANNELS.BENCH_BYPASS_IMMUNITY, { state: ctx.state, side: attSide, channel: effectiveChannel });
   // 粉伤管线（抗性 → 免疫 → 免减 → 增粉 → 锁粉 → 护罩）由 engine.mjs damage() 统一按序执行；
   // 仅在无 engine state 的独立轻量单测 mock 中保留兜底增粉。
   let effectiveAmount = amount;
@@ -215,7 +215,7 @@ export function applyChanneledDamageResult(ctx, target, amount, channel, extraMe
   const benchBypass = (effectiveChannel === 'fixed' || effectiveChannel === 'percent')
     && attSide >= 0
     && !isOffFieldTargetBlocked(ctx.state)
-    && hasAliveBenchShenhun(ctx.state, attSide, effectiveChannel);
+    && queryRuleAny(RULE_CHANNELS.BENCH_BYPASS_IMMUNITY, { state: ctx.state, side: attSide, channel: effectiveChannel });
   let effectiveAmount = amount;
   let pinkAmped = false;
   if ((effectiveChannel === 'fixed' || effectiveChannel === 'percent') && !ctx.state) {

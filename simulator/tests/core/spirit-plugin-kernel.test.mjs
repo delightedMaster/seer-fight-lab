@@ -62,10 +62,10 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
 
   const nonRedIds = listRules(RULE_CHANNELS.NON_RED_SOUL_SURVIVE);
   assert.ok(nonRedIds.includes('b3a:qiao4186'));
-  assert.ok(nonRedIds.includes('b5:shenling13311'));
+  assert.ok(nonRedIds.includes('spirit:13311:rule:nonRedSoulSurvive'));
   assert.ok(nonRedIds.includes('spirit:3741:rule:nonRedSoulSurvive'));
 
-  assert.ok(listRules(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL).includes('b5:shenling13311Probe'));
+  assert.ok(listRules(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL).includes('spirit:13311:rule:treatDamageAsLethal'));
 
   const killIds = listRules(RULE_CHANNELS.IMMUNE_INSTANT_KILL);
   assert.ok(killIds.includes('b4b:xuanwuImmuneKill'));
