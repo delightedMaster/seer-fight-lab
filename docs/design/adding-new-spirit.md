@@ -42,12 +42,14 @@ flowchart TD
 
 ### Step 1：核对原始数据、实机抓包与机制文档
 
-1. **查客户端原始数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及核心/战术技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数（含 `Bosseffective` 标定）。
+1. **查客户端原始数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及全部核心/战术技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数（`bossEffective` 严格按解包语义标定：`0` = `boss有效`、`1` = `boss无效`、`2` = `部分有效`）。
 2. **查实机抓包并沉淀精灵机制文档（`docs/mechanics-reference/monsters/<精灵名>.md`）**：
    - 先检索 `seer-fight-record/captures/`（或 `SEER_CAPTURES_DIR`）中是否已有该精灵的实机抓包录像，逐回合核对先手权、锁伤/护盾/套装先后顺序、能力等级变化、异常转移与回合末扣血数值，将验证结果按规范沉淀为该精灵机制文档并更新 [docs/mechanics-reference/README.md](../mechanics-reference/README.md)（样板见 [腐坏幽魔·克劳里菲.md](../mechanics-reference/monsters/腐坏幽魔·克劳里菲.md)）。
-   - 精灵机制文档必须包含两项标准收口章节：
-     - **「实机抓包时点核验总表」**：逐条列明核验机制、实机录像文件名与回合、实测数值/现象及实锤结论（无抓包的边界统一显式标注`按解包文本推断，待实战复核`）；
-     - **「节点执行顺序总览」**：按单回合标准时点树列出该精灵全部魂印、技能词条、快照点、绑定对象（`bind: 'self'` / `'foe'`）与受击侧拦截顺序，作为写插件与审视内核通道的直接蓝图。
+   - 精灵机制文档必须包含**三项标准收口章节**：
+     - **「魂印与核心技能原子效果拆解与模拟器对账表」**：将魂印每条子句（`S1`/`S2`…）与核心技能的每个 `SE#` + 参数（`M1-1`/`M1-2`…）逐行拆解为原子条目，写明触发条件与原子效果、对齐《时点一览》的精确生效时点、绑定侧/伤害通道/`bossEffective` 标定，并逐行对照 `simulator/` 源码标注代码行号与状态（`✅ 一致` / `⚠️ 偏差` / `❌ 漏实现`）；
+     - **「实机抓包时点核验总表」**：逐条列明核验机制、实机录像文件名与回合、实测数值/现象及实锤结论（严禁臆造回合或数值，并核对 `preP`/`preE` 排除前任遗留印记；无抓包的边界统一显式标注`未在现有录像中出现，按解包/导图推断，待实战复核`）；
+     - **「节点执行顺序总览」**：按单回合标准时点树列出该精灵全部魂印、技能词条、快照点、绑定对象（`bind: 'self'` / `'foe'` / `sideState`）与受击侧拦截顺序，作为写插件与审视内核通道的直接蓝图。
+   - **偏差同步入账**：对账发现的新偏差（或跨精灵共性缺陷）同步登记至 [模拟器机制偏差审计总账](../mechanics-reference/simulator-mechanics-gap-audit.md)，并在编写新精灵插件前先自查总账第 1 节的 `SYS-01`～`SYS-13` 系统性共性红线（如 `customSkillAura` 施法当回合触发、吃月亮按实际回血量、`SE#1239`/`1290` 通道、`AMP_EXTRA` `{extra: true}`、`skillEffect` vs `afterAttack`、可传承次免挂 `sideState`、`actingSpeed` 接入、`resolveStatusEnd` 清理异常、`!m.vanished` 与 `isOffFieldTargetBlocked` 守卫等），避免复现同类老坑。
 3. **查内核通道与现有效果共享边界**：
    - 依 §三 判断新精灵是否需要扩充公共内核通道或新时点；若有跨精灵共性需求，须规划在同一次改动中连同 `engine.mjs` 老精灵硬编码一并迁入。
    - 先运行 `npm run audit:meta` 或检索 `simulator/effects/registry.mjs`、`simulator/effects/meta-shared.mjs` 与 `simulator/spirits/`，已支持的通用 `SideEffect` **直接复用**；**多只精灵共用的 `SideEffect`（`>=2` 只）必须放入 `simulator/effects/meta-shared.mjs`**，单精灵插件 `sideEffects` 仅登记该精灵独有的效果 ID（`npm run audit:meta` 会自动拦截归属冲突）。跨精灵通用工具（`effectiveMaxHpOf`、`applyTypedSoulDamage`、`calcTypeEffectiveness`、`healSafe`、`fighterSide`）统一从 `../kernel/index.mjs` 导入，禁止跨精灵插件互引。
