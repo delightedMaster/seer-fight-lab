@@ -105,6 +105,8 @@ def test_main_ppo_continues_when_improving():
     assert dec["action"] == "CONTINUE_PPO"
     assert dec["next_target_u"] == 800
     assert dec["promote"] is True
+    # Ensure full stage record is cleanly JSON-serializable (no circular refs)
+    json.dumps({"winner": winner, "diagnosis": diag, "decision": dec})
 
 
 def test_plateau_high_ent_and_jitter_enters_anneal():

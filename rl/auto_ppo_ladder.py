@@ -158,7 +158,7 @@ def select_stage_winner(
             "bot8": compute_bot8_summary(gate_data, name),
         })
     scored.sort(key=lambda x: (-x["composite"], -x["h2h_vs_anchor"]))
-    best = scored[0]
+    best = dict(scored[0])
     best["all_finalists"] = scored
     return best
 
