@@ -2,7 +2,7 @@
 // 不灭战魂·盖亚 (4947): 2145, 1147, 2575, 1043, 1776
 // 无为觉者 (4661): 179, 2163, 2190, 2099, 1604, 1711, 1868, 185, 1603
 import {clearMoveSlotsPp, clearStageSign, hasStatDown, STAT_KEYS} from './ops.mjs';
-import {STATUS_DEFS, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_DEFS, clearStatuses, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown, clearSelfDown} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
@@ -40,9 +40,8 @@ export function buildMetaBatch8(h) {
 
     // 2145: 解除并附加给对手自身所处的异常状态，解除成功则对手{0}回合内技能命中效果失效
     2145: after((c, a) => {
-      const sts = [...(c.self.statuses || [])];
+      const sts = clearStatuses(c.self, c);
       if (!sts.length) return false;
-      c.self.statuses = [];
       for (const st of sts) {
         if (c.target.hp > 0) putStatus(c, 'foe', st.id, st.turns ?? null);
       }

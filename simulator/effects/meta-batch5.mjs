@@ -1,5 +1,5 @@
 // 圣光灵神SP (13311) skill SideEffects: 承影 (38624), 圣堂之护 (29502), 诛魔破维阵 (38625), 神念净世斩 (38626).
-import {clearStageSign, hasStatUp} from './ops.mjs';
+import {clearFoeStatUps, clearStageSign, hasStatUp} from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
@@ -126,13 +126,17 @@ export function buildMetaBatch5(h) {
       return res.cleared > 0;
     }),
 
-    // 1963: 未击败对手则消除对手能力提升状态
-    1963: after((c) => {
-      if (c.target.hp <= 0) return false;
-      const ok = clearStageSign(c.target, 'up');
-      if (ok) c.log(`${c.target.name} 的能力提升状态被消除`);
-      return ok;
-    }),
+    // 1963: 未击败对手则消除对手能力提升状态 (§10 未击败对手时)
+    1963: {
+      hooks: ['afterAttack', 'unbeatenEnd'],
+      apply(c, a) {
+        if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 1963, a, 'noko');
+        if (!c.target || c.target.hp <= 0) return false;
+        const ok = clearFoeStatUps(c, c.target).changed;
+        if (ok) c.log(`${c.target.name} 的能力提升状态被消除`);
+        return ok;
+      },
+    },
 
     // 2605: 自身为神灵系时，此技能转化为神灵系且选择不受PP值限制；
     //       自身不为神灵系时，若己方神魂之器中的记录数大于1，则视为自身受到1次致死伤害

@@ -71,6 +71,8 @@ export const RULE_CHANNELS = Object.freeze({
   INTERCEPT_ATTACK_BLOCK: 'interceptAttackBlock',
   /** Synchronous reaction hooks fired when a fighter's positive stat stages are cleared or stolen. */
   ON_STAT_UP_CLEARED: 'onStatUpCleared',
+  /** Guards preventing positive stat stages from being cleared (e.g. 4840 Xingli, 4554 Xieyan). */
+  BLOCKS_CLEAR_STAT_UP: 'blocksClearStatUp',
   /** Skill-damage cap interceptors in Phase 8 CAP (covers both attack damage and attribute damage). */
   SKILL_DAMAGE_CAP: 'skillDamageCap',
   /** Synchronous defender reaction hooks fired after opponent completes a skill (attack or status, even if defender is controlled). */

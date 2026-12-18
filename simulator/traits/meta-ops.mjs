@@ -6,7 +6,9 @@ import {clearStageSign, applyChanneledDamage, clearMoveSlotsPp, addStage, STAT_K
 import {registerStayStateKeys, registerOnLeaveHandler, ensureSideStateObj, fighterSide} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['qiao:clearRoundAtk', 'qiao:lastCat', 'mark:qiaoFirst', 'mark:qiaoSamePrio']);
-import {STATUS_DEFS, applyStatus, applyStatusResult, hasOverclock, hasStatusImmunity} from '../statuses.mjs';
+import {STATUS_DEFS, applyStatus, applyStatusResult, hasOverclock, hasStatusImmunity,
+  clearStatuses,
+} from '../statuses.mjs';
 import {shentuLayers, nimingLayers, gainNimingLayers, huangguLayers, gainHuangguLayers} from '../effects/meta-batch1b.mjs';
 
 registerOnLeaveHandler('b1:huangguOnLeave', (f, switchCtx) => {
@@ -45,7 +47,7 @@ export function consumeGammaCritGuard(target, log, random) {
   if (!hasGammaCritGuard(target)) return false;
   target.traitState['gamma:critGuard'].a = 0;
   const hadStatus = (target.statuses?.length ?? 0) > 0;
-  target.statuses = [];
+  clearStatuses(target, { log, random });
   if (hadStatus) log?.(`${target.name} 抵挡致命一击并解除了自身全部异常状态`);
   applyStatus(target, 26, 3, log, undefined, false, random, {convert: true});
   return true;
@@ -220,7 +222,7 @@ export function installMetaPrimitives(PRIMITIVES) {
       st['buff:lingshenPower2'] = {k: 'turns', a: 1, p: 0, l: 2, b: ctx.state?.round ?? 0, e: 0};
       // 若持有神途之熠，解除异常并变身神灵系（type 223）
       if (shentuLayers(ctx.self) > 0) {
-        ctx.self.statuses = [];
+        clearStatuses(ctx.self, ctx);
         setFighterType(ctx.state, ctx.self, 223, {source: ctx.self, ignoreBlock: true, ignoreTypeLock: true});
         ctx.log(`${ctx.self.name} 携带神途之熠重生，解除异常并转化为神灵系`);
       }
@@ -442,7 +444,7 @@ export function installMetaPrimitives(PRIMITIVES) {
         for (const s of own) {
           if (STATUS_DEFS[s.id]) PRIMITIVES.inflict({op: 'inflict', target: 'foe', status: STATUS_DEFS[s.id].name, chance: 100}, ctx);
         }
-        ctx.self.statuses = [];
+        clearStatuses(ctx.self, ctx);
         ctx.log(`${ctx.self.name} 无法切换精灵，重触发登场效果并转移解除了自身异常状态`);
       }
       return true;

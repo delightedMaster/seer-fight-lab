@@ -25,7 +25,9 @@ import {
   isPvpBattle,
 } from '../kernel/index.mjs';
 import { applyOutgoingAmp, drainFrom } from '../effects/ops.mjs';
-import { STATUS_DEFS, applyStatus, engineStatusFromClient } from '../statuses.mjs';
+import { STATUS_DEFS, applyStatus, engineStatusFromClient,
+  clearStatuses,
+} from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { takeFoeUp } from '../effects/conditional-stage.mjs';
 
@@ -75,7 +77,7 @@ export function starSoulBlocksStatus(holder, statusId) {
 export function performStarQi(self, statusEndRound, log, random) {
   const st = ensureTraitState(self);
   if ((self.statuses?.length ?? 0) > 0) {
-    self.statuses = [];
+    clearStatuses(self, { round: statusEndRound, log, random });
     st['star:statusEndedRound'] = { k: 'mark', a: 1, p: 0, l: 0, b: statusEndRound, e: 0 };
     log?.(`${self.name} 星启解除自身异常状态`);
   }

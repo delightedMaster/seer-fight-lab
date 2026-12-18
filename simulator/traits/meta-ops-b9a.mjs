@@ -31,7 +31,9 @@ registerUncertaintyKind('sorenTurnStart', {
   },
   lifecycle: { tickTurns: false, clearOnSwitchOut: true },
 });
-import {STATUS_DEFS, applyStatus} from '../statuses.mjs';
+import {STATUS_DEFS, applyStatus,
+  ensureStatuses,
+} from '../statuses.mjs';
 import {hasLockStatUp} from '../effects/spec-op-handlers.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
@@ -195,7 +197,7 @@ export function applySuojieEntryHandoffs(state, side, ctx) {
     delete ss.pendingSuojieTransfer;
     if (f.hp > 0) {
       if (Array.isArray(pending.statuses) && pending.statuses.length > 0) {
-        if (!Array.isArray(f.statuses)) f.statuses = [];
+        ensureStatuses(f);
         for (const st of pending.statuses) {
           f.statuses = f.statuses.filter(s => s.id !== st.id);
           f.statuses.push({id: st.id, turns: st.turns ?? null});

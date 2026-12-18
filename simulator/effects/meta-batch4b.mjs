@@ -2,7 +2,7 @@
 // 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
-import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, devilCurseLayers, addDevilCurse} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, clearFoeStatUps, clearMoveSlotsPp, clearStageSign, addStage, devilCurseLayers, addDevilCurse, isBenchActive} from './ops.mjs';
 export {devilCurseLayers, addDevilCurse};
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
@@ -64,7 +64,7 @@ function ensureSideState(state, side) {
 
 export function isBenchHpLockedByWuxin(state) {
   if (!state) return false;
-  return [0, 1].some(s => (state.teams?.[s] || [state.fighters?.[s]]).some(m => m?.monsterId === 4500));
+  return [0, 1].some(s => (state.teams?.[s] || [state.fighters?.[s]]).some(m => m && !m.vanished && m.monsterId === 4500));
 }
 
 function statByClientCode(f, code) {
@@ -89,14 +89,14 @@ export function buildMetaBatch4B(h) {
       }
     }),
     1298: after((c) => {
-      const cleared = clearStageSign(c.target, 'up');
+      const cleared = clearFoeStatUps(c, c.target).changed;
       if (cleared) {
         c.log(`${c.target.name} 的能力提升被清除`);
         if (c.state?.teams && !isBenchHpLockedByWuxin(c.state)) {
           const foeSide = c.state.fighters.indexOf(c.target);
           if (foeSide >= 0) {
             const act = c.state.active?.[foeSide];
-            const bench = c.state.teams[foeSide].filter((m, k) => k !== act && m.hp > 0);
+            const bench = c.state.teams[foeSide].filter((m, k) => k !== act && isBenchActive(m));
             if (bench.length) {
               const victim = bench[Math.floor(c.random() * bench.length)];
               const cut = Math.floor(victim.maxHp / 4);
@@ -150,7 +150,7 @@ export function buildMetaBatch4B(h) {
           const act = c.state.active?.[foeSide];
           for (let k = 0; k < c.state.teams[foeSide].length; k++) {
             const m = c.state.teams[foeSide][k];
-            if (k !== act && m.hp > 1) m.hp = Math.max(1, m.hp - 100);
+            if (k !== act && isBenchActive(m) && m.hp > 1) m.hp = Math.max(1, m.hp - 100);
           }
         }
       }
@@ -163,7 +163,7 @@ export function buildMetaBatch4B(h) {
 
     // =================== 星光·艾欧丽娅 (4911) ===================
     1099: after((c, a) => {
-      if (clearStageSign(c.target, 'up')) grantImmuneStatusCharges(h, c, c.self, 1099, a[0]);
+      if (clearFoeStatUps(c, c.target).changed) grantImmuneStatusCharges(h, c, c.self, 1099, a[0]);
     }),
     1515: {
       hooks: ['outgoing', 'afterAttack'],
@@ -255,7 +255,7 @@ export function buildMetaBatch4B(h) {
       hooks: ['skillEffect'],
       apply(c, a) {
         const c1 = clearStageSign(c.self, 'up');
-        const c2 = clearStageSign(c.target, 'up');
+        const c2 = clearFoeStatUps(c, c.target).changed;
         if (c1 || c2) h.delayedAura(c, 1119, a[0], {op: 'priority', a: a[1]});
       },
     },
@@ -286,9 +286,12 @@ export function buildMetaBatch4B(h) {
         if (foeSide >= 0) ensureSideState(c.state, foeSide).nextFirstTurnBlockAtk = true;
       }
     }),
-    2105: after((c) => {
-      // 未击败对手则令对方场下阵亡的首位精灵消逝（含阵亡的衍生龙）
-      if (c.target.hp > 0 && c.state) {
+    2105: {
+      hooks: ['afterAttack', 'unbeatenEnd'],
+      apply(c, a) {
+        if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 2105, a, 'noko');
+        // 未击败对手则令对方场下阵亡的首位精灵消逝（含阵亡的衍生龙）
+        if (c.target.hp > 0 && c.state) {
         const foeSide = c.state.fighters.indexOf(c.target);
         if (foeSide >= 0) {
           const deadMate = c.state.teams?.[foeSide]?.find(m => m.hp <= 0 && !m.vanished);
@@ -306,8 +309,9 @@ export function buildMetaBatch4B(h) {
             }
           }
         }
-      }
-    }),
+        }
+      },
+    },
     2157: out((c) => {
       // id2157：将自身的防御/特防能力提升分别视为攻击/特攻能力提升：与自身已有强弱化相加，上限 +6
       const isSp = Number(c.move?.Category) === 2;

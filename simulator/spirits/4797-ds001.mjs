@@ -28,6 +28,7 @@ import {
   hasDs001ResonanceMatch,
   isDs001ComputeLimited,
 } from '../equipment/characteristics.mjs';
+import { clearStatuses } from '../statuses.mjs';
 
 const DS001_ID = 4797;
 
@@ -83,7 +84,7 @@ export function ds001TurnEnd(_node, ctx) {
   const chance = hasDs001Turbulence(ctx.self, ctx.state) ? 100 : 20;
   let anyHit = false;
   if (ctx.random() * 100 < chance) {
-    ctx.self.statuses = [];
+    clearStatuses(ctx.self, ctx);
     anyHit = true;
   }
   if (ctx.random() * 100 < chance) {
@@ -201,7 +202,7 @@ export const ds001_4797 = defineSpirit({
       apply(c) {
         if (c.hook === 'onUse') {
           if (c.self.statuses?.length) {
-            c.self.statuses = [];
+            clearStatuses(c.self, c);
             c.log(`${c.self.name} 使用技能解除了自身异常状态`);
           }
         } else if (c.hook === 'outgoing') {

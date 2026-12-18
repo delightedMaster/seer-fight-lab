@@ -9,9 +9,11 @@ import {
   STAT_KEYS,
   addStage,
   clearStageSign,
+  clearFoeStatUps,
   hasStatUp,
   applyOutgoingAmp,
   applyChanneledDamage,
+  breakShield,
   drainFrom,
 } from './ops.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
@@ -282,7 +284,7 @@ function createMetaBatch14Effects(h = null) {
           ss.nextFullHeal = true;
           c.log?.(`${c.self.name} 消除对手回合类效果，己方下只精灵出战时恢复全部体力`);
         }
-        if (!hasLockStatUp(c.target) && !xingliBlocksStatUpClear(c.target, c.state) && clearStageSign(c.target, 'up')) {
+        if (clearFoeStatUps(c, c.target).changed) {
           if (ss) ss.nextFullPp = true;
           c.log?.(`${c.self.name} 消除对手能力提升状态，己方下只精灵出战时恢复所有技能 PP`);
         }
@@ -444,8 +446,8 @@ function createMetaBatch14Effects(h = null) {
       if (!c.self || !c.target) return false;
       const [basePct, threshold, highPct] = a;
       const total = (c.self.shield ?? 0) + (c.target.shield ?? 0);
-      c.self.shield = 0;
-      c.target.shield = 0;
+      breakShield(c.self, c.target, c);
+      breakShield(c.target, c.self, c);
       if (total <= 0 || c.target.hp <= 0) return total > 0;
       const pct = total > threshold ? highPct : basePct;
       const amt = Math.floor((total * pct) / 100);
@@ -488,7 +490,7 @@ function createMetaBatch14Effects(h = null) {
       if (!c.self || !c.target || c.target.hp <= 0) return false;
       const [capTurns, capAmt, healTurns, healPct] = a;
       if (hasStatUp(c.target)) {
-        if (!hasLockStatUp(c.target) && !xingliBlocksStatUpClear(c.target, c.state) && clearStageSign(c.target, 'up')) {
+        if (clearFoeStatUps(c, c.target).changed) {
           grantTurnSafe(h, c.target, 1897, capTurns, {
             bind: 'foe',
             spec: {op: 'foeAtkTurnCap', cap: capAmt},

@@ -280,7 +280,7 @@ export function yingzhengTurnStart(self, foe, ctx, skill) {
     if (foe) {
       if (!Array.isArray(foe.effects)) foe.effects = [];
       foe.effects.push({
-        id: 1678, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'foe', spec: { op: 'switchBlock' },
+        id: 1678, kind: 'turn', turns: 2, delay: 1, hits: null, shield: null, bind: 'foe', spec: { op: 'switchBlock' },
       });
     }
     if (!ts.yingzhengJunlinUsedThisEntry) {

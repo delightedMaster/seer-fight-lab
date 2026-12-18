@@ -13,7 +13,10 @@
 import {
   defineSpirit,
   registerSpiritPlugin,
+  registerStayStateKeys,
 } from '../kernel/index.mjs';
+
+registerStayStateKeys(['flag:gaiaActed']);
 import { applyChanneledDamage } from '../effects/ops.mjs';
 import { STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient } from '../statuses.mjs';
 import { STATUS_LISTS } from '../effects/conditional-status.mjs';

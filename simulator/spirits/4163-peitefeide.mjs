@@ -30,6 +30,7 @@ import {
 import {
   applyStatusResult,
   engineStatusFromClient,
+  clearStatuses,
 } from '../statuses.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
 
@@ -200,7 +201,7 @@ export const peitefeide4163 = defineSpirit({
       const { self } = ctx;
       if (!self || !isPvpBattle(ctx)) return false;
       if (!hasStatUp(self) && (self.statuses?.length ?? 0) > 0) {
-        self.statuses.length = 0;
+        clearStatuses(self, ctx);
         return true;
       }
       return false;

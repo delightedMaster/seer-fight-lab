@@ -20,12 +20,15 @@ import {
   STAT_KEYS,
   applyChanneledDamage,
   applyChanneledDamageResult,
+  breakShield,
+  clearFoeStatUps,
   clearStageSign,
 } from '../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
 import {
   applyStatus,
   applyStatusResult,
+  clearStatuses,
   finalizeStatusChance,
 } from '../statuses.mjs';
 
@@ -192,7 +195,7 @@ export function resolveChenlvTurnEnd(state, makeCtx) {
     if (!self || !foe || foe.hp <= 0) continue;
     const ctx = makeCtx(self, foe);
     ctx.clearRound?.(foe);
-    clearStageSign(foe, 'up');
+    clearFoeStatUps(ctx, foe);
     if (!ctx.blocksStatus?.(foe, PARALYSIS)) applyStatusResult(foe, PARALYSIS, null, ctx.log, self, ctx.random);
     ctx.log(`辰律生效：消除 ${foe.name} 的回合类效果与能力提升并令其麻痹`);
     resolved++;
@@ -362,7 +365,7 @@ export const leiyi4946Plugin = defineSpirit({
           if ((ctx.foe.shield ?? 0) > 0) {
             const sh = ctx.foe.shield;
             ctx.foe.shieldLostThisRound = (ctx.foe.shieldLostThisRound ?? 0) + sh;
-            ctx.foe.shield = 0;
+            breakShield(ctx.foe, ctx.self, ctx);
             ctx.log?.(`${ctx.foe.name} 的护盾被消除（${sh} 点）`);
           }
         }
@@ -389,7 +392,7 @@ export const leiyi4946Plugin = defineSpirit({
       // 雷辰（effectDes 444）：点亮四颗雷辰时，“ㄣ”形 -> 回合结束后解除异常与能力下降并进入 3 回合觉醒状态；否则回满体力并重置雷辰进度
       if (ownLeichen(ctx.self) < 4) return false;
       if (leichenShaped(ctx.self)) {
-        ctx.self.statuses = [];
+        clearStatuses(ctx.self, ctx);
         clearStageSign(ctx.self, 'down', { ignoreLock: true });
         st['leiyi:awaken'] = { k: 'counter', a: 1, p: 0, l: 3, b: ctx.state?.round ?? 0, e: 0 };
         ctx.log(`${ctx.self.name} 四颗雷辰呈“ㄣ”形相连，解除异常与能力下降并进入 3 回合觉醒状态！`);

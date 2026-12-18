@@ -11,6 +11,7 @@ import {
   setStatusAttemptObserver,
   tickStatusesOnOpponentActionStart,
   tickStatusDurations,
+  ensureStatuses,
 } from './statuses.mjs';
 import { parseEffects } from './effects/validation.mjs';
 import {
@@ -23,6 +24,7 @@ import {
   statusMoveBlockedByAura,
   attackMoveBlockedByAura,
   clearPendingEffects,
+  resolvePendingUnbeatenSkillEffects,
 } from './effects/registry.mjs';
 import { consumeNextSkillPriorityBonus } from './effects/meta-batch10b.mjs';
 import { resolveObservedZeroDamageBlock } from './damage-pipeline.mjs';
@@ -430,7 +432,7 @@ export function createObservedEngine(deps) {
     for (const f of fs) {
       if (!f) continue;
       if (!Array.isArray(f.effects)) f.effects = [];
-      if (!Array.isArray(f.statuses)) f.statuses = [];
+      ensureStatuses(f);
       ensureGuardFields(f);
       f.turnsOnField = (f.turnsOnField ?? 0) + 1;
     }
@@ -1049,6 +1051,11 @@ export function createObservedEngine(deps) {
     tickUncertainties(state);
     syncShenhunStatusFlags(state);
     resolvePendingNotKoStatDrops(state, fs, fs, makeObsCtx, noopLog);
+    for (let s = 0; s < 2; s++) {
+      if (fs[s]?.hp > 0 && (fs[s].effects || []).some((e) => e.kind === 'pending' && e.spec?.op === 'unbeatenSkillEffect')) {
+        resolvePendingUnbeatenSkillEffects(fs[s], fs[1 - s], makeObsCtx(fs[s], fs[1 - s], { side: s }));
+      }
+    }
     clearPendingEffects(fs);
     emitPhase?.('afterRoundTick');
     // Keep authoritative end-of-turn stages/HP if snapshots were supplied (live hydration mode).

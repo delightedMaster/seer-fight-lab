@@ -26,7 +26,9 @@ import {
   applyChanneledDamage,
   applyOutgoingAmp,
 } from '../effects/ops.mjs';
-import { engineStatusFromClient } from '../statuses.mjs';
+import { engineStatusFromClient,
+  clearStatuses,
+} from '../statuses.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
 
 const GUANGTANG_ID = 3577;
@@ -253,7 +255,7 @@ export const guangtang3577 = defineSpirit({
       const ts = self.traitState;
       const round = ctx.state?.round ?? 0;
       if (ts?.gtBlessArmedRound === round) {
-        self.statuses = [];
+        clearStatuses(self, ctx);
         ts.gtBlessAtkHits = 3;
         delete ts.gtBlessArmedRound;
         ctx.log?.(`${self.name} 圣光庇佑战阶结束结算：解除自身全部异常状态，下 3 次攻击伤害提升 150%`);

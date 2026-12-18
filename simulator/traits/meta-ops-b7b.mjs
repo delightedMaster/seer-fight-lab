@@ -1,10 +1,10 @@
 // Meta Batch 7B soul primitives: 黄月英 (4971 / effectIcon:2172).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
-import {hasStatUp, hasStatDown, clearStageSign, typeComponents} from '../effects/ops.mjs';
+import {hasStatUp, hasStatDown, clearStageSign, typeComponents, breakShield} from '../effects/ops.mjs';
 import {registerStayStateKeys, fighterSide as findSide} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['yueying:dongtianji', 'yueying:biantianji', 'yueying:xuntianji']);
-import {STATUS_DEFS} from '../statuses.mjs';
+import {STATUS_DEFS, clearStatuses} from '../statuses.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -136,7 +136,7 @@ export function installMetaB7BPrimitives(PRIMITIVES) {
       if (clearStageSign(foe, 'up')) catsCleared++;
       if ((foe.shield ?? 0) > 0) {
         foe.shieldLostThisRound = (foe.shieldLostThisRound ?? 0) + foe.shield;
-        foe.shield = 0;
+        breakShield(foe, ctx.self, ctx);
         catsCleared++;
       }
       if ((foe.barrier ?? 0) > 0) {
@@ -145,7 +145,7 @@ export function installMetaB7BPrimitives(PRIMITIVES) {
         catsCleared++;
       }
       if ((foe.statuses?.length ?? 0) > 0) {
-        foe.statuses = [];
+        clearStatuses(foe, ctx);
         catsCleared++;
       }
       if (catsCleared > 0) {

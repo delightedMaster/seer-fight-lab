@@ -3,7 +3,7 @@
 // 834, 67, 1395, 869, 810,
 // 1794, 1441, 1762, 1348, 2255, 1185, 1212, 1139,
 // 34, 479, 785, 1394, 1400, 2395, 1978, 2393, 2388, 2394, 1393.
-import {clearStageSign, clearMoveSlotsPp, typeComponents} from './ops.mjs';
+import {clearStageSign, clearMoveSlotsPp, typeComponents, breakShield} from './ops.mjs';
 import {engineStatusFromClient, STATUS_DEFS, CLIENT_STATUS_NAMES} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
@@ -151,7 +151,7 @@ export function buildMetaBatch7A(h) {
       const shield = c.self.shield ?? 0;
       if (shield <= 0 || a[0] <= 0) return false;
       c.self.shieldLostThisRound = (c.self.shieldLostThisRound ?? 0) + shield;
-      c.self.shield = 0;
+      breakShield(c.self, c.target, c);
       c.log(`${c.self.name} 消耗全部 ${shield} 点护盾`);
       const count = Math.floor(shield / a[0]);
       if (count > 0 && c.target.hp > 0) {

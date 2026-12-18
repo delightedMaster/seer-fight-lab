@@ -3,10 +3,11 @@ import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {clearStagesDetailed, copyStages} from '../kernel/stage-pipeline.mjs';
 import {
-  STAT_KEYS, applyOutgoingAmp, clearStageSign, hasStatUp, addStage, drainFrom,
+  STAT_KEYS, applyOutgoingAmp, clearFoeStatUps, clearStageSign, hasStatUp, addStage, drainFrom, isBenchActive, registerShieldBreakHandler, breakShield,
 } from './ops.mjs';
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient,
+  clearStatuses,
 } from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseFoeUp, clearSelfDown} from './conditional-stage.mjs';
@@ -170,6 +171,8 @@ export function procShieldBreakAuras(fighter, foe, ctx) {
   return fired;
 }
 
+registerShieldBreakHandler(procShieldBreakAuras);
+
 export function buildMetaBatch1B(h, {clearedRound}) {
   const defs = new Map();
   const def = (id, label, hooks, apply, extra = {}) => defs.set(id, {hooks, label, apply, ...extra});
@@ -194,7 +197,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
       c.log(`${c.self.name} 双倍反转成功，下回合先制+${a[0]}`);
       return true;
     }
-    if (clearStageSign(c.target, 'up')) {
+    if (clearFoeStatUps(c, c.target).changed) {
       c.log(`${c.target.name} 反转失败，能力提升被消除`);
       return true;
     }
@@ -216,7 +219,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   def(1017, '消耗自身所有护盾值造成等量固定伤害', ['afterAttack'], (c) => {
     const amt = c.self.shield ?? 0;
     if (!(amt > 0)) return false;
-    c.self.shield = 0;
+    breakShield(c.self, c.target, c, { triggerBreak: false });
     const dealt = h.hurt(c, c.target, {fixed: amt}, 'fixed');
     c.log(`${c.self.name} 消耗全部 ${amt} 点护盾，造成 ${dealt} 点固定伤害`);
     procShieldBreakAuras(c.self, c.target, c);
@@ -309,7 +312,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     const mult = anyStatus ? 2 : 1;
     let changed = h.buffAll(c, a[0] * mult, c.self);
     if (anyStatus && c.self.statuses?.length) {
-      c.self.statuses = [];
+      clearStatuses(c.self, c);
       c.log(`${c.self.name} 解除了自身全部异常状态`);
       changed = true;
     }
@@ -322,10 +325,12 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(2612, '消除双方能力提升与下降，每消除项附加固定伤害', ['afterAttack'], (c, a) => {
     let count = 0;
-    for (const f of [c.self, c.target]) {
-      const res = clearStagesDetailed(f, 'both', { ignoreLock: true, trackClearedCount: false });
-      count += res.clearedKeys.length;
-    }
+    const selfRes = clearStagesDetailed(c.self, 'both', { ignoreLock: false, trackClearedCount: false });
+    count += selfRes.clearedKeys.length;
+    const foeUp = clearFoeStatUps(c, c.target);
+    count += foeUp.count;
+    const foeDown = clearStagesDetailed(c.target, 'down', { ignoreLock: false, trackClearedCount: false });
+    count += foeDown.clearedKeys.length;
     if (!count) return false;
     const fixed = Math.floor(count / Math.max(1, a[0])) * a[1];
     const dealt = fixed > 0 ? h.hurt(c, c.target, {fixed}, 'fixed') : 0;
@@ -333,14 +338,15 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     return true;
   });
 
-  def(1307, '未击败对手则回复己方所有不在场精灵体力', ['afterAttack'], (c, a) => {
+  def(1307, '未击败对手则回复己方所有不在场精灵体力', ['afterAttack', 'unbeatenEnd'], (c, a) => {
+    if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 1307, a, 'noko');
     if (c.target.hp <= 0) return false;
     let healedCount = 0;
     const side = c.side ?? c.state?.fighters?.indexOf(c.self);
     const team = side >= 0 ? c.state?.teams?.[side] : null;
     if (Array.isArray(team)) {
       for (const mate of team) {
-        if (!mate || mate === c.self || mate.hp <= 0) continue;
+        if (!isBenchActive(mate) || mate === c.self) continue;
         const before = mate.hp;
         mate.hp = Math.min(mate.maxHp, mate.hp + a[0]);
         if (mate.hp > before) healedCount++;
@@ -357,7 +363,8 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(523, '攻击结束时改变自身能力等级', ['afterAttack'], (c, a) => h.applyStageVector(c, c.self, a.slice(0, 6)));
 
-  def(1128, '击败对手则令对手下N次攻击技能无效', ['afterAttack'], (c, a) => {
+  def(1128, '击败对手则令对手下N次攻击技能无效', ['afterAttack', 'unbeatenEnd'], (c, a) => {
+    if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 1128, a, 'ko');
     if (!(c.targetHpBefore > 0 && c.target.hp <= 0)) return false;
     h.grantTurn(c.self, 1128, null, {countBased: true, spec: {op: 'blockAttack', chance: 100, actsOn: 'foe', left: a[0]}});
     c.log(`击败对手，对方下 ${a[0]} 次攻击技能无效`);
@@ -468,7 +475,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(2332, '解除自身异常状态，成功则下N回合对手无法主动切换精灵', ['afterAttack'], (c, a) => {
     if (!c.self.statuses?.length) return false;
-    c.self.statuses = [];
+    clearStatuses(c.self, c);
     c.log(`${c.self.name} 解除了自身全部异常状态`);
     h.delayedAura(c, 2332, a[0], {op: 'switchBlock'}, c.target);
     return true;
@@ -541,7 +548,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
 
   def(2334, '打出致命一击时下N回合免疫受到的攻击', ['afterAttack'], (c, a) => {
     if (!c.crit) return false;
-    c.grantAttackImmune(c.self, {turns: a[0]});
+    c.grantAttackImmune(c.self, {turns: a[0] + 1});
     return true;
   });
 

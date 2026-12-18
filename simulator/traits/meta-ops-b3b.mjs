@@ -1,7 +1,9 @@
 // Meta BP Batch 3B soul primitives: 帝皇之戎 (2149), 薇尔诗 (2098). (4946 万霆神律·雷伊 migrated to spirits/4946-leiyi.mjs)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {applyChanneledDamage, applyOutgoingAmp} from '../effects/ops.mjs';
-import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult} from '../statuses.mjs';
+import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult,
+  clearStatuses,
+} from '../statuses.mjs';
 import {STATUS_LISTS} from '../effects/conditional-status.mjs';
 import {dihuangRole, hasTao, lianzhuLayers, isOffFieldTargetBlocked} from '../effects/meta-batch3b.mjs';
 
@@ -175,8 +177,8 @@ export function installMetaB3BPrimitives(PRIMITIVES) {
       }
       // 帝皇之御担任副位（即主位为钺=0且副位未空缺）时：登场解除双方异常、2 回合免控、全技能先制+2
       if (dihuangRole(ctx.self) === 0 && st['dihuang:subDead']?.a !== 1) {
-        ctx.self.statuses = [];
-        if (ctx.foe) ctx.foe.statuses = [];
+        clearStatuses(ctx.self, ctx);
+        if (ctx.foe) clearStatuses(ctx.foe, ctx);
         ctx.self.effects.push({id: 48, kind: 'round', turns: 2, hits: null, shield: null, bind: 'self'});
         ctx.self.effects.push({id: 2149, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'priority', a: 2}});
         ctx.log(`${ctx.self.name} 副位帝皇之御触发：解除双方异常、2 回合免控且先制+2`);

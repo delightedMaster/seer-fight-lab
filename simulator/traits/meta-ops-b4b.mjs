@@ -4,7 +4,9 @@ import {RULE_CHANNELS, registerRule, queryRuleAny} from '../kernel/rule-center.m
 import {BATTLE_EVENTS, emitBattleEvent} from '../kernel/event-center.mjs';
 import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clearStageSign, addStage, STAT_KEYS, replenishGuards} from '../effects/ops.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
-import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
+import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated,
+  clearStatuses,
+} from '../statuses.mjs';
 import {liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
 import {grantTeamStatusImmune} from '../effects/meta-batch1.mjs';
 
@@ -388,7 +390,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
         ctx.self.effects.push({id: 849, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'lockRound'}});
       }
       if (ctx.foe && (ctx.foe.teamAlive ?? 1) === 1) {
-        ctx.foe.effects.push({id: 849, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul', spec: {op: 'healReduce', pct: 100}});
+        ctx.foe.effects.push({id: 849, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul', spec: {op: 'healBlock'}});
       }
       return true;
     },
@@ -420,14 +422,14 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       st['aiou:duel'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
       st['aiou:2505used'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
       if (ctx.self.statuses?.length) {
-        ctx.self.statuses = [];
+        clearStatuses(ctx.self, ctx);
         ctx.log?.(`${ctx.self.name} 进入「骑士决斗」，解除自身异常状态`);
       }
       if (ctx.foe) {
         const fst = ensureTs(ctx.foe);
         fst['aiou:duel'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
         if (ctx.foe.statuses?.length) {
-          ctx.foe.statuses = [];
+          clearStatuses(ctx.foe, ctx);
           ctx.log?.(`${ctx.foe.name} 进入「骑士决斗」，解除自身异常状态`);
         }
         // 进入骑士决斗时，对手下次使用的技能转化为其的第五技能（双方互挂）

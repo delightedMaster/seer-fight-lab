@@ -736,7 +736,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
   // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
   // 33 消强日志移至初伤后、受击前；1180/1220 吸强消强迁至 skillEffect。
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'af27c3fa211ab9548187c9adb6b4836e8f42ea9d0ccf6004d5314cdc7923c18b');
+  // Updated 2026-12-18 (M3-A SYS-05): SE#3 解除自身能力下降移至 skillEffect（早于红伤）。
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '5465fa234c33e339ec5b380b665029d40f5ae909b0a596448f4bd626a3ada7f5');
 });
 });
 
@@ -800,7 +801,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
   // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
   // 33 消强日志移至初伤后、受击前。
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '903ce3e6e7360f1517bb7fed7f6f757576962a7003a707be29a267c92c0070cd');
+  // Updated 2026-12-18 (M3-A SYS-05): SE#3 解除自身能力下降移至 skillEffect（早于红伤）。
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'a253d59aa39f85f448b969b0f065a4f733e0d2b7364e80f2a084f5e7269505d0');
 });
 
 test('秒杀: 36 kills on a landed hit at 100%, never at 0%', () => {

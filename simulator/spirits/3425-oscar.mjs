@@ -22,7 +22,7 @@ import {
   registerUncertaintyKind,
   rollUncertaintyBranch,
 } from '../kernel/index.mjs';
-import { clearStageSign } from '../effects/ops.mjs';
+import { clearFoeStatUps, clearStageSign } from '../effects/ops.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 
@@ -264,7 +264,7 @@ export const oscar3425 = defineSpirit({
     2558: {
       shape: 'DDD',
       skillEffect(c, a) {
-        if (clearStageSign(c.target, 'up')) {
+        if (clearFoeStatUps(c, c.target).changed) {
           for (const idx of a) {
             const sid = eng(idx);
             if (sid) putStatus(c, 'foe', sid, null);

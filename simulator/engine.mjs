@@ -8,13 +8,14 @@ import {
 import {normalizeResistance, applyDamageResistance, effectiveCritResist} from './resistance.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
-  STATUS_DEFS, engineStatusFromClient, isControlled, blocksFifthSkill, hasSwitchBlockStatus, hasControlImmunity, hasOverclock, hasSubjugated, hasXingzhe, hasDili, hasLeijie, applyStatus, applyStatusResult, clearStatus,
+  STATUS_DEFS, engineStatusFromClient, isControlled, blocksFifthSkill, hasSwitchBlockStatus, hasControlImmunity, hasOverclock, hasSubjugated, hasXingzhe, hasDili, hasLeijie, applyStatus, applyStatusResult, clearStatus, resetStatuses,
   tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
   blindCancelsAttack, shishenCancelsStatusMove, registerStatusDrainHandler,
+  ensureStatuses,
 } from './statuses.mjs';
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, hasStatUp, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage} from './effects/ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, hasStatUp, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage, resetShield, isBenchActive} from './effects/ops.mjs';
 import {resetStages, setStage} from './kernel/stage-pipeline.mjs';
 import {setFighterType, revertFighterType, tickShentuTypeDecay} from './kernel/type-pipeline.mjs';
 import {resolveRoundPrioritiesPipeline} from './kernel/priority-pipeline.mjs';
@@ -29,7 +30,7 @@ import {
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects,
   skillHitCount, turnEffectLabel, effectsHaveHook,
   statusMoveBlockedByAura, attackMoveBlockedByAura, procTriggers,
-  consumeOutgoingAuraCharges, clearPendingEffects,
+  consumeOutgoingAuraCharges, clearPendingEffects, resolvePendingUnbeatenSkillEffects,
   gemPowerBonus, gemAccuracyModifier,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
@@ -572,7 +573,7 @@ export function tickRoundEffects(fighters, log) {
 }
 
 function ensureGuardFields(fighter) {
-  if (fighter.shield == null) fighter.shield = 0;
+  if (fighter.shield == null) resetShield(fighter);
   if (fighter.barrier == null) fighter.barrier = 0;
   if (fighter.attackImmuneHits == null) fighter.attackImmuneHits = 0;
   if (fighter.attackImmuneTurns == null) fighter.attackImmuneTurns = 0;
@@ -641,7 +642,7 @@ export function clearShieldBarrier(fighter, log, label = '护盾与护罩') {
   const cleared = {shield: fighter.shield, barrier: fighter.barrier};
   fighter.shieldLostThisRound = (fighter.shieldLostThisRound ?? 0) + cleared.shield;
   fighter.barrierLostThisRound = (fighter.barrierLostThisRound ?? 0) + cleared.barrier;
-  fighter.shield = 0;
+  resetShield(fighter);
   fighter.barrier = 0;
   if (had) log(`${fighter.name} 的${label}被消除（护盾 ${cleared.shield} / 护罩 ${cleared.barrier}）`);
   else log(`${fighter.name} 没有可消除的护盾或护罩`);
@@ -1693,9 +1694,9 @@ export function syncTeamCounts(state) {
 }
 function resetFighterOnSwitchOut(f, switchCtx = null) {
   resetStages(f);
-  f.statuses = [];
+  resetStatuses(f);
   f.effects = (f.effects || []).filter(e => e.persistAcrossSwitch);
-  f.shield = 0;
+  resetShield(f);
   f.barrier = 0;
   f.attackImmuneHits = 0;
   f.attackImmuneTurns = 0;
@@ -2370,8 +2371,10 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     onClearPpKeep:(tgt, sl)=>applyJinWuxingPpKeep(state, tgt, sl, log),
     addShield:(f,n)=>addShield(f,n,log), addBarrier:(f,n)=>addBarrier(f,n,log),
     clearShieldBarrier:f=>{
+      const beforeS = f.shield ?? 0;
       const beforeB = f.barrier ?? 0;
       const res = clearShieldBarrier(f,log);
+      if (beforeS > 0 && f.shield === 0) procShieldBreakAuras(f, peerOf(f), effectContext(state, log, damage, f, peerOf(f), {}));
       if (beforeB > 0 && f.barrier === 0) procBarrierBreakAuras(f, peerOf(f), log);
       return res;
     },
@@ -2405,7 +2408,8 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       }
       return res;
     },
-    blocksClearStatUp:victim=>xieyanBlocksClearOnFoeNoSkill(victim, peerOf(victim), state, log),
+    blocksClearStatUp:victim=>xieyanBlocksClearOnFoeNoSkill(victim, peerOf(victim), state, log)
+      || queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, {victim, target: victim, attacker: peerOf(victim), state}),
     describeRound:describeRoundEffect,
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
     canStage:(who,delta)=>canStageForFighter(state, who, delta, { self, target }),
@@ -2429,7 +2433,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
         const jinzuBlock = id === 28 && !ss?.jinzuVanished && (ss?.jinzuAlive === true || (victim.monsterId === 4186 && victim.traitState?.['qiao:jinzu']?.a === 0));
         const xuanyuanBlock = id === 6 && !ss?.xuanyuanVanished && (ss?.xuanyuanAlive === true || (victim.monsterId === 4186 && victim.traitState?.['qiao:xuanyuan']?.a === 0));
         if (jinzuBlock || xuanyuanBlock) {
-          victim.effects.push({id: 2028, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'immuneControl'}});
+          victim.effects.push({id: 48, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'immuneStatus'}});
           return true;
         }
       }
@@ -2606,7 +2610,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   syncShenhunStatusFlags(state);
   for (const f of fs) {
     if (!Array.isArray(f.effects)) f.effects = [];
-    if (!Array.isArray(f.statuses)) f.statuses = [];
+    ensureStatuses(f);
     ensureGuardFields(f);
     f.shieldLostLastRound = f.shieldLostThisRound ?? 0;
     f.shieldLostThisRound = 0;
@@ -4396,6 +4400,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       const hasPendingNotKo = (f.effects || []).some(e => e.kind === 'pending' && (e.spec?.op === 'notKoStatDownOrSwitchBlock' || e.spec?.op === 'notKoStatusOrAllStatUp'));
       if (hasPendingNotKo) {
         resolvePendingNotKoStatDrops(state, fs, [f], (holder, other, extra) => effectContext(state, log, damage, holder, other, extra, data), log);
+      }
+      if (fSide >= 0 && (f.effects || []).some(e => e.kind === 'pending' && e.spec?.op === 'unbeatenSkillEffect')) {
+        resolvePendingUnbeatenSkillEffects(f, fs[1 - fSide], effectContext(state, log, damage, f, fs[1 - fSide], {side: fSide}, data));
       }
       if (fSide >= 0 && f.traits?.length) {
         emit('unbeatenEnd', effectContext(state, log, damage, f, fs[1 - fSide], {}), f.traits);

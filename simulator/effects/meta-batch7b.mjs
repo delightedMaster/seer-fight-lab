@@ -4,6 +4,7 @@ import {STAT_KEYS, clearStageSign, hasStatDown} from './ops.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {addDongtianji, convertDongtianjiToBiantianji, getBiantianjiTurns, isHighestPpAttackMove} from '../traits/meta-ops-b7b.mjs';
 import {setFighterType} from '../kernel/type-pipeline.mjs';
+import { clearStatuses } from '../statuses.mjs';
 
 export const META_BATCH7B_SHAPES = {
   // 黄月英 (4971)
@@ -87,7 +88,7 @@ export function buildMetaBatch7B(h) {
     2482: after((c, a) => {
       const cnt = c.self.statuses?.length ?? 0;
       if (cnt <= 0) return false;
-      c.self.statuses = [];
+      clearStatuses(c.self, c);
       const steps = Math.floor(cnt / Math.max(1, a[0]));
       const amt = Math.floor((c.self.maxHp * (steps * a[1])) / 100);
       const gained = amt > 0 ? h.skillHeal(c, c.self, amt) : 0;

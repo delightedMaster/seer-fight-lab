@@ -21,8 +21,11 @@ import {
   RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
+  registerStayStateKeys,
   ensureTraitState,
 } from '../kernel/index.mjs';
+
+registerStayStateKeys(['used:2504']);
 import {
   hasStatUp,
   applyOutgoingAmp,
@@ -32,6 +35,7 @@ import {
   engineStatusFromClient,
   reduceStatusTurns,
   applyStatusResult,
+  clearStatuses,
 } from '../statuses.mjs';
 import {
   putStatus,
@@ -221,7 +225,7 @@ export const keerhuode3432 = defineSpirit({
         const foeCount = foe.statuses?.length ?? 0;
         if (selfCount !== foeCount && selfCount > 0) {
           const cleared = selfCount;
-          self.statuses = [];
+          clearStatuses(self, ctx);
           const moonTurns = cleared * 2;
           const existing = (foe.effects || []).find((e) => e.spec?.op === 'moonNight');
           if (existing) {

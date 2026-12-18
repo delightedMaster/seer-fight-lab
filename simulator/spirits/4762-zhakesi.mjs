@@ -21,6 +21,7 @@ import {
 } from '../kernel/index.mjs';
 import {
   applyOutgoingAmp,
+  clearFoeStatUps,
   clearStageSign,
   replenishGuards,
   devilCurseLayers,
@@ -168,7 +169,7 @@ export const zhakesiPlugin = defineSpirit({
       if (!isPvpBattle(ctx.state) || ctx.self.hp <= 0 || !ctx.foe) return false;
       if (ctx.self.hp >= ctx.self.maxHp) {
         ctx.clearRound?.(ctx.foe);
-        clearStageSign(ctx.foe, 'up');
+        clearFoeStatUps(ctx, ctx.foe);
       } else {
         const half = Math.floor((ctx.self.maxHp - ctx.self.hp) * 0.5);
         if (half > 0) replenishGuards(ctx, 1973, half, half);

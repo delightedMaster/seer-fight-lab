@@ -8,7 +8,9 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 registerStayStateKeys([
   'sate:dust', 'sate:lastFoeCat', 'sate:imm1', 'sate:highHpCapRound', 'sate:lowHpPrioRound', 'sate:gainDustBpeRound',
 ]);
-import {applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult,
+  clearStatuses,
+} from '../statuses.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -444,7 +446,7 @@ export function triggerXieyanAnnihilate(self, target, maxTimes, ctx) {
     if (target.hp > 0) {
       if (!Array.isArray(target.effects)) target.effects = [];
       target.effects = target.effects.filter(
-        e => !(e.id === 1764 && (e.spec?.op === 'immobilize' || e.spec?.op === 'healBlock')),
+        e => !(e.id === 1764 && (e.spec?.op === 'immobilize' || e.spec?.op === 'healReduce' || e.spec?.op === 'healBlock')),
       );
       target.effects.push({
         id: 1764, kind: 'turn', turns: 1, hits: null, shield: null,
@@ -452,7 +454,7 @@ export function triggerXieyanAnnihilate(self, target, maxTimes, ctx) {
       });
       target.effects.push({
         id: 1764, kind: 'turn', turns: 1, hits: null, shield: null,
-        bind: 'target', origin: 'soul', spec: {op: 'healBlock'},
+        bind: 'target', origin: 'soul', spec: {op: 'healReduce', pct: 100},
       });
     }
     ctx?.log?.(`${self?.name ?? '圣谕邪魇'} 触发第 ${triggered} 次「湮灭」：对 ${target.name} 造成 ${dealt} 点真实伤害，当回合无法行动且禁疗`);
@@ -617,7 +619,7 @@ export function installMetaB9BPrimitives(PRIMITIVES) {
       const fifthType = fifthMove?.Type ?? self.type;
       const effFifthToSelf = calcEffectiveness(fifthType, self.type, data, ctx);
       if (effSelfToFoe > effFifthToSelf && hasAbnormal(self)) {
-        self.statuses = [];
+        clearStatuses(self, ctx);
         ctx.log?.(`${self.name} 对对手克制系数（${effSelfToFoe}）> 第五对自身克制系数（${effFifthToSelf}），清除自身全部异常状态`);
       }
       return true;

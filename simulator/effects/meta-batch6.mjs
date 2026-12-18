@@ -2,7 +2,7 @@
 // 736, 789, 1203, 1289, 1347, 1414, 1431, 1485, 1558, 1665, 1784, 1909, 1932, 2195, 2222,
 // 2319, 2342, 2345, 2350, 2353, 2358, 2359, 2360, 2361, 2365, 2380, 2427, 2428, 2429, 2488, 2492, 2498.
 import {
-  STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp, hasStatDown, clearMoveSlotsPp,
+  STAT_KEYS, applyOutgoingAmp, breakShield, clearFoeStatUps, clearStageSign, addStage, hasStatUp, hasStatDown, clearMoveSlotsPp,
 } from './ops.mjs';
 import {reverseStatUps} from '../kernel/stage-pipeline.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
@@ -170,14 +170,18 @@ export function buildMetaBatch6(h) {
     // =================== 薇尔诗 (4000) ===================
     1347: after((c, a) => {
       if (!hasStatUp(c.target)) return;
-      const rev = reverseStatUps(c, c.target, { respectLock: false });
+      if (c.blocksClearStatUp?.(c.target)) {
+        c.log(`${c.target.name} 的能力提升受到保护，无法被反转或消除`);
+        return;
+      }
+      const rev = reverseStatUps(c, c.target, { respectLock: true });
       if (rev.changed) {
         c.log(`${c.self.name} 反转了 ${c.target.name} 的能力提升状态`);
         const sid = eng(a[0]);
         if (sid) putStatus(c, 'foe', sid, null);
         return;
       }
-      if (clearStageSign(c.target, 'up')) {
+      if (clearFoeStatUps(c, c.target).changed) {
         c.log(`${c.self.name} 反转失败，改为消除 ${c.target.name} 的能力提升状态`);
       }
     }),
@@ -193,9 +197,9 @@ export function buildMetaBatch6(h) {
     2492: after((c, a) => {
       const shieldCleared = (c.self.shield ?? 0) + (c.target.shield ?? 0);
       const barrierCleared = (c.self.barrier ?? 0) + (c.target.barrier ?? 0);
-      c.self.shield = 0;
+      breakShield(c.self, c.target, c);
       c.self.barrier = 0;
-      c.target.shield = 0;
+      breakShield(c.target, c.self, c);
       c.target.barrier = 0;
       if (shieldCleared === barrierCleared && c.target.hp > 0) {
         h.grantTurn(c.target, 2492, a[0], {spec: {op: 'switchBlock'}});
@@ -261,11 +265,11 @@ export function buildMetaBatch6(h) {
       let clearedAny = false;
       if (clearStageSign(c.self, 'up')) clearedAny = true;
       if (clearStageSign(c.self, 'down')) clearedAny = true;
-      if (clearStageSign(c.target, 'up')) clearedAny = true;
+      if (clearFoeStatUps(c, c.target).changed) clearedAny = true;
       if (clearStageSign(c.target, 'down')) clearedAny = true;
-      if ((c.self.shield ?? 0) > 0) { c.self.shield = 0; clearedAny = true; }
+      if ((c.self.shield ?? 0) > 0) { breakShield(c.self, c.target, c); clearedAny = true; }
       if ((c.self.barrier ?? 0) > 0) { c.self.barrier = 0; clearedAny = true; }
-      if ((c.target.shield ?? 0) > 0) { c.target.shield = 0; clearedAny = true; }
+      if ((c.target.shield ?? 0) > 0) { breakShield(c.target, c.self, c); clearedAny = true; }
       if ((c.target.barrier ?? 0) > 0) { c.target.barrier = 0; clearedAny = true; }
       if (clearedAny) {
         if (c.target.hp > 0) {
@@ -370,8 +374,7 @@ export function buildMetaBatch6(h) {
         if (c.hook === 'skillEffect') {
           if (!c.hit || c.self.hp <= 0) return;
           if (c.self.shield > 0) {
-            c.strike.fixed2353 = c.self.shield;
-            c.self.shield = 0;
+            c.strike.fixed2353 = breakShield(c.self, c.target, c);
             c.log(`${c.self.name} 消耗 ${c.strike.fixed2353} 点护盾`);
           } else {
             const spent = Math.min(Math.floor((c.self.maxHp * a[0]) / 100), c.self.hp - 1);

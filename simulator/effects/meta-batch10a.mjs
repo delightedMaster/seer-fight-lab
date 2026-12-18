@@ -99,8 +99,8 @@ export function consumePuni1240Charge(self, target, ctx) {
   if (!target || target.hp <= 0) return 0;
   const raw = Math.floor(self.maxHp / denom);
   if (raw <= 0) return 0;
-  const dealt = applyChanneledDamage({...ctx, self, target, foe: target}, target, raw, 'percent');
-  ctx.log?.(`${self.name}「神灵救世光」后续生效，对 ${target.name} 附加 ${dealt} 点百分比伤害`);
+  const dealt = applyChanneledDamage({...ctx, self, target, foe: target}, target, raw, 'fixed');
+  ctx.log?.(`${self.name}「神灵救世光」后续生效，对 ${target.name} 附加 ${dealt} 点固定伤害`);
   return dealt;
 }
 
@@ -287,14 +287,18 @@ export function buildMetaBatch10A(h = FALLBACK_HELPERS) {
     }),
 
     // 1240 (神灵救世光 [1, 3]): 当回合未击败对手，下{0}次自身使用任意技能附加自身最大体力1/{1}百分比伤害（非回合类，离场清除）
-    1240: after((c, a) => {
-      if (!c.self || c.self.hp <= 0 || !c.target || c.target.hp <= 0) return false;
-      if (!c.self.traitState) c.self.traitState = {};
-      c.self.traitState.puni1240Charges = a[0];
-      c.self.traitState.puni1240Denom = a[1];
-      c.log?.(`${c.self.name} 未击败对手，下 ${a[0]} 次使用技能附加自身最大体力 1/${a[1]} 百分比伤害`);
-      return true;
-    }),
+    1240: {
+      hooks: ['afterAttack', 'unbeatenEnd'],
+      apply(c, a) {
+        if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 1240, a, 'noko');
+        if (!c.self || c.self.hp <= 0 || !c.target || c.target.hp <= 0) return false;
+        if (!c.self.traitState) c.self.traitState = {};
+        c.self.traitState.puni1240Charges = a[0];
+        c.self.traitState.puni1240Denom = a[1];
+        c.log?.(`${c.self.name} 未击败对手，下 ${a[0]} 次使用技能附加自身最大体力 1/${a[1]} 固定伤害`);
+        return true;
+      },
+    },
 
     // ==================== #3986 启灵元神 ====================
 

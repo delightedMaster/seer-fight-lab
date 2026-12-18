@@ -1,8 +1,9 @@
 // Meta Top 20 Batch 1A skill SideEffects (圣甲·盖亚 3056, 艾夏拉 3673, 伽玛星魂 3896, 柯尔霍德 3432 + shared Top 20 primitives).
 import {RULE_CHANNELS, registerRule, runRuleHooks} from '../kernel/rule-center.mjs';
 import {
-  STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp,
+  STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp, registerStatUpClearedHandler,
 } from './ops.mjs';
+import {procSpecStatUpCleared} from './spec-op-handlers.mjs';
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, reduceStatusTurns,
 } from '../statuses.mjs';
@@ -136,6 +137,12 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
   return fired;
 }
 
+registerStatUpClearedHandler((victim, attacker, count, ctx) => {
+  const a = procStatUpClearedAuras(victim, attacker, count, ctx);
+  const b = procSpecStatUpCleared(victim, attacker, count, ctx);
+  return a || b;
+});
+
 export function buildMetaBatch1(h, {clearedRound}) {
   const defs = new Map();
   const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
@@ -156,7 +163,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
     return grantImmuneStatusCharges(h, c, c.self, 1700, a[0]);
   });
 
-  def(710, '解除自身能力下降，成功则N回合免疫能力下降', ['afterAttack'], (c, a) => {
+  def(710, '解除自身能力下降，成功则N回合免疫能力下降', ['skillEffect'], (c, a) => {
     const got = clearSelfDown({...c, h});
     if (!Object.keys(got).length) return false;
     h.grantTurn(c.self, 710, a[0], {spec: {op: 'statDownImmune'}});

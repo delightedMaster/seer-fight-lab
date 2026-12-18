@@ -1,7 +1,7 @@
 // Game skill SideEffect ids. Traits call the same apply() with their own hook.
 import {
   STAT_KEYS, STAT_NAMES, GAME_STAT_KEYS, gameStatKey, gameStatName, healAmount, damageAmount,
-  applyChanneledDamage, applyChanneledDamageResult, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
+  applyChanneledDamage, applyChanneledDamageResult, clearFoeStatUps, clearStageSign, addStage, hasStatUp, hasStatDown, applyOutgoingAmp,
   clearMoveSlotsPp, gloryLayers, gloryNoConsumeFifth, gainGloryLayers,
 } from './ops.mjs';
 import {
@@ -13,7 +13,7 @@ import {
 import {pickObservedStageKeys, reconcileObservedHpCondition} from '../kernel/observed-reconcile.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
 import {parseEffects, registerEffectShape, unregisterEffectShape} from './validation.mjs';
-import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, clearStatuses, engineStatusFromClient} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {registerUncertaintyKind} from '../kernel/worldline.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
@@ -112,7 +112,7 @@ reg(2, {hooks: ['power'], apply(ctx) {
   if (ctx.target.hp < ctx.target.maxHp / 2) {ctx.power *= 2; return true;} return false;
 }});
 
-reg(3, {hooks: ['afterAttack'], apply(ctx) {
+reg(3, {hooks: ['skillEffect'], apply(ctx) {
   const changed=clearStageSign(ctx.self, 'down');
   ctx.log(`${ctx.self.name} 的能力下降被清除`); return changed;
 }});
@@ -151,11 +151,9 @@ reg(30, {hooks: ['power'], apply(ctx) {
 }});
 
 reg(33, {hooks: ['skillEffect'], apply(ctx) {
-  const count = STAT_KEYS.filter(k => ctx.target.stages[k] > 0).length;
-  const changed=clearStageSign(ctx.target, 'up');
+  const res = clearFoeStatUps(ctx, ctx.target);
   ctx.log(`${ctx.target.name} 的能力提升被清除`);
-  if (changed && count > 0) procStatUpClearedAuras(ctx.target, ctx.self, count, ctx);
-  return changed;
+  return res.changed;
 }});
 
 reg(40, {hooks: ['power'], apply(ctx) {
@@ -450,7 +448,7 @@ function clearRounds(ctx, args, id) {
 reg(180, {hooks: ['skillEffect'], apply(ctx, args) { return clearRounds(ctx, args, 180); }});
 reg(856, {hooks: ['skillEffect'], apply(ctx, args) { return clearRounds(ctx, args, 856); }});
 
-reg(1989, {hooks: ['afterAttack'], apply(ctx) {
+reg(1989, {hooks: ['skillEffect'], apply(ctx) {
   const had=ctx.target.shield>0||ctx.target.barrier>0;
   ctx.clearShieldBarrier(ctx.target); return had;
 }});
@@ -489,8 +487,8 @@ reg(505, {hooks: ['afterAttack'], apply(ctx, args) {
   ctx.log(`${ctx.self.name} 因致命一击恢复 ${gained} 点体力`); return gained>0;
 }});
 
-reg(521, {hooks: ['afterAttack'], apply(ctx) {
-  const { changed } = reverseStatDowns(ctx, ctx.self, { respectLock: false });
+reg(521, {hooks: ['skillEffect'], apply(ctx) {
+  const { changed } = reverseStatDowns(ctx, ctx.self, { respectLock: true });
   ctx.log(changed ? `${ctx.self.name} 的能力下降被反转` : `${ctx.self.name} 没有可反转的能力下降`); return changed;
 }});
 
@@ -615,8 +613,7 @@ reg(1938, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(2181, {hooks: ['afterAttack'], apply(ctx) {
-  const had = ctx.self.statuses?.length ?? 0;
-  ctx.self.statuses = [];
+  const had = clearStatuses(ctx.self, ctx).length;
   ctx.log(had ? `${ctx.self.name} 解除了异常状态` : `${ctx.self.name} 没有可解除的异常状态`); return had>0;
 }});
 
@@ -1035,8 +1032,14 @@ reg(77, {hooks: ['afterAttack'], apply(ctx, args) {
   return skillGate(ctx, 77, args[0], {op: 'healFlat', a: args[1]});
 }});
 
-reg(85, {hooks: ['afterAttack'], apply(ctx) {
-  const { moved, gainerBlocked } = stealStatUps(ctx, ctx.target, ctx.self, { respectLock: false });
+reg(85, {hooks: ['skillEffect'], apply(ctx) {
+  if (ctx?.blocksClearStatUp?.(ctx.target)) {
+    ctx.log(`${ctx.target.name} 的能力提升受到保护，无法被转移`);
+    return false;
+  }
+  const upCount = STAT_KEYS.filter(k => (ctx.target.stages?.[k] ?? 0) > 0).length;
+  const { moved, gainerBlocked } = stealStatUps(ctx, ctx.target, ctx.self, { respectLock: true });
+  if (moved && upCount > 0) procStatUpClearedAuras(ctx.target, ctx.self, upCount, ctx);
   ctx.log(moved
     ? (!gainerBlocked ? `${ctx.target.name} 的能力提升转移到 ${ctx.self.name}` : `${ctx.target.name} 的能力提升被移除（${ctx.self.name} 无法进行能力提升）`)
     : `${ctx.target.name} 没有可转移的能力提升`);
@@ -1309,7 +1312,7 @@ reg(1084, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(1220, {hooks: ['skillEffect'], apply(ctx, args) {
-  if (!clearStageSign(ctx.target, 'up')) {
+  if (!clearFoeStatUps(ctx, ctx.target).changed) {
     ctx.log(`${ctx.target.name} 没有可消除的能力提升`);
     return false;
   }
@@ -1323,9 +1326,63 @@ function queueTurnEnd(fighter, id, spec) {
   replaceEffect(fighter, {id, kind: 'pending', turns: null, hits: null, shield: null, spec});
 }
 
+/**
+ * Defer a §10 KO/noKO skill effect check (`when: 'ko' | 'noko' | 'always'`) to the
+ * unified §10 unbeatenEnd phase in engine.mjs. Stores only JSON-serializable state
+ * (100% structuredClone-safe). Falls back immediately in isolated unit tests with no `ctx.state`.
+ */
+function scheduleUnbeaten(ctx, id, args, when = 'noko') {
+  const targetHpBefore = ctx.targetHpBefore ?? (ctx.target?.hp ?? 1);
+  if (!ctx?.state) {
+    const ok = when === 'ko'
+      ? (targetHpBefore > 0 && (ctx.target?.hp ?? 0) <= 0)
+      : when === 'noko'
+        ? (ctx.target?.hp ?? 0) > 0
+        : true;
+    if (!ok) return false;
+    const def = SKILL_EFFECTS.get(id);
+    return def ? Boolean(def.apply({...ctx, hook: 'unbeatenEnd', targetHpBefore}, args || [])) : false;
+  }
+  const fighter = ctx.self;
+  if (!fighter) return false;
+  if (!Array.isArray(fighter.effects)) fighter.effects = [];
+  fighter.effects.push({
+    id,
+    kind: 'pending',
+    turns: null,
+    hits: null,
+    shield: null,
+    spec: {op: 'unbeatenSkillEffect', effectId: id, args: Array.isArray(args) ? args.slice() : [], when, targetHpBefore},
+  });
+  return true;
+}
+
+/** Execute all queued §10 unbeatenEnd skill effects on `fighter` (called by engine.mjs §10 loop). */
+export function resolvePendingUnbeatenSkillEffects(fighter, foe, ctx) {
+  if (!fighter || fighter.hp <= 0 || !fighter.effects?.length) return false;
+  const pending = fighter.effects.filter(e => e.kind === 'pending' && e.spec?.op === 'unbeatenSkillEffect');
+  if (!pending.length) return false;
+  fighter.effects = fighter.effects.filter(e => !(e.kind === 'pending' && e.spec?.op === 'unbeatenSkillEffect'));
+  let fired = false;
+  for (const fx of pending) {
+    const {effectId, args, when, targetHpBefore} = fx.spec;
+    const ok = when === 'ko'
+      ? (targetHpBefore > 0 && (foe?.hp ?? 0) <= 0)
+      : when === 'noko'
+        ? (foe?.hp ?? 0) > 0
+        : true;
+    if (!ok) continue;
+    const def = SKILL_EFFECTS.get(effectId);
+    if (!def) continue;
+    const res = def.apply({...ctx, self: fighter, target: foe, hook: 'unbeatenEnd', targetHpBefore}, args || []);
+    if (res) fired = true;
+  }
+  return fired;
+}
+
 export const CONDITIONAL_HELPERS = {
   skillHeal, skillDrain, logDrain, hurt, runSpec, applyStageVector, buffAll, delayedAura, turnAura, pickSome,
-  skillGate, turnGate, grantTurn, announceTurn, queueTurnEnd,
+  skillGate, turnGate, grantTurn, announceTurn, queueTurnEnd, scheduleUnbeaten,
   kill: ctx => (ctx.instantKill ? ctx.instantKill(ctx.target) : applyChanneledDamage(ctx, ctx.target, ctx.target.hp, 'trueDamage')),
   applyPink: (ctx, target, amount) => applyChanneledDamage(ctx, target, amount, 'percent'),
 };
@@ -1347,6 +1404,7 @@ const SHORTHAND_HOOK_MAP = {
   accuracy: 'accuracy',
   actionEnd: 'actionEnd',
   turnEnd: 'turnEnd',
+  unbeatenEnd: 'unbeatenEnd',
   onLethal: 'onLethal',
   miss: 'miss',
   voided: 'voided',

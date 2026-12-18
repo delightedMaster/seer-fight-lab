@@ -1,7 +1,7 @@
 // Meta BP Batch 3A skill SideEffects: 镇世·乔特鲁德 (4186), 无极圣武 (4800), 混沌地王莱茵哈特 (3516).
-import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, breakShield, clearMoveSlotsPp, hasStatUp} from './ops.mjs';
 import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
-import {engineStatusFromClient} from '../statuses.mjs';
+import {clearStatuses, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 import {procShieldBreakAuras} from './meta-batch1b.mjs';
@@ -81,7 +81,7 @@ export function grantWuzhu(target, turns, log) {
 }
 
 function reverseSelfStatDown(c) {
-  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: true });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }
@@ -237,7 +237,7 @@ export function buildMetaBatch3A(h) {
       hooks: ['onUse'],
       apply(c) {
         if (heroGloryLayers(c.self) >= 3 && c.self.statuses?.length) {
-          c.self.statuses = [];
+          clearStatuses(c.self, c);
           c.log(`${c.self.name} 英雄之耀≥3，使用时解除自身异常状态`);
         }
       },
@@ -287,7 +287,7 @@ export function buildMetaBatch3A(h) {
     1281: after((c) => {
       const sh = c.self.shield ?? 0;
       if (sh <= 0) return;
-      c.self.shield = 0;
+      breakShield(c.self, c.target, c);
       h.hurt(c, c.target, {fixed: sh}, 'fixed');
       if (sh > 300) {
         h.applyPink(c, c.target, Math.floor(c.self.maxHp / 3));
@@ -311,7 +311,7 @@ export function buildMetaBatch3A(h) {
     2318: after((c) => {
       const sh = c.self.shield ?? 0;
       if (sh <= 0) return;
-      c.self.shield = 0;
+      breakShield(c.self, c.target, c, { triggerBreak: false });
       const bonus = Math.floor(sh / 400) * 40;
       const dealt = h.applyPink(c, c.target, sh + bonus);
       c.log(`${c.self.name} 主动击破全部 ${sh} 点护盾，附加 ${dealt} 点百分比伤害`);

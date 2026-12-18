@@ -22,6 +22,7 @@ import {
   hasStatUp,
   hasStatDown,
   clearStageSign,
+  clearStagesDetailed,
   addStage,
 } from '../kernel/stage-pipeline.mjs';
 export {
@@ -75,6 +76,79 @@ export function replenishGuards(ctx, source, shield, barrier) {
     const gain = cap - record.n;
     if (gain > 0) record.n += (field === 'shield' ? ctx.addShield(f, gain) : ctx.addBarrier(f, gain)) ?? 0;
   }
+}
+
+/** Optional shield-break hook registered by meta-batch1b.mjs to avoid circular imports. */
+let shieldBreakHandler = null;
+export function registerShieldBreakHandler(fn) {
+  shieldBreakHandler = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * Standard in-battle shield clearing primitive (SYS-10).
+ * Clears `fighter.shield` to 0 and triggers `procShieldBreakAuras` whenever shield transitioned from > 0 to 0.
+ *
+ * @param {object} fighter
+ * @param {object | null} [foe=null]
+ * @param {object | null} [ctx=null]
+ * @param {{ triggerBreak?: boolean }} [options={}]
+ * @returns {number} Previous shield points removed.
+ */
+export function breakShield(fighter, foe = null, ctx = null, { triggerBreak = true } = {}) {
+  if (!fighter) return 0;
+  const prev = fighter.shield ?? 0;
+  fighter.shield = 0;
+  if (triggerBreak && prev > 0 && ctx && shieldBreakHandler) {
+    shieldBreakHandler(fighter, foe, ctx);
+  }
+  return prev;
+}
+
+/** Silent reset of shield (for switch-out / initialization; does NOT trigger break auras). */
+export function resetShield(fighter) {
+  if (fighter) fighter.shield = 0;
+}
+
+/** Optional stat-up-cleared reaction hook registered by meta-batch1.mjs to avoid circular imports. */
+let statUpClearedHandler = null;
+export function registerStatUpClearedHandler(fn) {
+  statUpClearedHandler = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * Standard opponent stat-up clearing primitive (SYS-05).
+ * Enforces `ctx.blocksClearStatUp(target)` and `lockStatUp` / `lockStatUpClearOnly`,
+ * and dispatches `procStatUpClearedAuras` + `procSpecStatUpCleared` once without double-firing.
+ *
+ * @param {object} ctx
+ * @param {object} target
+ * @param {{ keys?: string[], ignoreLock?: boolean, notifyAuras?: boolean, attacker?: object | null }} [options={}]
+ * @returns {{ changed: boolean, blocked: boolean, count: number, clearedKeys: string[], clearedMap: object, totalStages: number }}
+ */
+export function clearFoeStatUps(ctx, target, options = {}) {
+  if (!target?.stages) {
+    return { changed: false, blocked: false, count: 0, clearedKeys: [], clearedMap: {}, totalStages: 0 };
+  }
+  const {
+    keys = STAT_KEYS,
+    ignoreLock = false,
+    notifyAuras = true,
+    attacker = ctx?.self ?? null,
+  } = options ?? {};
+  if (!ignoreLock && ctx?.blocksClearStatUp?.(target)) {
+    return { changed: false, blocked: true, count: 0, clearedKeys: [], clearedMap: {}, totalStages: 0 };
+  }
+  const res = clearStagesDetailed(target, 'up', { keys, ignoreLock, trackClearedCount: false });
+  const count = res.clearedKeys.length;
+  if (notifyAuras && count > 0 && attacker && attacker !== target && statUpClearedHandler) {
+    statUpClearedHandler(target, attacker, count, ctx);
+  }
+  return { ...res, count };
+}
+
+/** Canonical bench liveness guard (SYS-12): excludes KO'd and vanished (消逝) members. */
+export function isBenchActive(member) {
+  return Boolean(member && member.hp > 0 && !member.vanished);
 }
 
 // direct: plain HP. fixed/percent: pink (barrier). trueDamage: ignores shields.
@@ -240,12 +314,12 @@ export function isBenchProtected(state, side) {
   if ((state.boss ?? 0) === 0) {
     const hasWuxin = [0, 1].some(s => {
       const list = Array.isArray(state.teams?.[s]) ? state.teams[s] : [state.fighters?.[s]];
-      return list.some(m => m?.monsterId === 4500 && (m.traits?.length > 0 || m.soul?.id === 'effectIcon:1724'));
+      return list.some(m => m && !m.vanished && m.monsterId === 4500 && (m.traits?.length > 0 || m.soul?.id === 'effectIcon:1724'));
     });
     if (hasWuxin) return true;
   }
   const myList = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
-  return myList.some(m => m && m.hp > 0 && (m.traitState?.['counter:ningjie']?.n ?? 0) >= 5);
+  return myList.some(m => isBenchActive(m) && (m.traitState?.['counter:ningjie']?.n ?? 0) >= 5);
 }
 
 export function clearMoveSlotsPp(target, slots, ctx) {
