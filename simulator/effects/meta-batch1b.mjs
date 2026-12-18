@@ -410,7 +410,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
         const n = h.hurt(c, c.target, {fixed: lastAmt}, 'fixed');
         c.log(`${c.target.name} 受到对手上次造成伤害等额的固定伤害 ${n} 点`);
       }
-      h.delayedAura(c, 776, 2, {op: 'outgoingMul', a: 2, attacksOnly: true}, c.self);
+      h.delayedAura(c, 776, 2, {op: 'outgoingMul', a: 2, attacksOnly: true, extra: true}, c.self);
     }
     // 5层 光辉审判 (125 [2,250], 626 [1,1]): 2回合被攻击伤害上限250 + 随机1项能力+1
     if (layers >= 5) {

@@ -79,7 +79,7 @@ export function buildMetaBatch2A(h) {
     1985: out((c, a) => {
       const sc = getScales(c.self);
       const pct = (sc.red || sc.white) ? a[0] * 2 : a[0];
-      applyOutgoingAmp(c, pct, false);
+      applyOutgoingAmp(c, pct, {extra: false});
     }),
     1986: after((c, a) => {
       const sc = getScales(c.self);

@@ -259,8 +259,10 @@ test('heal, drain, percent damage and shield actions', () => {
   assert.equal(plain({hp: [100, 300]}).next.fighters[1].hp - foe(drain).hp, 75);
   const pct = run({}, fx(1082, [100000, 10]));
   assert.equal(plain({}).next.fighters[1].hp - foe(pct).hp, 30);
-  const pair = run(LAST, fx(939, [2]));
-  assert.equal(plain(LAST).next.fighters[1].hp - foe(pair).hp, 150);
+  const pairFull = run(LAST, fx(939, [2]));
+  assert.equal(plain(LAST).next.fighters[1].hp - foe(pairFull).hp, 0);
+  const pair = run({...LAST, hp: [100, 300]}, fx(939, [2]));
+  assert.equal(plain({...LAST, hp: [100, 300]}).next.fighters[1].hp - foe(pair).hp, 150);
   const sustain = run({hp: [100, 300]}, fx(1709, [3]));
   assert.equal(plain({hp: [100, 300]}).next.fighters[1].hp - foe(sustain).hp, 100);
   // 1709 (吐月亮): a barrier on the foe absorbs percent damage without shrinking self's heal.

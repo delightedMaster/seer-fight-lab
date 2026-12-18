@@ -19,6 +19,7 @@ import {
   stagedStatOf,
 } from '../effects/ops.mjs';
 import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
+import {isOffFieldTargetBlocked} from '../effects/spec-op-handlers.mjs';
 import {effectiveMaxHpOf} from './spirit-helpers.mjs';
 import {isSishaGuilingActive} from './meta-ops-b11a.mjs';
 
@@ -419,7 +420,7 @@ export function isXinghuangFighter(fighter) {
 function teamHasXinghuang(state, side) {
   if (!state || side < 0 || side > 1) return false;
   const list = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
-  return list.some((m) => m && isXinghuangFighter(m));
+  return list.some((m) => m && !m.vanished && isXinghuangFighter(m));
 }
 
 function teamHasDihuang4950(state, side) {
@@ -483,7 +484,9 @@ export function xinghuangHasBlessing(fighter, state = null) {
  */
 export function applyXinghuangBlessingHeal(fighter, state = null, ctx = null, log = null) {
   if (!fighter || fighter.hp <= 0) return 0;
-  if (!xinghuangHasBlessing(fighter, state)) return 0;
+  const st = state ?? ctx?.state ?? null;
+  if (st && !isXinghuangFighter(fighter) && isOffFieldTargetBlocked(st)) return 0;
+  if (!xinghuangHasBlessing(fighter, st)) return 0;
   const effLog = log ?? ctx?.log ?? null;
   const round = getRound(ctx, state);
   const ts = ensureTs(fighter);
@@ -878,10 +881,11 @@ export function isAkeFighter(fighter) {
  */
 export function hasAkeBenchFrostArmor(state, side) {
   if (!state || side < 0 || side > 1 || !isPvp(null, state)) return false;
+  if (isOffFieldTargetBlocked(state)) return false;
   const active = state.fighters?.[side];
   const team = state.teams?.[side];
   if (!Array.isArray(team)) return false;
-  return team.some((m) => m && m !== active && m.hp > 0 && isAkeFighter(m));
+  return team.some((m) => m && m !== active && m.hp > 0 && !m.vanished && isAkeFighter(m));
 }
 
 export function akeFixedDamageScale(defender, state = null) {
@@ -1098,3 +1102,20 @@ registerRule(RULE_CHANNELS.FULL_PINK_RESIST, 'b12a:xinghuang',
     log?.(`${fighter.name} 免疫固定与百分比伤害（抗性视为 100%）`);
     return true;
   }, { priority: 10 });
+registerRule(RULE_CHANNELS.STAGE_VIEW, 'b12a:akeStageView', (view) => {
+  const { viewer, move, state } = view;
+  if (!viewer || (state?.boss ?? 0) !== 0 || viewer.monsterId !== 4942 || !viewer.traits?.length) return false;
+  if (!move || move.item || move.switch != null || ![1, 2].includes(Number(move.Category))) return false;
+  const round = state?.round ?? 0;
+  const ts = viewer.traitState;
+  let fired = false;
+  if (ts?.akeInvertFoeUpRound === round) {
+    view.invertFoeUp = true;
+    fired = true;
+  }
+  if (ts?.akeNoFoeUpRound === round) {
+    view.ignoreSelfDown = true;
+    fired = true;
+  }
+  return fired;
+}, { priority: 70 });

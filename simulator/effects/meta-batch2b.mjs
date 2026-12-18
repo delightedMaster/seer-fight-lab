@@ -1,11 +1,11 @@
 // Meta Top 20 Batch 2B skill SideEffects: 神觉·米斯蒂克 (4676), 极渊DS-001 (4797), 圣光莫妮卡 (3711), 蓓丽安特 (4643).
-import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, replenishGuards} from './ops.mjs';
+import {STAT_KEYS, applyChanneledDamageResult, applyOutgoingAmp, clearMoveSlotsPp, replenishGuards} from './ops.mjs';
 import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, applyStatus} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
-import {grantImmuneStatusCharges} from './meta-batch1.mjs';
+import {grantImmuneStatusCharges, grantTeamStatusImmune} from './meta-batch1.mjs';
 
 function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
@@ -141,7 +141,7 @@ export function buildMetaBatch2B(h) {
       });
       c.log(`${c.self.name} ${a[0]} 回合内使用技能吸取对手 1/${a[1]}（未减血则回复场下队友 ${a[3]} 体力）`);
     }),
-    2148: after((c, a) => { grantImmuneStatusCharges(h, c, c.self, 2148, a[0]); }),
+    2148: after((c, a) => { grantTeamStatusImmune(h, c, c.self, 2148, a[0]); }),
     2211: after((c, a) => {
       const overflow = addChiyongLock(c.target, a[0], c.log);
       if (overflow > 0) {
@@ -175,7 +175,7 @@ export function buildMetaBatch2B(h) {
         const atkWithPp = (c.target.moves || []).filter(m => m.pp > 0 && moveCat(m) !== 4);
         if (c.hook === 'outgoing') {
           if (atkWithPp.length < layers) {
-            applyOutgoingAmp(c, a[0], false);
+            applyOutgoingAmp(c, a[0], {extra: false});
             c.log(`${c.target.name} 可清零攻击技能不足 ${layers} 个，${c.self.name} 伤害提升 ${a[0]}%`);
           }
         } else if (c.hook === 'afterAttack') {
@@ -196,7 +196,7 @@ export function buildMetaBatch2B(h) {
       apply(c, a) {
         const hasRound = (c.target.effects || []).some(e => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin);
         if (c.hook === 'outgoing') {
-          if (hasRound) applyOutgoingAmp(c, a[0], false);
+          if (hasRound) applyOutgoingAmp(c, a[0], {extra: false});
         } else if (c.hook === 'skillEffect') {
           if (hasRound) c.clearRound(c.target);
         }
@@ -289,7 +289,7 @@ export function buildMetaBatch2B(h) {
       const allMoves = [...(c.self.moves || []), ...(c.target.moves || [])];
       const lowCount = allMoves.filter(m => m.pp <= a[2]).length;
       const steps = a[1] > 0 ? Math.floor(lowCount / a[1]) : 0;
-      applyOutgoingAmp(c, a[0] + steps * a[3], true);
+      applyOutgoingAmp(c, a[0] + steps * a[3], {extra: true});
     }),
     2426: after((c) => {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
@@ -356,8 +356,9 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   const s = fx.spec;
   if (!s || s.op !== 'customSkillAura') return false;
   if (s.kind === 'gaiaPinkOrTrue') {
-    const dealt = h.applyPink(ctx, ctx.target, Math.floor(ctx.target.maxHp / s.frac));
-    if (dealt === 0 && ctx.target.hp > 0) {
+    const raw = Math.floor(ctx.target.maxHp / s.frac);
+    const res = applyChanneledDamageResult(ctx, ctx.target, raw, 'percent');
+    if (wasDamagePreventedOrResisted(res) && res.reason !== 'subjugated' && ctx.target.hp > 0) {
       const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});
       ctx.log(`${ctx.target.name} 免疫百分比伤害，额外受到 ${td} 点真实伤害`);
     }
@@ -441,8 +442,10 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   }
   if (s.kind === 'lowHpDoubleDrain') {
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
-    const {removed, gained} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac));
-    h.logDrain(ctx, removed, gained);
+    const baseAmt = Math.floor(ctx.target.maxHp / s.frac);
+    const damageResult = applyChanneledDamageResult(ctx, ctx.target, baseAmt, 'percent');
+    const gained = h.skillHeal(ctx, self, baseAmt * mult);
+    h.logDrain(ctx, damageResult.hpLoss, gained);
     return true;
   }
   if (s.kind === 'drainOrBenchHeal') {

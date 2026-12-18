@@ -51,12 +51,15 @@ export function doHeal(h, c, o) {
   c.log(`${c.self.name} 恢复 ${n} 点体力`);
   let dmg = 0;
   if (o.pink === 'always' || (o.pink === 'low' && low)) {
-    if (o.fixed) {
-      dmg = h.hurt(c, c.target, {fixed: amount}, 'fixed');
-      c.log(`${c.target.name} 受到 ${dmg} 点固定伤害`);
-    } else {
-      dmg = h.applyPink(c, c.target, amount);
-      c.log(`${c.target.name} 受到 ${dmg} 点百分比伤害（最大体力）`);
+    const pinkAmt = n;
+    if (pinkAmt > 0) {
+      if (o.fixed) {
+        dmg = h.hurt(c, c.target, {fixed: pinkAmt}, 'fixed');
+        c.log(`${c.target.name} 受到 ${dmg} 点固定伤害`);
+      } else {
+        dmg = h.applyPink(c, c.target, pinkAmt);
+        c.log(`${c.target.name} 受到 ${dmg} 点百分比伤害（恢复量）`);
+      }
     }
   }
   return n > 0 || dmg > 0;
@@ -200,14 +203,14 @@ export function buildHealPp(h, k) {
 
   const T = {
     // direct heal with a low-HP modifier
-    1239: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, pink: 'low'}))],
+    1239: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, pink: 'low', fixed: true}))],
     900: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, onLow: 'x2'}))],
     708: [always, H(a => ({amt: {flat: a[0]}, low: {frac: a[1]}, onLow: 'x2'}))],
     1075: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, onLow: 'full'}))],
     704: [always, H(a => ({amt: {flat: a[0]}, low: {abs: a[1]}, onLow: 'full'}))],
     799: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, onLow: 'x2', pink: 'always'}))],
     997: [lowerThan(0), H(a => ({amt: {frac: a[1]}, pink: 'always'}))],
-    1290: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, pink: 'low', fixed: true}))],
+    1290: [always, H(a => ({amt: {frac: a[0]}, low: {frac: a[1]}, pink: 'low'}))],
     1461: [always, H(a => ({amt: {frac: a[0]}, low: {foe: true}, pink: 'low'}))],
     1135: [always, H(a => ({amt: {flat: 0}, low: {frac: a[0]}, onLow: 'full', pink: 'low', fixed: true}))],
     1015: [selfLowerThanFoe, H(a => ({amt: {frac: a[0]}}))],

@@ -314,7 +314,7 @@ export function buildMetaBatch4A(h) {
     }),
     2531: out((c, a) => {
       const cnt = wuxingMarkCount(c.state);
-      if (cnt > 0) applyOutgoingAmp(c, cnt * a[0], false);
+      if (cnt > 0) applyOutgoingAmp(c, cnt * a[0], {extra: false});
     }),
     2532: after((c, a) => {
       if (!c.state?.teams) return;

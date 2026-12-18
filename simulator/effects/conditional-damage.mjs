@@ -18,7 +18,9 @@ export function runFixedAura(h, spec, c) {
   const shouldDouble = spec.dbl === 'selfLower' ? c.self.hp < c.target.hp : (spec.dbl && c.self.hp > c.target.hp);
   const amount = shouldDouble ? spec.a * 2 : spec.a;
   const channel = spec.channel === 'percent' ? 'percent' : 'fixed';
-  const n = h.hurt(c, c.target, {fixed: amount}, channel);
+  const n = channel === 'percent'
+    ? h.hurt(c, c.target, {percentMax: amount, of: 'target'}, 'percent')
+    : h.hurt(c, c.target, {fixed: amount}, 'fixed');
   c.log(`${c.target.name} 受到 ${n} 点${channel === 'percent' ? '百分比' : '固定'}伤害`);
   return n > 0;
 }

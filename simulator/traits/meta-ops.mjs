@@ -197,6 +197,7 @@ export function installMetaPrimitives(PRIMITIVES) {
       if (cleared) {
         ctx.self.effects.push({
           id: 638, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul',
+          persistAcrossSwitch: true,
           spec: {op: 'immuneStatusCharges', left: 1},
         });
         ctx.log(`${ctx.self.name} 消除成功，获得免疫下 1 次异常状态`);

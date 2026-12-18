@@ -366,7 +366,7 @@ export const hunyuanPlugin = defineSpirit({
         rec.n += 1;
         st['counter:1328'] = rec;
         if (roll(c, chance)) {
-          c.outgoingMul *= a[1];
+          applyOutgoingAmp(c, (a[1] - 1) * 100, { extra: true });
           c.log(`${c.self.name} 触发 ${chance}% 概率，本次伤害提升至 ${a[1]} 倍`);
         }
       },
@@ -421,7 +421,7 @@ export const hunyuanPlugin = defineSpirit({
       hooks: ['outgoing', 'afterAttack'],
       apply(c) {
         if (c.hook === 'outgoing') {
-          if (isXinDead(c.self)) applyOutgoingAmp(c, 50, true);
+          if (isXinDead(c.self)) applyOutgoingAmp(c, 50, { extra: true });
         } else if (c.hook === 'afterAttack') {
           if (isXinAlive(c.self) && c.dealt > 0 && c.self.hp > 0) {
             const g = h.skillHeal(c, c.self, Math.floor(c.dealt * 0.5));

@@ -87,6 +87,7 @@ export function isStatusImmuneForSelf(fighter, state) {
   if ((fighter.effects || []).some(e => !e.delay && e.spec?.op === 'immuneStatusCharges' && e.spec.left > 0)) return true;
   if (fighter.monsterId === 3550) return true;
   const side = findFighterSide(state, fighter);
+  if (side >= 0 && (state?.sideState?.[side]?.teamImmuneStatusCharges ?? 0) > 0) return true;
   if (side >= 0 && (state?.sideState?.[side]?.xinMarkTurns ?? 0) > 0) return true;
   return metaBatch5Blocks(fighter, 'status', state);
 }

@@ -25,7 +25,7 @@ export {parseEffects} from './effects/validation.mjs';
 import {
   SKILL_EFFECTS, applySkillHook, skillEffectIgnoresShield, skillEffectIgnoresAttack, skillEffectIgnoresDamageCap, skillCritChance,
   beginRoundAuras, procOnUse,
-  auraIgnoresFoeUp, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
+  auraIgnoresFoeUp, resolveMoveStageView, ppCost, hasOnHitAura, procOnHit, procDamageReflect, procStatOnOpponentStatus,
   fighterCritBonus, foeAuraForcesMiss, procRoundStartSkillEffects,
   skillHitCount, turnEffectLabel, effectsHaveHook,
   statusMoveBlockedByAura, attackMoveBlockedByAura, procTriggers,
@@ -1620,7 +1620,7 @@ export function syncTeamCounts(state) {
 function resetFighterOnSwitchOut(f, switchCtx = null) {
   resetStages(f);
   f.statuses = [];
-  f.effects = [];
+  f.effects = (f.effects || []).filter(e => e.persistAcrossSwitch);
   f.shield = 0;
   f.barrier = 0;
   f.attackImmuneHits = 0;
@@ -1778,10 +1778,6 @@ export function createBattle(config,data) {
   if(fighters.some(f=>f.traits?.length || hasCarriedSkillHook(f, 'onEntry', data, getMoveById, parseEffects, SKILL_EFFECTS)) || hasWujiInBag(battle) || hasBagMonster(battle, 0, 3550) || hasBagMonster(battle, 1, 3550) || hasBagMonster(battle, 0, 4971) || hasBagMonster(battle, 1, 4971)) runEntry(battle);
   return battle;
 }
-function hasLiveWeiershi(state) {
-  const all = Array.isArray(state?.teams) ? [...state.teams[0], ...state.teams[1]] : state.fighters;
-  return all.some(f => f && f.monsterId === 4000 && f.hp > 0);
-}
 function hasBagMonster(state, side, monsterId) {
   if (Array.isArray(state?.teams?.[side])) return state.teams[side].some(f => f && !f.vanished && f.monsterId === monsterId);
   return !state.fighters?.[side]?.vanished && state.fighters?.[side]?.monsterId === monsterId;
@@ -1848,7 +1844,7 @@ function runEntry(state, sides = null, roundNum = 0, outEvents = null, {observed
   };
   const damage=(f,n)=>{const actual=hurt(f,n); if(actual>0&&f.hp<=0) note(f); return actual;};
   const benchSnap = snapshotBenchResources(state);
-  const wujiActive = (state.boss ?? 0) === 0 && hasWujiInBag(state) && (isWujiOnField(state) || !hasLiveWeiershi(state));
+  const wujiActive = (state.boss ?? 0) === 0 && hasWujiInBag(state) && (isWujiOnField(state) || !isOffFieldTargetBlocked(state));
   // 1. 出战时（早于登场时与帝君之援满血判定，例如天启帝君 帝君之罚/帝君之赐）
   for (const i of entrySides) {
     const f = state.fighters[i];
@@ -1954,21 +1950,19 @@ export function applyCritDamage(incoming, critDamagePct = 0, critResist = 0) {
 export function stagedStat(fighter, key) {return fighter.stats[key]*stageMultiplier(fighter.stages[key]);}
 // Acting speed for the order decision: the panel speed stage plus any soul speed-stage change for this round (batch 29 round 2),
 // minus any flat speed ignored by the opponent's active suit/traits (e.g. 晨曦之星战甲 -10 when unstatused at turnStart).
-function isWujiAttackIgnoringFoeSpdUp(foe, foeMove, state) {
-  if (!foe || !foeMove || foeMove.item || foeMove.switch != null) return false;
-  if ((state?.boss ?? 0) !== 0) return false;
-  if (![1, 2].includes(Number(foeMove.Category))) return false;
-  if (foe.monsterId !== 4800) return false;
-  return Boolean(foe.traits?.length || foe.soul?.id === 'effectIcon:2009');
-}
-export function actingSpeed(fighter, foe, state, foeMove = null) {
+export function actingSpeed(fighter, foe, state, foeMove = null, ownMove = null) {
   const bonus = traitSpeedBonus(fighter, foe, state);
   const raw = Math.max(-6, Math.min(6, fighter.stages.spd + (bonus || 0)));
   let eff = mirrorEffectiveStage(fighter, foe, 'spd', raw);
-  // 4800 无极圣武（2009）实机机制（match_20261212_220349_07 T24-T26 / 222154_15 T35,T46 确认）：
-  // 攻击技能常驻无视对手速度能力提升（属性技能不无视）。
-  if (eff > 0 && isWujiAttackIgnoringFoeSpdUp(foe, foeMove, state)) {
-    eff = 0;
+  if (foe && eff > 0) {
+    const foeView = resolveMoveStageView(foe, fighter, foeMove, state);
+    if (foeView.invertFoeUp) eff = -eff;
+    else if (foeView.ignoreFoeUp) eff = 0;
+  }
+  if (eff < 0) {
+    const selfView = resolveMoveStageView(fighter, foe, ownMove, state);
+    if (selfView.invertSelfDown) eff = -eff;
+    else if (selfView.ignoreSelfDown) eff = 0;
   }
   const base = (!bonus && eff === fighter.stages.spd) ? stagedStat(fighter, 'spd') : fighter.stats.spd * stageMultiplier(eff);
   const ignored = traitIgnoredFoeSpeed(foe, state);
@@ -2885,8 +2879,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       else if (gaveUp(selected[0]) && !gaveUp(selected[1])) order = [1, 0];
       else if (gaveUp(selected[1]) && !gaveUp(selected[0])) order = [0, 1];
     } else {
-      const spd0 = actingSpeed(fs[0], fs[1], state, selected[1]);
-      const spd1 = actingSpeed(fs[1], fs[0], state, selected[0]);
+      const spd0 = actingSpeed(fs[0], fs[1], state, selected[1], selected[0]);
+      const spd1 = actingSpeed(fs[1], fs[0], state, selected[0], selected[1]);
       const tied = priority[0] === priority[1] && spd0 === spd1 && !bothForcedFirst(priority[0], priority[1]);
       const tieRoll = tied ? battleRandom(state) : 1;
       order = actingOrder(priority[0], priority[1], spd0, spd1, false, tieRoll, challengerOf(state));
@@ -4410,8 +4404,8 @@ export function previewTurnOrder(state, actions, data, { explain = false } = {})
       : `双方放弃出手：挑战方 ${c ? 'B' : 'A'} 先结算`;
     return { first: c, second: 1 - c, speedTie: false, label, ...extraExplain };
   }
-  const spd0 = actingSpeed(fs[0], fs[1], probe, selected[1]);
-  const spd1 = actingSpeed(fs[1], fs[0], probe, selected[0]);
+  const spd0 = actingSpeed(fs[0], fs[1], probe, selected[1], selected[0]);
+  const spd1 = actingSpeed(fs[1], fs[0], probe, selected[0], selected[1]);
   if (bothForcedFirst(priority[0], priority[1])) {
     const c = challengerOf(probe);
     return { first: 1 - c, second: c, speedTie: false, priorities: [priority[0], priority[1]], ...extraExplain,

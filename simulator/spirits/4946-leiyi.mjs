@@ -22,6 +22,7 @@ import {
   applyChanneledDamageResult,
   clearStageSign,
 } from '../effects/ops.mjs';
+import { isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
 import {
   applyStatus,
   applyStatusResult,
@@ -162,6 +163,7 @@ function hasLeiyiSoul(f) {
  */
 export function leiyiObserveFoeStatusChance(state, attacker, chance, log) {
   if (!state?.fighters || !isPvpBattle(state) || !Array.isArray(state.teams)) return 0;
+  if (isOffFieldTargetBlocked(state)) return 0;
   const aSide = state.fighters.indexOf(attacker);
   if (aSide < 0) return 0;
   const side = 1 - aSide;

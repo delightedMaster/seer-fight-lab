@@ -834,12 +834,9 @@ function createMetaBatch12BEffects(h = null) {
     1785: after((c, a) => {
       if (!c.self) return false;
       const [turns, frac, benchHeal] = a;
-      grantTurnEffect(h, c.self, 1785, turns + 1, {
-        gate: 'skill',
-        born: c.round,
-        bind: 'self',
-        spec: {op: 'drainFracBenchHeal', frac, benchHeal},
-      });
+      const spec = {op: 'drainFracBenchHeal', frac, benchHeal};
+      if (typeof h.skillGate === 'function') h.skillGate(c, 1785, turns, spec);
+      else grantTurnEffect(h, c.self, 1785, turns, {gate: 'skill', born: c.round, bind: 'self', spec});
       c.log?.(`${c.self.name} ${turns} 回合内每回合使用技能吸取对手 1/${frac} 体力，满体力时回复场下存活队友 ${benchHeal} 点体力`);
       return true;
     }, '回合使用技能吸血并满体回场下血'),

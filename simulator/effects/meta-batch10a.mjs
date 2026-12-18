@@ -170,8 +170,8 @@ export function runMetaBatch10ASpecOp(spec, ctx, h = null) {
                 return self.hp - before;
               })();
         let dealt = 0;
-        if (target && target.hp > 0 && amt > 0) {
-          dealt = applyChanneledDamage(safeCtx, target, amt, 'percent');
+        if (target && target.hp > 0 && gained > 0) {
+          dealt = applyChanneledDamage(safeCtx, target, gained, 'percent');
         }
         log(`${self.name}「浩域森罗」生效（未满体力），恢复 ${gained} 点体力并对 ${target?.name ?? '对手'} 附加 ${dealt} 点百分比伤害`);
         return gained > 0 || dealt > 0;

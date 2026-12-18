@@ -431,3 +431,12 @@ registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b3a:wuji4800Wuzhu',
       ? -2
       : 0
   ), { priority: 40 });
+// 4800 无极圣武（2009）：攻击技能常驻无视对手能力提升（含先手权速度强化；属性技能不无视；武诛视强为弱仅作用于伤害防御项）
+registerRule(RULE_CHANNELS.STAGE_VIEW, 'b3a:wujiStageView', (view) => {
+  const { viewer, move, state } = view;
+  if (!viewer || !move || move.item || move.switch != null || (state?.boss ?? 0) !== 0) return false;
+  if (![1, 2].includes(Number(move.Category)) || viewer.monsterId !== 4800) return false;
+  if (!(viewer.traits?.length > 0 || viewer.soul?.id === 'effectIcon:2009')) return false;
+  view.ignoreFoeUp = true;
+  return true;
+}, { priority: 50 });

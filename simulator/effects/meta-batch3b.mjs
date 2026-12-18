@@ -280,7 +280,7 @@ export function buildMetaBatch3B(h) {
       if (c.movedFirst) {
         const entries = Math.max(0, (c.self.traitState?.['dihuang:entries']?.n ?? 1) - 1);
         const pct = Math.max(a[3], a[0] - Math.floor(entries / Math.max(1, a[1])) * a[2]);
-        applyOutgoingAmp(c, pct, false);
+        applyOutgoingAmp(c, pct, {extra: false});
       }
     }),
     2589: {

@@ -444,8 +444,8 @@ test('反弹 (855): the next damaging hit is reflected once, then the aura is co
   // Round 1: fighter 0 gains 855 (50%). Round 2: fighter 1 hits, reflection once. Round 3: no further reflection.
   const rounds = [[1, 3], [3, 2], [3, 2]];
   const s = run({m1: withFx(ATTACK, 855, [50])}, rounds);
-  assert.equal(roundTexts(s, 2).filter(t => t.includes('固定伤害')).length, 1);
-  assert.equal(roundTexts(s, 3).filter(t => t.includes('固定伤害')).length, 0);
+  assert.equal(roundTexts(s, 2).filter(t => t.includes('反射真实伤害')).length, 1);
+  assert.equal(roundTexts(s, 3).filter(t => t.includes('反射真实伤害')).length, 0);
 });
 
 test('对手攻击技能触发 (806): the holder gains all stats after the foe attack resolves', () => {

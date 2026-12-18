@@ -384,3 +384,8 @@ registerRule(RULE_CHANNELS.BLOCKS_HEAL, 'b3b:lianzhu',
   ({ fighter, state }) => lianzhuBlocksHeal(state, fighter), { priority: 10 });
 registerRule(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, 'b3b:weiershiOnFoeSkillComplete',
   ({ ctx }) => onFoeSkillCompleteWeiershi(ctx), { priority: 110 });
+registerRule(RULE_CHANNELS.OFF_FIELD_BLOCKED, 'b3b:weiershiOffFieldBlocked', ({ state }) => {
+  if (!state || (state.boss ?? 0) !== 0) return false;
+  const all = Array.isArray(state.teams) ? [...(state.teams[0] || []), ...(state.teams[1] || [])] : (state.fighters || []);
+  return all.some(f => f && f.monsterId === 4000 && f.hp > 0 && !f.vanished && (f.traits?.length > 0 || f.soul?.id === 'effectIcon:2098'));
+}, { priority: 100 });

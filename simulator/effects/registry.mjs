@@ -28,6 +28,7 @@ import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
+import {RULE_CHANNELS, runRuleHooks} from '../kernel/rule-center.mjs';
 import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
 import {isSishaGuilingActive} from '../traits/meta-ops-b11a.mjs';
 
@@ -575,12 +576,10 @@ reg(977, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(1005, {hooks: ['afterAttack'], apply(ctx, args) {
-  const missing = Math.max(0, ctx.self.maxHp - ctx.self.hp);
   const amount = Math.floor(ctx.self.maxHp / args[0]);
-  const cap = Math.min(missing, amount);
   const gained = skillHeal(ctx, ctx.self, amount);
   ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
-  const n = cap > 0 ? applyChanneledDamage(ctx, ctx.target, cap, 'percent') : 0;
+  const n = gained > 0 ? applyChanneledDamage(ctx, ctx.target, gained, 'percent') : 0;
   if (n > 0) ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（吃月亮）`);
   return n > 0 || gained > 0;
 }});
@@ -908,8 +907,8 @@ function runSpec(spec, ctx) {
     const amount = ctx.self.maxHp / spec.a;
     const gained = skillHeal(ctx, ctx.self, amount);
     ctx.log(`${ctx.self.name} 恢复 ${gained} 点体力`);
-    const n = applyChanneledDamage(ctx, ctx.target, amount, 'percent');
-    ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（最大体力）`);
+    const n = gained > 0 ? applyChanneledDamage(ctx, ctx.target, gained, 'percent') : 0;
+    if (n > 0) ctx.log(`${ctx.target.name} 受到 ${n} 点百分比伤害（恢复量）`);
   } else if (spec.op === 'drainFrac') {
     const {removed, gained} = skillDrain(ctx, ctx.target, ctx.target.maxHp / spec.a);
     logDrain(ctx, removed, gained);
@@ -1184,7 +1183,7 @@ reg(749, {hooks: ['afterAttack'], apply(ctx, args) {
 }});
 
 reg(776, {hooks: ['afterAttack'], apply(ctx, args) {
-  return delayedAura(ctx, 776, args[0], {op: 'outgoingMul', a: 2, attacksOnly: true});
+  return delayedAura(ctx, 776, args[0], {op: 'outgoingMul', a: 2, attacksOnly: true, extra: true});
 }});
 
 reg(797, {hooks: ['skillEffect'], apply(ctx, args) {
@@ -1563,11 +1562,19 @@ export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
     // 实机抓包 T142135 T16 实锤 835 速-2→+2 后再由 433 降至 +1），故在普通对战与观测回放中统一在 afterAttack 相位触发。
     const isStageVecGate = Boolean(effect.gate === 'skill' && effect.spec?.op === 'stageVec');
     if (effect.spec?.op === 'customSkillAura') {
-      // 2320 must resolve after the action's own skillEffect/afterAttack hooks. In particular,
-      // 38020's 1237 clears both fighters' stages; running this aura earlier loses the drop.
-      const effectPhase = effect.spec.kind === 'dropOrBlockAtk' ? 'afterAttack' : 'preSkill';
-      if (effectPhase !== phase) continue;
-      runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
+      // `dropOrBlockAtk` (2320) & `lowHpHealAndPink` (927) resolve in afterAttack;
+      // other customSkillAuras run in preSkill when already active before this action,
+      // AND fire on their casting turn in afterAttack (tracked via `_actionSkillGateIds` so they never double-fire).
+      const postOnly = effect.spec.kind === 'dropOrBlockAtk' || effect.spec.kind === 'lowHpHealAndPink' || effect.spec.phase === 'afterAttack';
+      if (phase === 'preSkill') {
+        if (postOnly) continue;
+        fighter._actionSkillGateIds?.add(effect.id);
+        runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
+      } else if (phase === 'afterAttack') {
+        if (fighter._actionSkillGateIds?.has(effect.id)) continue;
+        fighter._actionSkillGateIds?.add(effect.id);
+        runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
+      }
     } else if (effect.gate === 'skill') {
       const effectPhase = isStageVecGate ? 'afterAttack' : 'preSkill';
       if (effectPhase !== phase) continue;
@@ -1693,9 +1700,42 @@ export function procRoundStartSkillEffects(fs, selected, makeCtx, data, experime
   }
 }
 
-/** 效果 195 / 494 / 486：本方出招时无视对手的能力提升（对手正向能力等级按 0 计算伤害）。 */
+/** 效果 195 / 494 / 486：本方出招时无视对手的能力提升（对手正向能力等级按 0 计算伤害与速度）。 */
 export function auraIgnoresFoeUp(fighter) {
   return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'ignoreFoeUp');
+}
+
+const MOVE_IGNORE_FOE_UP_SE = new Set([2155, 2265, 2358, 2566]);
+
+/**
+ * Resolve read-only stat-stage view overrides (`ignoreFoeUp`, `invertFoeUp`, `invertSelfDown`, `ignoreSelfDown`)
+ * from active turn auras (`SE#195/486/494`), selected move SEs (`1767/1874/2155/2265/2358/2566`),
+ * and `RULE_CHANNELS.STAGE_VIEW` soul rules so `actingSpeed` and damage formulas share one source of truth.
+ */
+export function resolveMoveStageView(viewer, target, move, state) {
+  const view = {
+    viewer,
+    target,
+    move,
+    state,
+    ignoreFoeUp: false,
+    invertFoeUp: false,
+    invertSelfDown: false,
+    ignoreSelfDown: false,
+  };
+  if (!viewer || viewer.hp <= 0) return view;
+  const isSkill = Boolean(move && !move.item && move.switch == null);
+  const isAtk = isSkill && [1, 2].includes(Number(move.Category));
+  if (auraIgnoresFoeUp(viewer) && (!move || isSkill)) view.ignoreFoeUp = true;
+  if (isSkill && Array.isArray(move.SideEffect)) {
+    for (const sid of move.SideEffect) {
+      if (sid === 1767 && isAtk) view.invertFoeUp = true;
+      else if (sid === 1874 && isAtk && hasStatDown(viewer)) view.invertSelfDown = true;
+      else if (MOVE_IGNORE_FOE_UP_SE.has(sid) && isAtk) view.ignoreFoeUp = true;
+    }
+  }
+  runRuleHooks(RULE_CHANNELS.STAGE_VIEW, view);
+  return view;
 }
 
 /**
@@ -1917,7 +1957,7 @@ export function convertAttackDamageActive(fighter) {
  */
 export function procTriggers(holder, ctx, on) {
   for (const effect of [...(holder.effects || [])]) {
-    if (holder.hp <= 0) break;
+    if (holder.hp <= 0 && !effect.spec?.allowDead) continue;
     if (!activeTurn(effect)) continue;
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackBlockStatus') {
       CONDITIONAL_HELPERS.delayedAura(ctx, 1165, effect.spec.blockTurns, {op: 'blockStatus', chance: 100}, ctx.target);

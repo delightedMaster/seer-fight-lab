@@ -19,6 +19,10 @@ import {
 import { loadData, defaultDataRoot } from '../../data.mjs';
 import { setXieyanForm } from '../../traits/meta-ops-b9b.mjs';
 import { PRIMITIVES, traitBlocks } from '../../traits/index.mjs';
+import { applyOutgoingAmp, applyTypedSoulDamage } from '../../effects/ops.mjs';
+import { isOffFieldTargetBlocked } from '../../effects/spec-op-handlers.mjs';
+import { grantTeamStatusImmune } from '../../effects/meta-batch1.mjs';
+import { applyXinghuangBlessingHeal } from '../../traits/meta-ops-b12a.mjs';
 import {
   RULE_CHANNELS,
   registerRule,
@@ -763,5 +767,108 @@ test('RuleCenter Batch 15 channels: SKILL_DAMAGE_CAP, ON_FOE_SKILL_COMPLETE, and
     assert.equal(s.fighters[0].hp, 800, 'double-state fallback heal must restore 400 HP (400 -> 800)');
     // 4 -> -2 (ON_FOE_SKILL_COMPLETE) -> 2 -> -1 (end-of-turn tick) -> 1
     assert.equal(s.fighters[0].statuses[0]?.turns, 1, 'double-state fallback must reduce status turns by 2 before turn-end tick');
+  }
+});
+
+test('M1 Kernel Channels & Shared Primitives (OFF_FIELD_BLOCKED, STAGE_VIEW, SYS-01..04, SYS-06)', () => {
+  // 1. OFF_FIELD_BLOCKED channel & 3291 bench blessing guard
+  const offRule = 'test:m1_off_field_block';
+  registerRule(RULE_CHANNELS.OFF_FIELD_BLOCKED, offRule, ({ state }) => Boolean(state?._testBlockOffField));
+  try {
+    const fakeFighter = { monsterId: 5000, name: 'F', hp: 500, maxHp: 1000, effects: [], traitState: { xinghuangBlessing: true } };
+    const st = { boss: 0, fighters: [fakeFighter], teams: [[fakeFighter]], sideState: [{ xinghuangBlessing: true }, {}], _testBlockOffField: true };
+    assert.equal(isOffFieldTargetBlocked(st), true);
+    assert.equal(applyXinghuangBlessingHeal(fakeFighter, st), 0, 'off-field blessing heal must be blocked when OFF_FIELD_BLOCKED is active');
+    st._testBlockOffField = false;
+    assert.equal(isOffFieldTargetBlocked(st), false);
+    assert.equal(applyXinghuangBlessingHeal(fakeFighter, st), 125, 'blessing heal restores floor(1000/8)=125 when unblocked');
+  } finally {
+    unregisterRule(RULE_CHANNELS.OFF_FIELD_BLOCKED, offRule);
+  }
+
+  // 2. STAGE_VIEW channel integrates with actingSpeed / previewTurnOrder
+  const realData = loadData(defaultDataRoot());
+  const svRule = 'test:m1_stage_view';
+  registerRule(RULE_CHANNELS.STAGE_VIEW, svRule, (view) => {
+    if (view.viewer?.traitState?.m1TestIgnore) view.ignoreFoeUp = true;
+  });
+  try {
+    const f0 = { monsterId: 5000, moveIds: [31143, 17912, 25678, 25679, 31141], soul: { mode: 'off' }, stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 300 } };
+    const f1 = { monsterId: 5000, moveIds: [31143, 17912, 25678, 25679, 31141], soul: { mode: 'off' }, stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 250 } };
+    const s = createBattle({ seed: 201, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[1].stages.spd = 6; // boosted speed 250 * 4 = 1000 > 300
+    assert.equal(previewTurnOrder(s, [31141, 31141], realData).first, 1);
+    s.fighters[0].traitState = { ...(s.fighters[0].traitState || {}), m1TestIgnore: true };
+    assert.equal(previewTurnOrder(s, [31141, 31141], realData).first, 0, 'STAGE_VIEW ignoreFoeUp must let base-faster side 0 move first');
+  } finally {
+    unregisterRule(RULE_CHANNELS.STAGE_VIEW, svRule);
+  }
+
+  // 3. SYS-04: applyOutgoingAmp rejects boolean 3rd arg and routes {extra: true} to ampExtraMuls
+  const ampCtx = { outgoingMul: 1, ampAddPct: 0, ampExtraMuls: [] };
+  assert.throws(() => applyOutgoingAmp(ampCtx, 50, true), TypeError);
+  assert.throws(() => applyOutgoingAmp(ampCtx, 50, false), TypeError);
+  applyOutgoingAmp(ampCtx, 50, { extra: true });
+  assert.deepEqual(ampCtx.ampExtraMuls, [1.5]);
+  assert.equal(ampCtx.ampAddPct, 0);
+
+  // 4. SYS-03: applyTypedSoulDamage routes through 'attribute' channel (not 'percent')
+  let capturedChannel = null;
+  let capturedMoveType = null;
+  const typedCtx = {
+    self: { name: 'Attacker', hp: 500, maxHp: 500, type: 1 },
+    data: realData,
+    damage: (_t, amt, opts) => { capturedChannel = opts?.channel; capturedMoveType = opts?.moveType; return amt; },
+  };
+  applyTypedSoulDamage(typedCtx, { name: 'Target', hp: 500, maxHp: 500, type: 1 }, 200, 1);
+  assert.equal(capturedChannel, 'attribute');
+  assert.equal(capturedMoveType, 1);
+
+  // 5. SYS-03: SE#855 reflects as trueDamage even when taking lethal hit
+  {
+    let s = createBattle({
+      seed: 202, mode: 'experimental',
+      fighters: [
+        { monsterId: 5000, moveIds: [31143, 17912, 25678, 25679, 31141], soul: { mode: 'off' }, stats: { hp: 5000, atk: 300, def: 300, spAtk: 3000, spDef: 300, spd: 200 } },
+        { monsterId: 4947, moveIds: [38539, 29457, 29458, 38540, 38541], soul: { mode: 'off' }, stats: { hp: 200, atk: 200, def: 100, spAtk: 200, spDef: 100, spd: 400 } },
+      ],
+    }, realData);
+    s = stepBattle(s, [25679, 29457], realData);
+    // Keep only SE#855 reflect aura (strip 29457's SE#1475 damage-immune/block) so 31141 delivers a lethal hit.
+    s.fighters[1].effects = s.fighters[1].effects.filter(e => e.id === 855);
+    s.fighters[1].attackImmuneHits = 0;
+    s.fighters[1].attackImmuneTurns = 0;
+    s = stepBattle(s, [31143, { type: 'item', item: 'pp' }], realData);
+    assert.equal(s.fighters[1].hp, 0, 'defender dies to lethal hit');
+    assert.ok(s.fighters[0].hp < 5000, 'attacker must still take reflected trueDamage on lethal hit');
+    assert.ok(s.events.some(e => e.text.includes('反射真实伤害')), 'SE#855 must log trueDamage reflection');
+  }
+
+  // 6. SYS-01: SE#2093 fires on casting turn (no longer dead code) and drains 1/3 maxHp
+  {
+    let s = createBattle({
+      seed: 203, mode: 'experimental',
+      fighters: [
+        { monsterId: 4942, moveIds: [38522, 38523, 29444, 29445, 38524], soul: { mode: 'off' }, stats: { hp: 1000, atk: 200, def: 300, spAtk: 400, spDef: 300, spd: 400 } },
+        { monsterId: 5000, moveIds: [31143, 17912, 25678, 25679, 31141], soul: { mode: 'off' }, stats: { hp: 1000, atk: 200, def: 300, spAtk: 300, spDef: 300, spd: 200 } },
+      ],
+    }, realData);
+    s.fighters[0].hp = 600;
+    s = stepBattle(s, [29445, { type: 'item', item: 'pp' }], realData);
+    assert.ok(s.fighters[1].hp < 1000, `SE#2093 must drain on casting turn (foe hp=${s.fighters[1].hp})`);
+    assert.ok(s.fighters[0].hp > 600, `SE#2093 must heal caster on casting turn (self hp=${s.fighters[0].hp})`);
+  }
+
+  // 7. SYS-06: grantTeamStatusImmune stores in sideState with max semantics and survives switch-out
+  {
+    const a = { monsterId: 3673, name: 'A', hp: 500, maxHp: 500, effects: [] };
+    const b = { monsterId: 4766, name: 'B', hp: 500, maxHp: 500, effects: [] };
+    const st = { fighters: [a, b], teams: [[a], [b]], sideState: [{}, {}] };
+    grantTeamStatusImmune(null, { state: st, side: 0, log: () => {} }, a, 928, 1);
+    assert.equal(st.sideState[0].teamImmuneStatusCharges, 1);
+    grantTeamStatusImmune(null, { state: st, side: 0, log: () => {} }, a, 928, 1);
+    assert.equal(st.sideState[0].teamImmuneStatusCharges, 1, 'repeated SE#928(1) must not unboundedly stack');
+    grantTeamStatusImmune(null, { state: st, side: 0, log: () => {} }, a, 2148, 3);
+    assert.equal(st.sideState[0].teamImmuneStatusCharges, 3, 'higher charge count updates via max');
   }
 });
