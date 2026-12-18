@@ -9,41 +9,16 @@ import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
-import {ningjieLayers} from './meta-batch2b.mjs';
-import {heroGloryLayers} from './meta-batch3a.mjs';
 
 export const META_BATCH6_SHAPES = {
-  // 圣光莫妮卡(觉) (3711)
-  736: 't',
-  1485: 'cDcD',
-  1558: 'tp',
-  1909: 'pp',
-  2380: 'n',
-  2427: '',
-  2428: '',
-  2429: 'n',
   // 乔列尼德(觉) (3524)
   1289: 'n',
   // 共享 SE（原 4000 批次；专属 2488/2492/2498 已迁至 spirits/4000-weiershi.mjs）
   1347: 'D',
-  // 镇世·乔特鲁德(觉) (4186)
+  // 共享 SE（原 4186 批次；专属已迁至 spirits/4186-qiaotelude.mjs）
   1414: 'D',
-  1665: 'dp',
-  1932: 'tD',
-  2222: 'p',
-  2358: '',
-  2359: '',
-  2360: 'p',
-  2361: 'D',
-  2365: '',
   // 伽玛星魂(绊) (3896)
   1784: 't',
-  // 无极圣武 (4800)
-  2195: 'tn',
-  2342: 'nn',
-  2345: '',
-  // 混沌地王莱茵哈特(觉) (3516)
-  2319: 'ppn',
   // 战之狂热·英卡洛斯 (3586)
   2350: 'p',
   2353: 'p',
@@ -63,83 +38,6 @@ export function buildMetaBatch6(h) {
   const prio = apply => ({hooks: ['priority'], apply});
 
   return {
-    // =================== 圣光莫妮卡(觉) (3711) ===================
-    736: {hooks: ['skillEffect'], apply(c, a) {
-      const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
-      if (clearStageSign(c.target, 'up')) {
-        c.log(`${c.target.name} 的能力提升被清除`);
-        if (count > 0) procStatUpClearedAuras(c.target, c.self, count, c);
-        h.grantTurn(c.self, 736, a[0], {spec: {op: 'blockStatus', actsOn: 'foe', chance: 100}});
-        c.log(`${c.self.name} 消强成功，${a[0]} 回合内令 ${c.target.name} 属性技能无效`);
-      }
-    }},
-    1485: after((c, a) => {
-      if (!hasStatUp(c.target)) return;
-      const s1 = eng(a[1]);
-      if (s1 && rollStatusChance(c, a[0]) && putStatus(c, 'foe', s1, null)) return;
-      const s2 = eng(a[3]);
-      if (s2 && rollStatusChance(c, a[2])) putStatus(c, 'foe', s2, null);
-    }),
-    1558: after((c, a) => {
-      h.delayedAura(c, 1558, a[0], {op: 'critAmpAdd', pct: a[1]});
-      c.log(`${c.self.name} 下 ${a[0]} 回合致命一击伤害额外提升 ${a[1]}%`);
-    }),
-    1909: after((c, a) => {
-      if (c.self.hp <= 0) return;
-      const wasAbove = c.self.hp * 100 > c.self.maxHp * a[1];
-      const nextHp = Math.max(1, Math.min(c.self.maxHp, Math.floor((c.self.maxHp * a[0]) / 100)));
-      c.self.hp = nextHp;
-      c.log(`${c.self.name} 体力重置为最大体力的 ${a[0]}%（${nextHp}）`);
-      if (wasAbove) {
-        c.self.effects.push({
-          id: 1909, kind: 'pending', turns: null, hits: null, shield: null, bind: 'self',
-          spec: {op: 'postEndSetHpPct', pct: a[0]},
-        });
-      }
-    }),
-    2380: after((c, a) => {
-      h.grantTurn(c.self, 2380, null, {spec: {op: 'forceHitCrit', left: a[0]}});
-      c.log(`${c.self.name} 下 ${a[0]} 次致命一击视为命中并强制执行命中效果`);
-    }),
-    2427: after((c) => {
-      const cur = ningjieLayers(c.self);
-      if (cur <= 0) return;
-      const spent = Math.floor(cur / 2);
-      const remain = cur - spent;
-      // 宁界之律达到 5 层时锁定不再消耗
-      if (cur < 5 && c.self.traitState?.['counter:ningjie']) {
-        c.self.traitState['counter:ningjie'].n = remain;
-      }
-      if (remain > 0) {
-        h.grantTurn(c.self, 2427, remain, {spec: {op: 'blockStatus', actsOn: 'foe', chance: 100}});
-        c.log(`${c.self.name} 剩余 ${remain} 道宁界之律，令 ${c.target.name} ${remain} 回合内属性技能命中效果失效`);
-      }
-    }),
-    2428: after((c) => {
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self);
-      const team = (side >= 0 && c.state?.teams?.[side]) ? c.state.teams[side] : [c.self];
-      const totalQionghua = team.reduce((sum, m) => sum + Math.max(0, m?.traitState?.['counter:qionghua']?.n ?? 0), 0);
-      const cur = ningjieLayers(c.self);
-      if (cur < totalQionghua && cur < 5) {
-        const st = ensureTs(c.self);
-        const rec = st['counter:ningjie'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: cur};
-        rec.n = Math.min(5, cur + totalQionghua);
-        st['counter:ningjie'] = rec;
-        c.log(`${c.self.name} 宁界之律低于己方琼华之庇（${totalQionghua}），获得 ${totalQionghua} 道宁界之律（当前 ${rec.n}）`);
-      }
-    }),
-    2429: after((c, a) => {
-      const hasRound = (c.target.effects || []).some(
-        e => (e.kind === 'round' || e.kind === 'turn') && !e.countBased && !e.origin && (e.turns == null || e.turns > 0)
-      );
-      if (!hasRound) return;
-      const avail = (c.target.moves || []).filter(m => m.pp > 0);
-      const picked = h.pickSome(avail, a[0], c.random);
-      const cleared = clearMoveSlotsPp(c.target, picked, c);
-      if (cleared > 0) c.log(`${c.target.name} 处于回合类效果，${cleared} 项技能 PP 归零`);
-    }),
-
-
     // =================== 乔列尼德(觉) (3524) ===================
     1289: after((c, a) => {
       // 双倍弹弱（实测弹弱不受锁弱化影响）
@@ -183,7 +81,7 @@ export function buildMetaBatch6(h) {
       }
     }),
 
-    // =================== 镇世·乔特鲁德(觉) (4186) ===================
+    // =================== 共享 SE（原 4186 批次；专属已迁至 spirits/4186-qiaotelude.mjs） ===================
     1414: {hooks: ['skillEffect'], apply(c, a) {
       const r1 = c.clearRound(c.self).cleared > 0;
       const r2 = c.clearRound(c.target).cleared > 0;
@@ -195,67 +93,6 @@ export function buildMetaBatch6(h) {
         }
       }
     }},
-    1665: after((c, a) => {
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self);
-      const dead = (side >= 0 && c.state?.teams?.[side])
-        ? c.state.teams[side].filter(m => m.hp <= 0 && !m.vanished).length
-        : (c.self.teamDead ?? 0);
-      const dbl = dead > 0 && roll(c, Math.min(100, dead * a[1]));
-      h.buffAll(c, dbl ? a[0] * 2 : a[0], c.self);
-    }),
-    1932: after((c, a) => {
-      const exemptId = eng(a[1]);
-      h.grantTurn(c.self, 1932, a[0], {spec: {op: 'immuneReflectExcept', exemptId}});
-      c.log(`${c.self.name} ${a[0]} 回合内免疫并反弹除特定异常外的所有异常状态`);
-    }),
-    2222: out((c, a) => {
-      if (c.target.hp >= c.target.maxHp) applyOutgoingAmp(c, a[0], {extra: false});
-    }),
-    2358: out((c) => {
-      if (c.self.traitState?.['qiao:xuanyuan']?.a === 0 && !c.self.traitState?.['qiao:xuanyuan']?.v) {
-        c.ignoreFoeUp = true;
-      }
-    }),
-    2359: out((c) => {
-      if (c.self.traitState?.['qiao:jinzu']?.a === 0 && !c.self.traitState?.['qiao:jinzu']?.v) {
-        c.ignoreAttackImmune = true;
-      }
-    }),
-    2360: after((c, a) => {
-      let clearedAny = false;
-      if (clearStageSign(c.self, 'up')) clearedAny = true;
-      if (clearStageSign(c.self, 'down')) clearedAny = true;
-      if (clearFoeStatUps(c, c.target).changed) clearedAny = true;
-      if (clearStageSign(c.target, 'down')) clearedAny = true;
-      if ((c.self.shield ?? 0) > 0) { breakShield(c.self, c.target, c); clearedAny = true; }
-      if ((c.self.barrier ?? 0) > 0) { c.self.barrier = 0; clearedAny = true; }
-      if ((c.target.shield ?? 0) > 0) { breakShield(c.target, c.self, c); clearedAny = true; }
-      if ((c.target.barrier ?? 0) > 0) { c.target.barrier = 0; clearedAny = true; }
-      if (clearedAny) {
-        if (c.target.hp > 0) {
-          const d = h.hurt(c, c.target, {percentMax: a[0], of: 'target'}, 'percent');
-          c.log(`${c.self.name} 消除成功，对 ${c.target.name} 附加 ${d} 点百分比伤害`);
-        }
-        // 免疫下次攻击伤害（走伤害管线，与 816 万龙朝息一致）+ 反弹免疫量的真实伤害
-        c.grantAttackDamageImmune(c.self, {hits: 1});
-        h.grantTurn(c.self, 2360, null, {hits: 1, spec: {op: 'reflectAttackExact'}});
-      }
-    }),
-    // 2361 必须在伤害结算前执行（outgoing），吸强成功使自身狂暴当回合即可吃翻倍
-    2361: out((c, a) => {
-      const took = takeFoeUp({...c, h});
-      if (Object.keys(took).length > 0) {
-        const sid = eng(a[0]);
-        if (sid) putStatus(c, 'self', sid, null);
-      }
-    }),
-    2365: {
-      hooks: ['voided', 'miss'],
-      apply(c) {
-        h.grantTurn(c.self, 2365, null, {spec: {op: 'nextAttackMakeDragon', left: 2}});
-        c.log(`${c.self.name} 技能无效，下 2 次攻击将令对手变为龙系`);
-      },
-    },
 
     // =================== 伽玛星魂(绊) (3896) ===================
     1784: after((c, a) => {
@@ -263,50 +100,6 @@ export function buildMetaBatch6(h) {
       const turns = c.movedFirst !== true ? a[0] + 1 : a[0];
       h.grantTurn(c.self, 1784, turns, {hits: 1, spec: {op: 'nonCritBlock'}});
       c.log(`${c.self.name} 获得 ${turns} 回合免疫下 1 次非致命一击攻击伤害`);
-    }),
-
-    // =================== 无极圣武 (4800) ===================
-    2195: {hooks: ['skillEffect'], apply(c, a) {
-      if (c.clearRound(c.target).cleared > 0) {
-        h.delayedAura(c, 2195, a[0], {op: 'priority', a: -a[1]}, c.target);
-        c.log(`${c.self.name} 断回合成功，${c.target.name} 下 ${a[0]} 回合先制 -${a[1]}`);
-      }
-    }},
-    2342: after((c, a) => {
-      const levels = STAT_KEYS.reduce((s, k) => s + Math.max(0, c.target.stages?.[k] ?? 0), 0);
-      const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
-      if (levels > 0 && clearStageSign(c.target, 'up')) {
-        if (count > 0) procStatUpClearedAuras(c.target, c.self, count, c);
-        const dmg = Math.floor(levels / Math.max(1, a[0])) * a[1];
-        if (dmg > 0 && c.target.hp > 0) {
-          const dealt = h.hurt(c, c.target, {fixed: dmg}, 'fixed');
-          c.log(`${c.self.name} 消除 ${levels} 级强化，附加 ${dealt} 点固定伤害`);
-        }
-      }
-    }),
-    2345: prio((c) => {
-      if (heroGloryLayers(c.self) >= 3) c.priorityAdd += 1;
-    }),
-
-    // =================== 混沌地王莱茵哈特(觉) (3516) ===================
-    2319: after((c, a) => {
-      const worms = Math.max(0, c.target.traitState?.['counter:liuhunGu']?.n ?? 0);
-      const pct = a[0] + worms * a[1];
-      const dualDef = (c.self.stats?.def ?? 300) + (c.self.stats?.spDef ?? 300);
-      const amt = Math.floor((dualDef * pct) / 100);
-      const dealt = c.target.hp > 0 ? h.applyPink(c, c.target, amt, 'percent') : 0;
-      if (dealt <= 0 && c.target.hp > 0) {
-        // 先增加自身封邪之嶂，再按当前层数为对手种下留魂之蛊
-        const selfSt = ensureTs(c.self);
-        const fx = selfSt['counter:fengxie'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-        fx.n = Math.min(4, (fx.n ?? 0) + (a[2] || 1));
-        selfSt['counter:fengxie'] = fx;
-        const foeSt = ensureTs(c.target);
-        const gu = foeSt['counter:liuhunGu'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-        gu.n = Math.min(4, (gu.n ?? 0) + fx.n);
-        foeSt['counter:liuhunGu'] = gu;
-        c.log(`${c.target.name} 未受百分比伤害，${c.self.name} 封邪之嶂增至 ${fx.n} 层并为对手种下留魂之蛊（当前 ${gu.n} 只）`);
-      }
     }),
 
     // =================== 战之狂热·英卡洛斯 (3586) ===================

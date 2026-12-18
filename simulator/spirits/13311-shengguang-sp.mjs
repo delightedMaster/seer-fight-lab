@@ -146,7 +146,7 @@ export function isChannelImmuneForSelf(fighter, state, channel) {
   const query = { fighter, source: null, channel, state, fSide: side, meta: {}, log: null };
   if (queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, query)) return true;
   if (queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, query)) return true;
-  if (hasTraitOp(fighter, 'tianqiDamageBlock') || hasPassiveTraitRule(fighter, ['immunePink'])) return true;
+  if (hasPassiveTraitRule(fighter, ['immunePink'])) return true;
   return shenhunChannelImmune(fighter, state, channel);
 }
 

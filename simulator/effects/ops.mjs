@@ -305,21 +305,79 @@ export function applyOutgoingAmp(ctx, pct, opts = {}) {
 }
 
 /**
- * True when bench fighters on `side` are protected from HP and PP reductions:
- * - 武心婵 (4500 / 1724, PvP): in either side's team -> protects BOTH sides' benches.
- * - 圣光莫妮卡 (3711 / 2072 / 487): alive ally with >= 5 layers of 宁界之律 -> protects own side's bench.
+ * True when bench fighters on `side` are protected from HP and PP reductions
+ * (delegated to `RULE_CHANNELS.BENCH_PROTECT_TEAM`, e.g. 4500 武心婵 / 3711 圣光莫妮卡 5 层宁界).
  */
 export function isBenchProtected(state, side) {
   if (!state || side < 0 || side > 1) return false;
-  if ((state.boss ?? 0) === 0) {
-    const hasWuxin = [0, 1].some(s => {
-      const list = Array.isArray(state.teams?.[s]) ? state.teams[s] : [state.fighters?.[s]];
-      return list.some(m => m && !m.vanished && m.monsterId === 4500 && (m.traits?.length > 0 || m.soul?.id === 'effectIcon:1724'));
-    });
-    if (hasWuxin) return true;
+  return queryRuleAny(RULE_CHANNELS.BENCH_PROTECT_TEAM, { state, side });
+}
+
+/** Snapshot bench HP (all team battles, for SE 2532 offFieldDmgTaken) & move PP (when bench protection may apply). */
+export function snapshotBenchResources(state) {
+  if (!Array.isArray(state?.teams)) return null;
+  const hasBench = (state.teams[0]?.length ?? 0) > 1 || (state.teams[1]?.length ?? 0) > 1;
+  if (!hasBench) return null;
+  const trackPp = isBenchProtected(state, 0) || isBenchProtected(state, 1);
+  const sides = [[], []];
+  for (let s = 0; s < 2; s++) {
+    const act = state.active?.[s];
+    const team = state.teams[s] || [];
+    for (let k = 0; k < team.length; k++) {
+      if (k === act) continue;
+      const m = team[k];
+      sides[s].push({
+        slot: k,
+        fighter: m,
+        hp: m.hp,
+        pps: trackPp ? (m.moves || []).map(sl => sl.pp) : null,
+      });
+    }
   }
-  const myList = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
-  return myList.some(m => isBenchActive(m) && (m.traitState?.['counter:ningjie']?.n ?? 0) >= 5);
+  return { sides, trackPp };
+}
+
+/** Restore any decreased HP or PP on protected bench slots, accumulate actual off-field HP loss into sideState[s].offFieldDmgTaken (SE 2532), and return a refreshed snapshot. */
+export function syncBenchGuard(state, snap, log) {
+  if (snap && Array.isArray(state?.teams)) {
+    for (let s = 0; s < 2; s++) {
+      const protectedSide = isBenchProtected(state, s);
+      const curAct = state.active?.[s];
+      let sideOffDmg = 0;
+      for (const entry of snap.sides[s]) {
+        if (entry.slot === curAct) continue;
+        const m = entry.fighter;
+        let hpBlocked = false;
+        let ppBlocked = false;
+        if (m.hp < entry.hp) {
+          if (protectedSide) {
+            m.hp = entry.hp;
+            hpBlocked = true;
+          } else {
+            sideOffDmg += entry.hp - m.hp;
+          }
+        }
+        if (protectedSide && entry.pps) {
+          for (let j = 0; j < entry.pps.length; j++) {
+            if (m.moves?.[j] && m.moves[j].pp < entry.pps[j]) {
+              m.moves[j].pp = entry.pps[j];
+              ppBlocked = true;
+            }
+          }
+        }
+        if (hpBlocked || ppBlocked) {
+          const what = hpBlocked && ppBlocked ? '体力与 PP' : (hpBlocked ? '体力' : 'PP');
+          log?.(`场下保护生效，阻止了 ${m.name} 场下${what}减少`);
+        }
+      }
+      if (sideOffDmg > 0) {
+        if (!Array.isArray(state.sideState)) state.sideState = [{}, {}];
+        if (!state.sideState[s] || typeof state.sideState[s] !== 'object') state.sideState[s] = {};
+        state.sideState[s].offFieldDmgTaken = (state.sideState[s].offFieldDmgTaken ?? 0) + sideOffDmg;
+      }
+    }
+  }
+  return snapshotBenchResources(state);
 }
 
 export function clearMoveSlotsPp(target, slots, ctx) {

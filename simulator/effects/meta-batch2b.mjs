@@ -26,17 +26,10 @@ export const META_BATCH2B_SHAPES = {
   2245: 'nn',
   2303: 'fDfn',
   2320: 'tvvvvvvt',
-  // 圣光莫妮卡 (3711)
+  // 共享 SE（原 3711 批次；专属 736/1383..1386/1485/1558/1909/2380/2425..2429/2432 已迁至 spirits/3711-shengguang-monika.mjs）
   738: 'tt',
   1047: 'cDf',
-  1383: 'd',
-  1384: 'n',
-  1385: '',
-  1386: 'n',
-  2425: 'pnn p'.replace(' ', ''),
-  2426: '',
   2430: 'D',
-  2432: 'nn',
   // 蓓丽安特 (4643)
   931: 'n',
   1314: 'n',
@@ -52,14 +45,6 @@ const WEAK_RANDOM_IDS = [...new Set([...ALL_RANDOM_IDS.filter(id => STATUS_DEFS[
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
   return f.traitState;
-}
-
-export function ningjieLayers(f) {
-  return Math.max(0, Math.min(5, f?.traitState?.['counter:ningjie']?.n ?? 0));
-}
-
-export function qionghuaLayers(f) {
-  return Math.max(0, Math.min(4, f?.traitState?.['counter:qionghua']?.n ?? 0));
 }
 
 function reverseSelfStatDown(c) {
@@ -159,7 +144,7 @@ export function buildMetaBatch2B(h) {
         }
       }
     }),
-    // =================== 圣光莫妮卡 (3711) ===================
+    // =================== 共享 SE（原 3711 批次；专属已迁至 spirits/3711-shengguang-monika.mjs） ===================
     738: after((c, a) => {
       h.grantTurn(c.self, 738, a[0], {spec: {op: 'onFoeStatusBlockAtk', blockTurns: a[1]}});
       c.log(`${c.self.name} ${a[0]} 回合内对手使用属性技能后，其下 ${a[1]} 回合攻击技能无效`);
@@ -170,69 +155,11 @@ export function buildMetaBatch2B(h) {
       const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[2]));
       h.logDrain(c, removed, gained);
     }),
-    1383: after((c, a) => {
-      const layers = c.self.traitState?.['counter:natBless']?.n ?? 0;
-      h.buffAll(c, layers > 0 ? a[0] * 2 : a[0], c.self);
-    }),
-    1384: after((c, a) => {
-      const st = ensureTs(c.self);
-      const rec = st['counter:natBless'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      rec.n += a[0];
-      st['counter:natBless'] = rec;
-      c.log(`${c.self.name} 获得 ${a[0]} 层自然祝福（当前 ${rec.n} 层）`);
-    }),
-    1385: after((c) => {
-      const rec = c.self.traitState?.['counter:natBless'];
-      const n = rec?.n ?? 0;
-      if (n <= 0) return;
-      rec.n = 0;
-      const avail = (c.target.moves || []).filter(m => m.pp > 0);
-      const picked = h.pickSome(avail, n, c.random);
-      const changed = clearMoveSlotsPp(c.target, picked, c);
-      c.log(`${c.self.name} 消耗 ${n} 层自然祝福，令 ${c.target.name} ${changed ? picked.length : 0} 个技能 PP 归零`);
-    }),
-    1386: after((c, a) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        const rec = c.self.traitState?.['counter:natBless'];
-        if (rec?.n > 0) rec.n = Math.max(0, rec.n - a[0]);
-      }
-    }),
-    2425: out((c, a) => {
-      const allMoves = [...(c.self.moves || []), ...(c.target.moves || [])];
-      const lowCount = allMoves.filter(m => m.pp <= a[2]).length;
-      const steps = a[1] > 0 ? Math.floor(lowCount / a[1]) : 0;
-      applyOutgoingAmp(c, a[0] + steps * a[3], {extra: true});
-    }),
-    2426: after((c) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        const cur = ningjieLayers(c.self);
-        if (cur > 0) {
-          const spent = cur >= 5 ? 0 : Math.floor(cur / 2);
-          const remain = cur - spent;
-          if (cur < 5 && c.self.traitState?.['counter:ningjie']) c.self.traitState['counter:ningjie'].n = remain;
-          const selfSide = c.side ?? c.state?.fighters?.indexOf(c.self);
-          if (selfSide >= 0 && remain > 0 && c.state) {
-            const ss = ensureSideState(c.state, selfSide);
-            ss.foeNoDmgStatusTurns = Math.max(ss.foeNoDmgStatusTurns ?? 0, remain);
-            c.log(`${c.self.name} 击败对手，令对方 ${remain} 回合内无法造成伤害与附加异常`);
-          }
-        }
-      }
-    }),
     2430: after((c, a) => {
       if (c.dealt === 0 && c.target.hp > 0) {
         c.clearRound(c.target);
         const sid = eng(a[0]);
         if (sid) putStatus(c, 'foe', sid, null);
-      }
-    }),
-    2432: after((c, a) => {
-      if (c.dealt > 0 && c.state) {
-        const side = c.side ?? c.state.fighters.indexOf(c.self);
-        if (side >= 0) {
-          const ss = ensureSideState(c.state, side);
-          ss.nextPpRestore = (ss.nextPpRestore ?? 0) + a[1];
-        }
       }
     }),
 

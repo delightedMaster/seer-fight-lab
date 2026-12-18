@@ -19,7 +19,6 @@ import {finalAtom, FULL_HP_TURN_ASSUMPTION} from './grammar-final.mjs'; // batch
 import {r3Atom} from './grammar-r3.mjs'; // issue #37 souls (soul-rules-10)
 import {classicSoulAtom} from './grammar-glory.mjs'; // issue #38 souls (self-registers on SoulCompilerRegistry)
 import './grammar-meta-batch1.mjs';
-import './grammar-meta-batch2.mjs';
 import './grammar-meta-batch3.mjs';
 import './grammar-meta-batch4.mjs';
 import './grammar-meta-batch7.mjs';

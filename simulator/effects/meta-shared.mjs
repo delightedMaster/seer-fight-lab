@@ -9,12 +9,17 @@
 
 import { putStatus } from './conditional-status.mjs';
 import { clearStatuses, engineStatusFromClient } from '../statuses.mjs';
+import { reverseStatDowns } from '../kernel/stage-pipeline.mjs';
 
 export const META_SHARED_SHAPES = {
   // 547: 4358 杰特洛 / 4633 腐坏幽魔·克劳里菲 — 使敌我双方同时{0}{1}回合
   547: 'Dt',
   // 613: 多精灵共享 — {0}回合内自身令对手使用的{1}系攻击技能无效
   613: 'tn',
+  // 733: 4766 灭战神决·盖亚 / 4500 武心婵 / 多精灵共享 — 反转自身能力下降，成功则令对手陷入{0}
+  733: 'D',
+  // 816: 4186 镇世·乔特鲁德 / 多精灵共享 — 免疫下{0}次攻击伤害并反弹等量体力扣除
+  816: 'n',
   // 1083: 4971 黄月英 / 4661 / 4358 / 4633 — 若后出手则消除对手回合类效果
   1083: '',
   // 1165: 3788 混元天尊 / 4586 空元行者 / 3407 格劳恩斯 — N 回合内受攻击后令对手下 M 回合属性技能无效
@@ -23,6 +28,12 @@ export const META_SHARED_SHAPES = {
   1215: 'd',
   // 1284: 4971 黄月英 / 4444 / 4358 — 先出手时使对手{0}回合属性技能无效
   1284: 't',
+  // 1531: 4186 镇世·乔特鲁德 / 多精灵共享 — {0}回合内每次使用技能附加{1}(%/点)真实/固定伤害
+  1531: 'tnn',
+  // 1663: 4800 无极圣武 / 9技能共享 — 击败对手则对方下只出场精灵随机损失{0}点PP
+  1663: 'n',
+  // 1669: 4186 镇世·乔特鲁德 / 多精灵共享 — 全属性+{0}，己方每存活1只额外{1}%概率翻倍
+  1669: 'dc',
   // 1886: 13311 圣光灵神SP / 4732 闪光皮神 — {0}回合内若自身回合类效果被消除则对手下{1}回合造成的攻击伤害额外减少{2}%
   1886: 'ttp',
   // 2482: 4971 黄月英 / 3407 格劳恩斯 — 解除自身所处的异常状态，每解除{0}项恢复自身最大体力的{1}%
@@ -31,6 +42,11 @@ export const META_SHARED_SHAPES = {
 
 const after = fn => ({hooks: ['afterAttack'], apply: fn});
 const skillFx = fn => ({hooks: ['skillEffect'], apply: fn});
+
+function ensureSideState(state, side) {
+  if (!state.sideState) state.sideState = [{}, {}];
+  return state.sideState[side];
+}
 
 function safeStatusCtx(c) {
   if (typeof c?.log === 'function' && typeof c?.random === 'function') return c;
@@ -71,6 +87,18 @@ export function buildMetaShared(h) {
       c.log(`${c.self.name} ${a[0]} 回合内令对手使用的系别 ${a[1]} 攻击技能无效`);
       return true;
     }),
+    733: after((c, a) => {
+      const { changed } = reverseStatDowns(c, c.self, { respectLock: true });
+      if (!changed) return;
+      c.log(`${c.self.name} 反转了自身能力下降状态`);
+      const sid = engineStatusFromClient(a[0]);
+      if (sid) putStatus(c, 'foe', sid, null);
+    }),
+    816: after((c, a) => {
+      c.grantAttackDamageImmune(c.self, {hits: a[0]});
+      h.grantTurn(c.self, 816, null, {hits: a[0], spec: {op: 'reflectAttackExact'}});
+      c.log(`${c.self.name} 免疫下 ${a[0]} 次攻击伤害并反弹等量体力扣除`);
+    }),
     1083: skillFx((c) => {
       if (c.movedFirst !== false) return false;
       const {cleared} = c.clearRound(c.target);
@@ -82,6 +110,32 @@ export function buildMetaShared(h) {
       h.grantTurn(c.target, 1284, a[0], {spec: {op: 'blockStatus', chance: 100}});
       c.log(`${c.target.name} ${a[0]} 回合内属性技能无效`);
       return true;
+    }),
+    1531: after((c, a) => {
+      if (a[2] === 1) {
+        h.grantTurn(c.self, 1531, a[0], {spec: {op: 'customSkillAura', kind: 'percentTrueDmg', pct: a[1]}});
+        c.log(`${c.self.name} ${a[0]} 回合内使用技能附加自身最大体力 ${a[1]}% 真实伤害`);
+      } else {
+        h.grantTurn(c.self, 1531, a[0], {spec: {op: 'customSkillAura', kind: 'fixedDmg', amount: a[1]}});
+        c.log(`${c.self.name} ${a[0]} 回合内使用技能附加 ${a[1]} 点固定伤害`);
+      }
+    }),
+    1663: after((c, a) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
+        const idx = c.state.fighters?.indexOf(c.target) ?? -1;
+        const foeSide = idx >= 0 ? idx : (c.side != null ? 1 - c.side : -1);
+        if (foeSide >= 0) {
+          const ss = ensureSideState(c.state, foeSide);
+          const loss = a[0] || 5;
+          ss.nextSwitchInPpLoss = (ss.nextSwitchInPpLoss ?? 0) + loss;
+          c.log(`${c.self.name} 击败对手，对手下只登场精灵将额外损失随机 ${loss} 点技能 PP`);
+        }
+      }
+    }),
+    1669: after((c, a) => {
+      const alive = c.self.teamAlive ?? 1;
+      const dbl = c.random() * 100 < Math.min(100, alive * a[1]);
+      h.buffAll(c, dbl ? a[0] * 2 : a[0], c.self);
     }),
     1886: after((c, a) => {
       h.grantTurn(c.self, 1886, a[0], {

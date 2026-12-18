@@ -338,7 +338,7 @@ test('EventCenter: live stepBattle delivers all BATTLE_EVENTS cleanly without po
 test('SoulCompilerRegistry: lists glory + meta-batch1..14 and supports dynamic Batch 15+ registration', () => {
   const registered = listSoulCompilers();
   assert.equal(registered[0], 'glory');
-  for (const i of [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 14]) {
+  for (const i of [1, 3, 4, 7, 8, 9, 10, 11, 12, 14]) {
     assert.ok(registered.includes(`meta-batch${i}`), `Missing meta-batch${i} in ${JSON.stringify(registered)}`);
   }
 
@@ -436,17 +436,17 @@ test('Priority & RuleCenter regressions: IGNORE_FOE_PRIORITY (SE #2142), preview
 test('T1 migration: SpecOpRegistry, self-registered compilers/rules/onLeave, and SE #1647/#1885 DamageResult barrier vs immunity', () => {
   // 1. Self-registered soul compilers preserve exact remaining Batch deterministic priority order, followed by spirit plugins
   const compilers = listSoulCompilers();
-  assert.deepEqual(compilers.slice(0, 12), [
-    'glory', 'meta-batch1', 'meta-batch2', 'meta-batch3', 'meta-batch4',
+  assert.deepEqual(compilers.slice(0, 11), [
+    'glory', 'meta-batch1', 'meta-batch3', 'meta-batch4',
     'meta-batch7', 'meta-batch8', 'meta-batch9', 'meta-batch10', 'meta-batch11',
     'meta-batch12', 'meta-batch14',
   ]);
   assert.ok(compilers.includes('spirit:3788:soul'));
   assert.ok(compilers.includes('spirit:4762:soul'));
 
-  // 2. Self-registered onLeave handlers include migrated b2a:wuxinWhiteScale and b14:mhwtOnLeave
+  // 2. Self-registered onLeave handlers include migrated spirit:4500:onLeave and b14:mhwtOnLeave
   const leaveIds = listOnLeaveHandlers();
-  assert.ok(leaveIds.includes('b2a:wuxinWhiteScale'));
+  assert.ok(leaveIds.includes('spirit:4500:onLeave'));
   assert.ok(leaveIds.includes('b14:mhwtOnLeave'));
 
   // 3. SpecOpRegistry populates built-in Batch 10A-13 ops & supports zero-engine-edit Batch 15+ phase hooks

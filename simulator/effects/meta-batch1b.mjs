@@ -408,10 +408,8 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     // 1层 辟邪斩 (48 [2], 33 []): 2回合免疫异常 + 消除对手能力提升
     if (layers >= 1) {
       grantImmuneRound(2);
-      const upCount = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
-      if (clearStageSign(c.target, 'up')) {
+      if (clearFoeStatUps(c, c.target).changed) {
         c.log(`${c.target.name} 的能力提升被清除`);
-        if (upCount > 0) procStatUpClearedAuras(c.target, c.self, upCount, c);
       }
     }
     // 2层 圣世锋芒斩 (609 [7]): 已在 power 钩子结算（对手疲惫时威力翻倍）

@@ -11,7 +11,6 @@ import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/c
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
-import {qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
 import {sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
@@ -347,9 +346,10 @@ export function runAttackDamagePipeline({
     foeExtraMul *= (100 - cutPct) / 100;
     log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${cutPct}%`);
   }
-  // 圣光莫妮卡 琼华之庇 (effectDes 488)：每有 1 个 0-PP 技能，受到的攻击伤害额外减少 4%
-  const qhIn = qionghuaIncomingMul(target);
-  if (qhIn !== 1 && !bypassReduce) foeExtraMul *= qhIn;
+  if (!bypassReduce) {
+    const ruleInExtra = queryRuleFactors(RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL, { target, attacker: self, move, state });
+    for (const f of ruleInExtra) foeExtraMul *= f;
+  }
   // 4004 神驰万钧 2549：先手未触发麻痹，当回合受到的攻击伤害减少 70%
   const gl2549Mul = gelaorui2549IncomingMul(target, state);
   if (gl2549Mul !== 1 && !bypassReduce) foeExtraMul *= gl2549Mul;

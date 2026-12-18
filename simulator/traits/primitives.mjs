@@ -5,9 +5,6 @@ import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs
 import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-ops.mjs';
 import {installMetaPrimitives, validateMetaPrimitive} from './meta-ops.mjs';
-import {installMetaB2APrimitives} from './meta-ops-b2a.mjs';
-import {installMetaB2BPrimitives} from './meta-ops-b2b.mjs';
-import {installMetaB3APrimitives} from './meta-ops-b3a.mjs';
 import {installMetaB3BPrimitives} from './meta-ops-b3b.mjs';
 import {installMetaB4BPrimitives} from './meta-ops-b4b.mjs';
 import {installMetaB7APrimitives} from './meta-ops-b7a.mjs';
@@ -410,9 +407,6 @@ installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, time
 installDamageR2Primitives(PRIMITIVES); // batch 29 r2: crit damage, defence ignore, power floor, PP refund, panel percent
 installStatefulPrimitives(PRIMITIVES); // batch 29 round 2: counters and speed stage (stateful-ops.mjs)
 installMetaPrimitives(PRIMITIVES); // meta top 20 souls (meta-ops.mjs)
-installMetaB2APrimitives(PRIMITIVES); // meta top 20 batch 2A souls
-installMetaB2BPrimitives(PRIMITIVES); // meta top 20 batch 2B souls
-installMetaB3APrimitives(PRIMITIVES); // meta BP batch 3A souls
 installMetaB3BPrimitives(PRIMITIVES); // meta BP batch 3B souls
 installMetaB4BPrimitives(PRIMITIVES); // meta Top 30 batch 4B souls
 installMetaB7APrimitives(PRIMITIVES); // meta batch 7A souls

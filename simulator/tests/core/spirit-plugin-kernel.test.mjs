@@ -61,7 +61,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(surviveIds.includes('b14:lusiwangRevive'));
 
   const nonRedIds = listRules(RULE_CHANNELS.NON_RED_SOUL_SURVIVE);
-  assert.ok(nonRedIds.includes('b3a:qiao4186'));
+  assert.ok(nonRedIds.includes('spirit:4186:rule:nonRedSoulSurvive'));
   assert.ok(nonRedIds.includes('spirit:13311:rule:nonRedSoulSurvive'));
   assert.ok(nonRedIds.includes('spirit:3741:rule:nonRedSoulSurvive'));
 
@@ -93,7 +93,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('b14:mhwtStatusChance'));
   assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4946:rule:onPostTurnEnd'));
   assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('b8:buwuTurnEnd'));
-  assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('b2b:qionghuaOutgoing'));
+  assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:3711:rule:ampExtraMultiplier'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('b10b:mixiuli817Incoming'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:4717:rule:ampExtraMultiplier'));
   assert.ok(listRules(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE).includes('spirit:4717:rule:immuneAttackDamage'));

@@ -1,7 +1,7 @@
 // Meta Batch 8 skill SideEffects:
 // 不灭战魂·盖亚 (4947): 2145, 1147, 2575, 1043, 1776
 // 无为觉者 (4661): 179, 2163, 2190, 2099, 1604, 1711, 1868, 185, 1603
-import {clearMoveSlotsPp, clearStageSign, hasStatDown, STAT_KEYS} from './ops.mjs';
+import {clearMoveSlotsPp, clearFoeStatUps, clearStageSign, hasStatDown, STAT_KEYS} from './ops.mjs';
 import {STATUS_DEFS, clearStatuses, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown, clearSelfDown} from './conditional-stage.mjs';
@@ -55,12 +55,9 @@ export function buildMetaBatch8(h) {
     // 1147: 未击败对手则消除对手能力提升状态
     1147: after((c) => {
       if (!c.target || c.target.hp <= 0) return false;
-      const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
-      if (!count) return false;
-      const changed = clearStageSign(c.target, 'up');
+      const changed = clearFoeStatUps(c, c.target).changed;
       if (changed) {
         c.log(`${c.self.name} 未击败对手，消除了 ${c.target.name} 的能力提升状态`);
-        procStatUpClearedAuras(c.target, c.self, count, c);
       }
       return changed;
     }),

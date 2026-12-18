@@ -1,6 +1,6 @@
 // Batch 8: status (异常) effects: explicit-duration and random inflicts, status conditions,
 // 消除 -> inflict, and inflict-on-hit auras. Registered through conditional.mjs.
-import {hasStatDown, clearStageSign, applyOutgoingAmp} from './ops.mjs';
+import {hasStatDown, clearFoeStatUps, clearStageSign, applyOutgoingAmp} from './ops.mjs';
 import {
   STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost,
 } from '../statuses.mjs';
@@ -50,7 +50,7 @@ export const STATUS_SHAPES = {
 
 // "对手能力提升|自身能力下降" (paramType 10)
 const clearPicked = (c, pick) => {
-  if (pick === 0) return clearStageSign(c.target, 'up');
+  if (pick === 0) return clearFoeStatUps(c, c.target).changed;
   return clearStageSign(c.self, 'down');
 };
 

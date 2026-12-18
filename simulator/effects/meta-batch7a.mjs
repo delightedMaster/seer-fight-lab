@@ -3,7 +3,7 @@
 // 834, 67, 1395, 869, 810,
 // 1794, 1441, 1762, 1348, 2255, 1185, 1212, 1139,
 // 34, 479, 785, 1394, 1400, 2395, 1978, 2393, 2388, 2394, 1393.
-import {clearStageSign, clearMoveSlotsPp, typeComponents, breakShield} from './ops.mjs';
+import {clearFoeStatUps, clearStageSign, clearMoveSlotsPp, typeComponents, breakShield} from './ops.mjs';
 import {engineStatusFromClient, STATUS_DEFS, CLIENT_STATUS_NAMES} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
@@ -392,7 +392,7 @@ export function buildMetaBatch7A(h) {
 
     // 1978: 消除对手能力提升状态，消除成功则{0}%令对手{1}，未触发则附加自身最大体力1/{2}的百分比伤害
     1978: skillFx((c, a) => {
-      if (!clearStageSign(c.target, 'up')) return false;
+      if (!clearFoeStatUps(c, c.target).changed) return false;
       c.log(`${c.target.name} 的能力提升被消除`);
       const sid = eng(a[1]);
       if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return true;

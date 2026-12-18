@@ -84,17 +84,7 @@ export function grantTeamStatusImmune(h, c, fighter, id, count, {mode = 'max'} =
 export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
   if (!(clearedCount > 0) || !victim || !attacker || attacker.hp <= 0) return false;
   let fired = false;
-  // 混沌地王莱茵哈特 (3516): 能力提升被消除/吸取时获 1 层封邪之嶂 + 400 护盾
-  if (victim.monsterId === 3516 && victim.hp > 0 && (ctx.state?.boss ?? 0) === 0) {
-    if (!victim.traitState) victim.traitState = {};
-    const fx = victim.traitState['counter:fengxie'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-    if (fx.n < 4) fx.n += 1;
-    victim.traitState['counter:fengxie'] = fx;
-    ctx.addShield?.(victim, 400);
-    ctx.log?.(`${victim.name} 能力提升被消除，获得 1 层封邪之嶂（${fx.n}/4）与 400 点护盾`);
-    fired = true;
-  }
-  // 同步通知已注册的消强反应规则（如 #4163 逆魂·佩特菲德等独立插件）
+  // 同步通知已注册的消强反应规则（如 #3516 混沌地王莱茵哈特、#4163 逆魂·佩特菲德等独立插件）
   if (runRuleHooks(RULE_CHANNELS.ON_STAT_UP_CLEARED, {victim, attacker, clearedCount, ctx})) {
     fired = true;
   }

@@ -129,10 +129,8 @@ function triggerXuanwuActBranch(ctx, actorMovedFirst) {
   } else {
     // 双方后出手后：自身恢复双防值 25% 的体力并附加恢复量的百分比伤害，对手免疫百分比伤害时改为令对手石化且自身获 2 回合八方真武帝
     const amt = Math.floor(((self.stats.def + self.stats.spDef) * 25) / 100);
-    const wasFull = self.hp >= self.maxHp;
     const g = ctx.heal(self, amt);
-    const healBlocked = (self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healReduce' && e.spec.pct >= 100);
-    const pinkAmt = g > 0 ? g : (wasFull && !healBlocked ? amt : 0);
+    const pinkAmt = g;
     if (pinkAmt > 0 && foe.hp > 0) {
       const res = applyChanneledDamageResult(ctx, foe, pinkAmt, 'percent');
       // 使用 DamageResult 精确区分免疫/100%抗性与护罩吸收（排除臣服与观测回放）
@@ -294,122 +292,9 @@ export function executeInstantKill(state, attacker, target, log, {syncTeamCounts
   return origHp;
 }
 
-/** Check if Batch 4B souls block status (天启帝君 / 天启星魂星赐星哲). */
-export function metaBatch4BBlocks(holder, kind, statusId) {
-  if (!holder) return false;
-  if (holder.monsterId === 3550 && kind === 'status') return true; // 帝君之御：免疫异常状态
-  return false;
-}
-
 export function installMetaB4BPrimitives(PRIMITIVES) {
   Object.assign(PRIMITIVES, {
-    // =================== 天启帝君 (849) ===================
-    tianqiEntry(_node, ctx) {
-      if (ctx.approx || !ctx.state?.teams) return false;
-      const st = ensureTs(ctx.self);
-      const side = ctx.state.fighters.indexOf(ctx.self);
-      if (side < 0) return false;
-      const firstOrNoDecay = !st['tianqi:entered'] || st['tianqi:noDecay']?.a === 1;
-      const frac = firstOrNoDecay ? 3 : 9;
-      st['tianqi:entered'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      if (st['tianqi:noDecay']) st['tianqi:noDecay'].a = 0;
-
-      // 帝君之罚：对方场下存活精灵受 1/3 (或 1/9) 最大体力扣除（最低留 1 血；双方背包有武心婵时不触发）
-      const blockedByWuxin = [0, 1].some(s => (ctx.state.teams?.[s] || [ctx.state.fighters[s]]).some(m => m?.monsterId === 4500));
-      const foeSide = 1 - side;
-      const foeAct = ctx.state.active?.[foeSide];
-      let foeHit = 0;
-      if (!blockedByWuxin) {
-        for (let k = 0; k < ctx.state.teams[foeSide].length; k++) {
-          const m = ctx.state.teams[foeSide][k];
-          if (k !== foeAct && m.hp > 1) {
-            const d = Math.floor(m.maxHp / frac);
-            m.hp = Math.max(1, m.hp - d);
-            foeHit++;
-          }
-        }
-      }
-      // 帝君之赐：己方场下存活精灵回 1/3 (或 1/9) 最大体力
-      const myAct = ctx.state.active?.[side];
-      let myHeal = 0;
-      for (let k = 0; k < ctx.state.teams[side].length; k++) {
-        const m = ctx.state.teams[side][k];
-        if (k !== myAct && m.hp > 0) {
-          m.hp = Math.min(m.maxHp, m.hp + Math.floor(m.maxHp / frac));
-          myHeal++;
-        }
-      }
-      if (foeHit || myHeal) ctx.log(`${ctx.self.name} 发动帝君之罚/赐（1/${frac}）：重创敌方 ${foeHit} 只、回复己方 ${myHeal} 只场下精灵`);
-      return true;
-    },
-
-    tianqiDamageBlock(_node, ctx) {
-      // 帝君之御：免疫固定伤害与百分比伤害
-      if (ctx.channel === 'fixed' || ctx.channel === 'percent') {
-        ctx.incomingMul = 0;
-        return true;
-      }
-        return false;
-    },
-
-    tianqiOutgoing(_node, ctx) {
-      const dead = ctx.self.teamDead ?? 0;
-      if (dead > 0) {
-        ctx.outgoingMul *= (100 + dead * 10) / 100;
-        return true;
-      }
-        return false;
-    },
-
-    tianqiIncoming(_node, ctx) {
-      const dead = ctx.self.teamDead ?? 0;
-      if (dead > 0) {
-        ctx.incomingMul *= Math.max(0.4, (100 - dead * 10) / 100);
-        return true;
-      }
-        return false;
-    },
-
-    tianqiAfterAttack(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
-      // 帝君之阵：对方每有一只场下存活精灵，自身回复 1/10 最大体力并附加等量百分比伤害
-      const foeBenchAlive = Math.max(0, (ctx.foe.teamAlive ?? 1) - (ctx.foe.hp > 0 ? 1 : 0));
-      if (foeBenchAlive > 0) {
-        const want = Math.floor((ctx.self.maxHp * foeBenchAlive) / 10);
-        const g = ctx.heal(ctx.self, want);
-        if (g > 0 && ctx.foe.hp > 0) applyChanneledDamage(ctx, ctx.foe, g, 'percent');
-        return true;
-      }
-        return false;
-    },
-
-    tianqiTurnStart(_node, ctx) {
-      if (ctx.approx || ctx.self.hp <= 0) return false;
-      // 帝君之威：最后一只时锁回合；对手最后一只时封其回血
-      if ((ctx.self.teamAlive ?? 1) === 1) {
-        ctx.self.effects.push({id: 849, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'lockRound'}});
-      }
-      if (ctx.foe && (ctx.foe.teamAlive ?? 1) === 1) {
-        ctx.foe.effects.push({id: 849, kind: 'turn', turns: 1, hits: null, shield: null, bind: 'target', origin: 'soul', spec: {op: 'healBlock'}});
-      }
-      return true;
-    },
-
-    tianqiOnKo(_node, ctx) {
-      if (ctx.approx || !ctx.state?.teams) return false;
-      const side = ctx.state.fighters.indexOf(ctx.self);
-      if (side < 0) return false;
-      const foeSide = 1 - side;
-      const foeAct = ctx.state.active?.[foeSide];
-      const bench = ctx.state.teams[foeSide].filter((m, k) => k !== foeAct && m.hp > 0);
-      if (bench.length && ctx.random() * 100 < 30) {
-        const victim = bench[Math.floor(ctx.random() * bench.length)];
-        victim.hp = 0;
-        ctx.log(`${ctx.self.name} 帝君之殒触发！敌方场下 ${victim.name} 直接阵亡！`);
-        return true;
-      }
-        return false;
-    },
+    // (#3550 天启帝君 已迁至 simulator/spirits/3550-tianqidijun.mjs)
 
     // =================== 星光·艾欧丽娅 (2097) ===================
     aiouEntry(_node, ctx) {
@@ -543,10 +428,6 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
   });
 }
 
-registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b4b:blocks',
-  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, 'status', id), { priority: 40 });
-registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b4b:blocks',
-  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch4BBlocks(fighter, 'statDown', id), { priority: 50 });
 registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b4b:xuanwuImmuneKill',
   ({ state, target, log }) => {
     if ((state?.boss ?? 0) !== 0 || target.traitState?.['xuanwu:immuneKill']?.b !== (state?.round ?? -1)) return false;
