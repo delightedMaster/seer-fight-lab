@@ -133,6 +133,24 @@ export const RULE_CHANNELS = Object.freeze({
   ALLOW_KO_AFTER_HIT: 'allowKoAfterHit',
   /** Pre-hit status-skill negation check running right before attack-block aura checks. */
   BLOCKS_STATUS_SKILL_PRE_HIT: 'blocksStatusSkillPreHit',
+  /** Type-effectiveness multiplier override (e.g. optimal parent/prev-foe type effectiveness). */
+  EFFECTIVE_TYPE_MULTIPLIER: 'effectiveTypeMultiplier',
+  /** Multiplicative incoming attack-damage factors compounded during REDUCE_PCT. */
+  INCOMING_ATTACK_EXTRA_MUL: 'incomingAttackExtraMul',
+  /** Protects a side's benched fighters from HP and PP reductions. */
+  BENCH_PROTECT_TEAM: 'benchProtectTeam',
+  /** Synchronous reaction fired after a fighter commits >0 HP healing. */
+  ON_HEAL_COMMITTED: 'onHealCommitted',
+  /** Additive count of bench-shared shield-damage mitigation layers (`queryRuleSum`). */
+  BENCH_SHIELD_SHARE_LAYERS: 'benchShieldShareLayers',
+  /** Synchronous pre-action flush hook running before round actions resolve. */
+  ON_PRE_ACTION_FLUSH: 'onPreActionFlush',
+  /** Synchronous post-non-lethal-damage execute check hook. */
+  ON_DAMAGE_EXECUTE_CHECK: 'onDamageExecuteCheck',
+  /** Synchronous pre-soul entry hook running before each entering fighter's `onEntry` soul emit. */
+  ON_ENTRY_PRE_SOUL: 'onEntryPreSoul',
+  /** Synchronous post-soul entry hook running after all entering sides finish `onEntry` soul emits. */
+  ON_ENTRY_POST_SOUL: 'onEntryPostSoul',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -192,6 +210,22 @@ export function unregisterRule(channel, id) {
 export function hasRuleListeners(channel) {
   const list = CHANNELS.get(channel);
   return Boolean(list && list.length > 0);
+}
+
+/**
+ * Return the first non-null/non-undefined value returned by registered rules on `channel`.
+ * @param {string} channel
+ * @param {Object} query
+ * @returns {*}
+ */
+export function queryRuleFirst(channel, query) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0) return undefined;
+  for (let i = 0; i < list.length; i++) {
+    const val = list[i].fn(query);
+    if (val !== undefined && val !== null) return val;
+  }
+  return undefined;
 }
 
 /**

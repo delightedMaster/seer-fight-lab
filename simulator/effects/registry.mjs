@@ -24,7 +24,6 @@ import {runStageSpec} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
 import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from './meta-batch3b.mjs';
-import {isBenchHpLockedByWuxin} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
@@ -1763,7 +1762,7 @@ export function auraIgnoresFoeUp(fighter) {
   return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'ignoreFoeUp');
 }
 
-const MOVE_IGNORE_FOE_UP_SE = new Set([2155, 2265, 2358, 2566]);
+const MOVE_IGNORE_FOE_UP_SE = new Set([2155, 2265, 2566]);
 
 /**
  * Resolve read-only stat-stage view overrides (`ignoreFoeUp`, `invertFoeUp`, `invertSelfDown`, `ignoreSelfDown`)
@@ -1850,10 +1849,7 @@ export function procTurnEndEffects(fighter, ctx) {
       if (gainMark && gainMark.a === 0) continue;
       if (gainMark) gainMark.a = 0;
       ctx.clearRound?.(ctx.target);
-      const upCount = STAT_KEYS.filter(k => (ctx.target.stages?.[k] ?? 0) > 0).length;
-      if (clearStageSign(ctx.target, 'up') && upCount > 0) {
-        procStatUpClearedAuras(ctx.target, fighter, upCount, ctx);
-      }
+      clearFoeStatUps(ctx, ctx.target);
       putStatus(ctx, 'foe', 5, null);
       ctx.log(`${fighter.name} 触发「辰律」回合末效果：消除 ${ctx.target.name} 回合类效果与能力提升并令其麻痹`);
       continue;
@@ -2067,60 +2063,7 @@ export function procTriggers(holder, ctx, on) {
       continue;
     }
     if (on === 'hit' && effect.spec?.op === 'onHitClearUp') {
-      clearStageSign(ctx.target, 'up');
-      continue;
-    }
-    if (on === 'hit' && effect.spec?.op === 'onHighHitStatusOrClear') {
-      if ((ctx.dealt ?? 0) > (effect.spec.thresh ?? 280)) {
-        const pool = STATUS_LISTS[176].names
-          .map(name => engineStatusFromClient(CLIENT_STATUS_NAMES.indexOf(name)))
-          .filter(Boolean);
-        const picked = CONDITIONAL_HELPERS.pickSome(pool, effect.spec.count ?? 2, ctx.random);
-        let anyInflicted = false;
-        for (const sid of picked) {
-          if (putStatus(ctx, 'foe', sid, null)) anyInflicted = true;
-        }
-        if (!anyInflicted) {
-          ctx.clearRound(ctx.target);
-          ctx.log(`${holder.name} 轮回之狱异常未触发，消除 ${ctx.target.name} 回合类效果`);
-        }
-      }
-      continue;
-    }
-    if (on === 'foeAttack' && effect.spec?.op === 'tianqiPrisonAura') {
-      if ((ctx.dealt ?? 0) < 300 && ctx.state?.teams && !isBenchHpLockedByWuxin(ctx.state)) {
-        const foeSide = ctx.state.fighters.indexOf(ctx.target);
-        if (foeSide >= 0) {
-          const act = ctx.state.active?.[foeSide];
-          let hitCnt = 0;
-          for (let k = 0; k < ctx.state.teams[foeSide].length; k++) {
-            const m = ctx.state.teams[foeSide][k];
-            if (k !== act && m.hp > 1 && !qilingIsBenchHpProtected(ctx.state, foeSide, m)) {
-              m.hp = Math.max(1, m.hp - 100);
-              hitCnt++;
-            }
-          }
-          if (hitCnt > 0) ctx.log(`${holder.name} 轮回之狱触发，削减敌方 ${hitCnt} 只不在场精灵 100 点体力`);
-        }
-      }
-      continue;
-    }
-    if (on === 'foeStatus' && effect.spec?.op === 'tianqiPrisonAura') {
-      if (ctx.state?.teams) {
-        const mySide = ctx.state.fighters.indexOf(holder);
-        if (mySide >= 0) {
-          const act = ctx.state.active?.[mySide];
-          let healCnt = 0;
-          for (let k = 0; k < ctx.state.teams[mySide].length; k++) {
-            const m = ctx.state.teams[mySide][k];
-            if (k !== act && m.hp > 0) {
-              m.hp = Math.min(m.maxHp, m.hp + 100);
-              healCnt++;
-            }
-          }
-          if (healCnt > 0) ctx.log(`${holder.name} 轮回之狱触发，为己方 ${healCnt} 只不在场精灵恢复 100 点体力`);
-        }
-      }
+      clearFoeStatUps(ctx, ctx.target);
       continue;
     }
     if (on === 'foeAttack' && hasSpecOp(effect.spec?.op, SPEC_OP_PHASES.FOE_ATTACK_TRIGGER)) {

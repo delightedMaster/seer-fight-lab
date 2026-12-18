@@ -3,25 +3,7 @@ import {registerSoulCompiler} from './compiler-registry.mjs';
 // 4A: 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847) (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
 // 4B: 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973)
 
-// (#4930 帝皇铠甲 -> simulator/spirits/4930-dihuangkaijia.mjs; #3847 魂帝·天循道 -> simulator/spirits/3847-tianxundao.mjs)
-
-function compileTianqi849(text) {
-  if (!text.includes('帝君之罚') || !text.includes('帝君之御')) return null;
-  return {
-    supported: true,
-    families: ['meta-tianqi-849'],
-    assumptions: ['天启帝君（849）：登场对敌方场下 1/3（后续 1/9）真伤并回己方场下 1/3 血；免疫固伤/粉伤/异常；阵亡增减伤 ±10%/只；对方每只场下存活攻后回 1/10 血并附等量粉伤；阵亡 30% 斩杀敌方场下 1 只。'],
-    rules: [
-      {hook: 'onDeploy', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiEntry'}]},
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiTurnStart'}]},
-      {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiDamageBlock'}]},
-      {hook: 'modifyOutgoing', op: 'tianqiOutgoing'},
-      {hook: 'modifyIncoming', op: 'tianqiIncoming'},
-      {hook: 'afterSkill', op: 'tianqiAfterAttack'},
-      {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'tianqiOnKo'}]},
-    ],
-  };
-}
+// (#3550 天启帝君 -> simulator/spirits/3550-tianqidijun.mjs; #4930 -> 4930-dihuangkaijia.mjs; #3847 -> 3847-tianxundao.mjs)
 
 function compileAiou2097(text) {
   if (!text.includes('骑士决斗') || !text.includes('失去170点速度')) return null;
@@ -58,8 +40,7 @@ function compileXuanwu2144(text) {
 }
 
 export function compileMetaBatch4Soul(text) {
-  return compileTianqi849(text)
-    || compileAiou2097(text)
+  return compileAiou2097(text)
     || compileXuanwu2144(text);
 }
 

@@ -11,6 +11,7 @@ import {
   applyOutgoingAmp,
   breakShield,
   clearMoveSlotsPp,
+  clearFoeStatUps,
   clearStageSign,
 } from './ops.mjs';
 import {
@@ -269,12 +270,9 @@ function hasFoeRoundEffect(target) {
 function clearFoeStatUpsSafe(c) {
   const target = c?.target;
   if (!target) return false;
-  const upKeys = STAT_KEYS.filter((k) => (target.stages?.[k] ?? 0) > 0).length;
-  if (upKeys <= 0) return false;
-  const changed = clearStageSign(target, 'up');
+  const changed = clearFoeStatUps(safeStatusCtx(c), target).changed;
   if (changed) {
     c.log?.(`${target.name} 的能力提升状态被消除`);
-    procStatUpClearedAuras(target, c.self, upKeys, safeStatusCtx(c));
   }
   return changed;
 }

@@ -203,7 +203,7 @@ export const beliante4643 = defineSpirit({
       hooks: ['afterAttack'],
       apply(c, a) {
         h.grantTurn(c.self, 2102, a[0], {
-          spec: { op: 'customSkillAura', kind: 'randomWeakStatus', chance: a[1], count: a[2] },
+          spec: { op: 'customSkillAura', kind: 'randomWeakStatus', chance: a[1], count: a[2], phase: 'afterAttack' },
         });
         c.log(`${c.self.name} ${a[0]} 回合内使用技能后 ${a[1]}% 随机附加 ${a[2]} 种弱化类异常`);
       },
@@ -244,7 +244,7 @@ export const beliante4643 = defineSpirit({
         const recDef = recId != null ? STATUS_DEFS[recId] : null;
         const kind = recDef ? (recDef.control ? 'fixedAndHeal' : 'trueDmg') : 'fixedDmg';
         h.grantTurn(c.self, 2168, a[0], {
-          spec: { op: 'customSkillAura', kind, amount: a[1] },
+          spec: { op: 'customSkillAura', kind, amount: a[1], phase: 'afterAttack' },
         });
         const label = kind === 'fixedAndHeal' ? '固定伤害并等量回血' : (kind === 'trueDmg' ? '真实伤害' : '固定伤害');
         c.log(`${c.self.name} ${a[0]} 回合内附加 ${a[1]} 点${label}`);

@@ -7,6 +7,7 @@ import {
   addStage,
   applyChanneledDamage,
   applyOutgoingAmp,
+  clearFoeStatUps,
   clearStageSign,
   stagedStatOf,
 } from './ops.mjs';
@@ -727,11 +728,8 @@ function createMetaBatch10BEffects(h = null) {
     // 994: 消除对手能力提升状态，消除成功则自身下{0}次技能先制+{1}
     994: after((c, a) => {
       if (!c.target || c.target.hp <= 0) return false;
-      const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
-      if (count <= 0) return false;
-      const cleared = clearStageSign(c.target, 'up');
+      const cleared = clearFoeStatUps(c, c.target).changed;
       if (!cleared) return false;
-      procStatUpClearedAuras(c.target, c.self, count, c);
       ensureTs(c.self).nextSkillPriorityBonus = {hits: a[0], delta: a[1]};
       c.log?.(`${c.self.name} 消除 ${c.target.name} 能力提升成功，下 ${a[0]} 次技能先制 +${a[1]}`);
       return true;

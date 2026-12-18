@@ -10,16 +10,9 @@ import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 
 export const META_BATCH4B_SHAPES = {
-  // 天启帝君 (3550)
+  // 共享 SE（原 3550 批次；专属 1298/1299/1300/1302/1305/1306/1308 已迁至 spirits/3550-tianqidijun.mjs）
   1208: 'n',
-  1298: '',
-  1299: '',
-  1300: 'tpnn',
-  1302: 'dc',
   1304: 'tp',
-  1305: 'nn',
-  1306: '',
-  1308: '',
   // 星光·艾欧丽娅 (4911)
   1099: 'n',
   1515: 'npnnp',
@@ -62,11 +55,6 @@ function ensureSideState(state, side) {
   return state.sideState[side];
 }
 
-export function isBenchHpLockedByWuxin(state) {
-  if (!state) return false;
-  return [0, 1].some(s => (state.teams?.[s] || [state.fighters?.[s]]).some(m => m && !m.vanished && m.monsterId === 4500));
-}
-
 function statByClientCode(f, code) {
   // Client stat index: 0=atk, 1=def, 2=spAtk, 3=spDef, 4=spd, 5=hp
   const map = ['atk', 'def', 'spAtk', 'spDef', 'spd', 'hp'];
@@ -81,84 +69,15 @@ export function buildMetaBatch4B(h) {
   const pow = apply => ({hooks: ['power'], apply});
 
   return {
-    // =================== 天启帝君 (3550) ===================
+    // =================== 共享 SE（原 3550 批次；专属已迁至 spirits/3550-tianqidijun.mjs） ===================
     1208: after((c, a) => {
       const flipped = reverseSelfDown({...c, h});
       if (Object.keys(flipped).length > 0) {
         h.grantTurn(c.target, 1208, null, {hits: a[0], spec: {op: 'blockAttack'}});
       }
     }),
-    1298: after((c) => {
-      const cleared = clearFoeStatUps(c, c.target).changed;
-      if (cleared) {
-        c.log(`${c.target.name} 的能力提升被清除`);
-        if (c.state?.teams && !isBenchHpLockedByWuxin(c.state)) {
-          const foeSide = c.state.fighters.indexOf(c.target);
-          if (foeSide >= 0) {
-            const act = c.state.active?.[foeSide];
-            const bench = c.state.teams[foeSide].filter((m, k) => k !== act && isBenchActive(m));
-            if (bench.length) {
-              const victim = bench[Math.floor(c.random() * bench.length)];
-              const cut = Math.floor(victim.maxHp / 4);
-              const before = victim.hp;
-              victim.hp = Math.max(1, victim.hp - cut);
-              c.log(`${c.self.name} 消强成功，扣除敌方场下 ${victim.name} ${before - victim.hp} 点体力（剩余 ${victim.hp}）`);
-            }
-          }
-        }
-      }
-    }),
-    1299: after((c) => {
-      h.grantTurn(c.self, 1299, 3, {spec: {op: 'tianqiPrisonAura'}});
-    }),
-    1300: after((c, a) => {
-      h.grantTurn(c.self, 1300, a[0], {spec: {op: 'incoming', kind: 'attack', pct: a[1]}});
-      h.grantTurn(c.self, 1300, a[0], {spec: {op: 'onHighHitStatusOrClear', thresh: a[2], count: a[3]}});
-    }),
-    1302: after((c, a) => {
-      const falseOps = [{fighter: c.self, delta: a[0]}];
-      if (c.target?.stages) {
-        for (const k of STAT_KEYS) {
-          const pos = Number(c.target.stages[k] ?? 0);
-          if (pos > 0) {
-            falseOps.push({fighter: c.target, delta: -pos, keys: [k]});
-            falseOps.push({fighter: c.self, delta: pos, keys: [k]});
-          }
-        }
-      }
-      const doubled = reconcileObservedStageRoll(c, a[1], [{fighter: c.self, delta: a[0] * 2}], falseOps);
-      if (doubled) {
-        h.buffAll(c, a[0] * 2, c.self);
-      } else {
-        h.buffAll(c, a[0], c.self);
-        takeFoeUp({...c, h});
-      }
-    }),
     1304: after((c, a) => {
       h.delayedAura(c, 1304, a[0], {op: 'ignoreDefPct', pct: a[1]});
-    }),
-    1305: after((c, a) => {
-      const alive = c.self.teamAlive ?? 1;
-      const dead = c.self.teamDead ?? 0;
-      if (alive > 0) h.skillHeal(c, c.self, alive * a[0]);
-      if (dead > 0 && c.target.hp > 0) h.hurt(c, c.target, {fixed: dead * a[1]}, 'fixed');
-    }),
-    1306: after((c) => {
-      if ((c.dealt ?? 0) < 350 && c.state?.teams && !isBenchHpLockedByWuxin(c.state)) {
-        const foeSide = c.state.fighters.indexOf(c.target);
-        if (foeSide >= 0) {
-          const act = c.state.active?.[foeSide];
-          for (let k = 0; k < c.state.teams[foeSide].length; k++) {
-            const m = c.state.teams[foeSide][k];
-            if (k !== act && isBenchActive(m) && m.hp > 1) m.hp = Math.max(1, m.hp - 100);
-          }
-        }
-      }
-    }),
-    1308: after((c) => {
-      if (c.targetHpBefore > 0 && c.target.hp <= 0) {
-        ensureTs(c.self)['tianqi:noDecay'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      }
     }),
 
     // =================== 星光·艾欧丽娅 (4911) ===================

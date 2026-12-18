@@ -6,8 +6,6 @@ import {parseEffects} from '../effects/validation.mjs';
 import {ENGINE_HOOKS, ENGINE_PASSIVE_OPS, tickTimedShields} from './engine-ops.mjs';
 import {STATEFUL_HOOKS} from './stateful-ops.mjs';
 import {META_PASSIVE_OPS} from './meta-ops.mjs';
-import {META_B2A_PASSIVE_OPS} from './meta-ops-b2a.mjs';
-import {META_B3A_PASSIVE_OPS} from './meta-ops-b3a.mjs';
 import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
@@ -41,7 +39,7 @@ function isConditional(node) {
 
 function isPassive(node) {
   if (isConditional(node)) return [...node.then ?? [], ...node.else ?? []].length>0 && [...node.then ?? [], ...node.else ?? []].every(isPassive);
-  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op) || META_PASSIVE_OPS.has(node.op) || META_B2A_PASSIVE_OPS.has(node.op) || META_B3A_PASSIVE_OPS.has(node.op);
+  return node.op === 'immuneStatus' || node.op === 'immuneFoeCrit' || node.op === 'mustCrit' || node.op === 'permanentStat' || ENGINE_PASSIVE_OPS.has(node.op) || META_PASSIVE_OPS.has(node.op);
 }
 
 export function validateTraits(traits, prefix = '特性') {

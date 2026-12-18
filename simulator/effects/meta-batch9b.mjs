@@ -4,7 +4,7 @@
 // 圣谕邪魇 (4554): 2062, 2063, 2059, 2068, 2064, 1378, 2077, 2065, 2078, 857, 1725, 2066
 import {
   STAT_KEYS, addStage, applyChanneledDamage, applyOutgoingAmp,
-  clearMoveSlotsPp, clearStageSign, hasStatUp,
+  clearMoveSlotsPp, clearFoeStatUps, clearStageSign, hasStatUp,
 } from './ops.mjs';
 import {stealStatUps} from '../kernel/stage-pipeline.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
@@ -170,11 +170,9 @@ export function buildMetaBatch9B(h) {
         c.log(`${c.self.name} 反转强化成功，令 ${c.target.name} 下 ${a[0]} 次属性技能无效`);
         return true;
       }
-      const count = STAT_KEYS.filter(k => (c.target.stages?.[k] ?? 0) > 0).length;
-      const cleared = clearStageSign(c.target, 'up');
+      const cleared = clearFoeStatUps(c, c.target).changed;
       if (cleared) {
         c.log(`${c.self.name} 反转失败，改为消除 ${c.target.name} 的能力提升状态`);
-        procStatUpClearedAuras(c.target, c.self, count, c);
       }
       return cleared;
     }),

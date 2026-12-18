@@ -9,7 +9,6 @@ import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {createBattle, stepBattle} from '../../engine.mjs';
-import {metaBatch4BBlocks} from '../../traits/meta-ops-b4b.mjs';
 import {resolveTianwuCategory, starSoulBlocksStatus} from '../../spirits/4677-starsoul.mjs';
 import {defaultCharacteristicFor} from '../../equipment/index.mjs';
 import {FIGHTER_DIM} from '../../../rl/encoder.mjs';

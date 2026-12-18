@@ -33,7 +33,7 @@ import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.
 import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/type-pipeline.mjs';
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
-import { snapshotBenchResources, syncBenchGuard } from './traits/meta-ops-b2a.mjs';
+import { snapshotBenchResources, syncBenchGuard } from './effects/ops.mjs';
 import { runLongyanCurse } from './traits/meta-ops-b7a.mjs';
 import { isWuweiSoul } from './traits/meta-ops-b8.mjs';
 import { recordLeftStatusesForSide } from './traits/meta-ops-b9a.mjs';
@@ -1050,6 +1050,7 @@ export function createObservedEngine(deps) {
     tickUncertainties(state);
     syncShenhunStatusFlags(state);
     resolvePendingNotKoStatDrops(state, fs, fs, makeObsCtx, noopLog);
+    runRoundTickTraitHooksPhase({ hook: 'unbeatenEnd', order: fs, fs, state, makeCtx: makeObsCtx });
     for (let s = 0; s < 2; s++) {
       if (fs[s]?.hp > 0 && (fs[s].effects || []).some((e) => e.kind === 'pending' && e.spec?.op === 'unbeatenSkillEffect')) {
         resolvePendingUnbeatenSkillEffects(fs[s], fs[1 - s], makeObsCtx(fs[s], fs[1 - s], { side: s }));

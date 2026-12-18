@@ -229,8 +229,8 @@ export const peitefeide4163 = defineSpirit({
         const belowHalf = c.self.hp < c.self.maxHp / hpDenom;
         const gained = skillHealSafe(h, c, c.self, amt);
         c.log?.(`${c.self.name} 处于能力提升状态，恢复 ${gained} 点体力`);
-        if (belowHalf && c.target && c.target.hp > 0) {
-          const dealt = applyChanneledDamageSafe(c, c.target, amt, 'percent');
+        if (belowHalf && gained > 0 && c.target && c.target.hp > 0) {
+          const dealt = applyChanneledDamageSafe(c, c.target, gained, 'percent');
           c.log?.(`${c.self.name} 体力低于最大体力的 1/${hpDenom}，额外对 ${c.target.name} 附加 ${dealt} 点百分比伤害`);
         }
         return true;
