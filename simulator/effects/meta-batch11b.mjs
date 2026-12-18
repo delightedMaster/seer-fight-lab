@@ -5,6 +5,7 @@ import {
   STAT_KEYS,
   addStage,
   applyChanneledDamage,
+  breakShield,
   hasStatUp,
 } from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
@@ -225,7 +226,7 @@ function clearFoeShieldAndBarrier(c) {
     const hadBarrier = (target.barrier ?? 0) > 0;
     if (hadShield) {
       target.shieldLostThisRound = (target.shieldLostThisRound ?? 0) + target.shield;
-      target.shield = 0;
+      breakShield(target, target === c.self ? c.target : c.self, c);
       cleared = true;
     }
     if (hadBarrier) {

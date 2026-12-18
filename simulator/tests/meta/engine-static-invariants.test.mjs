@@ -49,6 +49,31 @@ test('static audit: 0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 
     `Found forbidden raw fighter .type write (route via kernel/type-pipeline.mjs instead): ${JSON.stringify(report.rawTypeWriteViolations)}`,
   );
   assert.deepEqual(
+    report.rawStatusClearViolations,
+    [],
+    `Found forbidden raw .statuses = [] write (route via statuses.mjs clearStatuses/resetStatuses): ${JSON.stringify(report.rawStatusClearViolations)}`,
+  );
+  assert.deepEqual(
+    report.rawShieldClearViolations,
+    [],
+    `Found forbidden raw .shield = 0 write (route via effects/ops.mjs breakShield/resetShield): ${JSON.stringify(report.rawShieldClearViolations)}`,
+  );
+  assert.deepEqual(
+    report.ampBoolArgViolations,
+    [],
+    `Found forbidden applyOutgoingAmp boolean 3rd arg: ${JSON.stringify(report.ampBoolArgViolations)}`,
+  );
+  assert.deepEqual(
+    report.missingSkillGateViolations,
+    [],
+    `Found skill-gated spec.op missing gate:'skill': ${JSON.stringify(report.missingSkillGateViolations)}`,
+  );
+  assert.deepEqual(
+    report.monsterIdHardcodeViolations,
+    [],
+    `Exceeded monsterId hardcode ratchet in engine.mjs/effects/: ${JSON.stringify(report.monsterIdHardcodeViolations)}`,
+  );
+  assert.deepEqual(
     report.metaRosterIssues,
     [],
     `Found meta-top20.json structural issues: ${JSON.stringify(report.metaRosterIssues)}`,

@@ -24,7 +24,9 @@ import {
   addStage,
 } from '../effects/ops.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
-import { engineStatusFromClient } from '../statuses.mjs';
+import { engineStatusFromClient,
+  clearStatuses,
+} from '../statuses.mjs';
 
 const eng = (idx) => engineStatusFromClient(idx);
 
@@ -165,7 +167,7 @@ export const dilu4903 = defineSpirit({
           triggerDiluEntryEffects(ctx, ent);
           trig.n += 1;
           st['dilu:triggers'] = trig;
-          if (ctx.self.statuses?.length) ctx.self.statuses = [];
+          clearStatuses(ctx.self, ctx);
         }
       } else if (ctx.self.hp * 2 < ctx.self.maxHp) {
         st['dilu:lowHp'] = { k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0 };

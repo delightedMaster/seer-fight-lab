@@ -12,7 +12,7 @@ import {
 } from './ops.mjs';
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {setStage} from '../kernel/stage-pipeline.mjs';
-import {STATUS_DEFS, applyStatus, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_DEFS, applyStatus, clearStatuses, ensureStatuses, engineStatusFromClient} from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
@@ -702,7 +702,7 @@ function createMetaBatch10BEffects(h = null) {
         turnsMap.set(targetId, (turnsMap.get(targetId) ?? 3) + 3);
       }
 
-      if (!Array.isArray(c.self.statuses)) c.self.statuses = [];
+      ensureStatuses(c.self);
       for (const [sid, addTurns] of turnsMap.entries()) {
         const existing = c.self.statuses.find(s => s.id === sid);
         if (existing) {
@@ -830,8 +830,8 @@ function createMetaBatch10BEffects(h = null) {
       const selfRemoved = c.self?.statuses?.length ?? 0;
       const foeRemoved = c.target?.statuses?.length ?? 0;
       const foeWasAbnormal = isInAbnormalStatus(c.target);
-      if (c.self) c.self.statuses = [];
-      if (c.target) c.target.statuses = [];
+      if (c.self) clearStatuses(c.self, c);
+      if (c.target) clearStatuses(c.target, c);
 
       if (selfRemoved + foeRemoved > 0 && c.target && c.target.hp > 0) {
         const defSum = stagedStatOf(c.target, 'def', c.self) + stagedStatOf(c.target, 'spDef', c.self);
@@ -864,16 +864,20 @@ function createMetaBatch10BEffects(h = null) {
     }),
 
     // 2551: 击败对手时，自身获得1层神圣之霆，且直到自身的神圣之霆减少，对方下只精灵属性技能命中效果失效
-    2551: after((c) => {
-      if (!isKo(c)) return false;
-      gelaoruiAddDivineThunder(c.self, 1, c.log);
-      const ts = ensureTs(c.self);
-      ts.glLockFoeStatusHit = true;
-      ts.glLockFoeStatusHitKoVictim = c.target?.monsterId ?? c.target?.name ?? null;
-      ts.glLockFoeStatusHitTarget = null;
-      c.log?.(`${c.self.name} 击败对手，锁定对方下只精灵属性技能命中效果失效（直至神圣之霆减少）`);
-      return true;
-    }),
+    2551: {
+      hooks: ['afterAttack', 'unbeatenEnd'],
+      apply(c, a) {
+        if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 2551, a, 'ko');
+        if (!isKo(c)) return false;
+        gelaoruiAddDivineThunder(c.self, 1, c.log);
+        const ts = ensureTs(c.self);
+        ts.glLockFoeStatusHit = true;
+        ts.glLockFoeStatusHitKoVictim = c.target?.monsterId ?? c.target?.name ?? null;
+        ts.glLockFoeStatusHitTarget = null;
+        c.log?.(`${c.self.name} 击败对手，锁定对方下只精灵属性技能命中效果失效（直至神圣之霆减少）`);
+        return true;
+      },
+    },
   };
 }
 

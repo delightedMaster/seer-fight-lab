@@ -6,7 +6,7 @@
 // #4648 星光·鲁斯王 (effectIcon:1848)
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {stealStatUps} from '../kernel/stage-pipeline.mjs';
-import {STAT_KEYS, addStage, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage, typeComponents} from '../effects/ops.mjs';
+import {STAT_KEYS, addStage, breakShield, clearStageSign, hasStatUp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage, typeComponents} from '../effects/ops.mjs';
 import {
   registerStayStateKeys, registerOnLeaveHandler,
   effectiveMaxHpOf, calcTypeEffectiveness, ensureTraitState as ensureTs,
@@ -748,7 +748,7 @@ export function archangelTriggerJiefa(self, foe, state, ctx, opts = null) {
   const stolenSh = foe.shield ?? 0;
   const stolenBr = foe.barrier ?? 0;
   if (stolenSh > 0) {
-    foe.shield = 0;
+    breakShield(foe, self, ctx);
     addShieldSafe(ctx, self, stolenSh);
   }
   if (stolenBr > 0) {
@@ -962,3 +962,5 @@ registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b14:lusiwangRevive',
   ({ fighter, state, log, clearRound, data }) => lusiwangTryLethalRevive(fighter, state, log, clearRound, data), { priority: 40 });
 registerRule(RULE_CHANNELS.ON_STATUS_CHANCE, 'b14:mhwtStatusChance',
   ({ state, attacker, chance, log }) => mhwtObserveFoeStatusChance(state, attacker, chance, log), { priority: 20 });
+registerRule(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, 'b14:xingliClearBlock',
+  ({ victim, state }) => xingliBlocksStatUpClear(victim, state), { priority: 50 });

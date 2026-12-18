@@ -54,7 +54,7 @@ export function grantTriScales(f, log) {
 }
 
 function reverseSelfStatDown(c) {
-  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: true });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }

@@ -1,8 +1,10 @@
 // Meta BP Batch 3B skill SideEffects: 帝皇之戎 (4950), 薇尔诗 (4000), 万霆神律·雷伊 (4946).
-import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, hasStatUp} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, clearFoeStatUps, clearStageSign, addStage, hasStatUp} from './ops.mjs';
 import {reflectStatDowns, reverseStatDowns} from '../kernel/stage-pipeline.mjs';
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
-import {STATUS_DEFS, engineStatusFromClient, applyStatus} from '../statuses.mjs';
+import {STATUS_DEFS, engineStatusFromClient, applyStatus,
+  clearStatuses,
+} from '../statuses.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
@@ -145,7 +147,7 @@ export function applyStarEmperorBlessings(fighter, log = null) {
 // 万霆神律·雷伊 雷辰 / 辰律 / 觉醒辅助与专属 SE (2571/2572/2573/2591) 已完整迁至 spirits/4946-leiyi.mjs
 
 function reverseSelfStatDown(c) {
-  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: false });
+  const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: true });
   if (flipped) c.log(`${c.self.name} 反转了自身能力下降状态`);
   return flipped;
 }
@@ -203,9 +205,9 @@ export function buildMetaBatch3B(h) {
     2580: after((c, a) => {
       let ok = false;
       if (dihuangRole(c.self) === 0) {
-        if (c.self.statuses?.length) { c.self.statuses = []; ok = true; }
+        if (clearStatuses(c.self, c).length > 0) ok = true;
       } else {
-        if (clearStageSign(c.target, 'up')) ok = true;
+        if (clearFoeStatUps(c, c.target).changed) ok = true;
       }
       if (ok && c.target.hp > 0) {
         h.grantTurn(c.target, 2580, a[0], {spec: {op: 'switchBlock'}});
@@ -271,7 +273,7 @@ export function buildMetaBatch3B(h) {
     2587: after((c, a) => {
       const cnt = c.target.statuses?.length ?? 0;
       if (cnt > 0) {
-        c.target.statuses = [];
+        clearStatuses(c.target, c);
         const turns = Math.min(4, Math.floor(cnt / Math.max(1, a[0])) * a[1]);
         if (turns > 0) putStatus(c, 'foe', 6, turns); // 无法行动 -> 疲惫
       }
@@ -427,7 +429,7 @@ export function buildMetaBatch3B(h) {
             m.traitState[`wei:immune:${id}`] = {k: 'mark', a: 1, l: 1, p: 0, b: 0, e: 0};
           }
         }
-        c.self.statuses = [];
+        clearStatuses(c.self, c);
         c.log(`${c.self.name} 解除了自身全部异常状态`);
       }
     }),
@@ -445,7 +447,7 @@ export function buildMetaBatch3B(h) {
 
     // =================== 共享 SE（原 4946 批次；专属 2571/2572/2573/2591 在 spirits/4946-leiyi.mjs） ===================
     794: after((c, a) => {
-      if (clearStageSign(c.target, 'up')) {
+      if (clearFoeStatUps(c, c.target).changed) {
         c.grantAttackDamageImmune(c.self, {turns: a[0]});
       }
     }),

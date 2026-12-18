@@ -14,6 +14,7 @@ import {
   isPvpBattle,
 } from '../kernel/index.mjs';
 import { countStatusSkillBlocks, installRuneChainOrCurse } from '../effects/meta-batch7a.mjs';
+import { clearStatuses } from '../statuses.mjs';
 
 const KUBESA_ID = 3741;
 
@@ -97,7 +98,7 @@ export const kubesaPlugin = defineSpirit({
         ctx.self.traitState['kubesa:endureRound'].n = 0;
       }
       ctx.self.hp = 1;
-      ctx.self.statuses = [];
+      clearStatuses(ctx.self, ctx);
       ctx.surviveKeep = 1;
       ctx.log?.(`${ctx.self.name} 异常残留 1 点体力并立即解除异常状态`);
       return true;
@@ -165,7 +166,7 @@ export const kubesaPlugin = defineSpirit({
       shape: 'ppn',
       after(c, a, h) {
         if (c.self.statuses?.length) {
-          c.self.statuses = [];
+          clearStatuses(c.self, c);
           c.log(`${c.self.name} 解除自身异常状态`);
         }
         const spend = Math.floor((c.self.hp * a[0]) / 100);

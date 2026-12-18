@@ -1,6 +1,6 @@
 // Generic trait actions. Skill effects with the same math call effects/ops.mjs too.
-import {healAmount, damageAmount, applyChanneledDamage, applyOutgoingAmp, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
-import {applyStatusResult, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
+import {healAmount, damageAmount, applyChanneledDamage, applyOutgoingAmp, breakShield, drainFrom, clearStageSign, addStage, resolveStageKey, STAT_KEYS, STAT_NAMES} from '../effects/ops.mjs';
+import {applyStatusResult, clearStatuses, STATUS_DEFS, hasStatusImmunity} from '../statuses.mjs';
 import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-ops.mjs';
@@ -250,14 +250,13 @@ export const PRIMITIVES = {
     }
     else if (node.what === 'statDown') changed = clearStageSign(fighter, 'down');
     else if (node.what === 'status') {
-      changed = (fighter.statuses?.length ?? 0) > 0;
-      fighter.statuses = [];
+      changed = clearStatuses(fighter, ctx).length > 0;
     } else if (node.what === 'turnEffect') {
       const result = ctx.clearRound(fighter);
       changed = result.cleared > 0;
     } else if (node.what === 'shield') {
-      changed = fighter.shield > 0;
-      fighter.shield = 0;
+      const other = fighter === ctx.self ? ctx.foe : ctx.self;
+      changed = breakShield(fighter, other, ctx) > 0;
     } else if (node.what === 'barrier') {
       changed = fighter.barrier > 0;
       fighter.barrier = 0;

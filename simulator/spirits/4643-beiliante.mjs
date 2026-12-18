@@ -23,6 +23,7 @@ import {
 import {
   STATUS_DEFS,
   applyStatus,
+  clearStatuses,
 } from '../statuses.mjs';
 
 export const BELIANTE_1844_ASSUMPTION = '蓓丽安特（1844）：战斗开始开启星执（默认记录睡眠转 3 回合星赐）；阵亡化身为星执者（初始能量=最大体力，队友阵亡+300，技能后耗 15% 至少 150 造真伤，回合末耗 15% 至少 150 回血，异常全转星赐）。';
@@ -219,7 +220,7 @@ export const beliante4643 = defineSpirit({
         if (!recDef) return false;
         if (c.target.statuses?.length) {
           const convTurns = c.target.statuses.reduce((m, s) => Math.max(m, s.turns ?? 0), 0) || null;
-          c.target.statuses = [];
+          clearStatuses(c.target, c);
           applyStatus(c.target, recId, convTurns, c.log, c.self, false, c.random, { convert: true });
         }
         if (recDef.control) {

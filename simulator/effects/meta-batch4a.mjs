@@ -1,7 +1,7 @@
 // Meta Top 30 Batch 4A skill SideEffects:
 // 帝录天锋 (4903), 帝皇铠甲 (4930), 魂帝·天循道 (3847), 魔灵王·斯摩亚蒂 (3541) + shared SE 1164 (#3425 奥斯卡专属 SE -> simulator/spirits/3425-oscar.mjs).
 import {STAT_KEYS, applyChanneledDamage, applyOutgoingAmp, clearStageSign, hasStatUp, hasStatDown, typeComponents} from './ops.mjs';
-import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_DEFS, CLIENT_STATUS_NAMES, clearStatuses, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
@@ -308,7 +308,7 @@ export function buildMetaBatch4A(h) {
       const sid = eng(a[1]);
       if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
       if (c.self.statuses?.length) {
-        c.self.statuses = [];
+        clearStatuses(c.self, c);
         c.log(`${c.self.name} 异常未触发，解除了自身异常状态`);
       }
     }),

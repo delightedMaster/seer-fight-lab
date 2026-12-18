@@ -9,6 +9,7 @@ import {
   addStage,
   applyChanneledDamage,
   applyOutgoingAmp,
+  breakShield,
   clearMoveSlotsPp,
   clearStageSign,
 } from './ops.mjs';
@@ -17,12 +18,13 @@ import {
   applyStatus,
   engineStatusFromClient,
   isControlled,
+  clearStatuses,
 } from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {addDevilCurse} from './meta-batch4b.mjs';
 import {RANDOM_STATUS_IDS} from './meta-batch7a.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
-import {isActiveEffect} from './spec-op-handlers.mjs';
+import {isActiveEffect, isOffFieldTargetBlocked} from './spec-op-handlers.mjs';
 import {effectiveMaxHpOf} from './ops.mjs';
 import {
   gelaonsiAverageMarks,
@@ -287,7 +289,7 @@ function clearFoeShieldAndBarrier(c) {
   } else {
     if ((target.shield ?? 0) > 0) {
       target.shieldLostThisRound = (target.shieldLostThisRound ?? 0) + target.shield;
-      target.shield = 0;
+      breakShield(target, target === c.self ? c.target : c.self, c);
       cleared = true;
     }
     if ((target.barrier ?? 0) > 0) {
@@ -385,7 +387,7 @@ export function runMetaBatch12BSpecOp(spec, ctx, h = null) {
       if (amt > 0) drainPercent(h, ctx, target, amt);
     }
     const benchHeal = Math.max(0, spec.benchHeal ?? 100);
-    if (wasFull && benchHeal > 0 && ctx.state?.teams) {
+    if (wasFull && benchHeal > 0 && ctx.state?.teams && !isOffFieldTargetBlocked(ctx.state)) {
       const mySide = findSide(ctx.state, self);
       if (mySide >= 0) {
         let healedAllies = 0;
@@ -794,8 +796,7 @@ function createMetaBatch12BEffects(h = null) {
     2173: after((c, a) => {
       if (!c.self || !c.target || !c.target.statuses?.length) return false;
       const [ppClearPer] = a;
-      const moved = [...c.target.statuses];
-      c.target.statuses = [];
+      const moved = clearStatuses(c.target, c);
       const rng = typeof c.random === 'function' ? c.random : Math.random;
       const logFn = typeof c.log === 'function' ? c.log : () => {};
       let transferred = 0;
@@ -821,7 +822,7 @@ function createMetaBatch12BEffects(h = null) {
     2158: after((c, a) => {
       if (!c.self?.statuses?.length) return false;
       const [stIdx] = a;
-      c.self.statuses.length = 0;
+      clearStatuses(c.self, c);
       c.log?.(`${c.self.name} 解除了自身全部异常状态`);
       const sid = eng(stIdx);
       if (sid != null && c.target && c.target.hp > 0) {

@@ -13,6 +13,7 @@ import {
   applyStatus,
   applyStatusResult,
   hasLeijie,
+  clearStatuses,
 } from '../statuses.mjs';
 import {effectiveMaxHpOf} from './spirit-helpers.mjs';
 
@@ -361,7 +362,7 @@ export function kongyuanOnLethal(fighter, state = null, log = null) {
   ts.kongyuanPoems = 0;
   ts.kongyuanEndureRound = round;
   ts.kongyuanImmStatusRound = round;
-  if (Array.isArray(fighter.statuses)) fighter.statuses.length = 0;
+  clearStatuses(fighter, { state, log });
   fighter.hp = 1;
   if (!Array.isArray(fighter.effects)) fighter.effects = [];
   if (!fighter.effects.some((e) => e && e.id === 48 && e.origin === 'trait' && e.turns === 1)) {
@@ -454,7 +455,7 @@ export function kongyuanTurnStart(...args) {
   ts.kongyuanRoundSlotRound = getRound(ctx);
   // 3号位「乂」：回合开始时解除自身的异常状态
   if (slotIdx === 2 && !isApprox(ctx) && Array.isArray(self.statuses) && self.statuses.length > 0) {
-    self.statuses.length = 0;
+    clearStatuses(self, ctx);
     emitLog(ctx.log, `${self.name} 触发 3 号位铭文「乂」，回合开始解除自身全部异常状态`);
     return true;
   }

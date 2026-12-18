@@ -551,24 +551,31 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
       return true;
     }, '命宇轮回'),
 
-    // 1097 (亘古圣辰决 []): 攻伤<280令对手疲惫；未击败则下1回合对手攻技无效；结束后对手hp>0触发星皇之怒
-    1097: after((c) => {
-      let fired = false;
-      if ((c.dealt ?? 0) < 280 && c.target?.hp > 0) {
-        // 疲惫 = engine status 6
-        if (putStatus(c, 'foe', 6, null)) fired = true;
-      }
-      if (c.target?.hp > 0) {
-        h.grantTurn(c.target, 109701, 1, {delay: 1, bind: 'foe', spec: {op: 'blockAttack', chance: 100}});
-        c.log?.(`${c.self.name} 未击败对手，令 ${c.target.name} 下 1 回合使用的攻击技能无效`);
-        fired = true;
-      }
-      if (c.self?.hp > 0 && c.target?.hp > 0) {
-        const res = invokeFury(c, 1097);
-        if (res.triggered) fired = true;
-      }
-      return fired;
-    }),
+    // 1097 (亘古圣辰决 []): 攻伤<280令对手疲惫；结束后对手hp>0触发星皇之怒；§10 未击败则下1回合对手攻技无效
+    1097: {
+      hooks: ['afterAttack', 'unbeatenEnd'],
+      apply(c, a) {
+        if (c.hook === 'unbeatenEnd') {
+          if (c.target?.hp > 0) {
+            h.grantTurn(c.target, 109701, 1, {delay: 1, bind: 'foe', spec: {op: 'blockAttack', chance: 100}});
+            c.log?.(`${c.self.name} 未击败对手，令 ${c.target.name} 下 1 回合使用的攻击技能无效`);
+            return true;
+          }
+          return false;
+        }
+        let fired = false;
+        if ((c.dealt ?? 0) < 280 && c.target?.hp > 0) {
+          // 疲惫 = engine status 6
+          if (putStatus(c, 'foe', 6, null)) fired = true;
+        }
+        if (c.self?.hp > 0 && c.target?.hp > 0) {
+          const res = invokeFury(c, 1097);
+          if (res.triggered) fired = true;
+        }
+        if (h.scheduleUnbeaten(c, 1097, a, 'noko')) fired = true;
+        return fired;
+      },
+    },
 
     // 1098 (万皇宗魄决 []): 暴击率+20%每次+20%最高100%；暴击后下2次怒气攻技二次伤害不减；结束后对手hp>0触发星皇之怒
     1098: {

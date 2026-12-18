@@ -47,7 +47,9 @@ import {
   applyChanneledDamage,
 } from '../effects/ops.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
-import { STATUS_DEFS, engineStatusFromClient, applyStatusResult } from '../statuses.mjs';
+import { STATUS_DEFS, engineStatusFromClient, applyStatusResult,
+  clearStatuses,
+} from '../statuses.mjs';
 
 const KELAOLIFEI_ID = 4633;
 const eng = (idx) => engineStatusFromClient(idx);
@@ -539,7 +541,7 @@ export const kelaolifei4633 = defineSpirit({
         if ((c.state?.boss ?? 0) !== 0 || !c.self || c.self.hp <= 0 || !c.target || c.target.hp <= 0) return false;
         const srcList = Array.isArray(c.target.statuses) ? [...c.target.statuses] : [];
         if (!srcList.length) return false;
-        c.target.statuses = [];
+        clearStatuses(c.target, c);
         c.self.statuses ??= [];
         for (const st of srcList) {
           const ex = c.self.statuses.find((s) => s.id === st.id);

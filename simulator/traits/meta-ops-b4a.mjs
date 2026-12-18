@@ -1,7 +1,9 @@
 // Meta Top 30 Batch 4A soul primitives:
 // 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847). (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
 import {applyChanneledDamage, drainFrom, applyOutgoingAmp, clearStageSign, addStage} from '../effects/ops.mjs';
-import {applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult,
+  clearStatuses,
+} from '../statuses.mjs';
 import {
   wuxingMarkCount, grantWuxingMark,
   yanjiuCount, yanjiuBonusDamage, recordYanjiuTypeStrip,
@@ -190,7 +192,7 @@ export function installMetaB4APrimitives(PRIMITIVES) {
           let cleared = false;
           if (i === 0 && ctx.foe) cleared = (ctx.clearRound?.(ctx.foe)?.cleared ?? 0) > 0;
           else if (i === 1 && ctx.foe) cleared = clearStageSign(ctx.foe, 'up');
-          else if (i === 2 && ctx.self.statuses?.length) { ctx.self.statuses = []; cleared = true; }
+          else if (i === 2 && clearStatuses(ctx.self, ctx).length > 0) { cleared = true; }
 
           anyCleared ||= cleared;
         }

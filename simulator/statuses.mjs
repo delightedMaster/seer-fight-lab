@@ -104,7 +104,7 @@ function battleRandomOrThrow(random) {
 }
 
 export function hasStatusImmunity(fighter) {
-  return (fighter?.effects || []).some((e) => e.id === 48 && (e.turns == null || e.turns > 0));
+  return (fighter?.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && (e.id === 48 || e.spec?.op === 'immuneStatus'));
 }
 
 export function hasControlImmunity(fighter) {
@@ -496,11 +496,89 @@ export function applyStatusResult(fighter, id, turns, log, source, random, optio
     reason:!applied?'immune':existing?'refreshed':'applied'};
 }
 
-export function clearStatus(fighter, statusId) {
+export function clearStatus(fighter, statusId, ctx = null, { triggerEnd = false } = {}) {
   if (!fighter.statuses?.length) return false;
-  const before = fighter.statuses.length;
-  fighter.statuses = fighter.statuses.filter((s) => s.id !== statusId);
-  return fighter.statuses.length !== before;
+  const removed = [];
+  const remain = [];
+  for (const s of fighter.statuses) {
+    if (s.id === statusId) removed.push(s);
+    else remain.push(s);
+  }
+  if (!removed.length) return false;
+  fighter.statuses = remain;
+  if (triggerEnd) {
+    const endCtx = {
+      damage: ctx?.damage ?? (() => 0),
+      applyPink: ctx?.applyPink,
+      random: ctx?.random ?? Math.random,
+      log: ctx?.log ?? (() => {}),
+      round: ctx?.state?.round ?? ctx?.round,
+      skipBindDmg: Boolean(ctx?.skipBindDmg),
+    };
+    for (const s of removed) resolveStatusEnd(fighter, s, endCtx);
+  }
+  return true;
+}
+
+/**
+ * Standard in-battle status clearing primitive (SYS-13).
+ * Removes matching statuses and runs `resolveStatusEnd` so evolution/end hooks
+ * (e.g., 束缚/冰封/焚烬/诅咒/感染/超频/空定/神游, 4677 statusEndedRound, SE#2577) stay consistent.
+ *
+ * @param {object} fighter
+ * @param {object | null} [ctx=null]
+ * @param {{ predicate?: (s: object, def: object | undefined) => boolean, preserveAffiliated?: boolean, triggerEnd?: boolean, skipBindDmg?: boolean }} [options={}]
+ * @returns {object[]} Removed status entries.
+ */
+export function clearStatuses(fighter, ctx = null, options = {}) {
+  if (!fighter) return [];
+  if (!Array.isArray(fighter.statuses) || fighter.statuses.length === 0) {
+    fighter.statuses = [];
+    return [];
+  }
+  const {
+    predicate = null,
+    preserveAffiliated = false,
+    triggerEnd = true,
+    evolve = false,
+    skipBindDmg = false,
+  } = options ?? {};
+  const removed = [];
+  const remain = [];
+  for (const s of fighter.statuses) {
+    const def = STATUS_DEFS[s.id];
+    const shouldClear = (!preserveAffiliated || def?.tab !== 3) && (!predicate || predicate(s, def));
+    if (shouldClear) removed.push(s);
+    else remain.push(s);
+  }
+  if (!removed.length) return [];
+  fighter.statuses = remain;
+  if (triggerEnd) {
+    const endCtx = {
+      damage: ctx?.damage ?? (() => 0),
+      applyPink: ctx?.applyPink,
+      random: ctx?.random ?? Math.random,
+      log: ctx?.log ?? (() => {}),
+      round: ctx?.state?.round ?? ctx?.round,
+      skipEvolution: !evolve,
+      skipBindDmg: skipBindDmg || !evolve || Boolean(ctx?.skipBindDmg),
+    };
+    for (const s of removed) resolveStatusEnd(fighter, s, endCtx);
+  }
+  return removed;
+}
+
+/** Silent reset of statuses (for switch-out / initialization / hard state resets; does NOT fire resolveStatusEnd). */
+export function resetStatuses(fighter) {
+  if (!fighter) return;
+  fighter.statuses = [];
+}
+
+/** Ensure `fighter.statuses` is initialized as an Array without clearing existing statuses. */
+export function ensureStatuses(fighter) {
+  if (!fighter) return [];
+  if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+  return fighter.statuses;
 }
 
 /** Fallback when the type table has no row. Client fire is this id; do not scatter the literal. */
@@ -681,8 +759,17 @@ function resolveStatusEnd(fighter, status, ctx) {
     fighter.traitState['star:statusEndedRound'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.round, e: 0};
   }
   const kind = STATUS_DEFS[status.id]?.onEnd;
-  if (!kind) {
+  if (!kind || ctx?.skipEvolution) {
     log(`${fighter.name} 的${STATUS_DEFS[status.id]?.name || `异常${status.id}`}结束`);
+    // Effect 2577 still watches status termination even on cleanse.
+    const killAura = (fighter.effects || []).find(
+      (e) => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'statusExpireKill' && e.spec.statusId === status.id
+    );
+    if (killAura && fighter.hp > killAura.spec.targetHp) {
+      const drop = fighter.hp - killAura.spec.targetHp;
+      damage(fighter, drop);
+      log(`${fighter.name} 因${STATUS_DEFS[status.id]?.name || `异常${status.id}`}结束，体力值归 ${killAura.spec.targetHp}`);
+    }
     return;
   }
   if (kind === 'infect') {

@@ -10,13 +10,16 @@ import {
   addStage,
   applyChanneledDamage,
   applyOutgoingAmp,
+  breakShield,
   clearMoveSlotsPp,
   clearStageSign,
   hasStatDown,
   hasStatUp,
   isBenchProtected,
 } from './ops.mjs';
-import {STATUS_DEFS, applyStatusResult, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_DEFS, applyStatusResult, engineStatusFromClient,
+  clearStatuses,
+} from '../statuses.mjs';
 import {grantImmuneStatusCharges, procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {consumeEffectCharge, hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
@@ -451,13 +454,13 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
       let changed = h.buffAll(c, a[0] * mult, c.self);
 
       if (foeHasSt && c.target) {
-        c.target.statuses = [];
+        clearStatuses(c.target, c);
         h.grantTurn(c.target, 2367, a[1], {bind: 'foe', spec: {op: 'switchBlock'}});
         c.log?.(`${c.self.name} 解除 ${c.target.name} 全部异常状态，令其 ${a[1]} 回合内无法主动切换精灵`);
         changed = true;
       }
       if (selfHasSt && c.self) {
-        c.self.statuses = [];
+        clearStatuses(c.self, c);
         const denom = Math.max(1, a[2]);
         const mySide = resolveSelfSide(c);
         const allies = (mySide >= 0 && Array.isArray(c.state?.teams?.[mySide]))
@@ -637,7 +640,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
         && huanyuanHasExecImmunityThisTurn(c.self, c.state);
       let changed = false;
       if (c.self && hasStatDown(c.self)) {
-        changed = reverseStatDowns(c, c.self, { respectLock: false, checkCanUp: true, zeroIfCannotUp: true }).changed;
+        changed = reverseStatDowns(c, c.self, { respectLock: true, checkCanUp: true, zeroIfCannotUp: true }).changed;
         if (changed) c.log?.(`${c.self.name} 将自身能力下降转为等量能力提升`);
         if (!uncond) return changed;
       }
@@ -657,7 +660,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
       const uncond = (c.move?.SideEffect || []).includes(2566)
         && huanyuanHasExecImmunityThisTurn(c.self, c.state);
       if (hadStatus) {
-        c.self.statuses = [];
+        clearStatuses(c.self, c);
         c.log?.(`${c.self.name} 解除了自身全部异常状态`);
       }
       if (hadStatus || uncond) {
@@ -912,11 +915,11 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     2226: after((c, a) => {
       let cleared = false;
       if (c.self?.statuses?.length) {
-        c.self.statuses = [];
+        clearStatuses(c.self, c);
         cleared = true;
       }
       if (c.target?.statuses?.length) {
-        c.target.statuses = [];
+        clearStatuses(c.target, c);
         cleared = true;
       }
       if (!cleared) return false;
@@ -986,7 +989,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
           anyCleared = true;
         }
         if ((fighter.shield ?? 0) > 0) {
-          fighter.shield = 0;
+          breakShield(fighter, fighter === c.self ? c.target : c.self, c);
           anyCleared = true;
         }
         if ((fighter.effects || []).some(e => e.id === 49 && (e.shield ?? 0) > 0)) {

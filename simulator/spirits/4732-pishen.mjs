@@ -27,12 +27,13 @@ import {
   STAT_KEYS,
   applyOutgoingAmp,
   hasStatDown,
+  isBenchActive,
 } from '../effects/ops.mjs';
 import {
   STATUS_DEFS,
   applyStatusResult,
 } from '../statuses.mjs';
-import { hasLockStatDown } from '../effects/spec-op-handlers.mjs';
+import { hasLockStatDown, isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
 
 const PISHEN_ID = 4732;
 const SLEEP_STATUS_ID = 8;
@@ -77,7 +78,7 @@ export function pishenAliveAlliesBonusPct(self, state = null) {
   if (side < 0 || !Array.isArray(state.teams?.[side])) return 0;
   let sum = 0;
   for (const m of state.teams[side]) {
-    if (!m || m === self || m.hp <= 0) continue;
+    if (!isBenchActive(m) || m === self) continue;
     if (m.monsterId === 10 || m.monsterId === 3295 || m.name === '皮皮') sum += 10;
     else if (m.monsterId === 11 || m.name === '比波') sum += 11;
     else if (m.monsterId === 12 || m.name === '波克尔') sum += 12;
@@ -117,7 +118,7 @@ export function runPishenBenchFeatherRescue(state, side, log = null) {
   if (!state || side < 0 || side > 1 || !isPvpBattle(state)) return false;
   const ss = state.sideState?.[side];
   const feathers = ss?.pishenFeathers ?? 0;
-  if (feathers < 1) return false;
+  if (feathers < 1 || isOffFieldTargetBlocked(state)) return false;
 
   const active = state.fighters?.[side];
   if (!active || active.hp <= 0) return false;

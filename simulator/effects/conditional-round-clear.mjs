@@ -13,7 +13,7 @@
 //   2369  clears both sides; if any cleared, the foe's status moves are blocked for the next N rounds (caster-bound).
 //   2433  clears both sides; if any cleared, the foe's status moves are blocked for N rounds (caster-bound, lasting).
 // Not registered (skipped, see docs/round-binding.md): 1783 (unknown {0}, switch lock), 2347 (3-layer condition).
-import {clearStageSign, clearMoveSlotsPp} from './ops.mjs';
+import {clearFoeStatUps, clearStageSign, clearMoveSlotsPp} from './ops.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {putStatus} from './conditional-status.mjs';
 
@@ -56,7 +56,7 @@ export function buildConditionalRoundClear(h, {clearedRound} = {}) {
     let changed = false;
     for (const fighter of [c.self, c.target]) {
       if (clearMoveSlotsPp(fighter, fighter.moves, c)) changed = true;
-      if (clearStageSign(fighter, 'up')) changed = true;
+      if (fighter === c.target ? clearFoeStatUps(c, fighter).changed : clearStageSign(fighter, 'up')) changed = true;
       if (clearStageSign(fighter, 'down')) changed = true;
     }
     c.log('双方技能 PP 归零，双方能力提升与下降被清除');

@@ -5,6 +5,7 @@ import { registerStayStateKeys } from './spirit-helpers.mjs';
 registerStayStateKeys([
   'kenzhateImmRound', 'kenzhateEvadeRound', 'kenzhateClearRoundAtEnd', 'kenzhateBoostRound', 'kenzhateTurnEndRunRound',
   'xinghuangProtectActive', 'xinghuangProtectTurns',
+  'iceCurseTurns', 'iceCurseTickedRound',
 ]);
 // 1. #4749 对神兵器肯扎特 (effectIcon:1953)
 // 2. #3291 瀚宇星皇 (effectIcon:622)
@@ -18,7 +19,9 @@ import {
   hasStatUp,
   stagedStatOf,
 } from '../effects/ops.mjs';
-import {STATUS_DEFS, applyStatusResult} from '../statuses.mjs';
+import {STATUS_DEFS, applyStatusResult,
+  clearStatuses,
+} from '../statuses.mjs';
 import {isOffFieldTargetBlocked} from '../effects/spec-op-handlers.mjs';
 import {effectiveMaxHpOf} from './spirit-helpers.mjs';
 import {isSishaGuilingActive} from './meta-ops-b11a.mjs';
@@ -400,7 +403,7 @@ export function kenzhateTurnEnd(...args) {
     const res = typeof ctx?.clearRound === 'function' ? ctx.clearRound(foe) : fallbackClearRound(foe);
     if ((res?.cleared ?? 0) > 0) {
       const hadStatus = (self.statuses?.length ?? 0) > 0;
-      self.statuses = [];
+      clearStatuses(self, ctx);
       ctx?.log?.(`${self.name} 战阶结束消除了 ${foe.name} 的回合类效果${hadStatus ? '，并解除自身全部异常状态' : ''}`);
       fired = true;
     }
@@ -425,8 +428,10 @@ function teamHasXinghuang(state, side) {
 
 function teamHasDihuang4950(state, side) {
   if (!state || side < 0 || side > 1) return false;
-  const list = Array.isArray(state.teams?.[side]) ? state.teams[side] : [state.fighters?.[side]];
-  return list.some((m) => m && m.monsterId === 4950 && m.traits?.length > 0);
+  return [0, 1].some((s) => {
+    const list = Array.isArray(state.teams?.[s]) ? state.teams[s] : [state.fighters?.[s]];
+    return list.some((m) => m && !m.vanished && m.monsterId === 4950 && m.traits?.length > 0 && m.traitState?.['dihuang:subDead']?.a !== 1);
+  });
 }
 
 export function xinghuangBattleStart(...args) {

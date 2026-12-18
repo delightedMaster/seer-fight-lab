@@ -213,6 +213,84 @@ export function runStaticAudit() {
     }
   }
 
+  // 7a. Raw .statuses = [] / .statuses.length = 0 write barrier (must route through statuses.mjs clearStatuses/resetStatuses/ensureStatuses)
+  const rawStatusClearViolations = [];
+  const rawStatusClearRe = /\.statuses\s*=\s*\[\s*\]|\.statuses\.length\s*=\s*0\b/;
+  for (const [rel, src] of simContents) {
+    if (rel === 'statuses.mjs') continue;
+    const lines = src.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (rawStatusClearRe.test(line)) {
+        rawStatusClearViolations.push({ file: rel, line: idx + 1, text: line.trim() });
+      }
+    }
+  }
+
+  // 7b. Raw .shield = 0 write barrier (must route through effects/ops.mjs breakShield/resetShield)
+  const rawShieldClearViolations = [];
+  const rawShieldClearRe = /\.shield\s*=\s*0\b(?!\s*,)/;
+  for (const [rel, src] of simContents) {
+    if (rel === 'effects/ops.mjs') continue;
+    const lines = src.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (rawShieldClearRe.test(line)) {
+        rawShieldClearViolations.push({ file: rel, line: idx + 1, text: line.trim() });
+      }
+    }
+  }
+
+  // 7c. applyOutgoingAmp boolean 3rd-arg barrier (must pass options object { extra: true })
+  const ampBoolArgViolations = [];
+  const ampBoolArgRe = /\bapplyOutgoingAmp\s*\([^)]*,\s*(?:true|false)\s*\)/;
+  for (const [rel, src] of simContents) {
+    const lines = src.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (ampBoolArgRe.test(line)) {
+        ampBoolArgViolations.push({ file: rel, line: idx + 1, text: line.trim() });
+      }
+    }
+  }
+
+  // 7d. Skill-gated spec.op missing gate:'skill' barrier (prevents dead auras like meta-batch12a SE#2093/1096)
+  const missingSkillGateViolations = [];
+  const SKILL_GATE_REQUIRED_OPS = ['binglingDrainBlock', 'xinghuangTurnSkill', 'haoYuEatMoon', 'drainFracBenchHeal'];
+  const skillGateReqRe = new RegExp(`\\bgrantTurn(?:Effect|Safe)?\\s*\\([\\s\\S]{0,220}?\\bop\\s*:\\s*['"](?:${SKILL_GATE_REQUIRED_OPS.join('|')})['"]`, 'g');
+  for (const [rel, src] of simContents) {
+    for (const m of src.matchAll(skillGateReqRe)) {
+      if (!/\bgate\s*:\s*['"]skill['"]/.test(m[0])) {
+        const line = src.slice(0, m.index).split(/\r?\n/).length;
+        missingSkillGateViolations.push({ file: rel, line, text: m[0].replace(/\s+/g, ' ').slice(0, 120) });
+      }
+    }
+  }
+
+  // 7e. Cross-spirit monsterId === hardcode ratchet in engine.mjs & effects/*.mjs (only allowed to shrink, never grow)
+  const MONSTER_ID_RATCHET = Object.freeze({
+    'engine.mjs': 33,
+    'effects/meta-batch1.mjs': 1,
+    'effects/meta-batch10b.mjs': 6,
+    'effects/meta-batch1b.mjs': 1,
+    'effects/meta-batch3b.mjs': 5,
+    'effects/meta-batch4b.mjs': 3,
+    'effects/meta-batch7a.mjs': 1,
+    'effects/ops.mjs': 1,
+    'effects/registry.mjs': 5,
+    'effects/spec-op-handlers.mjs': 1,
+  });
+  const monsterIdHardcodeViolations = [];
+  const monsterIdRe = /\.monsterId\s*[!=]==?\s*\d+/g;
+  for (const [rel, src] of simContents) {
+    if (rel !== 'engine.mjs' && !rel.startsWith('effects/')) continue;
+    const count = (src.match(monsterIdRe) || []).length;
+    const ceiling = MONSTER_ID_RATCHET[rel] ?? 0;
+    if (count > ceiling) {
+      monsterIdHardcodeViolations.push({ file: rel, count, ceiling });
+    }
+  }
+
   // 6. meta-top20.json structural integrity (dynamically scales to any number of spirits)
   const metaRosterIssues = [];
   const metaPath = path.join(SIM_ROOT, 'meta-top20.json');
@@ -256,6 +334,11 @@ export function runStaticAudit() {
     directSpiritImportViolations.length === 0 &&
     rawStageWriteViolations.length === 0 &&
     rawTypeWriteViolations.length === 0 &&
+    rawStatusClearViolations.length === 0 &&
+    rawShieldClearViolations.length === 0 &&
+    ampBoolArgViolations.length === 0 &&
+    missingSkillGateViolations.length === 0 &&
+    monsterIdHardcodeViolations.length === 0 &&
     metaRosterIssues.length === 0;
 
   return {
@@ -268,6 +351,11 @@ export function runStaticAudit() {
     directSpiritImportViolations,
     rawStageWriteViolations,
     rawTypeWriteViolations,
+    rawStatusClearViolations,
+    rawShieldClearViolations,
+    ampBoolArgViolations,
+    missingSkillGateViolations,
+    monsterIdHardcodeViolations,
     metaRosterIssues,
     ok,
   };
@@ -302,12 +390,32 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(`  FAIL raw fighter .type write violations (${report.rawTypeWriteViolations.length}):`);
     for (const v of report.rawTypeWriteViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
   }
+  if (report.rawStatusClearViolations.length) {
+    console.error(`  FAIL raw .statuses = [] write violations (${report.rawStatusClearViolations.length}):`);
+    for (const v of report.rawStatusClearViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
+  }
+  if (report.rawShieldClearViolations.length) {
+    console.error(`  FAIL raw .shield = 0 write violations (${report.rawShieldClearViolations.length}):`);
+    for (const v of report.rawShieldClearViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
+  }
+  if (report.ampBoolArgViolations.length) {
+    console.error(`  FAIL applyOutgoingAmp boolean 3rd-arg violations (${report.ampBoolArgViolations.length}):`);
+    for (const v of report.ampBoolArgViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
+  }
+  if (report.missingSkillGateViolations.length) {
+    console.error(`  FAIL skill-gated aura missing gate:'skill' violations (${report.missingSkillGateViolations.length}):`);
+    for (const v of report.missingSkillGateViolations) console.error(`    - ${v.file}:${v.line}: ${v.text}`);
+  }
+  if (report.monsterIdHardcodeViolations.length) {
+    console.error(`  FAIL monsterId hardcode ratchet exceeded (${report.monsterIdHardcodeViolations.length}):`);
+    for (const v of report.monsterIdHardcodeViolations) console.error(`    - ${v.file}: ${v.count} > ceiling ${v.ceiling}`);
+  }
   if (report.metaRosterIssues.length) {
     console.error(`  FAIL meta-top20.json issues (${report.metaRosterIssues.length}):`);
     for (const i of report.metaRosterIssues) console.error(`    - ${i}`);
   }
   if (report.ok) {
-    console.log('[audit:static] ALL CHECKS PASSED (0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 0 direct spirit imports, 0 raw stage writes, 0 raw type writes, 0 roster errors)');
+    console.log('[audit:static] ALL CHECKS PASSED (0 dead spec.ops, 0 orphaned bare fields, 0 .ts alias leaks, 0 direct spirit imports, 0 raw stage/type/status/shield writes, 0 amp bool args, 0 missing skill gates, 0 monsterId ratchet regressions, 0 roster errors)');
   } else {
     process.exitCode = 1;
   }

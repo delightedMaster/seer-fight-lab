@@ -18,6 +18,7 @@ import {
   applyStatus,
   applyStatusResult,
   engineStatusFromClient,
+  clearStatuses,
 } from '../statuses.mjs';
 
 export const SPIRIT_KING_IDS = Object.freeze(
@@ -356,7 +357,7 @@ export function gelaoruiOnFoeSkillTrigger(actor, move, defender, ctx) {
     if (!statuses.length) return false;
     const totalTurns = statuses.reduce((acc, s) => acc + Math.max(1, s.turns ?? 1), 0);
     if (totalTurns <= 0) return false;
-    actor.statuses = [];
+    clearStatuses(actor, ctx);
     const paraTurns = totalTurns * 3;
     const applied = applyStatus(
       actor,
@@ -870,7 +871,7 @@ export const META_B10B_PRIMITIVES = {
       let fired = false;
 
       if (ts.glPurifyTurnEndRound === round && self.hp > 0) {
-        self.statuses = [];
+        clearStatuses(self, ctx);
         if (foe && foe.hp > 0) {
           clearTurnEffectsOn(ctx, foe);
           clearStageSign(foe, 'up');

@@ -246,18 +246,23 @@ export function buildMetaBatch9B(h) {
     }),
 
     // 2440: 未击败对手时恢复当回合所造成攻击伤害的{0}%的体力，若未造成攻击伤害则对手{1}回合内无法主动切换精灵
-    2440: after((c, a) => {
-      if (!c.target || c.target.hp <= 0) return false;
-      if ((c.dealt ?? 0) > 0) {
-        const amt = Math.floor((c.dealt * a[0]) / 100);
-        const gained = amt > 0 ? h.skillHeal(c, c.self, amt) : 0;
-        c.log(`${c.self.name} 未击败对手，恢复 ${gained} 点体力`);
-        return gained > 0;
-      }
-      h.grantTurn(c.target, 2440, a[1], {spec: {op: 'switchBlock'}});
-      c.log(`${c.self.name} 未造成攻击伤害，令 ${c.target.name} ${a[1]} 回合内无法主动切换精灵`);
-      return true;
-    }),
+    2440: {
+      hooks: ['afterAttack', 'unbeatenEnd'],
+      apply(c, a) {
+        if (c.hook === 'afterAttack') return h.scheduleUnbeaten(c, 2440, [...a, c.dealt ?? 0], 'noko');
+        if (!c.target || c.target.hp <= 0) return false;
+        const dealt = a[2] ?? c.dealt ?? 0;
+        if (dealt > 0) {
+          const amt = Math.floor((dealt * a[0]) / 100);
+          const gained = amt > 0 ? h.skillHeal(c, c.self, amt) : 0;
+          c.log(`${c.self.name} 未击败对手，恢复 ${gained} 点体力`);
+          return gained > 0;
+        }
+        h.grantTurn(c.target, 2440, a[1], {spec: {op: 'switchBlock'}});
+        c.log(`${c.self.name} 未造成攻击伤害，令 ${c.target.name} ${a[1]} 回合内无法主动切换精灵`);
+        return true;
+      },
+    },
 
     // ==================== 圣谕邪魇 (4554) ====================
 

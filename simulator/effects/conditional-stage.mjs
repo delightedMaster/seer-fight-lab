@@ -11,7 +11,7 @@
 //  - 翻倍 (double): each positive stage of self is doubled, capped at +6.
 //  - 无视对手能力提升 (ignore foe stat-ups): for this attack the defender's positive stages count as 0 in the
 //    damage formula. Effects 195 (双防) and 494 (all stats) differ only in the text; damage reads def / spDef only.
-import {STAT_KEYS, GAME_STAT_KEYS, applyOutgoingAmp} from './ops.mjs';
+import {STAT_KEYS, GAME_STAT_KEYS, applyOutgoingAmp, clearFoeStatUps} from './ops.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {clearStagesDetailed, doubleStages} from '../kernel/stage-pipeline.mjs';
 import {hasLockStatDown, hasLockStatUp, procSpecStatUpCleared} from './spec-op-handlers.mjs';
@@ -42,18 +42,17 @@ export function doubleUp(fighter) {
 
 /** Each op returns {stat: amount} for what it moved (empty when nothing happened). Logging happens inside. */
 export function takeFoeUp(c) {
-  if (hasLockStatUp(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被吸取`); return {}; }
-  const { changed, clearedMap: got } = clearStagesDetailed(c.target, 'up', { ignoreLock: true, trackClearedCount: false });
+  if (hasLockStatUp(c.target) || c?.blocksClearStatUp?.(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被吸取`); return {}; }
+  const { changed, clearedMap: got } = clearFoeStatUps(c, c.target, { ignoreLock: true });
   if (!changed) { c.log(`${c.target.name} 没有可吸取的能力提升`); return {}; }
   c.log(`${c.target.name} 的能力提升被吸取`);
   c.h.applyStageVector(c, c.self, gameVec(got));
-  procSpecStatUpCleared(c.target, c.self, count(got), c);
   return got;
 }
 
 /** Reverse the foe's stat-ups into stat-downs. The drop goes through applyStageVector, so immunity applies. */
 export function reverseFoeUp(c) {
-  if (hasLockStatUp(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被反转`); return {}; }
+  if (hasLockStatUp(c.target) || c?.blocksClearStatUp?.(c.target)) { c.log(`${c.target.name} 的能力提升受到保护，无法被反转`); return {}; }
   const got = positives(c.target);
   if (!count(got)) { c.log(`${c.target.name} 没有可反转的能力提升`); return {}; }
   const delta = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, -2 * v]));

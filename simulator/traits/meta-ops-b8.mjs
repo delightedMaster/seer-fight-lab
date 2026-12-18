@@ -7,7 +7,9 @@ import {registerStayStateKeys} from './spirit-helpers.mjs';
 registerStayStateKeys([
   'gaia4947:shengzhidao', 'gaia4947:dmgRed', 'gaia4947:bpeHeal', 'gaia4947:dmgRec', 'gaia4947:nextAtkPrio',
 ]);
-import {applyStatusResult} from '../statuses.mjs';
+import {applyStatusResult,
+  clearStatuses,
+} from '../statuses.mjs';
 import {isOffFieldTargetBlocked} from '../effects/meta-batch3b.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
@@ -360,7 +362,7 @@ export function installMetaB8Primitives(PRIMITIVES) {
     if (ppBefore > 0) {
       const hadStatus = hasAbnormal(self);
       if (hadStatus) {
-        self.statuses = [];
+        clearStatuses(self, ctx);
       }
       const existing = (self.effects || []).find(e => !e.delay && e.spec?.op === 'immuneStatusCharges');
       if (existing) existing.spec.left = Math.max(existing.spec.left ?? 0, 1);

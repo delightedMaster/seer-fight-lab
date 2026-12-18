@@ -1,5 +1,5 @@
 // Meta BP Batch 3A soul primitives: 镇世·乔特鲁德 (2028), 无极圣武 (2009), 混沌地王莱茵哈特 (1985).
-import {applyChanneledDamage, drainFrom, applyOutgoingAmp, STAT_KEYS} from '../effects/ops.mjs';
+import {applyChanneledDamage, drainFrom, applyOutgoingAmp, STAT_KEYS, breakShield} from '../effects/ops.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns, grantWeiqie, grantWuzhu} from '../effects/meta-batch3a.mjs';
 import {CHARACTERISTICS} from '../equipment/characteristics.mjs';
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
@@ -297,7 +297,7 @@ export function installMetaB3APrimitives(PRIMITIVES) {
       // 封邪之嶂：自身每次受到攻击后，若对手的护盾值高于自身则消除对手的护盾（护盾满吃 0 扣血也触发）
       const fengxie = ctx.self.traitState?.['counter:fengxie']?.n ?? 0;
       if (fengxie > 0 && ctx.foe && (ctx.foe.shield ?? 0) > (ctx.self.shield ?? 0)) {
-        ctx.foe.shield = 0;
+        breakShield(ctx.foe, ctx.self, ctx);
         ctx.log(`${ctx.self.name} 封邪之嶂消除了 ${ctx.foe.name} 的护盾`);
         return true;
       }

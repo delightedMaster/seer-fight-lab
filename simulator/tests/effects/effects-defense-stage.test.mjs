@@ -203,7 +203,8 @@ test('battles without the new effects keep the same RNG draws and log (digest of
   // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
   // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
   // 33 消强日志移至初伤后、受击前。
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), '0c46adf800b39b2471ad36f033e8c1656bfa33c3e1ccaa0a03601571e07708cb');
+  // Updated 2026-12-18 (M3-A SYS-05): SE#3 解除自身能力下降移至 skillEffect（早于红伤）。
+  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'a2429eb192838a1f934701df349aadf1e7a23f7f5c1165910b191f6267e2657b');
 });
 });
 

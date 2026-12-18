@@ -186,15 +186,16 @@ function createMetaBatch13Effects(h = null) {
       return true;
     }, '敌带指定异常则封其技能'),
 
-    // 1478: 下{0}回合令对手无法主动切换精灵
+    // 1478: 下{0}回合令对手无法主动切换精灵 (施法者侧绑定 + delay:1)
     1478: after((c, a) => {
       if (!c.self || !c.target) return false;
       const [turns] = a;
-      grantTurnEffect(h, c.target, 1478, turns, {
-        bind: 'foe',
-        spec: {op: 'switchBlock'},
+      grantTurnEffect(h, c.self, 1478, turns, {
+        delay: 1,
+        bind: 'self',
+        spec: {op: 'switchBlock', actsOn: 'foe'},
       });
-      c.log?.(`${c.target.name} ${turns} 回合内无法主动切换精灵`);
+      c.log?.(`${c.target.name} 下 ${turns} 回合内无法主动切换精灵`);
       return true;
     }, '令对手无法主动切换精灵'),
   };
