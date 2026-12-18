@@ -356,11 +356,11 @@ export function buildMetaBatch10A(h = FALLBACK_HELPERS) {
       },
     },
 
-    // 1533 (神游·众生归渺 [350]): 有效命中且 0 < 红伤 < {0} 时，附加 floor(({0} - dealt) * 1.2) 点真实伤害
+    // 1533 (神游·众生归渺 [350]): 有效命中且 0 <= 红伤 < {0} 时，附加 floor(({0} - dealt) * 1.2) 点真实伤害
     1533: after((c, a) => {
       if (c.hit === false || !c.target || c.target.hp <= 0) return false;
       const dealt = c.dealt ?? 0;
-      if (!(dealt > 0 && dealt < a[0])) return false;
+      if (!(dealt >= 0 && dealt < a[0])) return false;
       const raw = Math.floor((a[0] - dealt) * 1.2);
       if (raw <= 0) return false;
       const dmg = applyTrueDmg(c, c.target, raw);

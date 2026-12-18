@@ -469,7 +469,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
 
     aiouSurviveLethal(_node, ctx) {
       if (ctx.approx || (ctx.self.teamAlive ?? 1) !== 1) return false;
-      if ((ctx.self.stats?.spd ?? 0) <= 0) return false;
+      if ((ctx.self.stats?.spd ?? 0) <= 170) return false;
       ctx.self.stats.spd = Math.max(0, ctx.self.stats.spd - 170);
       ctx.surviveKeep = Math.max(ctx.surviveKeep ?? 0, 1);
       ctx.log(`${ctx.self.name} 最后存活触发不屈，牺牲 170 速度保留 1 点体力（剩余速度 ${ctx.self.stats.spd}）`);

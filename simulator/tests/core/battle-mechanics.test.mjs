@@ -47,26 +47,33 @@ test('both sides using items: the challenger resolves first', () => {
   assert.deepEqual(actingOrder(0, 0, 1, 1, true, 0, 0), [0, 1]);
 });
 
-test('effect 39 (round-start PP drop) resolves before either side acts', () => {
+test('effect 39 (龙族秘咒 PP drop) resolves at skillEffect in action order, not pre-turn roundStart', () => {
   const s = stepBattle(battle(), [2, 3], data);
   const texts = s.events.map(e => e.text);
   const drop = texts.findIndex(t => t.includes('PP 减少了 5 点'));
   const firstUse = texts.findIndex(t => t.includes('使用「'));
-  assert.ok(drop >= 0 && drop < firstUse, texts.join('\n'));
+  assert.ok(firstUse >= 0 && drop > firstUse, texts.join('\n'));
+  // A slower caster of SE#39 does NOT interrupt a faster foe with 1 PP remaining.
+  const bSlow = battle();
+  bSlow.fighters[0].stats.spd = 50;
+  bSlow.fighters[1].stats.spd = 200;
+  bSlow.fighters[1].moves.forEach(m => { m.pp = 1; });
+  const rSlow = stepBattle(bSlow, [2, 1], data);
+  assert.ok(rSlow.fighters[0].hp < bSlow.fighters[0].hp, 'faster foe should still land its 1-PP attack');
+  assert.ok(rSlow.fighters[1].moves.every(m => m.pp === 0), 'slower SE#39 still drains PP when it acts');
 });
 
-test('round-start skill effects follow the given side order and skip a blocked (controlled) caster', () => {
+test('effect 39 skips a blocked (controlled) caster and procRoundStartSkillEffects is a no-op for SE#39', () => {
   const calls = [];
   const fs = [{name: 'A', hp: 1, moves: []}, {name: 'B', hp: 1, moves: []}];
   const move = MOVES[1];
-  const run = (sides, blocked) => {
-    calls.length = 0;
-    procRoundStartSkillEffects(fs, [move, move], (self, target) => ({self, target, random: () => 0, log: t => calls.push(t)}),
-      data, null, sides, blocked);
-    return calls.slice();
-  };
-  assert.deepEqual(run([1, 0], () => false), ['A 的全部技能 PP 减少了 5 点', 'B 的全部技能 PP 减少了 5 点']);
-  assert.deepEqual(run([0, 1], f => f.name === 'A'), ['A 的全部技能 PP 减少了 5 点']);
+  procRoundStartSkillEffects(fs, [move, move], (self, target) => ({self, target, random: () => 0, log: t => calls.push(t)}),
+    data, null, [1, 0], () => false);
+  assert.deepEqual(calls, [], 'SE#39 must not trigger in procRoundStartSkillEffects');
+  const bCtrl = battle();
+  applyStatus(bCtrl.fighters[0], 6, 2, () => {});
+  const rCtrl = stepBattle(bCtrl, [2, 3], data);
+  assert.equal(rCtrl.fighters[1].moves[0].pp, 20, 'controlled caster must not trigger SE#39 PP drain');
 });
 
 test('skillEffect timing (时点一览 §5.1): 180 clears foe round-based on-hit reflect (462) before damage, while count-based reflect (855) still resolves before attacker afterAttack', () => {

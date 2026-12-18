@@ -89,6 +89,8 @@ export const RULE_CHANNELS = Object.freeze({
   OFF_FIELD_BLOCKED: 'offFieldBlocked',
   /** Populates read-only stat-stage view overrides (`ignoreFoeUp`, `invertFoeUp`, `invertSelfDown`, `ignoreSelfDown`) shared by actingSpeed & damage formulas. */
   STAGE_VIEW: 'stageView',
+  /** Real-time incoming status rewrite hooks (e.g. 3407 weak->雷解, foe attached->烧伤). */
+  STATUS_REWRITE: 'statusRewrite',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

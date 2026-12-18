@@ -23,6 +23,8 @@ import { applyOutgoingAmp, applyTypedSoulDamage } from '../../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../../effects/spec-op-handlers.mjs';
 import { grantTeamStatusImmune } from '../../effects/meta-batch1.mjs';
 import { applyXinghuangBlessingHeal } from '../../traits/meta-ops-b12a.mjs';
+import { applyStatus } from '../../statuses.mjs';
+import { tickShentuTypeDecay } from '../../kernel/type-pipeline.mjs';
 import {
   RULE_CHANNELS,
   registerRule,
@@ -870,5 +872,127 @@ test('M1 Kernel Channels & Shared Primitives (OFF_FIELD_BLOCKED, STAGE_VIEW, SYS
     assert.equal(st.sideState[0].teamImmuneStatusCharges, 1, 'repeated SE#928(1) must not unboundedly stack');
     grantTeamStatusImmune(null, { state: st, side: 0, log: () => {} }, a, 2148, 3);
     assert.equal(st.sideState[0].teamImmuneStatusCharges, 3, 'higher charge count updates via max');
+  }
+});
+
+test('M2 Kernel Channels & P0 Regressions (STATUS_REWRITE, critDamageZero, pink afterDamage, entry handoffs, 3711/4971/4676/3311/4766)', () => {
+  const realData = loadData(defaultDataRoot());
+
+  // 1. RULE_CHANNELS.STATUS_REWRITE: 3407 real-time weak->雷解(32) & foe tab-3->烧伤(3)
+  assert.ok(listRules(RULE_CHANNELS.STATUS_REWRITE).includes('b12b:gelaonsiStatusRewrite'));
+  {
+    const gelaonsi = {
+      monsterId: 3407, name: '格劳恩斯', hp: 1000, maxHp: 1000, statuses: [], effects: [],
+      traits: [{ op: 'gelaonsiTurnEnd', hook: 'turnEnd' }], traitState: { glJiujie: 1, glBailian: 1 },
+    };
+    const foe = { monsterId: 5000, name: '谱尼', hp: 1000, maxHp: 1000, statuses: [], effects: [], traits: [], traitState: {} };
+    // Self receives weak status 中毒(1, tab=2) -> rewritten immediately to 雷解(32)
+    applyStatus(gelaonsi, 1, 2, () => {}, foe, false);
+    assert.equal(gelaonsi.statuses[0]?.id, 32, '3407 must rewrite incoming tab=2 status to 雷解(32) in real time');
+    // Foe receives tab=3 status 致命诅咒(23) from 3407 -> rewritten immediately to 烧伤(3)
+    applyStatus(foe, 23, 2, () => {}, gelaonsi, false);
+    assert.equal(foe.statuses[0]?.id, 3, 'foe receiving tab=3 status vs 3407 must rewrite to 烧伤(3) in real time');
+  }
+
+  // 2. 4903 S1-3 critDamageZero: incoming crit attack deals 0 red damage
+  {
+    const mini = makeMiniData();
+    let s = createBattle({
+      seed: 210, mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 500, def: 100, spAtk: 100, spDef: 100, spd: 500 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 200 } }),
+      ],
+    }, mini);
+    s.fighters[0].mustCritTurns = 2;
+    s.fighters[1].effects.push({ id: 490301, kind: 'turn', turns: 2, bind: 'self', origin: 'trait', spec: { op: 'critDamageZero' } });
+    s = stepBattle(s, [1001, 1003], mini);
+    assert.equal(s.fighters[1].hp, 1000, 'critDamageZero must zero out incoming critical red damage');
+  }
+
+  // 3. 3516 S3: afterDamage fires on fixed/percent channels and heals 3516 by shield value
+  {
+    const mini = makeMiniData();
+    mini.moves.find(m => m.ID === 1004).SideEffect = [29];
+    mini.moves.find(m => m.ID === 1004).SideEffectArg = [400];
+    const s2 = createBattle({
+      seed: 212, mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 300 } }),
+      ],
+    }, mini);
+    s2.fighters[0].hp = 600;
+    s2.fighters[0].shield = 250;
+    s2.fighters[0].traits = [{ op: 'laiyinhateAfterDamage', hook: 'afterDamage' }];
+    const r2 = stepBattle(s2, [1003, 1004], mini);
+    assert.equal(r2.fighters[0].hp, 450, `3516 S3 afterDamage must trigger on >1/3 fixed damage (600-400+250=450, got ${r2.fighters[0].hp})`);
+  }
+
+  // 4. 3711 SE#2426: writes foeNoDmgStatusTurns on selfSide & locks 5 layers without halving
+  {
+    const f0 = { monsterId: 3711, moveIds: [38317, 26358, 29299, 38318, 38319], soul: { mode: 'off' }, stats: { hp: 1000, atk: 200, def: 300, spAtk: 500, spDef: 300, spd: 500 } };
+    const f1 = { monsterId: 5000, moveIds: [31143, 17912, 25678, 25679, 31141], soul: { mode: 'off' }, stats: { hp: 1000, atk: 200, def: 300, spAtk: 400, spDef: 300, spd: 200 } };
+    let s = createBattle({ seed: 213, mode: 'experimental', fighters: [f0, f1] }, realData);
+    s.fighters[0].traitState = { ...(s.fighters[0].traitState || {}), 'counter:ningjie': { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 5 } };
+    s.fighters[1].hp = 10;
+    s = stepBattle(s, [38319, 25679], realData); // 38319 王·圣语空心 carries SE#2426 (on KO)
+    assert.equal(s.fighters[0].traitState['counter:ningjie']?.n, 5, '5-layer ningjie lock must keep remain=5');
+    assert.ok((s.sideState[0]?.foeNoDmgStatusTurns ?? 0) >= 4, 'SE#2426 must write foeNoDmgStatusTurns on selfSide (side 0)');
+    assert.equal(s.sideState[1]?.foeNoDmgStatusTurns ?? 0, 0, 'SE#2426 must NOT write foeNoDmgStatusTurns on foeSide');
+  }
+
+  // 5. 4676 SE#2212: Power <= 150 inflicts status or zeroes damage pre-damage; Power > 150 passes through
+  {
+    const mini = makeMiniData();
+    const makePair = (moveId) => {
+      const s = createBattle({
+        seed: 214, mode: 'experimental',
+        fighters: [
+          makeFighter(1, { moveIds: [1001, 1002, 1003, 1005], stats: { hp: 1000, atk: 500, def: 100, spAtk: 100, spDef: 100, spd: 300 } }),
+          makeFighter(2, { stats: { hp: 1000, atk: 100, def: 100, spAtk: 100, spDef: 100, spd: 100 } }),
+        ],
+      }, mini);
+      s.fighters[0].effects.push({ id: 48, kind: 'turn', turns: 2, bind: 'self', spec: { op: 'immuneStatus' } });
+      s.fighters[1].effects.push({ id: 2212, kind: 'turn', turns: 2, bind: 'self', spec: { op: 'lowPowerStatusOrBlock', maxPower: 150, statusId: 6 } });
+      return stepBattle(s, [moveId, 1003], mini);
+    };
+    const lowRes = makePair(1001); // Power 150
+    assert.equal(lowRes.fighters[1].hp, 1000, 'SE#2212 must block Power<=150 attack to 0 when attacker resists status');
+    const highRes = makePair(1005); // Power 999 > 150
+    assert.ok(highRes.fighters[1].hp < 1000, 'SE#2212 must NOT block Power>150 attack');
+  }
+
+  // 6. 3311 shentuMax survives type decay without erasing historical unlocked tiers
+  {
+    const f = { monsterId: 3311, name: '圣光灵神', type: 223, traitState: { 'counter:shentu': { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 6 } } };
+    tickShentuTypeDecay(f, { log: () => {} });
+    assert.equal(f.traitState['counter:shentu'].n, 3);
+    assert.equal(f.traitState['counter:shentuMax']?.n, 6, 'historical max shentu layers must be preserved across decay');
+    tickShentuTypeDecay(f, { log: () => {} });
+    assert.equal(f.traitState['counter:shentuMax']?.n, 6);
+  }
+
+  // 7. Entry handoffs (SE#2040 switchInStatusTrap, SE#826 pendingNextEntryStatuses, SE#1663 nextSwitchInPpLoss, 3524 huangguLeaveDmg)
+  {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 215, mode: 'experimental',
+      teams: [
+        [makeFighter(1), makeFighter(2)],
+        [makeFighter(3)],
+      ],
+    }, mini);
+    s.sideState[0].switchInStatusTrap = { turns: 2, statusId: 3, chance: 100 };
+    s.sideState[0].nextSwitchInPpLoss = 5;
+    s.sideState[0].huangguLeaveDmg = 180;
+    s.pendingNextEntryStatuses = [{ targetSide: 0, statusIds: [1] }];
+    const switched = stepBattle(s, [{ type: 'switch', slot: 1 }, 1003], mini);
+    const incoming = switched.fighters[0];
+    assert.ok(incoming.statuses.some(st => st.id === 3), 'SE#2040 switchInStatusTrap must apply on switch-in');
+    assert.ok(incoming.statuses.some(st => st.id === 1), 'SE#826 pendingNextEntryStatuses must apply on switch-in');
+    const totalPpLost = incoming.moves.reduce((acc, m) => acc + (35 - m.pp), 0);
+    assert.equal(totalPpLost, 5, 'SE#1663 nextSwitchInPpLoss must drain 5 PP on switch-in');
+    assert.ok(incoming.hp < 1000, `3524 huangguLeaveDmg must damage switched-in replacement (hp=${incoming.hp})`);
   }
 });

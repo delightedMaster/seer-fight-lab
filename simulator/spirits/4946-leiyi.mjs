@@ -438,7 +438,7 @@ export const leiyi4946Plugin = defineSpirit({
       },
     },
 
-    // 2591: 雷·神天明闪：未击败对手全技能 +a[0] PP 且下回合攻伤 +a[1]%
+    // 2591: 雷·神天明闪：未击败对手全技能 +a[0] PP 且下回合攻伤 +a[1]%（通用加算增伤）
     2591: {
       shape: 'np',
       after(c, a, h) {
@@ -446,7 +446,7 @@ export const leiyi4946Plugin = defineSpirit({
           for (const sl of c.self.moves || []) {
             if ((sl.maxPp ?? 0) > sl.pp) sl.pp = Math.min(sl.maxPp, sl.pp + a[0]);
           }
-          h.grantTurn(c.self, 2591, 1, { spec: { op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true } });
+          h.delayedAura(c, 2591, 1, { op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true }, c.self);
         }
       },
     },

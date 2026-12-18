@@ -34,8 +34,58 @@ function ensureSideState(state, side) {
   return state.sideState[side];
 }
 
+function resolveResistanceSlotId(val) {
+  if (val == null || val === '') return null;
+  if (typeof val === 'number') return STATUS_DEFS[val] ? val : null;
+  const found = Object.entries(STATUS_DEFS).find(([, def]) => def?.name === String(val).trim());
+  return found ? Number(found[0]) : null;
+}
+
+/**
+ * 解析蓓丽安特异常抗性的唯一最高项（检查 primary / secondary / tertiary 或 byStatusId）。
+ * 若存在两项及以上并列最高、最高项不高于 otherPct 或无有效抗性，则返回 null（并列最高不记录）。
+ */
+export function resolveUniqueHighestStatusResist(res) {
+  if (!res || typeof res !== 'object') return null;
+  const entries = [];
+  if (res.byStatusId && typeof res.byStatusId === 'object') {
+    for (const [k, v] of Object.entries(res.byStatusId)) {
+      const id = resolveResistanceSlotId(Number(k));
+      const pct = Number(v);
+      if (id != null && Number.isFinite(pct) && pct > 0) entries.push([id, pct]);
+    }
+  } else {
+    const slots = [
+      [res.primary, res.primaryPct ?? 55],
+      [res.secondary, res.secondaryPct ?? 18],
+      [res.tertiary, res.tertiaryPct],
+    ];
+    for (const [rawId, rawPct] of slots) {
+      const id = resolveResistanceSlotId(rawId);
+      const pct = rawPct != null ? Number(rawPct) : -1;
+      if (id != null && Number.isFinite(pct) && pct > 0) entries.push([id, pct]);
+    }
+  }
+  if (!entries.length) return null;
+  const otherPct = Number(res.otherPct ?? 0);
+  let maxPct = -1;
+  let maxIds = [];
+  for (const [id, pct] of entries) {
+    if (pct > maxPct) {
+      maxPct = pct;
+      maxIds = [id];
+    } else if (pct === maxPct && !maxIds.includes(id)) {
+      maxIds.push(id);
+    }
+  }
+  if (maxPct <= 0 || maxPct <= otherPct || maxIds.length !== 1) return null;
+  return maxIds[0];
+}
+
 export function starRecordedStatus(state, side) {
-  return state?.sideState?.[side]?.starKeeper?.recordedStatusId ?? 8; // 默认记录睡眠 (id 8, 控制类)
+  const sk = state?.sideState?.[side]?.starKeeper;
+  if (sk && 'recordedStatusId' in sk) return sk.recordedStatusId;
+  return null;
 }
 
 export function compileBelianteSoul(text) {
@@ -67,16 +117,16 @@ export const beliante4643 = defineSpirit({
       if (side < 0) return false;
       const ss = ensureSideState(ctx.state, side);
       if (!ss.starKeeper) {
-        // 战斗开始记录自身最高控制类异常抗性项（读取 resistance.primary，默认睡眠 id 8）
-        let recId = 8;
-        const primName = ctx.self.resistance?.primary;
-        if (primName) {
-          const found = Object.entries(STATUS_DEFS).find(([, def]) => def?.name === primName);
-          if (found) recId = Number(found[0]);
-        }
+        // 战斗开始记录自身异常抗性的唯一最高项（检查 primary/secondary/tertiary 数值 ID；并列最高不记录）
+        const recId = resolveUniqueHighestStatusResist(ctx.self.resistance);
         ss.starKeeper = { active: false, recordedStatusId: recId, energy: 0 };
-        ctx.self._starConvertStatus = recId;
-        ctx.log(`${ctx.self.name} 战斗开始开启「星执」（记录控制类异常：${STATUS_DEFS[recId]?.name ?? '睡眠'}）`);
+        if (recId != null) {
+          ctx.self._starConvertStatus = recId;
+          ctx.log(`${ctx.self.name} 战斗开始开启「星执」（记录异常：${STATUS_DEFS[recId]?.name ?? recId}）`);
+        } else {
+          delete ctx.self._starConvertStatus;
+          ctx.log(`${ctx.self.name} 战斗开始开启「星执」（异常抗性无唯一最高项，未记录异常）`);
+        }
       }
       return true;
     },
@@ -90,7 +140,7 @@ export const beliante4643 = defineSpirit({
       ctx.self.vanished = true;
       ss.starKeeper = {
         active: true,
-        recordedStatusId: ss.starKeeper?.recordedStatusId ?? 8,
+        recordedStatusId: ss.starKeeper?.recordedStatusId ?? null,
         energy,
       };
       ctx.log(`${ctx.self.name} 被击败，解放星执化身为「星执者」（初始能量 ${energy}）`);
@@ -158,51 +208,60 @@ export const beliante4643 = defineSpirit({
       },
     }),
 
-    // 2167: 消除对手异常并陷入记录异常；若控制类吸血，否则封属性技能
+    // 2167: 将对手所有异常转化为星执记录异常；若控制类吸取 1/{0} 最大体力，否则 {1} 回合封属性技能
     2167: (h) => ({
       shape: 'ft',
-      hooks: ['afterAttack'],
+      hooks: ['skillEffect'],
       apply(c, a) {
         const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? 0;
         const recId = starRecordedStatus(c.state, side);
-        const recDef = STATUS_DEFS[recId];
-        if (c.target.statuses?.length && recDef) {
+        const recDef = recId != null ? STATUS_DEFS[recId] : null;
+        if (!recDef) return false;
+        if (c.target.statuses?.length) {
+          const convTurns = c.target.statuses.reduce((m, s) => Math.max(m, s.turns ?? 0), 0) || null;
           c.target.statuses = [];
-          applyStatus(c.target, recId, 2, c.log, c.self, false, c.random, { convert: true });
+          applyStatus(c.target, recId, convTurns, c.log, c.self, false, c.random, { convert: true });
         }
-        if (recDef?.control) {
+        if (recDef.control) {
           const { removed, gained } = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
           h.logDrain(c, removed, gained);
         } else {
-          h.grantTurn(c.target, 2167, a[1], { spec: { op: 'blockStatus', chance: 100 } });
+          h.grantTurn(c.target, 2167, a[1], { bind: 'foe', spec: { op: 'blockStatus', chance: 100 } });
           c.log(`${c.target.name} ${a[1]} 回合内属性技能无效`);
         }
+        return true;
       },
     }),
 
-    // 2168: 附加固伤+回血或真伤
+    // 2168: 附加固伤+回血或真伤（无记录时仅附加固定伤害）
     2168: (h) => ({
       shape: 'tn',
       hooks: ['afterAttack'],
       apply(c, a) {
         const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? 0;
-        const isCtrl = Boolean(STATUS_DEFS[starRecordedStatus(c.state, side)]?.control);
+        const recId = starRecordedStatus(c.state, side);
+        const recDef = recId != null ? STATUS_DEFS[recId] : null;
+        const kind = recDef ? (recDef.control ? 'fixedAndHeal' : 'trueDmg') : 'fixedDmg';
         h.grantTurn(c.self, 2168, a[0], {
-          spec: { op: 'customSkillAura', kind: isCtrl ? 'fixedAndHeal' : 'trueDmg', amount: a[1] },
+          spec: { op: 'customSkillAura', kind, amount: a[1] },
         });
-        c.log(`${c.self.name} ${a[0]} 回合内附加 ${a[1]} 点${isCtrl ? '固定伤害并等量回血' : '真实伤害'}`);
+        const label = kind === 'fixedAndHeal' ? '固定伤害并等量回血' : (kind === 'trueDmg' ? '真实伤害' : '固定伤害');
+        c.log(`${c.self.name} ${a[0]} 回合内附加 ${a[1]} 点${label}`);
       },
     }),
 
-    // 2169: 强化全属性，非控则附加 lockStatUp
+    // 2169: 强化全属性，控制类翻倍，非控制类附加 lockStatUp
     2169: (h) => ({
       shape: 'dt',
       hooks: ['afterAttack'],
       apply(c, a) {
         const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? 0;
-        const isCtrl = Boolean(STATUS_DEFS[starRecordedStatus(c.state, side)]?.control);
+        const recId = starRecordedStatus(c.state, side);
+        const recDef = recId != null ? STATUS_DEFS[recId] : null;
+        const isCtrl = Boolean(recDef?.control);
+        const isNonCtrl = Boolean(recDef && !recDef.control);
         h.buffAll(c, isCtrl ? a[0] * 2 : a[0], c.self);
-        if (!isCtrl) {
+        if (isNonCtrl) {
           c.self.effects.push({ id: 821, kind: 'round', turns: a[1], hits: null, shield: null, bind: 'self' });
           h.grantTurn(c.self, 2169, a[1], { spec: { op: 'lockStatUp' } });
         }

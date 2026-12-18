@@ -27,6 +27,7 @@ registerOnLeaveHandler('b14:mhwtOnLeave', (f, switchCtx) => {
 });
 import {applyStatusResult} from '../statuses.mjs';
 import {hasLockStatUp, hasLockStatDown} from '../effects/spec-op-handlers.mjs';
+import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function sideOf(state, fighter) {
   if (!state?.fighters || !fighter) return -1;
@@ -614,7 +615,8 @@ export function mhwtTryPoAnChuanQiong(self, foe, state, ctx, getMoveById) {
       for (let k = 0; k < state.teams[mySide].length; k++) {
         const ally = state.teams[mySide][k];
         if (k !== actSlot && ally && ally.hp > 0 && !ally.vanished) {
-          ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+          const allyCap = effectiveMaxHpOf(ally) || ally.maxHp;
+          ally.hp = Math.min(allyCap, ally.hp + healAmt);
         }
       }
       emitLog(ctx, `${self.name}「破黯穿穹」为己方不在场精灵恢复 ${healAmt} 点体力`);
@@ -735,7 +737,7 @@ export function archangelDefendHit(ctx) {
 }
 
 /** 诫罚之刻：吸对手护盾/护罩（可叠加）；对手有强化则双防-2，免弱则消强，消强成功则1回合对手攻/特攻=0。每回合最多1次。 */
-export function archangelTriggerJiefa(self, foe, state, ctx) {
+export function archangelTriggerJiefa(self, foe, state, ctx, opts = null) {
   if ((state?.boss ?? 0) !== 0 || !self || self.hp <= 0 || !foe || foe.hp <= 0 || !isArchangel1579(self)) return false;
   if (hasStatUp(self)) return false;
   const ts = ensureTs(self);
@@ -756,16 +758,24 @@ export function archangelTriggerJiefa(self, foe, state, ctx) {
   emitLog(ctx, `${self.name} 触发「诫罚之刻」${stolenSh || stolenBr ? `（夺取护盾 ${stolenSh}、护罩 ${stolenBr}）` : ''}`);
 
   if (hasStatUp(foe)) {
-    const immuneDown = Boolean(ctx?.blocksStatDown?.(foe))
+    const canDropFoe = ctx?.canStage ? ctx.canStage(foe, -2) : true;
+    const immuneDown = !canDropFoe
+      || Boolean(ctx?.blocksStatDown?.(foe))
       || Boolean(ctx?.blocks?.(foe, 'statDown'))
-      || (foe.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && (e.id === 47 || e.spec?.op === 'immuneStatDown'));
+      || (!ctx?.canStage && (foe.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0)
+        && (e.id === 47 || e.spec?.op === 'statDownImmune' || e.spec?.op === 'immuneStatDown')));
     if (immuneDown) {
-      if (!hasLockStatUp(foe) && !xingliBlocksStatUpClear(foe, state) && clearStageSign(foe, 'up')) {
+      const foeUpCnt = STAT_KEYS.filter(k => (foe.stages?.[k] ?? 0) > 0).length;
+      if (!ctx?.blocksClearStatUp?.(foe) && !hasLockStatUp(foe) && !xingliBlocksStatUpClear(foe, state) && clearStageSign(foe, 'up')) {
+        if (ctx && foeUpCnt > 0) procStatUpClearedAuras(foe, self, foeUpCnt, ctx);
+        const isPreFoeAttack = opts?.fromBattlePhaseEnd === false
+          || (opts?.fromBattlePhaseEnd !== true && [1, 2].includes(Number(ctx?.move?.Category)));
+        const zeroAtkRound = isPreFoeAttack ? round : round + 1;
         const foeTs = ensureTs(foe);
-        foeTs['archangel:zeroAtk'] = {k: 'this', a: 1, p: 0, l: 1, b: round, e: 0};
-        emitLog(ctx, `${self.name}「诫罚之刻」消除 ${foe.name} 能力提升，令其当回合攻击、特攻值变为 0`);
+        foeTs['archangel:zeroAtk'] = {k: 'this', a: 1, p: 0, l: 1, b: zeroAtkRound, e: 0};
+        emitLog(ctx, `${self.name}「诫罚之刻」消除 ${foe.name} 能力提升，令其${isPreFoeAttack ? '当回合' : '下回合'}攻击、特攻值变为 0`);
       }
-    } else {
+    } else if (canDropFoe) {
       addStage(foe, 'def', -2);
       addStage(foe, 'spDef', -2);
       emitLog(ctx, `${self.name}「诫罚之刻」令 ${foe.name} 双防 -2`);
@@ -799,7 +809,7 @@ export function archangelBattlePhaseEnd(ctx) {
   const self = getSelf(ctx);
   const foe = getFoe(ctx);
   if (!self || self.hp <= 0 || !isArchangel1579(self)) return false;
-  const r1 = foe ? archangelTriggerJiefa(self, foe, ctx.state, ctx) : false;
+  const r1 = foe ? archangelTriggerJiefa(self, foe, ctx.state, ctx, { fromBattlePhaseEnd: true }) : false;
   const r2 = archangelTriggerKuanshu(self, ctx.state, ctx);
   return r1 || r2;
 }

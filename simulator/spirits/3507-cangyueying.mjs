@@ -24,6 +24,7 @@ import {
   drainFrom,
 } from '../effects/ops.mjs';
 import { applyStatusResult } from '../statuses.mjs';
+import { rollStatusChance } from '../effects/conditional-status.mjs';
 
 const CANGYUEYING_ID = 3507;
 
@@ -33,32 +34,41 @@ export function isCangyueying1718(f) {
     || (f?.monsterId === CANGYUEYING_ID && f?.soul?.id === 'effectIcon:1718');
 }
 
-export function cangyueyingPreSkill(state, self, foe, move, {log, random, damage, heal, clearRound, blocksStatus, approx} = {}) {
+export function cangyueyingPreSkill(state, self, foe, move, {log, random, damage, heal, clearRound, blocksStatus, approx, strike} = {}) {
   if (!self || !foe || !isCangyueying1718(self)) return false;
+  if (!isPvpBattle(state)) return false;
   if (approx) return false;
   if (!(foe.hp > 0)) return false;
 
-  const roll = typeof random === 'function' ? random() * 100 : Math.random() * 100;
+  const rollCtx = strike ?? {
+    self,
+    target: foe,
+    log: typeof log === 'function' ? log : () => {},
+    random: typeof random === 'function' ? random : Math.random,
+  };
   let froze = false;
-  if (roll < 50 && !blocksStatus?.(foe, 16)) {
-    const res = applyStatusResult(foe, 16, null, log ?? null, self, random ?? null);
-    froze = Boolean(res?.succeeded);
+  if (rollStatusChance(rollCtx, 50, { attacker: self, victim: foe, statusId: 16 })) {
+    if (!blocksStatus?.(foe, 16)) {
+      const res = applyStatusResult(foe, 16, null, log ?? null, self, random ?? null);
+      froze = Boolean(res?.succeeded);
+    } else if (self._miZhouResistCap) {
+      self._miZhouResistCap = 0;
+    }
   }
   if (!froze) {
     clearRound?.(foe);
-  }
-
-  if (Number(move?.Category) !== 4 && foe.hp > 0) {
-    const amt = Math.floor((foe.maxHp ?? 0) / 3);
-    if (amt > 0) {
-      if ((foe.statuses || []).some((s) => s.id === 16)) {
-        const dealt = applyChanneledDamage({damage, self, foe, log, state}, foe, amt, 'percent');
-        if (dealt > 0) emitBattleLog(log, `${self.name} 魂印触发，对冰封的 ${foe.name} 附加 ${dealt} 点百分比伤害`);
-      } else if (typeof damage === 'function') {
-        // 实机抓包验证：吸取对手最大体力 1/3 走 percent 通道（受百分比伤害抗性与护罩影响），
-        // 回复量按原始量 amt 独立结算。
-        const {removed: d, gained} = drainFrom({damage, heal, self, foe, log, state}, foe, amt, 'percent');
-        if (d > 0 || gained > 0) emitBattleLog(log, `${self.name} 魂印吸取 ${foe.name} ${d} 点体力（恢复 ${gained} 点）`);
+    if (Number(move?.Category) !== 4 && foe.hp > 0) {
+      const amt = Math.floor((foe.maxHp ?? 0) / 3);
+      if (amt > 0) {
+        if ((foe.statuses || []).some((s) => s.id === 16)) {
+          const dealt = applyChanneledDamage({damage, self, foe, log, state}, foe, amt, 'percent');
+          if (dealt > 0) emitBattleLog(log, `${self.name} 魂印触发，对冰封的 ${foe.name} 附加 ${dealt} 点百分比伤害`);
+        } else if (typeof damage === 'function') {
+          // 实机抓包验证：吸取对手最大体力 1/3 走 percent 通道（受百分比伤害抗性与护罩影响），
+          // 回复量按原始量 amt 独立结算。
+          const {removed: d, gained} = drainFrom({damage, heal, self, foe, log, state}, foe, amt, 'percent');
+          if (d > 0 || gained > 0) emitBattleLog(log, `${self.name} 魂印吸取 ${foe.name} ${d} 点体力（恢复 ${gained} 点）`);
+        }
       }
     }
   }
@@ -83,9 +93,9 @@ export const cangyueying3507 = defineSpirit({
   rules: {
     [RULE_CHANNELS.PRE_SKILL_HIT]: {
       priority: 20,
-      fn: ({ state, self, target, move, log, random, damage, heal, clearRound, blocksStatus, approx }) => {
-        if (!isCangyueying1718(self) || !(self.hp > 0) || !(target?.hp > 0)) return false;
-        cangyueyingPreSkill(state, self, target, move, { log, random, damage, heal, clearRound, blocksStatus, approx });
+      fn: ({ state, self, target, move, strike, log, random, damage, heal, clearRound, blocksStatus, approx }) => {
+        if (!isPvpBattle(state) || !isCangyueying1718(self) || !(self.hp > 0) || !(target?.hp > 0)) return false;
+        cangyueyingPreSkill(state, self, target, move, { strike, log, random, damage, heal, clearRound, blocksStatus, approx });
         return true;
       },
     },

@@ -199,7 +199,7 @@ reg(32, {hooks: ['afterAttack'], apply(ctx, args) {
   return true;
 }});
 
-reg(39, {hooks: ['roundStart'], apply(ctx, args) {
+reg(39, {hooks: ['skillEffect'], apply(ctx, args) {
   if (ctx.random() * 100 >= args[0]) return false;
   for (const slot of ctx.target.moves) slot.pp = Math.max(0, slot.pp - args[1]);
   ctx.log(`${ctx.target.name} 的全部技能 PP 减少了 ${args[1]} 点`);
@@ -1935,13 +1935,6 @@ export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
     log?.(`${fighter.name} 因系别攻击无效，「${move.Name}」未生效`);
     return true;
   }
-  const lowPowBlock = (foe?.effects || []).find(
-    e => activeTurn(e) && e.spec?.op === 'lowPowerStatusOrBlock' && (move?.Power ?? 0) > (e.spec.maxPower ?? 150)
-  );
-  if (lowPowBlock) {
-    log?.(`${foe.name} 触发溃梦灵言（技能威力 ${move?.Power ?? 0} > ${lowPowBlock.spec.maxPower ?? 150}），抵挡了「${move.Name}」`);
-    return true;
-  }
   return false;
 }
 
@@ -1972,26 +1965,6 @@ export function procTriggers(holder, ctx, on) {
     if (on === 'foeStatus' && effect.spec?.op === 'onFoeStatusBlockAtk') {
       CONDITIONAL_HELPERS.delayedAura(ctx, 738, effect.spec.blockTurns, {op: 'blockAttack'}, ctx.target);
       ctx.log(`${ctx.target.name} 下 ${effect.spec.blockTurns} 回合攻击技能无效`);
-      continue;
-    }
-    if (on === 'foeAttack' && effect.spec?.op === 'lowPowerStatusOrBlock') {
-      if ((ctx.move?.Power ?? 0) <= effect.spec.maxPower) {
-        const sid = engineStatusFromClient(effect.spec.statusIdx);
-        const inflicted = sid ? putStatus(ctx, 'foe', sid, null) : false;
-        if (!inflicted) {
-          if ((ctx.dealt ?? 0) > 0 && holder.hp > 0) {
-            holder.hp = Math.min(holder.maxHp, holder.hp + ctx.dealt);
-          }
-          ctx.log(`${holder.name} 溃梦灵言异常未触发，抵挡了对手当次攻击`);
-        }
-      } else {
-        if ((ctx.dealt ?? 0) > 0 && holder.hp > 0) {
-          holder.hp = Math.min(holder.maxHp, holder.hp + ctx.dealt);
-        } else if (!ctx.attackBlocked) {
-          holder.attackImmuneHits = Math.max(holder.attackImmuneHits ?? 0, 1);
-        }
-        ctx.log(`${holder.name} 溃梦灵言未触发低威控场，抵挡了对手当次攻击`);
-      }
       continue;
     }
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatus') {

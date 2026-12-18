@@ -8,13 +8,13 @@ import {
 import {normalizeResistance, applyDamageResistance, effectiveCritResist} from './resistance.mjs';
 import {applyPermanentStats} from './souls/grammar-stat-bonus.mjs';
 import {
-  STATUS_DEFS, isControlled, blocksFifthSkill, hasSwitchBlockStatus, hasControlImmunity, hasOverclock, hasSubjugated, hasXingzhe, hasDili, hasLeijie, applyStatus, applyStatusResult, clearStatus,
+  STATUS_DEFS, engineStatusFromClient, isControlled, blocksFifthSkill, hasSwitchBlockStatus, hasControlImmunity, hasOverclock, hasSubjugated, hasXingzhe, hasDili, hasLeijie, applyStatus, applyStatusResult, clearStatus,
   tickStatusesOnOpponentActionStart,
   tickStatusesOnRoundEnd, maybeWakeFromSleep, maybeConvertFlammable, tickStatusDurations,
   modifyAccuracyForStatus, modifyOutgoingPowerForStatus,
   blindCancelsAttack, shishenCancelsStatusMove, registerStatusDrainHandler,
 } from './statuses.mjs';
-import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage} from './effects/ops.mjs';
+import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, hasStatUp, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage} from './effects/ops.mjs';
 import {resetStages, setStage} from './kernel/stage-pipeline.mjs';
 import {setFighterType, revertFighterType, tickShentuTypeDecay} from './kernel/type-pipeline.mjs';
 import {resolveRoundPrioritiesPipeline} from './kernel/priority-pipeline.mjs';
@@ -35,7 +35,7 @@ import {
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
 import {createDamageResult} from './damage-result.mjs';
-import {FORCED_FIRST_BONUS, critDamageImmune, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
+import {FORCED_FIRST_BONUS, critDamageImmune, critDamageZero, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredSkillState, effectiveMaxHpOf} from './traits/spirit-helpers.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleMax, runRuleHooks, applyRuleMultipliers, applyRuleDamageCaps} from './kernel/rule-center.mjs';
@@ -84,7 +84,7 @@ import {
 } from './traits/meta-ops-b7a.mjs';
 import {
   yueyingGrantTianjiOnFoeEntry, yueyingRecordFoeStatus, isHuangyueyingActive,
-  getDongtianji, getBiantianjiTurns, spendTeamTianji,
+  getTeamTianji, getDongtianji, getBiantianjiTurns, spendTeamTianji,
   isLowestPpAttackMove, isHighestPpAttackMove, isStabMoveType,
 } from './traits/meta-ops-b7b.mjs';
 import {
@@ -1191,6 +1191,18 @@ function createBattleDamageSystem(state, log, data = null, {
         if (g > 0) emitLog(`${f.name} 触发砥砺，增加 ${g} 点体力`);
       }
     }
+    if (dealt > 0 && isPink && f.hp > 0 && f.traits?.length && !m._inAfterDamage) {
+      const foeF = fSide >= 0 ? fs[1 - fSide] : (m.source ?? fs[1 - Math.max(0, fs.indexOf(f))]);
+      const safeDmg = (t, a, meta = {}) => damage(t, a, {...meta, _inAfterDamage: true});
+      const adCtx = effectContext(state, emitLog, safeDmg, f, foeF, {
+        channel,
+        source: m.source ?? null,
+        dealt,
+        damageAmount: dealt,
+        incoming: amount,
+      }, data);
+      emit('afterDamage', adCtx, f.traits);
+    }
     const dmgRes = createDamageResult({
       channel, rawDamage, preShieldAmount, dealtDamage: amount, hpLoss: dealt,
       barrierAbsorbed, survivedLethal,
@@ -1564,7 +1576,18 @@ function applySideEntryHandoffs(state, side, log) {
   }
   applySpecEntryHandoffs(state, side, () => battleRandom(state), log);
   applyMoruierEntryBlessing(state, side, log);
-  applySuojieEntryHandoffs(state, side, {state, log, random: () => battleRandom(state)});
+  const entryOpp = state.fighters?.[1 - side] ?? null;
+  const entryDmgSys = createBattleDamageSystem(state, log, state.data);
+  const entryHeal = (who, amt, opts) => restoreWithTraits(state, who, amt, opts);
+  const entryCtx = entryOpp
+    ? effectContext(state, log, entryDmgSys.damage, entryOpp, f, {side: 1 - side}, state.data)
+    : null;
+  applySuojieEntryHandoffs(state, side, {
+    state, log, random: () => battleRandom(state),
+    damage: entryDmgSys.damage,
+    heal: entryHeal,
+    applyPink: (t, amt) => entryDmgSys.damage(t, amt, {channel: 'percent', source: entryOpp}),
+  });
   if (foeSs?.foeNextNoEffect > 0) {
     f._nextMoveNoEffect = foeSs.foeNextNoEffect;
     foeSs.foeNextNoEffect = 0;
@@ -1573,9 +1596,60 @@ function applySideEntryHandoffs(state, side, log) {
   if (mySs?.pendingEntryStatuses?.length && f.hp > 0) {
     const list = mySs.pendingEntryStatuses;
     mySs.pendingEntryStatuses = [];
-    const foe = state.fighters?.[1 - side];
     for (const sid of list) {
-      applyStatus(f, sid, null, log, foe, false, () => battleRandom(state));
+      if (!entryCtx?.blocksStatus?.(f, sid)) {
+        applyStatus(f, sid, null, log, entryOpp, false, () => battleRandom(state));
+      }
+    }
+  }
+  if (mySs?.switchInStatusTrap && f.hp > 0) {
+    const trap = mySs.switchInStatusTrap;
+    if ((trap.turns ?? 0) > 0 && trap.statusId != null) {
+      const ch = trap.chance ?? 100;
+      if (ch >= 100 || battleRandom(state) * 100 < ch) {
+        if (!entryCtx?.blocksStatus?.(f, trap.statusId)) {
+          applyStatus(f, trap.statusId, null, log, entryOpp, false, () => battleRandom(state));
+        }
+      }
+    }
+  }
+  if (Array.isArray(state.pendingNextEntryStatuses) && state.pendingNextEntryStatuses.length && f.hp > 0) {
+    const remain = [];
+    for (const item of state.pendingNextEntryStatuses) {
+      if (item?.targetSide === side) {
+        for (const sid of item.statusIds || []) {
+          if (!entryCtx?.blocksStatus?.(f, sid)) {
+            applyStatus(f, sid, null, log, entryOpp, false, () => battleRandom(state));
+          }
+        }
+      } else {
+        remain.push(item);
+      }
+    }
+    state.pendingNextEntryStatuses = remain;
+  }
+  if ((mySs?.nextSwitchInPpLoss ?? 0) > 0 && f.hp > 0) {
+    let left = mySs.nextSwitchInPpLoss;
+    mySs.nextSwitchInPpLoss = 0;
+    let totalLost = 0;
+    while (left > 0) {
+      const avail = (f.moves || []).filter(m => (m.pp ?? 0) > 0);
+      if (!avail.length) break;
+      const pick = avail[Math.floor(battleRandom(state) * avail.length)];
+      pick.pp -= 1;
+      left -= 1;
+      totalLost += 1;
+    }
+    if (totalLost > 0) log?.(`${f.name} 登场被额外扣除随机 ${totalLost} 点技能 PP`);
+  }
+  if ((mySs?.huangguLeaveDmg ?? 0) > 0 && f.hp > 0) {
+    const layers = mySs.huangguLeaveDmg;
+    mySs.huangguLeaveDmg = 0;
+    const perLayer = Math.max(90, Math.floor((f.maxHp ?? 0) * 0.09));
+    const amt = perLayer * layers;
+    if (amt > 0) {
+      const dealt = entryDmgSys.damage(f, amt, {channel: 'fixed', source: entryOpp});
+      log?.(`${f.name} 登场受到「荒古之慑」（${layers} 层）${dealt} 点固定伤害`);
     }
   }
   if (state.data && (!isOffFieldTargetBlocked(state) || state.fighters?.[1 - side]?.monsterId === 4971)) {
@@ -1699,7 +1773,7 @@ function finalizeTeamPhase(state, log, checkRoundLimit = false) {
     state.result = 'A';
     state.phase = 'battle';
     state.pendingSwitch = [false, false];
-  } else if (checkRoundLimit && state.round >= (state.maxRounds ?? 50)) {
+  } else if (checkRoundLimit && state.round >= (state.maxRounds ?? 49)) {
     state.result = aliveCount0 > aliveCount1 ? 'A' : (aliveCount1 > aliveCount0 ? 'B' : 'draw');
     state.phase = 'battle';
     state.pendingSwitch = [false, false];
@@ -1737,7 +1811,7 @@ export function createBattle(config,data) {
     : fighters.map((f,side)=>({f,side,slot:null,cfg:config.fighters[side]})));
   const limitations=skipLimitations?[]:allEntries.flatMap(({f,side,slot})=>f.moves.flatMap(ms=>{const move=getMoveById(data, ms.id),plan=f.experimental?experimentalPlan(move,data):{warnings:[]};return plan.warnings.length?[{side,...(slot!=null?{slot}:{}),name:move.Name,moveId:move.ID,warnings:plan.warnings,rawEffects:{ids:move.SideEffect,args:move.SideEffectArg},unimplementedFields:{AtkNum:move.AtkNum,AtkType:move.AtkType,CritRate:move.CritRate,ordinary:move.ordinary,FriendSideEffect:move.FriendSideEffect,FriendSideEffectArg:move.FriendSideEffectArg}}]:[];}));
   const isMulti=useTeams && !duelOnly && teams.some(t=>t.length>1);
-  const maxRounds=config.maxRounds??(isMulti?50:10);
+  const maxRounds=config.maxRounds??(isMulti?49:10);
   const maxRoundCap=useTeams?200:99;
   if(!Number.isInteger(maxRounds)||maxRounds<1||maxRounds>maxRoundCap) throw Error(`回合上限需为 1–${maxRoundCap} 的整数`);
   // 挑战方（#35）：被挑战方即房主。未指定时由种子奇偶决定，不消耗战斗随机数。
@@ -2259,7 +2333,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       return data && m && [1, 2].includes(Number(m.Category)) ? effectiveness(m.Type, target.type, data) : 1;
     },
     boss:state.boss??0, round:state.round,
-    roundDmg:self?.roundDmg?.r===state.round?self.roundDmg.n:0,
+    roundDmg: (self?.roundDmg && self.roundDmg.r === state.round) ? self.roundDmg.n : 0,
     get usedHealSkill() { return extra.usedHealSkill ?? activeSkillHealTracker.get(state)?.used ?? false; },
     side:extra.side??state.fighters.indexOf(self),
     turnIndex:'turnIndex' in extra ? extra.turnIndex : 0,
@@ -2506,7 +2580,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (!xuanwuExpel) {
       qilingOnFoeVoluntarySwitch(state, s, incoming, log);
       yingzhengRecordFoeVoluntarySwitch(state, s);
-      consumeKeleifude1600SwitchWatch(state, s, log, () => battleRandom(state));
+      const watchCtx = effectContext(state, log, null, fs[1 - s], incoming, {side: 1 - s}, data);
+      consumeKeleifude1600SwitchWatch(state, s, watchCtx, () => battleRandom(state));
       keerdeDecaySushuang(outgoing, fs[1 - s], log, 'switch');
       // 4853 梅赫维特 朝曦：主动切换登场时立即选择并使用 1 号位技能，回合结束获得对应唱词
       if ((state.boss ?? 0) === 0 && isMhwt2038(incoming) && incoming.hp > 0) {
@@ -3111,17 +3186,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     // 「技能使用成功时」类（4 / 5 / 585，'voided' hook）也结算；只在 miss 时触发的效果（如 1282）不结算。
     if (effects.some(effect => SKILL_EFFECTS.get(effect.id)?.hooks.includes('onUse')))
       procOnUse(effects, effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot}));
-    // 龙琰 (4712 / 1914) 虐龙古咒：每使用第奇数/偶数次属性技时，消除对应项目并附 250 龙/邪灵伤害
-    if (self.monsterId === 4712 && self.soul?.id === 'effectIcon:1914' && Number(move.Category) === 4 && (state.boss ?? 0) === 0 && self.hp > 0) {
-      const curseCtx = effectContext(state, log, damage, self, target, {turnIndex: moveTurnIndex, move, side: i, slot}, data);
-      runLongyanCurse(self, target, move, state, curseCtx, {
-        applyDamage: true,
-        onStatUpCleared: () => {
-          procStatUpClearedAuras(target, self, 1, curseCtx);
-          flushSpecStatUpCleared(target, self, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i}));
-        },
-      });
-    }
     // 打盔/技能无效出口的暴击破防（官方口径：只有 miss 阻止暴击，打狮盔/技能无效照样判定暴击并破除防御/特防正强化）。
     const tryNegatedCritDefenseBreak = () => {
       const cat = Number(move.Category);
@@ -3346,7 +3410,19 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         if (target.hp <= 0) continue;
       }
     }
-    const strike=effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, power:move.Power, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot, ignoreAttackImmune: beforeIgnoreAtkImm}, data);
+    // 龙琰 (4712 / 1914) 虐龙古咒：属性技未无效/未失手后，消除对应项目并附 250 龙/邪灵属性伤害
+    if (self.monsterId === 4712 && self.soul?.id === 'effectIcon:1914' && Number(move.Category) === 4 && (state.boss ?? 0) === 0 && self.hp > 0 && target.hp > 0) {
+      const curseCtx = effectContext(state, log, damage, self, target, {turnIndex: moveTurnIndex, move, side: i, slot}, data);
+      runLongyanCurse(self, target, move, state, curseCtx, {
+        applyDamage: true,
+        onStatUpCleared: () => {
+          procStatUpClearedAuras(target, self, 1, curseCtx);
+          flushSpecStatUpCleared(target, self, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i}));
+        },
+      });
+    }
+    const foeHadStatUpBeforeSkill = hasStatUp(target);
+    const strike=effectContext(state, log, damage, self, target, {turnIndex:moveTurnIndex, move, side:i, power:move.Power, movedFirst:actorMovedFirst, hasFirstPriority:hasFirstPrio, slot, ignoreAttackImmune: beforeIgnoreAtkImm, foeHadStatUpBeforeSkill, actionPriority: priority[i]}, data);
     if (retryPower) strike.power = retryPower;
     // 5000 圣光吟诵 1236：对手使用攻击技能造成伤害前（早于对手断回合）附加对手最大体力 1/3 百分比伤害
     if ([1, 2].includes(Number(move.Category)) && target.hp > 0 && self.hp > 0) {
@@ -3430,7 +3506,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       strike.ignoreAttackImmune = prevIgnAtkImm || traitIgnAtkImm;
       strike.ignoreDamageCap = prevIgnDmgCap || traitIgnDmgCap;
       if (variablePower) {
-        if (!strike.diluPower) strike.power = beforePow;
+        if (!strike.diluPower) strike.power = beforePow * (strike.unskippedPowerMul ?? 1);
         strike.outgoingMul = beforeOut;
         strike.ampAddPct = beforeAdd;
       } else if (strike.outgoingMul !== beforeOut && beforeOut > 0) {
@@ -3553,14 +3629,32 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         ignoreAttackImmune = true;
         nonSkillIgnoreAttackImmune = true;
       }
-      // 黄月英 (4971) 天机 / 洞天机：对手非同系攻击伤害无效（消耗1点天机）；洞天机令对手当前PP最少攻击技无视条件触发
-      const yueyingActive = isHuangyueyingActive(target, state) && (!isOffFieldTargetBlocked(state) || target.monsterId === 4971);
-      const lowestPpAtk = yueyingActive && isLowestPpAttackMove(self, slot) && getDongtianji(target) > 0;
-      if (yueyingActive && incoming > 0 && (move.Type !== self.type || lowestPpAtk) && spendTeamTianji(state, 1 - i, 1)) {
+      // 黄月英 (4971) 天机 / 洞天机：对手非同系（与被攻击方系别不同）攻击伤害无效（消耗1点天机，全队共享）；洞天机令对手当前PP最少攻击技无视条件触发
+      const hasTeamTianji = (state.boss ?? 0) === 0 && getTeamTianji(state, 1 - i) > 0 && (!isOffFieldTargetBlocked(state) || target.monsterId === 4971);
+      const lowestPpAtk = hasTeamTianji && isHuangyueyingActive(target, state) && isLowestPpAttackMove(self, slot) && getDongtianji(target) > 0;
+      if (hasTeamTianji && incoming > 0 && (move.Type !== target.type || lowestPpAtk) && spendTeamTianji(state, 1 - i, 1)) {
         incoming = 0;
         strike._tianjiNullified = true;
         self.effects.push({id: 2172, kind: 'round', turns: 1, hits: null, shield: null, bind: 'self', origin: 'soul', spec: {op: 'tianjiNoAtkDmg'}});
         log(`${target.name} 消耗 1 点天机，使 ${self.name} 当回合攻击技能无法造成攻击伤害`);
+      }
+      // 4676 神觉·米斯蒂克 SE#2212 (溃梦灵言): 对手使用威力 <= maxPower 的攻击技时触发异常，未触发则抵挡当次攻击
+      if (incoming > 0 && target.hp > 0) {
+        const lowPowFx = (target.effects || []).find(
+          e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'lowPowerStatusOrBlock' && (move.Power ?? 0) <= (e.spec.maxPower ?? 150)
+        );
+        if (lowPowFx) {
+          const sid = engineStatusFromClient(lowPowFx.spec.statusIdx);
+          const bctx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i}, data);
+          let inflicted = false;
+          if (sid != null && !bctx.blocksStatus(self, sid)) {
+            inflicted = Boolean(applyStatusResult(self, sid, null, log, target, () => battleRandom(state))?.succeeded);
+          }
+          if (!inflicted) {
+            incoming = 0;
+            log(`${target.name} 溃梦灵言异常未触发，抵挡了对手当次攻击`);
+          }
+        }
       }
       if (hasSubjugated(self)) log(`${self.name} 处于臣服状态，无法造成攻击伤害`);
       if (blockedByKillLock) log(`${self.name} 受宁界之律制约，无法造成伤害`);
@@ -3591,6 +3685,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0 && hasQiaoCritGuard(target)) {
         foeCritImmune = {op: 'qiaoCritGuard'};
         if (!critSuppressed) consumeQiaoCritGuard(target, log, f => clearRoundEffects(f));
+      }
+      if (!foeCritImmune && critHit && incoming > 0 && critDamageZero(target)) {
+        foeCritImmune = {op: 'critDamageZero'};
+        log(`${target.name} 免疫致命一击伤害`);
       }
       // 变威力与多段连击（L453/L99/L101）暴击：先破防，再按破防后的防御重新结算这一击（同一个浮动值，保留 693 等 AMP_EXTRA 与状态增伤）。
       const effectiveVarPower = variablePower || hitCount > 1;
@@ -3900,6 +3998,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       _convertedAttackResolved: Boolean(strike._convertedAttackResolved),
       damageCapped: strike.damageCapped,
       actionPriority: priority[i],
+      foeHadStatUpBeforeSkill,
       damageResult: attackResult,
     }, data);
     // 技能命中时（晚于初伤、早于技效）：4421 赵云吸3/6项能力+3分支状态结算（含属性技能）；4554 圣谕邪魇按形态附加圣诰/邪诲
@@ -3950,9 +4049,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       emit('afterFoeAction', effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: true, crit: critHit, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}), target.traits);
       checkFoePpDropAndMark(self, selfPpBeforeAfa, state.round);
     }
-    // 黄月英 (4971) 天机 / 洞天机：对手非本系攻击技触发（消耗1点天机令其害怕）；洞天机使用后减少1点
-    if (isHuangyueyingActive(target, state) && (!isOffFieldTargetBlocked(state) || target.monsterId === 4971) && [1, 2].includes(Number(move.Category))) {
-      const lowestPpAtk = isLowestPpAttackMove(self, slot) && getDongtianji(target) > 0;
+    // 黄月英 (4971) 天机 / 洞天机：对手非本系攻击技触发（消耗1点天机令其害怕，全队共享）；洞天机使用后减少1点
+    const hasTeamTianjiFear = (state.boss ?? 0) === 0 && getTeamTianji(state, 1 - i) > 0 && (!isOffFieldTargetBlocked(state) || target.monsterId === 4971);
+    if (hasTeamTianjiFear && [1, 2].includes(Number(move.Category))) {
+      const lowestPpAtk = isHuangyueyingActive(target, state) && isLowestPpAttackMove(self, slot) && getDongtianji(target) > 0;
       if (self.hp > 0 && target.hp > 0 && (!isStabMoveType(move.Type, self.type, data.types) || lowestPpAtk) && spendTeamTianji(state, 1 - i, 1)) {
         const bctx = effectContext(state, log, damage, target, self, {turnIndex: turn, move, side: 1 - i});
         if (!bctx.blocksStatus(self, 7)) {
@@ -4192,6 +4292,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       }
     }
     if (ss?.foeNoDmgStatusTurns > 0 && ss.foeNoDmgStatusTurns <= foeNoDmgPreRound[s]) ss.foeNoDmgStatusTurns -= 1;
+    if (ss?.switchInStatusTrap) {
+      ss.switchInStatusTrap.turns -= 1;
+      if (ss.switchInStatusTrap.turns <= 0) delete ss.switchInStatusTrap;
+    }
     // 亮节：回合结束时为对手 PP 值为 0 的技能恢复 5 点 PP
     if (fs[s].hp > 0 && fs[1 - s].hp > 0 && (fs[s].effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'liangjie')) {
       const opp = fs[1 - s];

@@ -47,7 +47,7 @@ export function triggerDiluEntryEffects(ctx, count) {
   if (n >= 3) {
     self.effects.push({
       id: 2090, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', origin: 'soul',
-      spec: { op: 'critImmune' },
+      spec: { op: 'critDamageZero' },
     });
   }
   if (n >= 4 && foe) {
@@ -306,7 +306,7 @@ export const dilu4903 = defineSpirit({
       after(c, a, h) {
         const totalTurns = (c.target.statuses || []).reduce((s, st) => s + (st.turns ?? 1), 0);
         if (totalTurns > 0 && c.target.hp > 0) {
-          const prioNow = (c.move?.Priority ?? 0) + (c.priorityAdd ?? 0);
+          const prioNow = c.actionPriority ?? ((c.move?.Priority ?? 0) + (c.priorityAdd ?? 0));
           const mult = prioNow > a[2] ? 2 : 1;
           const amt = Math.floor(totalTurns / Math.max(1, a[0])) * a[1] * mult;
           if (amt > 0) {

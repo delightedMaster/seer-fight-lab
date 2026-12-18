@@ -1,9 +1,9 @@
-import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, registerRule, queryRuleAny, applyRuleMultipliers} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS, addStage, applyChanneledDamage, clearStageSign,
 } from '../effects/ops.mjs';
 import {
-  STATUS_DEFS, applyStatus, applyStatusResult, clearStatus, engineStatusFromClient,
+  STATUS_DEFS, applyStatus, applyStatusResult, clearStatus, engineStatusFromClient, hasXingshu,
 } from '../statuses.mjs';
 import { effectiveMaxHpOf } from './spirit-helpers.mjs';
 import { registerStayStateKeys, registerOnLeaveHandler } from './spirit-helpers.mjs';
@@ -693,11 +693,11 @@ export function tiantangBattleStart(...args) {
   const ts = ensureTs(self);
   if (!ts.tiantangInitDone) {
     ts.tiantangInitDone = true;
-    ts.tiantangRecordMaxHp = self.maxHp;
     ts.tiantangProcs = 0;
     const delta = Math.floor((self.maxHp ?? 0) * 0.2);
     self.maxHp = Math.max(1, (self.maxHp ?? 1) - delta);
     self.hp = Math.min(self.hp ?? self.maxHp, self.maxHp);
+    ts.tiantangRecordMaxHp = self.maxHp;
     self.stats ??= {};
     for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) {
       self.stats[k] = (self.stats?.[k] ?? 0) + delta;
@@ -726,22 +726,60 @@ export function tiantangOnEntry(...args) {
 export function tiantangBattlePhaseEnd(...args) {
   const { ctx, self } = resolveArgs(...args);
   const selfReal = self ?? ctx?.self ?? ctx?.attacker ?? ctx?.defender ?? null;
-  if (!selfReal) return;
+  if (!selfReal || (selfReal.hp ?? 0) <= 0) return;
   const ts = ensureTs(selfReal);
   let effMax;
   try { effMax = effectiveMaxHpOf(selfReal); } catch { effMax = selfReal.maxHp ?? 0; }
   if (typeof effMax !== 'number' || !Number.isFinite(effMax)) effMax = (selfReal.maxHp ?? 0) + (selfReal.tempMaxHp || 0);
   const healRaw = Math.floor(effMax * (1 + (ts.tiantangProcs || 0)) / 4);
-  const missing = Math.max(0, effMax - (selfReal.hp ?? 0));
-  if (ctx && typeof ctx.heal === 'function') ctx.heal(selfReal, healRaw);
-  else selfReal.hp = Math.min(effMax, (selfReal.hp ?? 0) + healRaw);
-  const overflow = Math.max(0, healRaw - missing);
+  const state = ctx?.state ?? null;
+  let effectiveHeal = healRaw;
+  if (effectiveHeal > 0 && state && queryRuleAny(RULE_CHANNELS.BLOCKS_HEAL, {fighter: selfReal, state})) {
+    effectiveHeal = 0;
+  }
+  if (effectiveHeal > 0) {
+    let reducePct = 0;
+    for (const e of selfReal.effects || []) {
+      if (!e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healReduce' && (e.spec.pct ?? 0) > 0) {
+        reducePct += e.spec.pct;
+      }
+    }
+    if (reducePct > 0) {
+      effectiveHeal = Math.max(0, Math.floor((effectiveHeal * (100 - Math.min(100, reducePct))) / 100));
+    }
+  }
+  if (effectiveHeal > 0 && state) {
+    effectiveHeal = applyRuleMultipliers(RULE_CHANNELS.HEAL_MULTIPLIER, {fighter: selfReal, state}, effectiveHeal);
+    const mySide = findSide(state, selfReal);
+    const foeF = mySide >= 0 ? state.fighters?.[1 - mySide] : getFoe(ctx);
+    if (foeF?.effects?.some(e => e.spec?.op === 'reduceFoeHealing' && !e.delay && e.turns > 0)) {
+      effectiveHeal = Math.floor(effectiveHeal / 2);
+    }
+  }
+  if (effectiveHeal > 0 && hasXingshu(selfReal)) {
+    effectiveHeal = Math.floor(effectiveHeal * 1.3);
+  }
+  const hpBefore = selfReal.hp ?? 0;
+  const missing = Math.max(0, effMax - hpBefore);
+  let actualHealed;
+  if (ctx && typeof ctx.heal === 'function') {
+    const ret = ctx.heal(selfReal, healRaw);
+    actualHealed = typeof ret === 'number' && Number.isFinite(ret) ? ret : Math.max(0, (selfReal.hp ?? 0) - hpBefore);
+  } else {
+    const clamped = Math.min(missing, effectiveHeal);
+    selfReal.hp = hpBefore + clamped;
+    actualHealed = clamped;
+  }
+  if ((selfReal.hp ?? 0) <= 0) return;
+  const overflow = missing > 0
+    ? (actualHealed >= missing ? Math.max(0, effectiveHeal - missing) : 0)
+    : Math.max(0, effectiveHeal);
   if (overflow > 0) {
-    const capRoom = Math.max(0, (ts.tiantangRecordMaxHp || selfReal.maxHp) - (selfReal.maxHp + (selfReal.tempMaxHp || 0)));
+    const capRoom = Math.max(0, (ts.tiantangRecordMaxHp || selfReal.maxHp) - (selfReal.tempMaxHp || 0));
     const gain = Math.min(overflow, capRoom);
     if (gain > 0) {
       selfReal.tempMaxHp = (selfReal.tempMaxHp || 0) + gain;
-      selfReal.hp += gain;
+      selfReal.hp = Math.min((selfReal.maxHp ?? 0) + selfReal.tempMaxHp, (selfReal.hp ?? 0) + gain);
     }
   } else {
     ts.tiantangOptimalRound = getRound(ctx) + 1;

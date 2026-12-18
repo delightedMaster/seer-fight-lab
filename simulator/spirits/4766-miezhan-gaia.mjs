@@ -4,7 +4,7 @@
  * - 魂印（PVP）：
  *   1. 每次登场开启「血之道」武道，按 血→邪→天→血 轨迹正序衍化（完成一轮回满全技能 PP）；
  *   2. 正序轨迹下：血之道在场前 10 回合、邪之道对手在场 >2 回合、天之道非暴击时，于规范挡伤时点 (Phase 9 BLOCK) 抵挡攻击伤害并正转存伤，随后衍化；
- *   3. 逆转轨迹下：改为挡伤并反弹当次攻击伤害 100% 的百分比伤害（不累计正转存伤），随后逆序衍化（血→天→邪→血）；
+ *   3. 逆转轨迹下：不再抵挡本次攻击红伤（本体照常承伤，可致死），改为反弹当次攻击伤害 100% 的百分比伤害（不累计正转存伤），随后逆序衍化（血→天→邪→血）；
  *   4. 常驻效果：天之道增伤 +100%（非常驻 +50%）；邪之道使用技能后附加对手最大体力 1/3 百分比伤害（非常驻 1/6）；血之道回合末恢复 1/3 最大体力（非常驻 1/6）。
  * - 专属核心技能 SideEffects:
  *   - 1693: {0} 回合内使用技能附加对手最大体力 1/{1} 百分比伤害，若被免疫则附加 {2} 点真实伤害 (from meta-batch2a.mjs)
@@ -37,7 +37,7 @@ import {
   rollStatusChance,
 } from '../effects/conditional-status.mjs';
 
-export const GAIA_1967_ASSUMPTION = '灭战神决·盖亚（1967）：每次登场开启血之道武道，按血→邪→天→血轨迹衍化（完成一轮回满 PP）；血/邪/天三道分别在场前10回合、对手在场>2回合、非暴击时于规范挡伤时点抵挡攻击并衍化，逆转轨迹时改为挡伤并反弹当次攻击伤害 100% 的百分比伤害（不计入正转存伤）。';
+export const GAIA_1967_ASSUMPTION = '灭战神决·盖亚（1967）：每次登场开启血之道武道，按血→邪→天→血轨迹衍化（完成一轮回满 PP）；血/邪/天三道分别在场前10回合、对手在场>2回合、非暴击时于规范挡伤时点抵挡攻击并衍化，逆转轨迹时不再挡伤（本体照常承伤），改为反弹当次攻击伤害 100% 的百分比伤害并逆序衍化（不计入正转存伤）。';
 
 const eng = (idx) => engineStatusFromClient(idx);
 
@@ -79,7 +79,7 @@ export function evolveWudao(f, ctx) {
 /**
  * 灭战神决·盖亚 (1967 / effectDes 446-449, 555): 规范挡伤时点 (Phase 9 BLOCK) 结算武道挡伤与逆转轨迹弹伤。
  * - 正转：抵挡本次攻击伤害（归零），累计正转抵挡伤害供 2292 战·日月逆行反馈，并正序衍化（血→邪→天→血）。
- * - 逆转：抵挡行为改为以 100% 百分比伤害反弹当次攻击伤害（实机仍保留条件挡伤，不累计正转存伤），并逆序衍化（血→天→邪→血）。
+ * - 逆转：不再抵挡本次攻击红伤（本体照常承伤、可致死），改为以 100% 百分比伤害反弹当次攻击伤害（不累计正转存伤），并逆序衍化（血→天→邪→血）。
  */
 export function resolveGaiaWudaoBlock(target, attacker, amount, { state, crit = false, canReflect = true, log, ctx }) {
   if ((state?.boss ?? 0) !== 0 || !(amount > 0)) return { blocked: false };
@@ -96,17 +96,18 @@ export function resolveGaiaWudaoBlock(target, attacker, amount, { state, crit = 
 
   const dmgAmt = Math.floor(amount);
   if (wd.reversed) {
-    // 逆转轨迹：挡伤并反弹当次攻击伤害 100% 的百分比伤害（不计入正转抵挡存伤）
+    // 逆转轨迹（S5）：本体照常承受全额攻击红伤（不返回 blocked: true），同时反弹当次攻击伤害 100% 的百分比伤害并逆序衍化（不计入正转存伤）
     if (canReflect && attacker && attacker.hp > 0 && ctx) {
       const ref = applyChanneledDamage(ctx, attacker, dmgAmt, 'percent', { reflected: true });
-      log?.(`${target.name} 武道逆转轨迹触发，抵挡并反弹 ${ref} 点百分比伤害`);
+      log?.(`${target.name} 武道逆转轨迹触发，反弹 ${ref} 点百分比伤害`);
     } else {
-      log?.(`${target.name} 武道逆转轨迹触发，抵挡本次 ${dmgAmt} 点攻击伤害`);
+      log?.(`${target.name} 武道逆转轨迹触发`);
     }
-  } else {
-    st['wudao:state'].l = (st['wudao:state'].l ?? 0) + dmgAmt;
-    log?.(`${target.name} 武道抵挡本次 ${dmgAmt} 点攻击伤害`);
+    evolveWudao(target, ctx || { log });
+    return { blocked: false, reflected: true };
   }
+  st['wudao:state'].l = (st['wudao:state'].l ?? 0) + dmgAmt;
+  log?.(`${target.name} 武道抵挡本次 ${dmgAmt} 点攻击伤害`);
   evolveWudao(target, ctx || { log });
   return { blocked: true };
 }

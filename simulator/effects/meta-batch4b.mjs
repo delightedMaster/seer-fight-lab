@@ -2,7 +2,7 @@
 // 天启帝君 (3550), 星光·艾欧丽娅 (4911), 星辰万象·天启星魂 (4677), 镇世神岳·玄武 (4995), 湮灭之主·咤克斯 (4762).
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
-import {STAT_KEYS, applyOutgoingAmp, clearStageSign, addStage, devilCurseLayers, addDevilCurse} from './ops.mjs';
+import {STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, clearStageSign, addStage, devilCurseLayers, addDevilCurse} from './ops.mjs';
 export {devilCurseLayers, addDevilCurse};
 import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient} from '../statuses.mjs';
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
@@ -191,9 +191,25 @@ export function buildMetaBatch4B(h) {
     2176: after((c, a) => {
       const sid = eng(a[1]);
       if (sid && rollStatusChance(c, a[0]) && putStatus(c, 'foe', sid, null)) return;
-      const best = (c.target.moves || []).filter(m => m.pp > 0).sort((x, y) => (y.power ?? 0) - (x.power ?? 0))[0];
+      const data = c.data ?? c.state?.data;
+      const lookupMove = (m) => data?.movesById?.get?.(m.id)
+        ?? data?.moves?.find?.(x => x.ID === m.id)
+        ?? null;
+      let best = null;
+      let bestPower = -1;
+      for (const m of c.target.moves || []) {
+        if (!((m.pp ?? 0) > 0)) continue;
+        const mv = lookupMove(m);
+        const cat = Number(mv?.Category ?? m._cat ?? m.Category ?? m.category ?? 0);
+        if (![1, 2].includes(cat)) continue;
+        const pwr = Number(mv?.Power ?? m.power ?? m.Power ?? 0);
+        if (pwr > bestPower) {
+          bestPower = pwr;
+          best = m;
+        }
+      }
       if (best) {
-        best.pp = 0;
+        clearMoveSlotsPp(c.target, [best], c);
         c.log(`${c.target.name} 威力最高的攻击技能 PP 归零`);
       }
     }),
@@ -321,7 +337,8 @@ export function buildMetaBatch4B(h) {
     2592: after((c, a) => {
       if ((c.dealt ?? 0) === 0 && c.target.hp > 0) {
         const val = statByClientCode(c.self, a[1]);
-        h.hurt(c, c.target, {fixed: Math.floor(val * Math.max(1, a[0]) / 100)}, 'fixed');
+        const pct = a[0] > 0 ? a[0] : 100;
+        h.hurt(c, c.target, {fixed: Math.floor((val * pct) / 100)}, 'fixed');
       }
     }),
     2593: {

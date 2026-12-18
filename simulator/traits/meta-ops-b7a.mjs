@@ -120,7 +120,7 @@ export function runLongyanCurse(self, target, move, state, ctx, {applyDamage = t
     if (target?.hp > 0) ctx.clearRound?.(target);
     if (applyDamage) applyTypedSoulDamage(ctx, target, 250, 15, '虐龙古咒·龙');
   } else {
-    if (target?.hp > 0 && clearStageSign(target, 'up')) {
+    if (target?.hp > 0 && !ctx?.blocksClearStatUp?.(target) && clearStageSign(target, 'up')) {
       onStatUpCleared?.();
     }
     if (applyDamage) applyTypedSoulDamage(ctx, target, 250, 19, '虐龙古咒·邪灵');
