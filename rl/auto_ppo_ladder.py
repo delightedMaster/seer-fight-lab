@@ -27,6 +27,7 @@ import argparse
 import datetime
 import json
 import math
+import os
 import re
 import shutil
 import statistics
@@ -390,7 +391,9 @@ def ckpts_identical(path_a: Path, path_b: Path) -> bool:
 
 def run_cmd(cmd: list[str], *, log_file: Path | None = None, cwd: Path = RL_DIR) -> None:
     log_msg(f"RUN: {' '.join(cmd)}")
-    env = dict(**__import__("os").environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
     if log_file is None:
         proc = subprocess.run(cmd, cwd=str(cwd), env=env)
         if proc.returncode != 0:
