@@ -9,6 +9,7 @@ from auto_ppo_ladder import (
     decide_next_action,
     diagnose_plateau,
     parse_training_log,
+    run_cmd,
     select_stage_winner,
 )
 
@@ -193,3 +194,25 @@ def test_anneal_continues_100_while_improving_then_exits_to_flywheel():
     dec2 = decide_next_action("ANNEAL", w2, 0.53, diag2, rr_flat, 800, anneal_stage_idx=1)
     assert dec2["action"] == "ENTER_FLYWHEEL"
     assert dec2["promote"] is False
+
+
+def test_run_cmd_handles_existing_pythonutf8_env():
+    import os
+    import sys
+
+    prev_utf8 = os.environ.get("PYTHONUTF8")
+    prev_unbuf = os.environ.get("PYTHONUNBUFFERED")
+    try:
+        os.environ["PYTHONUTF8"] = "1"
+        os.environ["PYTHONUNBUFFERED"] = "1"
+        run_cmd([sys.executable, "-c", "print('ok')"])
+    finally:
+        if prev_utf8 is None:
+            os.environ.pop("PYTHONUTF8", None)
+        else:
+            os.environ["PYTHONUTF8"] = prev_utf8
+        if prev_unbuf is None:
+            os.environ.pop("PYTHONUNBUFFERED", None)
+        else:
+            os.environ["PYTHONUNBUFFERED"] = prev_unbuf
+
