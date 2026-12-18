@@ -86,7 +86,12 @@ export function syncObservedType(fighter, observedType) {
  */
 export function tickShentuTypeDecay(fighter, { log = null } = {}) {
   if (!fighter || fighter.type !== 223 || !fighter.traitState?.['counter:shentu']) return false;
-  const next = Math.floor((fighter.traitState['counter:shentu'].n ?? 0) / 2);
+  const cur = fighter.traitState['counter:shentu'].n ?? 0;
+  const prevMax = fighter.traitState['counter:shentuMax']?.n ?? 0;
+  if (cur > prevMax) {
+    fighter.traitState['counter:shentuMax'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: cur};
+  }
+  const next = Math.floor(cur / 2);
   fighter.traitState['counter:shentu'].n = next;
   if (next <= 0) {
     const fallbackType = fighter.monsterId === 3311 ? 65 : null;

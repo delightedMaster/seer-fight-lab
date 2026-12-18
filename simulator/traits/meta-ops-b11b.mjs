@@ -2,9 +2,20 @@ import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   applyChanneledDamage,
 } from '../effects/ops.mjs';
-import { registerStayStateKeys } from './spirit-helpers.mjs';
+import { registerStayStateKeys, registerOnLeaveHandler } from './spirit-helpers.mjs';
 
-registerStayStateKeys(['yingzhengJunlinUsedThisEntry', 'yingzhengLockTurns']);
+registerStayStateKeys([
+  'yingzhengSeals',
+  'yingzhengJunlinTurns',
+  'yingzhengJunlinUsedThisEntry',
+  'yingzhengLockTurns',
+  'yingzhengTurnSeals',
+  'yingzhengHeal3Round',
+  'yingzhengCtrlImmRound',
+  'yingzhengPriCapRound',
+  'yingzhengSelfNoSwitchRound',
+]);
+registerOnLeaveHandler('b11b:yingzhengOnLeave', (f, switchCtx) => yingzhengOnLeave(f, switchCtx?.log));
 import {
   STATUS_DEFS, applyStatusResult, engineStatusFromClient,
 } from '../statuses.mjs';
@@ -209,8 +220,15 @@ export function yingzhengIsSelfSwitchBlocked(fighter, state = null) {
 
 export function yingzhengOnLeave(fighter, log = null) {
   if (fighter?.traitState) {
+    delete fighter.traitState.yingzhengSeals;
+    delete fighter.traitState.yingzhengJunlinTurns;
     delete fighter.traitState.yingzhengJunlinUsedThisEntry;
     delete fighter.traitState.yingzhengLockTurns;
+    delete fighter.traitState.yingzhengTurnSeals;
+    delete fighter.traitState.yingzhengHeal3Round;
+    delete fighter.traitState.yingzhengCtrlImmRound;
+    delete fighter.traitState.yingzhengPriCapRound;
+    delete fighter.traitState.yingzhengSelfNoSwitchRound;
   }
 }
 

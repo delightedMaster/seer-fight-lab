@@ -295,15 +295,13 @@ export function buildMetaBatch2B(h) {
       if (c.targetHpBefore > 0 && c.target.hp <= 0) {
         const cur = ningjieLayers(c.self);
         if (cur > 0) {
-          const spent = Math.floor(cur / 2);
+          const spent = cur >= 5 ? 0 : Math.floor(cur / 2);
           const remain = cur - spent;
           if (cur < 5 && c.self.traitState?.['counter:ningjie']) c.self.traitState['counter:ningjie'].n = remain;
-          const foeSide = c.state?.fighters?.indexOf(c.target);
-          if (foeSide >= 0 && remain > 0) {
-            ensureSideState(c.state, foeSide).foeNoDmgStatusTurns = Math.max(
-              ensureSideState(c.state, foeSide).foeNoDmgStatusTurns ?? 0,
-              remain,
-            );
+          const selfSide = c.side ?? c.state?.fighters?.indexOf(c.self);
+          if (selfSide >= 0 && remain > 0 && c.state) {
+            const ss = ensureSideState(c.state, selfSide);
+            ss.foeNoDmgStatusTurns = Math.max(ss.foeNoDmgStatusTurns ?? 0, remain);
             c.log(`${c.self.name} 击败对手，令对方 ${remain} 回合内无法造成伤害与附加异常`);
           }
         }

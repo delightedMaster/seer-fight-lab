@@ -13,7 +13,7 @@ import {
   ensureTraitState,
   isPvpBattle,
 } from '../kernel/index.mjs';
-import { installRuneChainOrCurse } from '../effects/meta-batch7a.mjs';
+import { countStatusSkillBlocks, installRuneChainOrCurse } from '../effects/meta-batch7a.mjs';
 
 const KUBESA_ID = 3741;
 
@@ -172,9 +172,18 @@ export const kubesaPlugin = defineSpirit({
         c.self.hp = Math.max(1, c.self.hp - spend);
         const raw = Math.floor((c.self.maxHp * a[1]) / 100);
         const mult = c.effectiveness ? c.effectiveness(a[2], c.target.type) : 1;
-        const amt = Math.floor(raw * mult);
+        let ampMul = 1;
+        for (const effect of c.self.effects || []) {
+          if (effect.kind !== 'turn' || effect.delay || (effect.turns != null && effect.turns <= 0) || effect.spec?.actsOn) continue;
+          if (effect.spec?.op === 'statusBlockCountAmp') {
+            const cnt = countStatusSkillBlocks(c.self) + countStatusSkillBlocks(c.target);
+            if (cnt > 0) ampMul *= 1 + (cnt * effect.spec.pct) / 100;
+          }
+        }
+        const baseAmt = Math.floor(raw * mult);
+        const amt = ampMul !== 1 ? Math.floor(baseAmt * ampMul) : baseAmt;
         const n = h.hurt(c, c.target, { fixed: amt }, 'attribute');
-        c.log(`${c.target.name} 受到 ${n} 点系别属性伤害（×${mult}）`);
+        c.log(`${c.target.name} 受到 ${n} 点系别属性伤害（×${mult}${ampMul !== 1 ? `，封属增伤 ×${ampMul}` : ''}）`);
         return n > 0;
       },
     },

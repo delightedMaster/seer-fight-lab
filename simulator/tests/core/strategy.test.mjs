@@ -544,12 +544,20 @@ test('search step matches engine priority, speed ties, recoil, and effect 39/52'
   drain.data.moves.push(sap);
   drain.data.effects.push({ id: 39, argsNum: 2, info: 'PP' });
   drain.state.fighters[0].moves[0] = { id: 18, pp: 10, fifth: false };
-  drain.state.fighters[0].stats.spd = 40;
-  drain.state.fighters[1].stats.spd = 180;
+  drain.state.fighters[0].stats.spd = 180;
+  drain.state.fighters[1].stats.spd = 40;
   drain.state.fighters[1].moves.forEach((slot) => { slot.pp = 1; });
   const drained = expectedStepState(drain.state, [18, 11], drain.data);
   assert.equal(drained.fighters[0].hp, drain.state.fighters[0].hp);
   assert.ok(drained.fighters[1].moves.every((slot) => slot.pp === 0));
+  // Slower caster of SE#39 does not preempt a faster foe's 1-PP attack (skillEffect timing).
+  drain.state.fighters[0].hp = 1000;
+  drain.state.fighters[0].maxHp = 1000;
+  drain.state.fighters[0].stats.spd = 40;
+  drain.state.fighters[1].stats.spd = 180;
+  const slowDrained = expectedStepState(drain.state, [18, 11], drain.data);
+  assert.ok(slowDrained.fighters[0].hp < drain.state.fighters[0].hp);
+  assert.ok(slowDrained.fighters[1].moves.every((slot) => slot.pp === 0));
 
   const veil = miniBattle();
   const swing = {

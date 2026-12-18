@@ -24,7 +24,7 @@ import {
   ensureTraitState,
   isPvpBattle,
 } from '../kernel/index.mjs';
-import { drainFrom } from '../effects/ops.mjs';
+import { applyOutgoingAmp, drainFrom } from '../effects/ops.mjs';
 import { STATUS_DEFS, applyStatus, engineStatusFromClient } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { takeFoeUp } from '../effects/conditional-stage.mjs';
@@ -118,13 +118,14 @@ export function starSoulPrio(_node, ctx) {
 }
 
 export function starSoulOutgoing(_node, ctx) {
-  // 计算攻击伤害时双攻视为二者之和
+  // 计算攻击伤害时双攻视为二者之和：走 ampExtraMuls 独立乘区，既不与星赐/晨曦误加算，也不被星合变威力回滚
   const a = ctx.self.stats?.atk ?? 300;
   const sa = ctx.self.stats?.spAtk ?? 300;
   const effCat = Number(ctx.overrideCategory ?? ctx.move?.Category);
   const used = effCat === 2 ? sa : a;
   if (used > 0) {
-    ctx.outgoingMul *= (a + sa) / used;
+    const mul = (a + sa) / used;
+    if (mul !== 1) return applyOutgoingAmp(ctx, (mul - 1) * 100, { extra: true });
     return true;
   }
   return false;

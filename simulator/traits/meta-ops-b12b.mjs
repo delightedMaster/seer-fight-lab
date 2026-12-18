@@ -634,6 +634,68 @@ function gelaonsiHasBailian(f) {
   return gelaonsiBailianLayers(f) > 0 || (f?.traitState?.glInheritedBailianTurns ?? 0) > 0;
 }
 
+/** 追踪在场格劳恩斯（或继承百炼之炎的队友）与其在场对手的弱引用映射，供回合内 STATUS_REWRITE 实时查询。 */
+const bailianFoeToHolder = new WeakMap();
+
+function syncBailianOpponentLink(holder, foe, state = null) {
+  if (!holder || !foe || holder === foe) return;
+  if (state && (state.boss ?? 0) !== 0) return;
+  bailianFoeToHolder.set(foe, { holder, state: state ?? null });
+}
+
+function hasActiveJiujie(f) {
+  if (!f || (f.hp != null && f.hp <= 0)) return false;
+  if ((f.traitState?.glInheritedJiujieTurns ?? 0) > 0) return true;
+  return isGelaonsiAwakened(f) && gelaonsiJiujieLayers(f) > 0;
+}
+
+function hasActiveBailian(f) {
+  if (!f || (f.hp != null && f.hp <= 0)) return false;
+  if ((f.traitState?.glInheritedBailianTurns ?? 0) > 0) return true;
+  return isGelaonsiAwakened(f) && gelaonsiBailianLayers(f) > 0;
+}
+
+function resolveBailianHolderForFoe(fighter, source) {
+  if (source && source !== fighter && hasActiveBailian(source)) {
+    return source;
+  }
+  const link = fighter ? bailianFoeToHolder.get(fighter) : null;
+  if (!link) return null;
+  const { holder, state } = link;
+  if (!holder || holder === fighter) return null;
+  if (state) {
+    if ((state.boss ?? 0) !== 0) return null;
+    if (!Array.isArray(state.fighters) || !state.fighters.includes(holder) || !state.fighters.includes(fighter)) {
+      return null;
+    }
+  }
+  return hasActiveBailian(holder) ? holder : null;
+}
+
+/**
+ * S3-1 / S3-2 实时回合内异常改写（九劫之痕 / 百炼之炎）：
+ * - 九劫之痕：持有者受到非限制类弱化异常（tab === 2 && !restricted）时实时改写为雷解（id 32）
+ * - 百炼之炎：对手受到非限制类附属异常（tab === 3 && !restricted）时实时改写为烧伤（id 3）
+ */
+export function gelaonsiRewriteIncomingStatus(rw) {
+  if (!rw || rw.nextStatusId != null || !rw.fighter || !rw.def || rw.def.restricted) return false;
+  const { fighter, source, def } = rw;
+  if (def.tab === 2 && hasActiveJiujie(fighter)) {
+    rw.nextStatusId = 32;
+    rw.message = `${fighter.name}「九劫之痕」将${def.name}实时改写为雷解`;
+    return true;
+  }
+  if (def.tab === 3) {
+    const holder = resolveBailianHolderForFoe(fighter, source);
+    if (holder) {
+      rw.nextStatusId = 3;
+      rw.message = `${holder.name}「百炼之炎」将 ${fighter.name} 的${def.name}实时改写为烧伤`;
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * SE 2487：未击败对手时，平均自身九劫之痕、百炼之炎的层数。
  */
@@ -707,6 +769,8 @@ export function gelaonsiApplyInheritedMarksOnEntry(fighter, state, side, log = n
   const ts = ensureTs(fighter);
   ts.glInheritedJiujieTurns = 1;
   ts.glInheritedBailianTurns = 1;
+  const foe = state?.fighters?.[1 - side] ?? null;
+  if (foe && isPvp(null, state)) syncBailianOpponentLink(fighter, foe, state);
   emitLog(log, `${fighter.name} 登场继承了 1 回合「九劫之痕」与「百炼之炎」`);
   return true;
 }
@@ -774,6 +838,7 @@ function gelaonsiHas2479PriorityNull(actor, foe) {
 export function gelaonsiTurnStart(...args) {
   const {self, foe, ctx} = parsePrimArgs(args);
   if (!self || !foe || self.hp <= 0 || !isPvp(ctx)) return false;
+  if (!isApprox(ctx)) syncBailianOpponentLink(self, foe, ctx?.state);
   const ts = ensureTs(self);
   const round = getRound(ctx);
   if (self.hp > foe.hp) {
@@ -814,6 +879,7 @@ export function gelaonsiPriority(...args) {
 export function gelaonsiAfterSkill(...args) {
   const {self, foe, ctx, skill} = parsePrimArgs(args);
   if (!self || !isPvp(ctx) || isApprox(ctx)) return false;
+  if (foe) syncBailianOpponentLink(self, foe, ctx?.state);
   const ts = ensureTs(self);
   const round = getRound(ctx);
   let changed = false;
@@ -865,6 +931,7 @@ export function gelaonsiAfterSkill(...args) {
 export function gelaonsiTurnEnd(...args) {
   const {self, foe, ctx} = parsePrimArgs(args);
   if (!self || self.hp <= 0 || !isPvp(ctx) || isApprox(ctx)) return false;
+  if (foe) syncBailianOpponentLink(self, foe, ctx?.state);
   const ts = ensureTs(self);
   const rng = typeof ctx?.random === 'function' ? ctx.random : Math.random;
   const logFn = typeof ctx?.log === 'function' ? ctx.log : () => {};
@@ -945,6 +1012,10 @@ export function gelaonsiOnSwitchOut(...args) {
   ts.glJiujie = groups;
   ts.glBailian = groups;
   const mySide = findSide(ctx.state, self);
+  const foe = getFoe(ctx) ?? (mySide >= 0 ? ctx?.state?.fighters?.[1 - mySide] : null);
+  if (foe && bailianFoeToHolder.get(foe)?.holder === self) {
+    bailianFoeToHolder.delete(foe);
+  }
   if (mySide >= 0 && ctx.state) {
     const ss = ensureSideState(ctx.state, mySide);
     if (ss) ss.glInheritMarks = {turns: 1};
@@ -1282,3 +1353,5 @@ registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b12b:liumengHope',
   }, { priority: 20 });
 registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b12b:gelaonsiFoeStatus',
   ({ fighter, move }) => gelaonsiFoeStatusPriorityDelta(fighter, move), { priority: 20 });
+registerRule(RULE_CHANNELS.STATUS_REWRITE, 'b12b:gelaonsiStatusRewrite',
+  (rw) => gelaonsiRewriteIncomingStatus(rw), { priority: 20 });

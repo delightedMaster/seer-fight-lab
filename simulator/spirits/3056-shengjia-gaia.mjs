@@ -134,11 +134,14 @@ export const shengjiaGaia3056 = defineSpirit({
         const count = Math.max(1, Math.min(RANDOM_STATUS_IDS.length, a[0]));
         const picks = h.pickSome(RANDOM_STATUS_IDS, count, c.random);
         if (c.state) {
-          if (!c.state.pendingNextEntryStatuses) c.state.pendingNextEntryStatuses = [];
-          c.state.pendingNextEntryStatuses.push({ targetSide: 1 - c.side, statusIds: picks });
+          const side = c.side ?? c.state.fighters?.indexOf(c.self);
+          if (side != null && side >= 0) {
+            if (!c.state.pendingNextEntryStatuses) c.state.pendingNextEntryStatuses = [];
+            c.state.pendingNextEntryStatuses.push({ targetSide: 1 - side, statusIds: picks });
+          }
         }
         const names = picks.map((id) => STATUS_DEFS[id]?.name ?? `异常${id}`).join('、');
-        c.log(`击败对手，对方下只出战精灵将陷入${names}（单挑对局已结束）`);
+        c.log(`击败对手，对方下只出战精灵将陷入${names}`);
         return true;
       },
     }),

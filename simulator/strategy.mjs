@@ -208,29 +208,10 @@ export function actionPriorityValue(state, action, side, data, {commitNext = fal
     effectiveness,
   });
 }
-/** Effect 39: expected PP after the round-start drain, and the chance each side still has PP to act. Does not mutate. */
+/** Round-start skill effects expectation (currently none; SE#39 resolves in skillEffect action order). Does not mutate. */
 export function roundStartExpectation(fighters, actions, data) {
   const pp = fighters.map((f) => f.moves.map((m) => m.pp));
   const act = [1, 1];
-  for (let side = 0; side < 2; side++) {
-    if (!Number.isInteger(actions[side])) continue;
-    const move = moveById(data, actions[side]);
-    const drain = move && knownEffects(move).find((e) => e.id === 39);
-    if (!drain) continue;
-    const chance = Math.min(1, Math.max(0, drain.args[0] / 100));
-    const amount = drain.args[1];
-    const foe = 1 - side;
-    const foeAction = actions[foe];
-    for (let s = 0; s < pp[foe].length; s++) {
-      const before = pp[foe][s];
-      pp[foe][s] = before - Math.min(before, amount * chance);
-      const slot = fighters[foe].moves[s];
-      if (Number.isInteger(foeAction) && slot.id === foeAction) {
-        const survive = before <= 0 ? 0 : before > amount ? 1 : (1 - chance);
-        act[foe] = Math.min(act[foe], survive);
-      }
-    }
-  }
   return {act, pp};
 }
 export function expectedDamage(self,target,move,data,state,extra={}){
@@ -419,15 +400,33 @@ export function projectedScore(state,data,actionA,actionB){
   const tied=!bothItems && priority[0]===priority[1] && spd0===spd1 && !bothForcedFirst(priority[0],priority[1]);
   const order=actingOrder(priority[0], priority[1], spd0, spd1, bothItems, tied ? peekBattleRandom(state) : 1, challengerOf(state));
   const opening=roundStartExpectation(state.fighters, actions, data);
+  const acted=new Set();
   for(const i of order){
     if(hp[0]<=0||hp[1]<=0)break;
     const action=actions[i],self=state.fighters[i],foe=1-i;
+    acted.add(i);
     if(!action)continue;
     if(action.item==='hp'){hp[i]=Math.min(self.maxHp,hp[i]+250);continue;}
     if(action.item==='pp')continue;
     if(opening.act[i]<=0)continue;
     const move=moveById(data,action);
     if(!move)continue;
+    // Effect 39 resolves at skillEffect in action order: a faster caster can drain a slower foe's PP before it acts.
+    const drain39=knownEffects(move).find((e)=>e.id===39);
+    if(drain39 && !isControlled(self)){
+      const chance=Math.min(1,Math.max(0,drain39.args[0]/100))*opening.act[i];
+      const amount=drain39.args[1];
+      const foeAction=actions[foe];
+      for(let s=0;s<opening.pp[foe].length;s++){
+        const before=opening.pp[foe][s];
+        opening.pp[foe][s]=before-Math.min(before,amount*chance);
+        const slot=state.fighters[foe].moves[s];
+        if(!acted.has(foe) && Number.isInteger(foeAction) && slot.id===foeAction){
+          const survive=before<=0?0:before>amount?1:(1-chance);
+          opening.act[foe]=Math.min(opening.act[foe],survive);
+        }
+      }
+    }
     const blow=expectedDamage(self,state.fighters[foe],move,data,state,{forceMiss:foeAuraForcesMiss(state.fighters[foe], order[0], foe),movedFirst:order[0]===i});
     const scale=opening.act[i];
     hp[foe]=Math.max(0,hp[foe]-blow.dealt*scale);

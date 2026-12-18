@@ -81,6 +81,11 @@ export function critDamageImmune(defender) {
   return hasAura(defender, 'critImmune');
 }
 
+/** 4903 Tier-3: incoming critical hits deal 0 attack damage (block-phase crit immunity). */
+export function critDamageZero(defender) {
+  return hasAura(defender, 'critDamageZero');
+}
+
 /** 2052: every attack against the holder is a crit. */
 export function forcedCritAgainst(defender) {
   return hasAura(defender, 'critAgainst');

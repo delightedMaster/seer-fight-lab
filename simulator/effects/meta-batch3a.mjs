@@ -17,6 +17,7 @@ export const META_BATCH3A_SHAPES = {
   1672: 'n',
   // 无极圣武 (4800)
   783: 'tf',
+  1663: 'n',
   1955: 'n',
   2237: 'n',
   2252: 'n',
@@ -146,6 +147,18 @@ export function buildMetaBatch3A(h) {
     783: after((c, a) => {
       h.grantTurn(c.self, 783, a[0], {spec: {op: 'onStatUpClearedPink', frac: a[1]}});
       c.log(`${c.self.name} ${a[0]} 回合内能力提升被消除或吸取时附加对手 1/${a[1]} 百分比伤害`);
+    }),
+    1663: after((c, a) => {
+      if (c.targetHpBefore > 0 && c.target.hp <= 0 && c.state) {
+        const idx = c.state.fighters?.indexOf(c.target) ?? -1;
+        const foeSide = idx >= 0 ? idx : (c.side != null ? 1 - c.side : -1);
+        if (foeSide >= 0) {
+          const ss = ensureSideState(c.state, foeSide);
+          const loss = a[0] || 5;
+          ss.nextSwitchInPpLoss = (ss.nextSwitchInPpLoss ?? 0) + loss;
+          c.log(`${c.self.name} 击败对手，对手下只登场精灵将额外损失随机 ${loss} 点技能 PP`);
+        }
+      }
     }),
     1955: after((c, a) => {
       if (!c.state?.teams) return;

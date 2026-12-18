@@ -234,12 +234,14 @@ export function applySuojieEntryHandoffs(state, side, ctx) {
           removed = dec;
         }
         let gained = 0;
-        if (ctx?.heal) {
-          gained = ctx.heal(opp, rawAmt);
-        } else {
-          const before = opp.hp;
-          opp.hp = Math.min(opp.maxHp, opp.hp + rawAmt);
-          gained = opp.hp - before;
+        if (removed > 0 && opp.hp > 0) {
+          if (ctx?.heal) {
+            gained = ctx.heal(opp, removed);
+          } else {
+            const before = opp.hp;
+            opp.hp = Math.min(opp.maxHp, opp.hp + removed);
+            gained = opp.hp - before;
+          }
         }
         ctx?.log?.(`${opp.name} 触发切宠吸体陷阱，吸取 ${f.name} ${removed} 点体力（恢复 ${gained} 点）`);
         fired = true;

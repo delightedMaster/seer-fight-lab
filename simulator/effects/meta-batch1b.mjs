@@ -66,6 +66,13 @@ export function shentuLayers(fighter) {
   return Math.max(0, Math.min(7, fighter?.traitState?.['counter:shentu']?.n ?? 0));
 }
 
+export function shentuUnlockedLayers(fighter) {
+  return Math.max(
+    shentuLayers(fighter),
+    Math.max(0, Math.min(7, fighter?.traitState?.['counter:shentuMax']?.n ?? 0)),
+  );
+}
+
 export function gainShentuLayers(fighter, delta, log) {
   if (!fighter || !(delta > 0)) return 0;
   if (!fighter.traitState) fighter.traitState = {};
@@ -74,6 +81,10 @@ export function gainShentuLayers(fighter, delta, log) {
   rec.n = Math.min(7, before + delta);
   fighter.traitState['counter:shentu'] = rec;
   const gained = rec.n - before;
+  const maxRec = fighter.traitState['counter:shentuMax'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+  const prevMax = Math.max(maxRec.n ?? 0, before);
+  maxRec.n = Math.min(7, Math.max(prevMax + gained, rec.n));
+  fighter.traitState['counter:shentuMax'] = maxRec;
   if (gained > 0) log?.(`${fighter.name} 获得 ${gained} 层神途之熠（当前 ${rec.n} 层）`);
   return gained;
 }
@@ -356,7 +367,7 @@ export function buildMetaBatch1B(h, {clearedRound}) {
   def(2610, '储存神途之熠（上限7层，受致死伤害获1层）', ['power'], () => true);
 
   def(2468, '按神途之熠层数叠加7个前序技能25%威力与效果', ['priority', 'power', 'afterAttack'], (c) => {
-    const layers = shentuLayers(c.self);
+    const layers = shentuUnlockedLayers(c.self);
     if (layers <= 0) return false;
     if (c.hook === 'priority') {
       // 4层 诛魔杀阵 (610 [1]): 遇到天敌时先制+1
@@ -476,14 +487,15 @@ export function buildMetaBatch1B(h, {clearedRound}) {
     let downLevels = 0;
     for (const k of STAT_KEYS) if (c.self.stages[k] < 0) downLevels += -c.self.stages[k];
     if (!downLevels) return false;
-    const mult = hasStatUp(c.target) ? 2 : 1;
+    const foeHadUp = Boolean(c.foeHadStatUpBeforeSkill || hasStatUp(c.target));
+    const mult = foeHadUp ? 2 : 1;
     const {removed, gained} = h.skillDrain(c, c.target, downLevels * a[0] * mult, 'fixed');
     h.logDrain(c, removed, gained);
     return removed > 0 || gained > 0;
   });
 
   def(2327, '无视对手能力提升，成功则吸取1/N体力且未满血令对手异常', ['afterAttack'], (c, a) => {
-    if (!hasStatUp(c.target)) return false;
+    if (!Boolean(c.foeHadStatUpBeforeSkill || hasStatUp(c.target))) return false;
     const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / a[0]));
     h.logDrain(c, removed, gained);
     if (c.self.hp < c.self.maxHp) putStatus(c, 'foe', eng(a[1]));

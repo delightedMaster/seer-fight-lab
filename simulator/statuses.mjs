@@ -3,6 +3,7 @@
 // Timing follows effectDes text; still needs live-log calibration.
 import {consumeBlockStatusHits} from './effects/spec-op-handlers.mjs';
 import {addStage} from './kernel/stage-pipeline.mjs';
+import {RULE_CHANNELS, runRuleHooks} from './kernel/rule-center.mjs';
 
 /** Optional engine-provided pink-drain handler for status-immunity drains (e.g. SE 2059), avoiding circular imports. */
 let statusDrainHandler = null;
@@ -288,7 +289,7 @@ function effectiveStatusResistPct(fighter, statusId, def, source, miZhouCap = 0)
 }
 
 export function applyStatus(fighter, statusId, turns, log, source, reflected, random, {convert = false, ignoreImmunity = false, activeToxic = false, skipTickRound = null} = {}) {
-  const def = STATUS_DEFS[statusId];
+  let def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
   if (!convert) fighter._statusAttemptedThisRound = true;
@@ -384,6 +385,16 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
       log(`${fighter.name} 触发星执转化，将${def.name}转化为 3 回合星赐`);
       applyStatus(fighter, 29, 3, log, undefined, false, random, {convert: true});
       return false;
+    }
+  }
+  // Real-time status rewrite hooks (e.g. 3407 九劫之痕/百炼之炎: weak->雷解, foe attached->烧伤)
+  if (!convert) {
+    const rw = { fighter, source: source ?? null, statusId, def, turns, nextStatusId: null, message: null };
+    runRuleHooks(RULE_CHANNELS.STATUS_REWRITE, rw);
+    if (rw.nextStatusId != null && rw.nextStatusId !== statusId && STATUS_DEFS[rw.nextStatusId]) {
+      if (rw.message) log(rw.message);
+      statusId = rw.nextStatusId;
+      def = STATUS_DEFS[statusId];
     }
   }
   // Batch 29 r2 (group B): a holder with the 'cap:status' trait mark gets one-round statuses and draws no default roll.

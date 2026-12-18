@@ -3,11 +3,25 @@ import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {setFighterType} from '../kernel/type-pipeline.mjs';
 import {pickObservedStageKeys} from '../kernel/observed-reconcile.mjs';
 import {clearStageSign, applyChanneledDamage, clearMoveSlotsPp, addStage, STAT_KEYS} from '../effects/ops.mjs';
-import {registerStayStateKeys} from './spirit-helpers.mjs';
+import {registerStayStateKeys, registerOnLeaveHandler, ensureSideStateObj, fighterSide} from './spirit-helpers.mjs';
 
 registerStayStateKeys(['qiao:clearRoundAtk', 'qiao:lastCat', 'mark:qiaoFirst', 'mark:qiaoSamePrio']);
 import {STATUS_DEFS, applyStatus, applyStatusResult, hasOverclock, hasStatusImmunity} from '../statuses.mjs';
-import {shentuLayers, nimingLayers, gainNimingLayers, gainHuangguLayers} from '../effects/meta-batch1b.mjs';
+import {shentuLayers, nimingLayers, gainNimingLayers, huangguLayers, gainHuangguLayers} from '../effects/meta-batch1b.mjs';
+
+registerOnLeaveHandler('b1:huangguOnLeave', (f, switchCtx) => {
+  const layers = huangguLayers(f);
+  if (f?.traitState && 'counter:huanggu' in f.traitState) {
+    delete f.traitState['counter:huanggu'];
+  }
+  if (layers > 0 && switchCtx?.state && (switchCtx.state.boss ?? 0) === 0) {
+    const leaveSide = (switchCtx.side === 0 || switchCtx.side === 1)
+      ? switchCtx.side
+      : fighterSide(switchCtx.state, f);
+    const ss = ensureSideStateObj(switchCtx.state, leaveSide);
+    if (ss) ss.huangguLeaveDmg = (ss.huangguLeaveDmg ?? 0) + layers;
+  }
+});
 
 export const META_PASSIVE_OPS = new Set([
   'gammaCritGuardPassive',
@@ -217,6 +231,7 @@ export function installMetaPrimitives(PRIMITIVES) {
       const rec = ctx.self.traitState?.['buff:lingshenPower2'];
       if (rec?.a === 1 && rec.l > 0) {
         ctx.power = (ctx.power ?? 0) * 2;
+        ctx.unskippedPowerMul = (ctx.unskippedPowerMul ?? 1) * 2;
         return true;
       }
       return false;
