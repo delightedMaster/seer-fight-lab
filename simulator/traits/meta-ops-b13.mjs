@@ -413,3 +413,10 @@ registerRule(RULE_CHANNELS.SKILL_DAMAGE_CAP, 'b13:keerdeSushuangCap',
     return { amount: res.amount, capped: res.capped, capPresent: true };
   },
   { priority: 120 });
+registerRule(RULE_CHANNELS.STAGE_VIEW, 'b13:keerdeStageView', (view) => {
+  const { viewer, move, state } = view;
+  if (!viewer || (state?.boss ?? 0) !== 0 || !(viewer.hp > 0) || !isKeerde1971(viewer)) return false;
+  if (move && (move.item || move.switch != null)) return false;
+  view.ignoreFoeUp = true;
+  return true;
+}, { priority: 80 });

@@ -133,16 +133,19 @@ export function buildConditionalTriggered(h, {clearedRound}) {
     const amount = Math.floor(c.dealt * a[1] / 100);
     return c.dealt > 0 && amount > 0 ? fixedTo(c, c.target, amount) : false;
   });
-  // 855: the next hit that deals damage is reflected once, then the aura is consumed (runtime sets turns = 0).
+  // 855: the next hit that deals damage is reflected once as true damage (even on lethal hits), then consumed.
   def(855, '下次受伤害反馈', ['afterAttack', 'trigger'], (c, a) => {
     if (c.hook !== 'trigger') {
-      h.grantTurn(c.self, 855, null, {spec: {op: 'trigger', on: 'hit', id: 855, args: a.slice(), consume: true}});
+      h.grantTurn(c.self, 855, null, {spec: {op: 'trigger', on: 'hit', id: 855, args: a.slice(), consume: true, allowDead: true}});
       c.log(`${c.self.name} 将下次受到的伤害 ${a[0]}% 反馈给对手`);
       return true;
     }
     if (!(c.dealt > 0)) return false;
     const amount = Math.floor(c.dealt * a[0] / 100);
-    if (amount > 0) fixedTo(c, c.target, amount);
+    if (amount > 0 && c.target?.hp > 0) {
+      const dealt = c.damage(c.target, amount, {channel: 'trueDamage', source: c.self});
+      c.log(`${c.target.name} 受到 ${dealt} 点反射真实伤害`);
+    }
     return true;
   });
 

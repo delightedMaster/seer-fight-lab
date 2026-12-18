@@ -85,6 +85,10 @@ export const RULE_CHANNELS = Object.freeze({
   PRIORITY_DELTA: 'priorityDelta',
   /** Returns true when actor's positive priority / forced-first must be zeroed (e.g. SE #2479 low-HP priority block). */
   PRIORITY_BLOCK: 'priorityBlock',
+  /** Returns true when off-field (benched) effects targeting on-field fighters are blocked (e.g. 4000 Weiershi). */
+  OFF_FIELD_BLOCKED: 'offFieldBlocked',
+  /** Populates read-only stat-stage view overrides (`ignoreFoeUp`, `invertFoeUp`, `invertSelfDown`, `ignoreSelfDown`) shared by actingSpeed & damage formulas. */
+  STAGE_VIEW: 'stageView',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

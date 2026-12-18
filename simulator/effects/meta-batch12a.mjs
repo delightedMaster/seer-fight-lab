@@ -14,7 +14,7 @@ import {
   hasStatDown,
   hasStatUp,
 } from './ops.mjs';
-import {grantImmuneStatusCharges, procStatUpClearedAuras} from './meta-batch1.mjs';
+import {grantImmuneStatusCharges, grantTeamStatusImmune, procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus} from './conditional-status.mjs';
 import {hasLockStatDown, hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
 import {RANDOM_STATUS_IDS} from './meta-batch7a.mjs';
@@ -385,9 +385,7 @@ export function runMetaBatch12ASpecOp(spec, ctx, h = null) {
       if (target.hp >= foeHpBefore && target.hp > 0) {
         const blockTurns = Math.max(1, spec.blockTurns ?? 2);
         const blockPct = spec.blockPct ?? 100;
-        const blockSpec = blockPct >= 100
-          ? {op: 'healBlock'}
-          : {op: 'healReduce', pct: blockPct};
+        const blockSpec = {op: 'healReduce', pct: blockPct, ignoreClearFoeRound: true};
         grantTurnEffect(h, target, 209301, blockTurns, {bind: 'foe', spec: blockSpec});
         log(`${target.name} 吸取后体力未减少，${blockTurns} 回合内${blockPct >= 100 ? '无法恢复体力' : `恢复效果降低 ${blockPct}%`}`);
         return true;
@@ -528,7 +526,7 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
     1095: after((c) => {
       h.grantTurn(c.self, 1095, 3, {spec: {op: 'xinghuang1095FoeStatusDrainPp', minPp: 1, maxPp: 3}});
       h.grantTurn(c.self, 109501, 3, {spec: {op: 'xinghuang1095FoeAtkPercent', denom: 3}});
-      grantImmuneStatusCharges(h, c, c.self, 109502, 2);
+      grantTeamStatusImmune(h, c, c.self, 109502, 2);
       c.log?.(`${c.self.name}「瀚空之门」生效：3 回合属性反制降PP、攻击反制1/3百分比伤害，免疫下 2 次异常`);
       if (c.self?.hp > 0 && c.target?.hp > 0) {
         invokeFury(c, 1095);
@@ -540,7 +538,9 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
     1096: after((c) => {
       const lowHalf = c.self && c.self.hp * 2 < c.self.maxHp;
       h.buffAll(c, lowHalf ? 2 : 1, c.self);
-      h.grantTurn(c.self, 1096, 4, {spec: {op: 'xinghuang1096SkillDrain', denom: 3, lowHalfDouble: true}});
+      const spec = {op: 'xinghuang1096SkillDrain', denom: 3, lowHalfDouble: true};
+      if (typeof h.skillGate === 'function') h.skillGate(c, 1096, 4, spec);
+      else h.grantTurn(c.self, 1096, 4, {gate: 'skill', born: c.round, spec});
       const ts = ensureTs(c.self);
       ts.xinghuang1096DoubleChanceHits = 2;
       c.log?.(`${c.self.name}「命宇轮回」生效：4 回合使用技能吸血，且下 2 次使用技能触发星皇之怒概率翻倍`);
@@ -646,15 +646,15 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
     // 2093 (冰凌·雪舞 / 告命诗途 / 雷之脉动 / 多彩宏光 [turns, denom, lowDenom, blockTurns, blockPct]):
     // {0}回合内使用技能吸取对手最大体力1/{1}，自身体力低于1/{2}时翻倍，吸取后对手体力未减少则{3}回合内降疗{4}%/封回血
     2093: after((c, a) => {
-      h.grantTurn(c.self, 2093, a[0], {
-        spec: {
-          op: 'onUseSkillDrainOrHealBlock',
-          denom: a[1],
-          lowDenom: a[2],
-          blockTurns: a[3],
-          blockPct: a[4],
-        },
-      });
+      const spec = {
+        op: 'onUseSkillDrainOrHealBlock',
+        denom: a[1],
+        lowDenom: a[2],
+        blockTurns: a[3],
+        blockPct: a[4],
+      };
+      if (typeof h.skillGate === 'function') h.skillGate(c, 2093, a[0], spec);
+      else h.grantTurn(c.self, 2093, a[0], {gate: 'skill', born: c.round, spec});
       c.log?.(`${c.self.name} 获得 ${a[0]} 回合用技吸血光环（吸取对手 1/${a[1]} 最大体力，低 1/${a[2]} 翻倍，未掉血则 ${a[3]} 回合封回血）`);
       return true;
     }, '用技吸血封疗'),

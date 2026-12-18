@@ -211,7 +211,11 @@ export function stagedStatOf(fighter, key, foe) {
  * `ampAddPct` (AMP phase); extra boosts accumulate into multiplicative `ampExtraMuls`
  * (AMP_EXTRA phase). Also updates `ctx.outgoingMul` so isolated hook tests still observe it.
  */
-export function applyOutgoingAmp(ctx, pct, {extra = false} = {}) {
+export function applyOutgoingAmp(ctx, pct, opts = {}) {
+  if (opts != null && typeof opts !== 'object') {
+    throw new TypeError('applyOutgoingAmp third argument must be an options object like {extra: true}');
+  }
+  const {extra = false} = opts ?? {};
   if (!pct) return false;
   const factor = 1 + pct / 100;
   if (factor <= 0) return false;
@@ -367,15 +371,15 @@ export function addDevilCurse(f, delta, log) {
 }
 
 /**
- * Apply typed attribute-scaled soul/skill damage (scaled by type effectiveness, settled via percent channel).
+ * Apply typed attribute-scaled soul/skill damage (scaled by type effectiveness, settled via attribute channel).
  */
 export function applyTypedSoulDamage(ctx, target, baseAmount, typeId, label) {
   if (!target || target.hp <= 0 || baseAmount <= 0) return 0;
   const mult = ctx.effectiveness ? ctx.effectiveness(typeId, target.type) : 1;
   const raw = Math.floor(baseAmount * mult);
   if (raw <= 0) return 0;
-  const dealt = ctx.damage(target, raw, {channel: 'percent', source: ctx.self});
-  ctx.log?.(`${ctx.self.name}「${label}」对 ${target.name} 造成 ${dealt} 点伤害（克制 ×${mult}）`);
+  const dealt = ctx.damage(target, raw, {channel: 'attribute', source: ctx.self, moveType: typeId});
+  ctx.log?.(`${ctx.self.name}「${label}」对 ${target.name} 造成 ${dealt} 点属性伤害（克制 ×${mult}）`);
   return dealt;
 }
 

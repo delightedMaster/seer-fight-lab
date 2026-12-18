@@ -6,6 +6,7 @@ import {applyChanneledDamage, applyChanneledDamageResult, applyOutgoingAmp, clea
 import {wasDamagePreventedOrResisted} from '../damage-result.mjs';
 import {applyStatus, applyStatusResult, STATUS_DEFS, hasSubjugated} from '../statuses.mjs';
 import {liumengOnInstantKillDefeat} from './meta-ops-b12b.mjs';
+import {grantTeamStatusImmune} from '../effects/meta-batch1.mjs';
 
 function ensureTs(f) {
   if (!f.traitState) f.traitState = {};
@@ -498,15 +499,7 @@ export function installMetaB4BPrimitives(PRIMITIVES) {
       if (ctx.approx || ctx.self.hp <= 0) return false;
       const hasUp = STAT_KEYS.some(k => (ctx.self.stages?.[k] ?? 0) > 0);
       if (!hasUp) {
-        const existing = (ctx.self.effects || []).find(e => e.id === 2144 && e.spec?.op === 'immuneStatusCharges');
-        if (existing) {
-          existing.spec.left = Math.max(existing.spec.left ?? 0, 1);
-        } else {
-          ctx.self.effects.push({
-            id: 2144, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul',
-            spec: {op: 'immuneStatusCharges', left: 1},
-          });
-        }
+        grantTeamStatusImmune(null, ctx, ctx.self, 2144, 1, {mode: 'max'});
         const st = ensureTs(ctx.self);
         st['xuanwu:immuneKill'] = {k: 'mark', a: 1, p: 0, l: 0, b: ctx.state?.round ?? 0, e: 0};
       }
@@ -563,3 +556,13 @@ registerRule(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, 'b4b:xuanwuOnFoeSkillComplete'
   ({ ctx, actorMovedFirst }) => onFoeSkillCompleteB4B(ctx, actorMovedFirst), { priority: 100 });
 registerRule(RULE_CHANNELS.BLOCK_TYPE_CHANGE, 'b4b:xuanwuBlockTypeStrip',
   ({ state, target, source }) => xuanwuBlocksTypeStrip(state, target, source), { priority: 10 });
+registerRule(RULE_CHANNELS.STAGE_VIEW, 'b4b:aiouStageView', (view) => {
+  const { viewer, move, state } = view;
+  if (!viewer || (state?.boss ?? 0) !== 0 || viewer.monsterId !== 4911 || !viewer.traits?.length) return false;
+  if (move && (move.item || move.switch != null)) return false;
+  const round = state?.round ?? 0;
+  const lowHp = viewer.traitState?.['aiou:lowHp']?.b === round || (viewer.hp > 0 && viewer.hp * 2 < viewer.maxHp);
+  if (!lowHp) return false;
+  view.ignoreFoeUp = true;
+  return true;
+}, { priority: 60 });

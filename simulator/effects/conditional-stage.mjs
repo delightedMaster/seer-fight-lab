@@ -143,8 +143,8 @@ export function buildConditionalStage(h, k) {
     c.log(`${c.target.name} 受到 ${n} 点固定伤害`);
     return n > 0;
   };
-  const delayedMul = (turns, mul) => (c, a, _k, id) => {
-    h.delayedAura(c, id, turns(a), {op: 'outgoingMul', a: mul(a), attacksOnly: true});
+  const delayedMul = (turns, mul, extra = false) => (c, a, _k, id) => {
+    h.delayedAura(c, id, turns(a), {op: 'outgoingMul', a: mul(a), attacksOnly: true, ...(extra ? {extra: true} : {})});
     return true;
   };
 
@@ -214,7 +214,7 @@ export function buildConditionalStage(h, k) {
   AFTER(1167, onSuccess(clearSelfDown, (c, a) => healFull(c, a)));
 
   // Take / clear the foe's stat-ups, then a follow-up on success.
-  AFTER(1044, onSuccess(takeFoeUp, (c, a, id) => delayedMul(A(0), () => 2)(c, a, 1, id)));
+  AFTER(1044, onSuccess(takeFoeUp, (c, a, id) => delayedMul(A(0), () => 2, true)(c, a, 1, id)));
   AFTER(1010, onSuccess(clearFoeUp, (c, a, id) => delayedMul(A(0), x => 1 + x[1] / 100)(c, a, 1, id)));
   AFTER(1012, onSuccess(takeFoeUp, (c, a) => { c.addShield(c.self, a[0]); return true; }));
   AFTER(1025, onSuccess(takeFoeUp, (c, a) => heal((c2, x) => c2.self.maxHp / x[0])(c, a)));

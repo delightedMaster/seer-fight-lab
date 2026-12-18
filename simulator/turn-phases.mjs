@@ -265,7 +265,8 @@ export function runFoeTriggerPhase({
 export function runFoeHitReactionPhase({
   target, self, move, cat, dealt, strikeDamage, crit, foeIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx,
 }) {
-  if (!([1, 2].includes(cat) && target.hp > 0 && target.effects?.length)) return;
+  const hasDeadAllowed = (target?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.allowDead);
+  if (!([1, 2].includes(cat) && (target.hp > 0 || hasDeadAllowed) && target.effects?.length)) return;
   const hitDefCtx = makeCtx(target, self, {
     turnIndex: foeTurnIndex,
     move,
@@ -278,8 +279,10 @@ export function runFoeHitReactionPhase({
     hasFirstPriority: !hasFirstPrio,
   }, true);
   procTriggers(target, hitDefCtx, 'hit');
-  runRegisteredSpecOpsForPhase(target, SPEC_OP_PHASES.HIT, hitDefCtx);
-  tryHandle817OnAttacked(target, self, move, hitDefCtx);
+  if (target.hp > 0) {
+    runRegisteredSpecOpsForPhase(target, SPEC_OP_PHASES.HIT, hitDefCtx);
+    tryHandle817OnAttacked(target, self, move, hitDefCtx);
+  }
 }
 
 /** Attacker-side post-afterAttack aura & spec-op dispatch. */

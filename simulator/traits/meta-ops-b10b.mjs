@@ -692,7 +692,7 @@ export const META_B10B_PRIMITIVES = {
         if (cur !== prev) {
           const amt = Math.floor(self.maxHp / 3);
           const gained = ctx.heal ? ctx.heal(self, amt) : 0;
-          const pinkAmt = gained > 0 ? gained : amt;
+          const pinkAmt = gained;
           let dealt = 0;
           if (foe && foe.hp > 0 && pinkAmt > 0) {
             dealt = applyChanneledDamage(dmgCtx, foe, pinkAmt, 'percent');

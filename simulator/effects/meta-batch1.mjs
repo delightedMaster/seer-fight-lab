@@ -30,10 +30,52 @@ const roll = (c, p) => c.random() * 100 < p;
 const eng = idx => engineStatusFromClient(idx);
 const RANDOM_STATUS_IDS = STATUS_LISTS[176].names.map(name => eng(CLIENT_STATUS_NAMES.indexOf(name)));
 
+function findSideForTeamImmune(state, fighter, fallbackSide) {
+  if (!state) return -1;
+  if (fighter) {
+    const activeIdx = state.fighters?.indexOf(fighter) ?? -1;
+    if (activeIdx >= 0) return activeIdx;
+    if (Array.isArray(state.teams)) {
+      for (let s = 0; s < 2; s++) {
+        if (state.teams[s]?.includes(fighter)) return s;
+      }
+    }
+  }
+  return (fallbackSide === 0 || fallbackSide === 1) ? fallbackSide : -1;
+}
+
 export function grantImmuneStatusCharges(h, c, fighter, id, count) {
   if (!(count > 0)) return false;
   h.grantTurn(fighter, id, null, {spec: {op: 'immuneStatusCharges', left: count}});
   c.log(`${fighter.name} 免疫下 ${count} 次受到的异常状态`);
+  return true;
+}
+
+export function grantTeamStatusImmune(h, c, fighter, id, count, {mode = 'max'} = {}) {
+  if (!(count > 0)) return false;
+  const side = findSideForTeamImmune(c?.state, fighter, c?.side);
+  if (c?.state && side >= 0) {
+    if (!c.state.sideState) c.state.sideState = [{}, {}];
+    const ss = c.state.sideState[side] ?? (c.state.sideState[side] = {});
+    const prev = ss.teamImmuneStatusCharges ?? 0;
+    ss.teamImmuneStatusCharges = mode === 'max' ? Math.max(prev, count) : prev + count;
+    c.log?.(`${fighter.name} 令己方免疫下 ${count} 次受到的异常状态（当前全队 ${ss.teamImmuneStatusCharges} 次）`);
+    return true;
+  }
+  if (h?.grantTurn) {
+    h.grantTurn(fighter, id, null, {spec: {op: 'immuneStatusCharges', left: count}});
+  } else {
+    const existing = (fighter.effects || []).find(e => e.id === id && e.spec?.op === 'immuneStatusCharges');
+    if (existing) {
+      existing.spec.left = mode === 'max' ? Math.max(existing.spec.left ?? 0, count) : (existing.spec.left ?? 0) + count;
+    } else {
+      fighter.effects.push({
+        id, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', countBased: true, origin: 'soul',
+        spec: {op: 'immuneStatusCharges', left: count},
+      });
+    }
+  }
+  c.log?.(`${fighter.name} 免疫下 ${count} 次受到的异常状态`);
   return true;
 }
 
@@ -101,7 +143,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
   // ---- 艾夏拉 (3673) & 共享高复用原语 ----
   def(928, '消除回合类效果，成功则免疫下N次异常', ['skillEffect'], (c, a) => {
     if (!clearedRound(c)) return false;
-    return grantImmuneStatusCharges(h, c, c.self, 928, a[0]);
+    return grantTeamStatusImmune(h, c, c.self, 928, a[0]);
   });
 
   def(1440, '免疫下N次受到的异常状态', ['afterAttack'], (c, a) => {

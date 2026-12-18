@@ -2,6 +2,7 @@
 // Kept isolated in this module so engine.mjs / damage-pipeline.mjs / statuses.mjs / ops.mjs / conditional-stage.mjs
 // only need minimal single-line helper hooks.
 import {applyStatus, consumeStatusChanceBoost, STATUS_DEFS} from '../statuses.mjs';
+import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
 import {hasLockStatDownOn, hasLockStatUpOn} from '../kernel/stage-pipeline.mjs';
 import {
   addStage,
@@ -306,12 +307,13 @@ export function procAfterAttackSpecOps(self, target, actx, attackResolved) {
   }
 }
 
-// 8. blockOffFieldTarget (4946 2574): 双方在场精灵无法成为场下精灵的效果目标
+// 8. blockOffFieldTarget (4946 2574) & OFF_FIELD_BLOCKED channel (4000 薇尔诗): 双方在场精灵无法成为场下精灵的效果目标
 export function isOffFieldTargetBlocked(state) {
   if (!state?.fighters) return false;
-  return state.fighters.some(
+  if (state.fighters.some(
     f => f && f.hp > 0 && (f.effects || []).some(e => isActiveEffect(e) && e.spec?.op === 'blockOffFieldTarget'),
-  );
+  )) return true;
+  return queryRuleAny(RULE_CHANNELS.OFF_FIELD_BLOCKED, { state });
 }
 
 /** True when `source` is a benched fighter (in state.teams, not on-field) targeting an on-field `victim`. */
@@ -408,7 +410,7 @@ export function procSpecTriggers(holder, ctx, on) {
       const amt = Math.floor((holder.maxHp ?? 0) / frac);
       if (amt > 0) {
         const gained = ctx.heal?.(holder, amt) ?? 0;
-        const dealt = applyChanneledDamage(ctx, ctx.target, amt, 'percent');
+        const dealt = gained > 0 ? applyChanneledDamage(ctx, ctx.target, gained, 'percent') : 0;
         ctx.log?.(`${holder.name} 反制对手属性技能，恢复 ${gained} 点体力并对 ${ctx.target.name} 造成 ${dealt} 点百分比伤害`);
       }
     }

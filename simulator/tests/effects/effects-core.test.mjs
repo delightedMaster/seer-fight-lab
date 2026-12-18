@@ -66,7 +66,11 @@ test('flat skill heal, percent pair, low-hp double and drain fraction', () => {
   assert.equal(flat.next.fighters[0].hp, 125);
   const pair = play({hp: [290, 300], moves: [{ID: 1, SideEffect: [532], SideEffectArg: [1, 2]}]});
   assert.equal(pair.next.fighters[0].hp, 300);
-  assert.equal(pair.next.fighters[1].hp, 150);
+  // Eat-moon (532): pink damage equals actual HP healed (10 here, not theoretical 150).
+  assert.equal(pair.next.fighters[1].hp, 290);
+  const pairFullHeal = play({hp: [100, 300], moves: [{ID: 1, SideEffect: [532], SideEffectArg: [1, 2]}]});
+  assert.equal(pairFullHeal.next.fighters[0].hp, 250);
+  assert.equal(pairFullHeal.next.fighters[1].hp, 150);
   const doubled = play({hp: [100, 300], moves: [{ID: 1, SideEffect: [707], SideEffectArg: [1, 3, 2]}]});
   assert.equal(doubled.next.fighters[0].hp, 300);
   const drained = play({hp: [100, 300], moves: [{ID: 1, SideEffect: [597], SideEffectArg: [1, 4]}]});

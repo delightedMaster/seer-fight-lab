@@ -245,7 +245,7 @@ export function buildMetaBatch6(h) {
       c.log(`${c.self.name} ${a[0]} 回合内免疫并反弹除特定异常外的所有异常状态`);
     }),
     2222: out((c, a) => {
-      if (c.target.hp >= c.target.maxHp) applyOutgoingAmp(c, a[0], false);
+      if (c.target.hp >= c.target.maxHp) applyOutgoingAmp(c, a[0], {extra: false});
     }),
     2358: out((c) => {
       if (c.self.traitState?.['qiao:xuanyuan']?.a === 0 && !c.self.traitState?.['qiao:xuanyuan']?.v) {

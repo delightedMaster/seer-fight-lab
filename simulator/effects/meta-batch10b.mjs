@@ -671,7 +671,7 @@ function createMetaBatch10BEffects(h = null) {
         if (c.hook === 'outgoing') {
           const stacks = Math.max(0, Math.min(4, ts.leo2396Stacks || 0));
           if (stacks <= 0) return false;
-          return applyOutgoingAmp(c, 30 * stacks);
+          return applyOutgoingAmp(c, 30 * stacks, {extra: true});
         }
         const next = Math.min(4, (ts.leo2396Stacks || 0) + 1);
         ts.leo2396Stacks = next;

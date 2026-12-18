@@ -169,7 +169,7 @@ export function buildMetaBatch4B(h) {
       hooks: ['outgoing', 'afterAttack'],
       apply(c, a) {
         if (c.hook === 'outgoing') {
-          if (c.target.maxHp > a[0]) applyOutgoingAmp(c, a[1], false);
+          if (c.target.maxHp > a[0]) applyOutgoingAmp(c, a[1], {extra: false});
         } else if (c.hook === 'afterAttack') {
           if (c.target.maxHp < a[2] && c.target.hp > 0) {
             const val = statByClientCode(c.self, a[3]);

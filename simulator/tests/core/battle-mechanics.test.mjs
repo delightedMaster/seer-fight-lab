@@ -101,7 +101,7 @@ test('skillEffect timing (时点一览 §5.1): 180 clears foe round-based on-hit
   s2 = stepBattle(s2, [2, 4], d2);
   s2 = stepBattle(s2, [1, 2], d2);
   const texts2 = s2.events.filter(e => e.round === 2).map(e => e.text);
-  const reflectIdx = texts2.findIndex(t => t.includes('固定伤害'));
+  const reflectIdx = texts2.findIndex(t => t.includes('反射真实伤害'));
   const healIdx = texts2.findIndex(t => t.includes('恢复') && t.includes('点体力'));
   assert.ok(reflectIdx >= 0 && healIdx > reflectIdx, `count-based 855 reflect must precede attacker afterAttack heal:\n${texts2.join('\n')}`);
 });
