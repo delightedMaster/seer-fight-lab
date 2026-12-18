@@ -9,10 +9,9 @@
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleFactors, applyRuleDamageCaps} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
 import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
 import {qionghuaIncomingMul} from './traits/meta-ops-b2b.mjs';
-import {hasHuotuMark} from './traits/meta-ops-b4a.mjs';
 import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
 import {sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
@@ -23,7 +22,6 @@ import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from 
 import {incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
 import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
-import {keerdeOnSkillDamageReduced} from './traits/meta-ops-b13.mjs';
 import {weiyueTeamAtkAmpPct} from './traits/meta-ops-b14.mjs';
 import {foeAtkTurnCap, consume2383NextAtkAmpPct} from './effects/meta-batch14.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
@@ -304,7 +302,7 @@ export function runAttackDamagePipeline({
   const ignoreReducePct = Math.max(0, Math.min(100, strike.ignoreReduce ?? 0));
   const bypassReduce = ignoreReducePct >= 100 || bailuoIgnoresDamageReduce(self);
   // 火土之烈岩 (effectDes 553)：己方精灵攻击无视对手伤害减少类效果至 50%
-  const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && hasHuotuMark(state, side);
+  const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && queryRuleMax(RULE_CHANNELS.PIERCE_DAMAGE_REDUCTION, { state, side, attacker: self, defender: target, move }) >= 50;
   const preMitigate = amount;
   const specFlat = extraFlatIncomingFromSpec(target);
   if (!bypassReduce) {
@@ -406,7 +404,7 @@ export function runAttackDamagePipeline({
         })()
       : applyDefensePct(reducePctSpecs, preMitigate, withoutKeerdeMul * effHalveMul * effFoeAuraMul * foeExtraMul * selfPenaltyMul, effTraitAddPct);
     const reducedByKeerde = Math.max(0, withoutKeerdeAmt - amount);
-    keerdeOnSkillDamageReduced(target, self, reducedByKeerde, state, log, null, random);
+    runRuleHooks(RULE_CHANNELS.ON_SKILL_DAMAGE_REDUCED, { defender: target, attacker: self, reducedAmount: reducedByKeerde, state, log, random });
   }
   traces.REDUCE_PCT = amount;
 

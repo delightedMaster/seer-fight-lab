@@ -64,24 +64,13 @@ function compileDihuang2149(text) {
   return {supported: true, rules, families: ['meta-dihuang-2149'], assumptions: [DIHUANG_2149_ASSUMPTION]};
 }
 
-function compileWeiershi2098(text) {
-  if (!text.includes('黄金万象') || !text.includes('自身相邻的精灵存活时')) return null;
-  const rules = [
-    {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiEntry'}]},
-    {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiOutgoing'}]},
-    {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiDamageBlock'}]},
-    {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiAfterHit'}]},
-    {hook: 'onKo', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'weiershiOnKo'}]},
-  ];
-  return {supported: true, rules, families: ['meta-weiershi-2098'], assumptions: [WEIERSHI_2098_ASSUMPTION]};
-}
+// (#4000 薇尔诗 已迁移至 simulator/spirits/4000-weiershi.mjs)
 
 export function compileMetaBatch3Soul(text) {
   return compileQiao2028(text)
     || compileWuji2009(text)
     || compileLai1985(text)
-    || compileDihuang2149(text)
-    || compileWeiershi2098(text);
+    || compileDihuang2149(text);
 }
 
 registerSoulCompiler('meta-batch3', compileMetaBatch3Soul, {priority: 40});

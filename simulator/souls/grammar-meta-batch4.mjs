@@ -3,37 +3,7 @@ import {registerSoulCompiler} from './compiler-registry.mjs';
 // 4A: 帝录天锋 (2090), 帝皇铠甲 (2125), 魂帝·天循道 (1620), 魔灵王·斯摩亚蒂 (847) (#3425 奥斯卡 -> simulator/spirits/3425-oscar.mjs)
 // 4B: 天启帝君 (849), 星光·艾欧丽娅 (2097), 星辰万象·天启星魂 (1879), 镇世神岳·玄武 (2144), 湮灭之主·咤克斯 (1973)
 
-function compileEmperorArmor2125(text) {
-  if (!text.includes('金之肃革') || !text.includes('木之伸曲')) return null;
-  return {
-    supported: true,
-    families: ['meta-emperor-armor-2125'],
-    assumptions: ['帝皇铠甲（2125）：背包内按 4 项条件附加五行印记（金之肃革留5PP、木之伸曲阻≤50%异常、水之掩藏取消场下指向在场、火土之烈岩50%穿透减伤与唯一最高抗性100%）；登场附加全 4 印记，若此前场上已有印记则按新增数执行断回合/消强/解控并追控或补偿回血/封技。'],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'emperorArmorEntry'}]},
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'emperorArmorTurnStart'}]},
-    ],
-  };
-}
-
-function compileHundi1620(text) {
-  if (!text.includes('100%的百分比伤害且100%令对手疲惫')) return null;
-  return {
-    supported: true,
-    families: ['meta-hundi-1620'],
-    assumptions: ['魂帝·天循道（1620）：回合初对手异常则当回合命中吸 1/3 体力；受攻伤>300消回合+100%粉伤反弹+疲惫，<300则下回合先+1且增伤100%；联动咽咎尸骸（2526）开局/登场召唤、致死伤害全能力+50及6异常消耗秒杀。'],
-    rules: [
-      {hook: 'onBattleStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiBattleStart'}]},
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiEntry'}]},
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiTurnStart'}]},
-      {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiPrio'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}, {op: 'damagingAttack'}], then: [{op: 'hundiOutgoing'}]},
-      {hook: 'afterAttack', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterAttack'}]},
-      {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterSkill'}]},
-      {hook: 'afterHit', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'hundiAfterHit'}]},
-    ],
-  };
-}
+// (#4930 帝皇铠甲 -> simulator/spirits/4930-dihuangkaijia.mjs; #3847 魂帝·天循道 -> simulator/spirits/3847-tianxundao.mjs)
 
 function compileTianqi849(text) {
   if (!text.includes('帝君之罚') || !text.includes('帝君之御')) return null;
@@ -88,9 +58,7 @@ function compileXuanwu2144(text) {
 }
 
 export function compileMetaBatch4Soul(text) {
-  return compileEmperorArmor2125(text)
-    || compileHundi1620(text)
-    || compileTianqi849(text)
+  return compileTianqi849(text)
     || compileAiou2097(text)
     || compileXuanwu2144(text);
 }

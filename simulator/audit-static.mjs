@@ -27,7 +27,7 @@ export const BARE_FIELD_ALLOWLIST = new Set([
   '_cat',                       // Written as object literal in engine.mjs & meta-ops-b10b.mjs
   '_skipTickRound',             // Written as object literal in statuses.mjs
   '_pinkAmped',                 // Passed as object literal in ops.mjs & spec-op-handlers.mjs
-  '_shenhunRecoil',             // Passed as object literal in meta-ops-b5.mjs
+  '_shenhunRecoil',             // Passed as object literal in spirits/13311-shengguang-sp.mjs
   '_xinghuangFuryBypass',       // Optional DamageMeta bypass flag in engine.mjs
   '_zhoubianApplied',           // Optional DamageMeta dedupe flag in engine.mjs
   '_activeIgnoreStatusResist',  // Optional status-resist bypass hook on source fighter
@@ -269,7 +269,7 @@ export function runStaticAudit() {
 
   // 7e. Cross-spirit monsterId === hardcode ratchet in engine.mjs & effects/*.mjs (only allowed to shrink, never grow)
   const MONSTER_ID_RATCHET = Object.freeze({
-    'engine.mjs': 33,
+    'engine.mjs': 20,
     'effects/meta-batch1.mjs': 1,
     'effects/meta-batch10b.mjs': 6,
     'effects/meta-batch1b.mjs': 1,

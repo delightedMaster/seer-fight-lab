@@ -24,7 +24,7 @@ import {hasStatUp, clearStageSign} from './ops.mjs';
 export const DEFENSE_SHAPES = {
   128: 't',
   408: 'tn', 463: 'tn', 125: 'tn', 576: 'tn', 741: 'tn', 874: 'tn', 599: 'tAc', 127: 'ct', 525: 'tc',
-  1475: 'tc', 2228: 'tc', 491: 'tc', 2576: 'tn', 68: 't', 766: 'tn', 624: 'tn', 1153: 'tn', 1171: 'tn',
+  1475: 'tc', 491: 'tc', 2576: 'tn', 68: 't', 766: 'tn', 624: 'tn', 1153: 'tn', 1171: 'tn',
   665: 'ntn', 1548: 'c', 1584: 'c', 969: 'n', 1034: 't', 811: '', 1202: 'ntn', 1265: 'tc', 1121: 'tc',
   8: '',
   426: 'tc', 720: '', 78: 't', 106: 't', 432: 't', 721: 't', 950: 't', 568: 't', 81: 't',
@@ -201,7 +201,7 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
   lasting(599, '指定类别伤害减少', {turns: A(0), spec: a => inc({kind: ATTACK, category: a[1] || null, pct: a[2]})});
   lasting(525, '概率免疫攻击伤害', {turns: A(0), spec: a => inc({kind: ATTACK, immuneChance: a[1]})});
   lasting(1475, '固定与百分比伤害减少', {turns: A(0), spec: a => inc({kind: PINK, pct: a[1]})});
-  lasting(2228, '对手固定与百分比伤害减少', {turns: A(0), spec: a => inc({kind: PINK, pct: a[1]})});
+  // 2228 已迁至 simulator/spirits/4000-weiershi.mjs
   lasting(491, '对手伤害降低', {turns: A(0), spec: a => inc({kind: ATTACK, pct: a[1]})});
   lasting(2576, '固定与百分比伤害上限', {turns: A(0), spec: a => inc({kind: PINK, cap: a[1]})});
   lasting(68, '致死时余下1点体力', {turns: A(0), spec: () => inc({kind: ATTACK, endure: true})});

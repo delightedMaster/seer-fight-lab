@@ -20,18 +20,7 @@ function compileWuxin1724(text) {
   return {supported: true, rules, families: ['meta-wuxin-1724'], assumptions: [WUXIN_1724_ASSUMPTION]};
 }
 
-function compileMystic1878(text) {
-  if (!text.includes('蚩庸之锁') || !text.includes('随机2项能力等级-1')) return null;
-  const rules = [
-    {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'mysticEntry'}]},
-    {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'mysticTurnStart'}]},
-    {hook: 'beforeFoeSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'mysticBeforeFoeSkill'}]},
-    {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'mysticHalfDamage'}]},
-    {hook: 'modifyDamage', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'mysticHalfDamage'}]},
-    {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'mysticTurnEnd'}]},
-  ];
-  return {supported: true, rules, families: ['meta-mystic-1878'], assumptions: [MYSTIC_1878_ASSUMPTION]};
-}
+// (#4676 神觉·米斯蒂克 已迁移至 simulator/spirits/4676-misitike.mjs)
 
 function compileMonica2072(text) {
   if (!text.includes('宁界之律') || !text.includes('琼华之庇')) return null;
@@ -46,7 +35,6 @@ function compileMonica2072(text) {
 
 export function compileMetaBatch2Soul(text) {
   return compileWuxin1724(text)
-    || compileMystic1878(text)
     || compileMonica2072(text);
 }
 

@@ -67,26 +67,13 @@ function compileLongyan1914(text) {
   };
 }
 
-function compileHuangyueying2172(text) {
-  if (!text.includes('洞天机') || !text.includes('循天机')) return null;
-  return {
-    supported: true,
-    families: ['meta-huangyueying-2172'],
-    assumptions: ['黄月英（2172）：登场若上回合己方攻伤被免疫则2回合封敌攻击技，否则消敌强化/护盾/护罩/异常并按项得洞天机+1回合封敌属性技；己方负先制或弱化受攻-50%；敌方正先制或强化战阶末回1/3体力；存活于队则敌登场按攻击技系别数得天机(上限7)；战阶前动态记录循天机最新异常并在黄月英在场期间令双方免疫直到下场；非同系免当回合攻伤、非本系害怕；洞天机穿透敌最低PP攻技，变天机令己最高PP攻技响应天机'],
-    rules: [
-      {hook: 'onEntry', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'yueyingEntry'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'yueyingModifyIncoming'}]},
-      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'yueyingBattleEnd'}]},
-    ],
-  };
-}
+// (#4971 黄月英 已迁移至 simulator/spirits/4971-huangyueying.mjs)
 
 export function compileMetaBatch7Soul(text) {
   return compileCanglan1932(text)
     ?? compileCanglan1014(text)
     ?? compileUranus1357(text)
-    ?? compileLongyan1914(text)
-    ?? compileHuangyueying2172(text);
+    ?? compileLongyan1914(text);
 }
 
 registerSoulCompiler('meta-batch7', compileMetaBatch7Soul, {priority: 70});
