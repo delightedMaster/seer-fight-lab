@@ -80,11 +80,11 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:4946:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3577:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:3739:rule:forceCrit'));
-  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('b11b:yingzhengJunlin'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_CRIT).includes('spirit:4468:rule:forceCrit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('spirit:4946:rule:forceMustHit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('spirit:4808:rule:forceMustHit'));
-  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('b11a:huanyuanMustHit'));
-  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('b11b:yingzhengMustHit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('spirit:4258:rule:forceMustHit'));
+  assert.ok(listRules(RULE_CHANNELS.FORCE_MUST_HIT).includes('spirit:4468:rule:forceMustHit'));
   assert.ok(listRules(RULE_CHANNELS.FORCE_SKILL_EXECUTION).includes('spirit:4946:rule:forceSkillExecution'));
   assert.ok(listRules(RULE_CHANNELS.MIN_TYPE_MULTIPLIER).includes('spirit:3577:rule:minTypeMultiplier'));
   assert.ok(listRules(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL).includes('spirit:3577:rule:blocksFoeStatusSkill'));

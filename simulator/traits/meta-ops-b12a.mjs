@@ -1,5 +1,5 @@
 // Meta Batch 12A Soul Primitives & Helpers:
-import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, registerRule, queryRuleAny} from '../kernel/rule-center.mjs';
 import { registerStayStateKeys } from './spirit-helpers.mjs';
 
 registerStayStateKeys([
@@ -24,7 +24,6 @@ import {STATUS_DEFS, applyStatusResult,
 } from '../statuses.mjs';
 import {isOffFieldTargetBlocked} from '../effects/spec-op-handlers.mjs';
 import {effectiveMaxHpOf} from './spirit-helpers.mjs';
-import {isSishaGuilingActive} from './meta-ops-b11a.mjs';
 
 // ==================== 内部通用工具 ====================
 
@@ -500,7 +499,7 @@ export function applyXinghuangBlessingHeal(fighter, state = null, ctx = null, lo
 
   const raw = Math.floor((fighter.maxHp ?? 0) / 8);
   if (raw <= 0) return 0;
-  if (isSishaGuilingActive(state ?? ctx?.state)) {
+  if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: state ?? ctx?.state })) {
     effLog?.(`${fighter.name} 处于「四杀鬼囹」，星皇之赐无法恢复体力`);
     return 0;
   }

@@ -9,10 +9,7 @@
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
-import {bailuoTryBlockAttackByMei, bailuoIgnoresDamageReduce, bailuoIgnoresDamageCap} from './traits/meta-ops-b11a.mjs';
-import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from './effects/meta-batch11a.mjs';
-import {incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
 import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
 import {weiyueTeamAtkAmpPct} from './traits/meta-ops-b14.mjs';
@@ -29,7 +26,9 @@ import {
 import {
   applyCapAndReflectSpec,
   applyPartialIgnoreReduce,
+  consumeIncomingHalfHit,
   extraFlatIncomingFromSpec,
+  incomingMulFromSpecs,
 } from './effects/spec-op-handlers.mjs';
 
 export const DAMAGE_PHASES = Object.freeze([
@@ -293,9 +292,10 @@ export function runAttackDamagePipeline({
   // 5. REDUCE_FLAT (点数减伤，先于百分比减伤)
   const specs = collectIncomingDefenseSpecs(target, 'attack', move);
   const ignoreReducePct = Math.max(0, Math.min(100, strike.ignoreReduce ?? 0));
-  const bypassReduce = ignoreReducePct >= 100 || bailuoIgnoresDamageReduce(self);
+  const pierceReducePct = queryRuleMax(RULE_CHANNELS.PIERCE_DAMAGE_REDUCTION, { state, side, attacker: self, defender: target, move });
+  const bypassReduce = ignoreReducePct >= 100 || pierceReducePct >= 100;
   // 火土之烈岩 (effectDes 553)：己方精灵攻击无视对手伤害减少类效果至 50%
-  const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && queryRuleMax(RULE_CHANNELS.PIERCE_DAMAGE_REDUCTION, { state, side, attacker: self, defender: target, move }) >= 50;
+  const huotuPierce50 = !bypassReduce && (state?.boss ?? 0) === 0 && pierceReducePct >= 50;
   const preMitigate = amount;
   const specFlat = extraFlatIncomingFromSpec(target);
   if (!bypassReduce) {
@@ -307,8 +307,8 @@ export function runAttackDamagePipeline({
       amount = applyDefenseFlat(specs, amount, specFlat);
     }
   }
-  // 4258 孤虹流星 1717：对手使用属性技能后下 2 回合造成的攻击伤害减少 300 点
-  const atkFlatRed = consumeFoeAtkFlatReduce(self, log);
+  // 4258 孤虹流星 1717：对手使用属性技能后下 2 回合造成的攻击伤害减少 300 点（OUTGOING_FLAT_REDUCE 通道）
+  const atkFlatRed = queryRuleSum(RULE_CHANNELS.OUTGOING_FLAT_REDUCE, { attacker: self, state, amount, log });
   if (atkFlatRed > 0 && amount > 0) amount = Math.max(0, amount - atkFlatRed);
   traces.REDUCE_FLAT = amount;
 
@@ -407,7 +407,8 @@ export function runAttackDamagePipeline({
   traces.FLOOR = amount;
 
   // 8. CAP (锁伤 125/766、1834 capAndReflectPink 与魂印 damageCap：697 / 魂印「无视伤害限制」/ 鬼祰·魉可穿透)
-  const effectiveIgnoreCap = Boolean(strike.ignoreDamageCap) || bailuoIgnoresDamageCap(self, state);
+  const effectiveIgnoreCap = Boolean(strike.ignoreDamageCap)
+    || queryRuleAny(RULE_CHANNELS.PIERCE_DAMAGE_CAP, { attacker: self, target, state });
   const capSpecsPresent = specs.some(e => e.spec.cap != null) || traitCap != null
     || (target.effects || []).some(e => !e.delay && (e.hits == null || e.hits > 0) && e.spec?.op === 'capAndReflectPink');
   const preCap = amount;
@@ -436,8 +437,8 @@ export function runAttackDamagePipeline({
     log,
   }, amount);
   amount = ruleCapRes.amount;
-  // 4444 冥灾鬼烙 800：对手使用属性技能后下 2 回合造成伤害上限 250
-  const atkCap800 = consumeFoeAtkCap(self, log);
+  // 4444 冥灾鬼烙 800：对手使用属性技能后下 2 回合造成伤害上限 250（OUTGOING_DAMAGE_CAP 通道）
+  const atkCap800 = queryRuleFirst(RULE_CHANNELS.OUTGOING_DAMAGE_CAP, { attacker: self, state, amount, log });
   if (!effectiveIgnoreCap && atkCap800 != null && amount > atkCap800) {
     amount = atkCap800;
     log(`${self.name} 受伤害上限限制，本次伤害不超过 ${atkCap800} 点`);
@@ -491,11 +492,6 @@ export function runAttackDamagePipeline({
           amount = afterSpecBlock;
           if (amount === 0) blocked = true;
         }
-      }
-      // 4444 百罗鬼帝 鬼祰·魅：直到下回合结束抵挡对手的攻击
-      if (amount > 0 && !strike.ignoreAttackImmune && bailuoTryBlockAttackByMei(target, state, log)) {
-        amount = 0;
-        blocked = true;
       }
       // 统一常驻攻击免疫通道（可被穿盔/无视攻击免疫穿透，如 4717 原始黑洞·尤纳斯 1919）
       if (amount > 0 && !strike.ignoreAttackImmune && queryRuleAny(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE, { target, attacker: self, move, state, log })) {

@@ -123,8 +123,20 @@ export const RULE_CHANNELS = Object.freeze({
   ON_STATUS_ATTEMPT_RECORD: 'onStatusAttemptRecord',
   /** Synchronous handoff hook fired when a fighter enters the field via switch/handoff. */
   ON_FIGHTER_ENTER: 'onFighterEnter',
-  /** Synchronous round-lifecycle hook (`phase`: 'sync' | 'preRound' | 'postRound' | 'postPending'). */
+  /** Synchronous round-lifecycle hook (`phase`: 'sync' | 'preRound' | 'postRound' | 'postPending' | 'transferredTurnStart' | 'transferredTurnEnd'). */
   ON_ROUND_LIFECYCLE: 'onRoundLifecycle',
+  /** Synchronous post-action-phase hook fired after all round actions resolve (e.g. 4644 extra action). */
+  ON_ACTION_PHASE_END: 'onActionPhaseEnd',
+  /** Global field silence / heal-block aura (e.g. 4444 四杀鬼囹): blocks hit effects and skill healing. */
+  GLOBAL_EFFECT_SILENCE: 'globalEffectSilence',
+  /** Returns true when an attacker ignores defender damage caps (e.g. 4444 鬼祰·魉). */
+  PIERCE_DAMAGE_CAP: 'pierceDamageCap',
+  /** Additive flat damage reduction applied to an attacker's outgoing damage (`queryRuleSum`). */
+  OUTGOING_FLAT_REDUCE: 'outgoingFlatReduce',
+  /** Minimum cap on an attacker's outgoing damage (`queryRuleFirst`). */
+  OUTGOING_DAMAGE_CAP: 'outgoingDamageCap',
+  /** Additive flat panel stat bonus (`stat`: atk/def/spAtk/spDef/spd/maxHp; `queryRuleSum`). */
+  FLAT_STAT_BONUS: 'flatStatBonus',
   /** Pre-pipeline attack-damage interceptor running after base damage roll and before crit/pipeline. */
   PRE_DAMAGE_INTERCEPT: 'preDamageIntercept',
   /** Synchronous post-action reaction fired after `afterFoeAction` for both attacker and defender effects. */
