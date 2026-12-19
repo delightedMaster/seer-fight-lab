@@ -167,9 +167,30 @@ export const younasi4717 = defineSpirit({
   ],
 
   rules: {
-    [RULE_CHANNELS.AMP_EXTRA_MULTIPLIER]: {
+    [RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE]: {
       priority: 30,
-      fn: ({ attacker }) => younasi2254OutgoingMul(attacker),
+      fn: ({ attacker, self, strike, applyOutgoingAmp }) => {
+        const actor = attacker ?? self;
+        const pct = actor?.traitState?.younasi2254AmpPct ?? 0;
+        if (pct > 0 && strike && typeof applyOutgoingAmp === 'function') {
+          applyOutgoingAmp(strike, pct);
+          return true;
+        }
+        return false;
+      },
+    },
+    [RULE_CHANNELS.INCOMING_ADD_REDUCE_PCT]: {
+      priority: 45,
+      fn: ({ target }) => {
+        if (!target?.effects?.length) return 0;
+        let sum = 0;
+        for (const e of target.effects) {
+          if (e && !e.delay && (e.turns == null || e.turns > 0) && e.id === 2034 && e.spec?.op === 'reduceAddPct' && e.spec.pct > 0) {
+            sum += e.spec.pct;
+          }
+        }
+        return sum;
+      },
     },
     [RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE]: {
       priority: 20,
@@ -289,7 +310,7 @@ export const younasi4717 = defineSpirit({
         if (cleared && inflicted) return true;
         h.grantTurn(c.self, 2034, turns, {
           bind: 'self',
-          spec: { op: 'incomingMul', pct: -reducePct },
+          spec: { op: 'reduceAddPct', pct: reducePct },
         });
         c.log?.(`${c.self.name} 异常未触发，${turns} 回合内自身受到的攻击伤害减少 ${reducePct}%`);
         return true;
@@ -309,7 +330,7 @@ export const younasi4717 = defineSpirit({
         const gainPct = Math.floor(loss / Math.max(1, perHp)) * ampPct;
         const ts = ensureTraitState(c.self);
         ts.younasi2254AmpPct = (ts.younasi2254AmpPct ?? 0) + gainPct;
-        c.log?.(`${c.self.name} 消耗 ${loss} 点体力上限（当前上限 ${c.self.maxHp}），本场战斗攻击伤害额外提升 +${gainPct}%（累计 +${ts.younasi2254AmpPct}%）`);
+        c.log?.(`${c.self.name} 消耗 ${loss} 点体力上限（当前上限 ${c.self.maxHp}），本场战斗攻击伤害提升 +${gainPct}%（累计 +${ts.younasi2254AmpPct}%）`);
         return true;
       },
     },

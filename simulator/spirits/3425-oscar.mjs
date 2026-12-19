@@ -13,16 +13,18 @@
  *   - 2558: 消除对手能力提升状态，成功则令对手陷入 3 种异常 (即时消强 -> skillEffect)
  */
 import {
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
   registerSoulCompiler,
   ensureTraitState,
   ensureSideStateObj,
+  hasTraitOp,
   materializeUncertainty,
   registerUncertaintyKind,
   rollUncertaintyBranch,
 } from '../kernel/index.mjs';
-import { clearFoeStatUps, clearStageSign } from '../effects/ops.mjs';
+import { applyOutgoingAmp, clearFoeStatUps, clearStageSign } from '../effects/ops.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 
@@ -51,7 +53,8 @@ registerUncertaintyKind('oscarBlock', {
         }
       }
     } else {
-      f.traitState['oscar:guaranteeBlock'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0 };
+      const nextRoundOnly = fact.meta?.soulId === 740 ? 1 : 0;
+      f.traitState['oscar:guaranteeBlock'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: nextRoundOnly };
     }
   },
   onObservedAction({ fact, act, cat, foeSide, foeSlot, round }) {
@@ -161,6 +164,28 @@ export const oscar3425 = defineSpirit({
   coreMoveIds: [38525, 25635, 25636, 31056, 37198],
   families: ['meta-oscar-1030', 'meta-oscar-740'],
 
+  state: {
+    stay: ['oscar:guaranteeBlock'],
+  },
+
+  rules: {
+    [RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL]: {
+      priority: 25,
+      fn: ({ opponent, state, move }) => {
+        if ((state?.boss ?? 0) !== 0 || Number(move?.Category) !== 4) return false;
+        const guar = opponent?.traitState?.['oscar:guaranteeBlock'];
+        if (!guar || guar.a !== 1) return false;
+        if (guar.e === 1 && guar.b !== (state?.round ?? 0)) return false;
+        if (!hasTraitOp(opponent, 'oscarTurnStart')) return false;
+        if (opponent.moves?.some((m) => m.id === 37198)) return false;
+        guar.a = 0;
+        guar.b = 0;
+        guar.e = 0;
+        return true;
+      },
+    },
+  },
+
   primitives: {
     oscarTurnStart(node, ctx) {
       if (ctx.approx || ctx.self.hp <= 0 || !ctx.foe) return false;
@@ -169,6 +194,10 @@ export const oscar3425 = defineSpirit({
       const has2125 = ctx.self.moves?.some((m) => m.id === 37198);
       const prevGuar = st['oscar:guaranteeBlock'];
       const guarActive = prevGuar?.a === 1 && (!node.nextRoundOnly || prevGuar.b === round);
+      // 1030 ("下一次") without 37198: keep guaranteeBlock armed until BLOCKS_FOE_STATUS_SKILL actually blocks a status move.
+      if (!has2125 && guarActive && !node.nextRoundOnly) {
+        return true;
+      }
       const guaranteed = has2125 || guarActive;
       const fields = {
         side: ctx.side,
@@ -193,18 +222,20 @@ export const oscar3425 = defineSpirit({
       const round = ctx.state?.round ?? 0;
       if (ctx.self.traitState?.['oscar:doubleNext']?.b === round) {
         const ampPct = node.ampPct ?? 100;
-        ctx.outgoingMul *= 1 + ampPct / 100;
-        return true;
+        return applyOutgoingAmp(ctx, ampPct);
       }
       return false;
     },
 
     oscarAfterAttack(_node, ctx) {
-      if (ctx.approx || !(ctx.dealt > 0) || ctx.self.hp <= 0) return false;
+      if (ctx.approx || ctx.self.hp <= 0) return false;
+      if (ctx.move && ![1, 2].includes(Number(ctx.move.Category))) return false;
+      const dealt = ctx.dealt ?? 0;
+      if (!(dealt > 0) && ctx.hit === false) return false;
       const st = ensureTraitState(ctx.self);
       const round = ctx.state?.round ?? 0;
       const pct = st['oscar:doubleNext']?.b === round ? 1.0 : 0.5;
-      const g = ctx.heal(ctx.self, Math.floor(ctx.dealt * pct));
+      const g = dealt > 0 ? ctx.heal(ctx.self, Math.floor(dealt * pct)) : 0;
       if (g < 300) {
         st['oscar:doubleNext'] = { k: 'mark', a: 1, p: 0, l: 0, b: round + 1, e: 0 };
       }

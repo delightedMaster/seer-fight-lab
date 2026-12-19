@@ -148,13 +148,12 @@ export const jieteluo4358 = defineSpirit({
 
       let failCount = 0;
 
-      // 基础魂印 1583（effect_id:1942，全抓包 9/9 实机杰特洛）：「未满足条件或未触发」包含被对手免弱挡掉的情况
-      // （133036 T5/T6/T10/T16/T22/T23/T35、185940 T6 实机验证：3577 光之惩戒免弱 -> failCount=3 消回合但不吸 PP、仅先制+1）。
-      // 伙伴强化魂印 1905（effect_id:2304）：保留原回归用例语义，被动免弱不计入 failCount。
+      // 实机与解包口径（「未满足条件或未触发」）：包含被对手免弱挡掉的情况，
+      // 基础魂印 1583 与伙伴强化魂印 1905 均将未触发计入 failCount。
       // (1) HP + SPD comparison -> drop foe SPD / accuracy
       if ((effectiveMaxHpOf(self) + effStat(self, 'spd')) < (effectiveMaxHpOf(foe) + effStat(foe, 'spd'))) {
         const dropped = tryDropPair(foe, 'spd', 'accuracy', ctx);
-        if (isBase1583 && !dropped) failCount += 1;
+        if (!dropped) failCount += 1;
       } else {
         failCount += 1;
       }
@@ -162,7 +161,7 @@ export const jieteluo4358 = defineSpirit({
       // (2) ATK + SpAtk comparison -> drop foe ATK / SpAtk
       if ((effStat(self, 'atk') + effStat(self, 'spAtk')) < (effStat(foe, 'atk') + effStat(foe, 'spAtk'))) {
         const dropped = tryDropPair(foe, 'atk', 'spAtk', ctx);
-        if (isBase1583 && !dropped) failCount += 1;
+        if (!dropped) failCount += 1;
       } else {
         failCount += 1;
       }
@@ -170,7 +169,7 @@ export const jieteluo4358 = defineSpirit({
       // (3) DEF + SpDef comparison -> drop foe DEF / SpDef
       if ((effStat(self, 'def') + effStat(self, 'spDef')) < (effStat(foe, 'def') + effStat(foe, 'spDef'))) {
         const dropped = tryDropPair(foe, 'def', 'spDef', ctx);
-        if (isBase1583 && !dropped) failCount += 1;
+        if (!dropped) failCount += 1;
       } else {
         failCount += 1;
       }
@@ -222,8 +221,8 @@ export const jieteluo4358 = defineSpirit({
       const data = ctx.data ?? ctx.state?.data ?? null;
       const eff = calcTypeEffectiveness(typeOf(foe), typeOf(self), data, ctx);
       if (eff > 1) {
-        ctx.outgoingMul = (ctx.outgoingMul ?? 1) * Math.min(2, eff);
-        return true;
+        const mul = Math.min(2, eff);
+        return applyOutgoingAmp(ctx, (mul - 1) * 100, { extra: true });
       }
       return false;
     },
@@ -242,7 +241,7 @@ export const jieteluo4358 = defineSpirit({
       return false;
     },
 
-    turnEnd(ctx) {
+    battlePhaseEnd(ctx) {
       if (!isPvpBattle(ctx) || isApprox(ctx)) return false;
       const self = getSelf(ctx);
       if (!self || !(self.hp > 0)) return false;
@@ -290,14 +289,15 @@ export const jieteluo4358 = defineSpirit({
       },
     },
 
-    // 1953: 对手处于能力下降状态则威力提升{0}% (38358: [60])
+    // 1953: 对手处于能力下降状态则威力提升{0}% (38358: [60]，条件变威力 160 -> 256)
     1953: {
       shape: 'p',
-      hooks: ['outgoing'],
-      label: '敌能力下降时增伤',
+      hooks: ['power'],
+      label: '敌能力下降时条件变威力',
       apply(c, a) {
         if (!hasAnyStageDown(c.target)) return false;
-        return applyOutgoingAmp(c, a[0]);
+        c.power = Math.floor(((c.power ?? c.move?.Power ?? 0) * (100 + a[0])) / 100);
+        return true;
       },
     },
 

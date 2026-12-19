@@ -64,6 +64,9 @@ export const shengjiaGaia3056 = defineSpirit({
   coreMoveIds: [19366, 24779, 24780, 19368, 19369],
   soulTextIncludes: ['自身于战斗阶段内', '恢复1点体力', '最大体力的1/3'],
   families: ['meta-gaia-410'],
+  state: {
+    stay: ['flag:gaiaActed'],
+  },
   assumptions: [GAIA_410_ASSUMPTION],
   compilerPriority: 200,
 
@@ -89,8 +92,14 @@ export const shengjiaGaia3056 = defineSpirit({
       const dealt = applyChanneledDamage(ctx, foe, dmg, 'trueDamage');
       ctx.log(`${self.name} 死亡反击，附加 ${dealt} 点真实伤害`);
       if (foe.hp <= 0) {
-        self.hp = 1;
-        ctx.log(`${self.name} 反击击败对手，主动恢复 1 点体力`);
+        const gained = typeof ctx.heal === 'function'
+          ? ctx.heal(self, 1, { allowZeroHp: true })
+          : 0;
+        if (gained > 0) {
+          ctx.log(`${self.name} 反击击败对手，主动恢复 ${gained} 点体力`);
+        } else {
+          ctx.log(`${self.name} 反击击败对手，但体力恢复受阻未能恢复 1 点体力`);
+        }
       }
       return true;
     },
@@ -115,7 +124,7 @@ export const shengjiaGaia3056 = defineSpirit({
     859: (h) => ({
       shape: 'f',
       label: '吸取能力提升，成功则扣减最大体力百分比',
-      hooks: ['afterAttack'],
+      hooks: ['skillEffect'],
       apply(c, a) {
         const got = takeFoeUp({ ...c, h });
         const removedCount = Object.keys(got).length;

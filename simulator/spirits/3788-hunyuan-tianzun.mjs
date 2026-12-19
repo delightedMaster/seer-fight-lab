@@ -16,6 +16,7 @@ import {
   registerSpiritPlugin,
   ensureTraitState,
   ensureSideStateObj,
+  effectiveMaxHpOf,
   isPvpBattle,
   materializeUncertainty,
   reverseStatDowns,
@@ -27,6 +28,7 @@ import {
   applyChanneledDamage,
   applyOutgoingAmp,
   clearMoveSlotsPp,
+  drainFrom,
 } from '../effects/ops.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
@@ -163,10 +165,34 @@ export const hunyuanPlugin = defineSpirit({
       priority: 5,
       fn: ({ fighter, battle }) => hasActiveXinMark(battle, fighter),
     },
-    // 辛阵亡后荒神融合：自身免弱
+    // 辛阵亡后荒神融合（次回合起）：自身免弱
     [RULE_CHANNELS.BLOCKS_STAT_DOWN]: {
       priority: 25,
-      fn: ({ fighter, battle }) => isPvpBattle(battle) && isXinDead(fighter),
+      fn: ({ fighter, battle }) => {
+        if (!isPvpBattle(battle) || !isXinDead(fighter)) return false;
+        const xinRec = fighter?.traitState?.['xin:hp'];
+        return xinRec?.deathRound == null || xinRec.deathRound < (battle?.round ?? Infinity);
+      },
+    },
+    // SE#1269 虚空桎梏：对手攻击技能命中时（伤害前）吸取对手最大体力 1/frac
+    [RULE_CHANNELS.ON_SKILL_HIT]: {
+      priority: 50,
+      fn: ({ state, self, target, isAttack, ctx, log }) => {
+        if (!isPvpBattle(state) || !isAttack || !target || target.hp <= 0 || !self || self.hp <= 0) return false;
+        const fx = (target.effects || []).find(
+          (e) => e && !e.delay && (e.turns == null || e.turns > 0) && e.id === 1269 && e.spec?.op === 'onFoeAttackDrainPreDmg',
+        );
+        if (!fx) return false;
+        const frac = Math.max(1, Number(fx.spec.frac) || 3);
+        const amt = Math.floor(effectiveMaxHpOf(self) / frac);
+        if (amt <= 0) return false;
+        const defCtx = ctx
+          ? { ...ctx, self: target, target: self, side: ctx.side != null ? 1 - ctx.side : undefined }
+          : { state, self: target, target: self, log };
+        const { removed, gained } = drainFrom(defCtx, self, amt, 'percent');
+        log?.(`${target.name} 虚空桎梏（命中时伤害前）吸取 ${self.name} ${removed} 点体力并恢复 ${gained} 点体力`);
+        return removed > 0 || gained > 0;
+      },
     },
     // 辛阵亡（次回合起）或己方辛之印记：固/粉伤抗性视为 100%
     [RULE_CHANNELS.FULL_PINK_RESIST]: {
@@ -235,9 +261,19 @@ export const hunyuanPlugin = defineSpirit({
     },
 
     turnStart(ctx) {
-      if (!isPvpBattle(ctx.state)) return false;
       const st = ensureTraitState(ctx.self);
       const round = ctx.state?.round ?? 0;
+      // S3-1 (boss 有效)：回合初快照辛已损失体力比例，决定当回合增伤档位
+      if (isXinAlive(ctx.self)) {
+        const rec = st['xin:hp'];
+        const maxXin = Math.max(1, rec.p ?? ctx.self.maxHp);
+        const lostRatio = Math.max(0, (maxXin - rec.n) / maxXin);
+        const steps = Math.floor(lostRatio / 0.2);
+        st['xin:turnAmpSnap'] = { k: 'mark', a: 1, p: steps, l: 0, b: round, e: 0 };
+      } else {
+        delete st['xin:turnAmpSnap'];
+      }
+      if (!isPvpBattle(ctx.state)) return Boolean(st['xin:turnAmpSnap']);
       const pendExpel = st['xin:pendingExpel'];
       if (pendExpel?.a === 1 && (pendExpel.b == null || pendExpel.b <= round)) {
         delete st['xin:pendingExpel'];
@@ -264,14 +300,19 @@ export const hunyuanPlugin = defineSpirit({
     },
 
     modifyOutgoing(ctx) {
-      if (!isXinAlive(ctx.self)) return false;
-      const rec = ctx.self.traitState['xin:hp'];
-      const maxXin = Math.max(1, rec.p ?? ctx.self.maxHp);
-      const lostRatio = Math.max(0, (maxXin - rec.n) / maxXin);
-      const steps = Math.floor(lostRatio / 0.2);
+      const round = ctx.state?.round ?? 0;
+      const snap = ctx.self?.traitState?.['xin:turnAmpSnap'];
+      let steps = 0;
+      if (snap?.a === 1 && snap.b === round) {
+        steps = snap.p ?? 0;
+      } else if (isXinAlive(ctx.self)) {
+        const rec = ctx.self.traitState['xin:hp'];
+        const maxXin = Math.max(1, rec.p ?? ctx.self.maxHp);
+        const lostRatio = Math.max(0, (maxXin - rec.n) / maxXin);
+        steps = Math.floor(lostRatio / 0.2);
+      }
       if (steps > 0) {
-        ctx.outgoingMul *= (100 + steps * 10) / 100;
-        return true;
+        return applyOutgoingAmp(ctx, steps * 10);
       }
       return false;
     },
@@ -291,13 +332,13 @@ export const hunyuanPlugin = defineSpirit({
       return false;
     },
 
-    turnEnd(ctx) {
+    battlePhaseEnd(ctx) {
       if (!isPvpBattle(ctx.state)) return false;
       const mark = ctx.self.traitState?.['xin:downEndPink'];
       if (mark?.a === 1 && mark.b === (ctx.state?.round ?? 0) && ctx.foe?.hp > 0) {
         mark.a = 0;
         const dealt = applyChanneledDamage(ctx, ctx.foe, Math.floor(ctx.foe.maxHp / 4), 'percent');
-        ctx.log(`${ctx.self.name} 辛触发：回合结束附加对手最大体力 1/4（${dealt} 点）百分比伤害`);
+        ctx.log(`${ctx.self.name} 辛触发：战斗阶段结束附加对手最大体力 1/4（${dealt} 点）百分比伤害`);
         return true;
       }
       return false;
@@ -351,9 +392,9 @@ export const hunyuanPlugin = defineSpirit({
       shape: 'tf',
       after(c, a, h) {
         h.grantTurn(c.self, 1269, a[0], {
-          spec: { op: 'onFoeAttackDrain', frac: a[1] },
+          spec: { op: 'onFoeAttackDrainPreDmg', frac: a[1] },
         });
-        c.log(`${c.self.name} ${a[0]} 回合内对手使用攻击技能时吸取其最大体力 1/${a[1]}`);
+        c.log(`${c.self.name} ${a[0]} 回合内对手攻击命中时（伤害前）吸取其最大体力 1/${a[1]}`);
       },
     },
     1328: {

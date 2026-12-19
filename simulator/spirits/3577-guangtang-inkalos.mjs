@@ -68,10 +68,10 @@ export function guangtangTryHolyBlessingSurvive(fighter, state, inBattlePhase, l
   return false;
 }
 
-/** 对手（光螳螂）上回合 >280 红伤令己方本回合属性技能无效。 */
-export function guangtangFoeStatusBlocked(_actor, opponent, state) {
-  if (!opponent?.traitState || state?.round == null) return false;
-  return opponent.traitState.gtFoeStatusBlockRound === state.round;
+/** 对手（光螳螂）上回合 >280 红伤令己方本回合属性技能无效（绑对手自身）。 */
+export function guangtangFoeStatusBlocked(actor, _opponent, state) {
+  if ((state?.boss ?? 0) !== 0 || !actor?.traitState || state?.round == null) return false;
+  return actor.traitState.gtFoeStatusBlockRound === state.round;
 }
 
 /** 光螳螂上回合 <280 红伤令本回合攻击必定致命一击。 */
@@ -80,11 +80,10 @@ export function guangtangHasNextCrit(attacker, state) {
   return attacker.traitState.gtNextCritRound === state.round;
 }
 
-/** 离场清除光螳螂在场增益与封属标记。 */
+/** 离场清除光螳螂自身在场增益（封属标记绑对手，不随己方离场清除）。 */
 export function guangtangClearOnLeave(fighter) {
   if (!fighter?.traitState) return;
   delete fighter.traitState.gtBlessAtkHits;
-  delete fighter.traitState.gtFoeStatusBlockRound;
   delete fighter.traitState.gtNextCritRound;
   delete fighter.traitState.gtBlessArmedRound;
 }
@@ -153,7 +152,7 @@ export const guangtang3577 = defineSpirit({
     },
     [RULE_CHANNELS.LETHAL_SURVIVE]: {
       priority: 20,
-      fn: ({ fighter, state, log }) => guangtangTryHolyBlessingSurvive(fighter, state, true, log),
+      fn: ({ fighter, state, log }) => guangtangTryHolyBlessingSurvive(fighter, state, Boolean(state?.inBattlePhase), log),
     },
     [RULE_CHANNELS.FORCE_CRIT]: {
       priority: 30,
@@ -167,10 +166,22 @@ export const guangtang3577 = defineSpirit({
       priority: 20,
       fn: ({ actor, opponent, state }) => guangtangFoeStatusBlocked(actor, opponent, state),
     },
+    [RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE]: {
+      priority: 20,
+      fn: ({ self, move, state, strike, log, applyOutgoingAmp: applyAmp }) => {
+        if ((state?.boss ?? 0) !== 0 || !self || !hasGuangtangSoul(self)) return false;
+        if (![1, 2].includes(Number(move?.Category))) return false;
+        if ((self.traitState?.gtBlessAtkHits ?? 0) <= 0) return false;
+        const ampFn = applyAmp ?? applyOutgoingAmp;
+        ampFn(strike, 150);
+        if (!strike?.approx) log?.(`${self.name} 圣光庇佑生效，本次攻击伤害提升 150%`);
+        return true;
+      },
+    },
     [RULE_CHANNELS.ON_SKILL_FAILED]: {
       priority: 100,
       fn: ({ self, state, ctx, reason }) => {
-        if (reason !== 'miss' || !self || self.hp <= 0 || (state?.boss ?? 0) !== 0) return false;
+        if ((reason !== 'miss' && reason !== 'voided') || !self || self.hp <= 0 || (state?.boss ?? 0) !== 0) return false;
         if (!hasGuangtangSoul(self)) return false;
         return guangtang3577.primitives.guangtangAfterSkill(null, ctx);
       },
@@ -220,9 +231,11 @@ export const guangtang3577 = defineSpirit({
             const n = applyChanneledDamage(ctx, foe, amt, 'percent');
             ctx.log?.(`${self.name} 攻击伤害高于 280，对 ${foe.name} 附加 ${n} 点百分比伤害`);
           }
+          if (foe.hp > 0) {
+            ensureTraitState(foe).gtFoeStatusBlockRound = round + 1;
+            ctx.log?.(`${self.name} 令 ${foe.name} 下回合属性技能无效`);
+          }
         }
-        ts.gtFoeStatusBlockRound = round + 1;
-        ctx.log?.(`${self.name} 令对手下回合属性技能无效`);
         return true;
       }
 
@@ -267,8 +280,7 @@ export const guangtang3577 = defineSpirit({
 
   soulRules: [
     {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangPriority'}]},
-    {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangModifyOutgoing'}]},
-    {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangAfterSkill'}]},
+    {hook: 'actionEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangAfterSkill'}]},
     {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'guangtangBattlePhaseEnd'}]},
   ],
 

@@ -149,7 +149,9 @@ function fighterHasBpfStatus(f) {
 
 function isStatusBlockedOnSwitchIn(fighter, statusId, state) {
   if (!fighter) return true;
-  if (queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS, { fighter, statusId, battle: state, state })) return true;
+  const query = { fighter, id: statusId, statusId, battle: state, state };
+  if (queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, query)) return true;
+  if (queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS, query)) return true;
   if ((fighter.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && (e.id === 48 || e.id === 191 || e.spec?.op === 'immuneStatus'))) {
     return true;
   }
@@ -543,7 +545,7 @@ export const kelaolifei4633 = defineSpirit({
     2165: {
       shape: 'n',
       label: '转移敌方全部异常并吸血',
-      after(c, a, h) {
+      skillEffect(c, a, h) {
         if ((c.state?.boss ?? 0) !== 0 || !c.self || c.self.hp <= 0 || !c.target || c.target.hp <= 0) return false;
         const srcList = Array.isArray(c.target.statuses) ? [...c.target.statuses] : [];
         if (!srcList.length) return false;
