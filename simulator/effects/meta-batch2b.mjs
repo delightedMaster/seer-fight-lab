@@ -6,6 +6,7 @@ import {STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, clearStatus, a
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {takeFoeUp} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges, grantTeamStatusImmune} from './meta-batch1.mjs';
+import {isOffFieldTargetBlocked} from './spec-op-handlers.mjs';
 
 function ensureSideState(state, side) {
   if (!state.sideState) state.sideState = [{}, {}];
@@ -99,7 +100,7 @@ export function buildMetaBatch2B(h) {
         }
       },
     },
-    2117: after((c, a) => {
+    2117: {hooks: ['skillEffect'], apply(c, a) {
       const fromId = eng(a[0]);
       const toId = eng(a[1]);
       if (!fromId || !toId) return;
@@ -108,7 +109,7 @@ export function buildMetaBatch2B(h) {
         clearStatus(c.target, fromId);
         applyStatus(c.target, toId, existing.turns ?? 2, c.log, c.self, false, c.random, {convert: true});
       }
-    }),
+    }},
     2245: after((c, a) => {
       const dead = c.self.teamDead ?? 0;
       if (dead > 0) {
@@ -290,13 +291,16 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
     const {removed, gained} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac));
     h.logDrain(ctx, removed, gained);
-    if (ctx.target.hp >= hpBefore && ctx.state?.teams) {
+    if (ctx.target.hp >= hpBefore && ctx.state?.teams && !isOffFieldTargetBlocked(ctx.state)) {
       const side = ctx.state.fighters.indexOf(self);
       const act = ctx.state.active?.[side];
       if (side >= 0) {
         for (let k = 0; k < ctx.state.teams[side].length; k++) {
           const mate = ctx.state.teams[side][k];
-          if (k !== act && mate.hp > 0) mate.hp = Math.min(mate.maxHp, mate.hp + s.benchHeal);
+          if (k !== act && mate && mate.hp > 0 && !mate.vanished) {
+            if (typeof h?.skillHeal === 'function') h.skillHeal(ctx, mate, s.benchHeal);
+            else mate.hp = Math.min(mate.maxHp, mate.hp + s.benchHeal);
+          }
         }
         ctx.log(`${self.name} 为己方场下存活精灵各恢复 ${s.benchHeal} 点体力`);
       }

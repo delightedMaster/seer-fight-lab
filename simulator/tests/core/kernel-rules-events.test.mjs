@@ -1050,3 +1050,62 @@ test('RuleCenter M4-E channels: chainRuleNumber composition, FLAT_STAT_BONUS, an
   assert.equal(queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: defender, attacker, state: { boss: 0 } }), true);
   assert.equal(queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: attacker }), false);
 });
+
+test('Wave A kernel primitives: ON_ATTRIBUTE_DAMAGE_TAKEN and STAGE_VIEW accuracy inversion/ignoring', () => {
+  // 1. ON_ATTRIBUTE_DAMAGE_TAKEN fires on channel:'attribute' damage, NOT on fixed/percent/trueDamage
+  const seen = [];
+  const idAttr = 'test_waveA:attrDmg';
+  registerRule(RULE_CHANNELS.ON_ATTRIBUTE_DAMAGE_TAKEN, idAttr, ({ fighter, amount }) => {
+    seen.push({ id: fighter.monsterId, amount });
+    return true;
+  });
+  const primAttr = '__test_waveA_attr';
+  PRIMITIVES[primAttr] = (_node, ctx) => {
+    ctx.damage(ctx.foe, 120, { channel: 'attribute', source: ctx.self });
+    ctx.damage(ctx.foe, 80, { channel: 'fixed', source: ctx.self });
+  };
+  try {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 401,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 300 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    s.fighters[0].traits = [{ hook: 'afterSkill', op: primAttr }];
+    stepBattle(s, [1003, 1003], mini);
+    assert.deepEqual(seen, [{ id: 2, amount: 120 }]);
+  } finally {
+    delete PRIMITIVES[primAttr];
+    unregisterRule(RULE_CHANNELS.ON_ATTRIBUTE_DAMAGE_TAKEN, idAttr);
+  }
+
+  // 2. STAGE_VIEW invertSelfDown prevents -6 accuracy from missing a 100-accuracy attack
+  const idSv = 'test_waveA:accInvert';
+  registerRule(RULE_CHANNELS.STAGE_VIEW, idSv, (view) => {
+    if (view.viewer?.traitState?._testInvertAcc) {
+      view.invertSelfDown = true;
+      return true;
+    }
+    return false;
+  });
+  try {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 402,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 400, def: 200, spAtk: 200, spDef: 200, spd: 300 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    s.fighters[0].stages.accuracy = -6;
+    s.fighters[0].traitState = { _testInvertAcc: true };
+    const next = stepBattle(s, [1001, 1003], mini);
+    assert.ok(next.fighters[1].hp < 1000, 'invertSelfDown on STAGE_VIEW must invert -6 accuracy to +6 (100% hit)');
+  } finally {
+    unregisterRule(RULE_CHANNELS.STAGE_VIEW, idSv);
+  }
+});

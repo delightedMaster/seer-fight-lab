@@ -1098,6 +1098,11 @@ function createBattleDamageSystem(state, log, data = null, {
         m._keerdeCounted = true;
       }
     }
+    if (dealt > 0 && channel === 'attribute' && f.hp > 0 && state && !m._inAfterDamage) {
+      runRuleHooks(RULE_CHANNELS.ON_ATTRIBUTE_DAMAGE_TAKEN, {
+        fighter: f, source: m.source ?? null, move: m.move ?? null, amount: dealt, state, log: emitLog, meta: m,
+      });
+    }
     if (dealt > 0 && f.hp > 0 && m.source && onQiaoXuanyuanExecute) {
       onQiaoXuanyuanExecute(m.source, f, dealt);
     }
@@ -3088,9 +3093,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       xingliOnBeforeAttack(self, target, move, state, preAtkCtx);
     }
     const gemAcc = gemAccuracyModifier(gemEffects, (state.boss ?? 0) !== 0);
-    // 蚩庸之锁（神觉·米斯蒂克在场时，每层视为命中等级-1）
+    // 蚩庸之锁（神觉·米斯蒂克在场时，每层视为命中等级-1）+ STAGE_VIEW 命中等级反转/无视（SE#1874 等）
     const ruleAccDelta = queryRuleSum(RULE_CHANNELS.ACCURACY_STAGE_DELTA, { attacker: self, defender: target, move, state });
-    const rawAccStage = Math.max(-6, self.stages.accuracy + ruleAccDelta);
+    const accView = resolveMoveStageView(self, target, move, state);
+    let rawAccStage = Math.max(-6, self.stages.accuracy + ruleAccDelta);
+    if (accView.invertSelfDown && rawAccStage < 0) rawAccStage = -rawAccStage;
+    else if (accView.ignoreSelfDown && rawAccStage < 0) rawAccStage = 0;
     const effectiveAccStage = gemAcc.ignoreDrop > 0 && rawAccStage < 0
       ? Math.min(0, rawAccStage + gemAcc.ignoreDrop)
       : rawAccStage;
@@ -3591,8 +3599,14 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           } else {
             target.effects = target.effects.filter(e => e !== reflFx);
           }
-          const rd = damage(self, pipe.blockedAmount, {channel: 'trueDamage', source: target, reflected: true});
-          log(`${target.name} 反弹免疫的攻击伤害，对 ${self.name} 造成 ${rd} 点真实伤害`);
+          const reflChannel = reflFx.spec?.channel ?? 'trueDamage';
+          const rd = damage(self, pipe.blockedAmount, {
+            channel: reflChannel,
+            source: target,
+            reflected: true,
+            nonSkillDamage: reflChannel === 'direct',
+          });
+          log(`${target.name} 反弹免疫的攻击伤害，对 ${self.name} ${reflChannel === 'direct' ? `扣除 ${rd} 点体力` : `造成 ${rd} 点真实伤害`}`);
         }
       }
       if (shieldBeforePipe > 0 && (target.shield ?? 0) === 0 && target.hp > 0) {

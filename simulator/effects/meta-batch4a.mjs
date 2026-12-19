@@ -193,12 +193,12 @@ export function buildMetaBatch4A(h) {
         }
       },
     },
-    1221: after((c, a) => {
+    1221: {hooks: ['skillEffect'], apply(c, a) {
       const flipped = reverseSelfDown({...c, h});
       if (Object.keys(flipped).length > 0) {
         grantImmuneStatusCharges(h, c, c.self, 1221, a[0]);
       }
-    }),
+    }},
     1878: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
       if (res.cleared === 0 && c.target.hp > 0) {

@@ -98,7 +98,7 @@ export function buildMetaShared(h) {
     }),
     816: after((c, a) => {
       c.grantAttackDamageImmune(c.self, {hits: a[0]});
-      h.grantTurn(c.self, 816, null, {hits: a[0], spec: {op: 'reflectAttackExact'}});
+      h.grantTurn(c.self, 816, null, {hits: a[0], spec: {op: 'reflectAttackExact', channel: 'direct'}});
       c.log(`${c.self.name} 免疫下 ${a[0]} 次攻击伤害并反弹等量体力扣除`);
     }),
     1083: skillFx((c) => {

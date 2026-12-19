@@ -1358,3 +1358,15 @@ registerRule(RULE_CHANNELS.STATUS_REWRITE, 'b12b:gelaonsiStatusRewrite',
   (rw) => gelaonsiRewriteIncomingStatus(rw), { priority: 20 });
 registerRule(RULE_CHANNELS.ON_INSTANT_KILL_DEFEAT, 'b12b:liumengInstantKillDefeat',
   ({ state, tgtSide, attacker, log }) => liumengOnInstantKillDefeat(state, tgtSide, attacker, log), { priority: 20 });
+registerRule(RULE_CHANNELS.STAGE_VIEW, 'b12b:kongyuanSlot1StageView', (view) => {
+  const { viewer, move, state } = view;
+  if (!viewer || viewer.hp <= 0 || (state?.boss ?? 0) !== 0) return false;
+  if (!move || move.item || move.switch != null) return false;
+  if (!isKongyuanFighter(viewer)) return false;
+  if (kongyuanSlotIndex(viewer, move) === 0) {
+    view.ignoreFoeUp = true;
+    view.ignoreSelfDown = true;
+    return true;
+  }
+  return false;
+}, { priority: 60 });

@@ -111,6 +111,8 @@ export const RULE_CHANNELS = Object.freeze({
   PIERCE_DAMAGE_REDUCTION: 'pierceDamageReduction',
   /** Synchronous reaction fired when a fighter takes >0 true damage. */
   ON_TRUE_DAMAGE_TAKEN: 'onTrueDamageTaken',
+  /** Synchronous reaction fired when a fighter takes >0 attribute skill damage (`channel: 'attribute'`). */
+  ON_ATTRIBUTE_DAMAGE_TAKEN: 'onAttributeDamageTaken',
   /** Synchronous reaction fired when a tracked defender skill-damage reduction mitigates >0 damage. */
   ON_SKILL_DAMAGE_REDUCED: 'onSkillDamageReduced',
   /** Blocks attack-skill side-effect status infliction and stat drops on the defender. */

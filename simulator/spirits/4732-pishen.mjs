@@ -267,7 +267,7 @@ export const pishen4732 = defineSpirit({
     // 1279 (神返 [hits]): 反转自身能力下降，成功则对手下{0}次技能无效
     1279: {
       shape: 'n',
-      after(c, a, h) {
+      skillEffect(c, a, h) {
         if (!reverseSelfStatDown(c)) return false;
         if (c.target && c.target.hp > 0) {
           h.grantTurn(c.target, 1279, null, {

@@ -628,7 +628,7 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
     }),
 
     // 2568 (极度·寒魄 [hits]): 反转自身能力下降，成功则令对手下{0}次属性技能无效
-    2568: after((c, a) => {
+    2568: {hooks: ['skillEffect'], apply(c, a) {
       if (!reverseSelfStatDown(c)) return false;
       if (c.target && c.target.hp > 0) {
         h.grantTurn(c.target, 2568, null, {
@@ -639,7 +639,7 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
         c.log?.(`${c.self.name} 反转能力下降成功，令 ${c.target.name} 下 ${a[0]} 次使用的属性技能无效`);
       }
       return true;
-    }),
+    }},
 
     // 1023 (冰凌·拥天 [turns, dodgePct, healDenom]): {0}回合内{1}%闪避对手攻击，若对手MISS则回自身最大体力1/{2}
     1023: after((c, a) => {
