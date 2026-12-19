@@ -169,6 +169,21 @@ export const moruier3613 = defineSpirit({
   state: {},
 
   rules: {
+    // 首发印记分发（供精灵王团队技能经 GRANT_PRIMARY_MARK 通道调用，避免跨精灵硬编码）
+    [RULE_CHANNELS.GRANT_PRIMARY_MARK]: {
+      priority: 50,
+      fn: ({ fighter, log }) => {
+        if (!fighter || fighter.monsterId !== MORUIER_3613_ID) return false;
+        const ts = fighter.traitState ?? (fighter.traitState = {});
+        const rec = ts['moruier:cores'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
+        const before = rec.n ?? 0;
+        rec.n = Math.min(3, before + 1);
+        ts['moruier:cores'] = rec;
+        if (rec.n > before) log?.(`${fighter.name} 获得 1 层「灵茉之芯」（当前 ${rec.n}/3）`);
+        return rec.n > before;
+      },
+    },
+
     // 灵茉之芯：每点 +10% 固伤/百分比伤害（取代 effects/spec-op-handlers.mjs 硬编码 3613 检查）
     [RULE_CHANNELS.PINK_OUTGOING_AMP_PCT]: {
       priority: 20,

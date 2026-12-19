@@ -20,6 +20,7 @@
 // Passive effects ("N 回合内") are granted by the applying action and count that round, like effect 52.
 // Delayed ones ("下 N 回合") use delayedAura and start next round. Charges ("下 N 次") have no timer.
 import {hasStatUp, clearStageSign} from './ops.mjs';
+import {hasAbnormalStatus} from '../statuses.mjs';
 
 export const DEFENSE_SHAPES = {
   128: 't',
@@ -257,8 +258,8 @@ export function buildConditionalDefense(h, {clearedRound, clearedUp}) {
   }});
   sureFirst(1860, '先制+1且必定命中', c => !hasStatUp(c.self));
   sureFirst(2000, '先制+1且必定命中', c => hasStatUp(c.target));
-  sureFirst(2072, '先制+1且必定命中', c => (c.self.statuses?.length ?? 0) > 0);
-  sureFirst(2170, '先制+1且必定命中', c => (c.target.statuses?.length ?? 0) === 0);
+  sureFirst(2072, '先制+1且必定命中', c => hasAbnormalStatus(c.self, c.state));
+  sureFirst(2170, '先制+1且必定命中', c => !hasAbnormalStatus(c.target, c.state));
 
   return defs;
 }

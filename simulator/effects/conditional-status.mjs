@@ -2,7 +2,7 @@
 // 消除 -> inflict, and inflict-on-hit auras. Registered through conditional.mjs.
 import {hasStatDown, clearFoeStatUps, clearStageSign, applyOutgoingAmp} from './ops.mjs';
 import {
-  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost,
+  STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, applyStatusResult, addWeaknessLayer, consumeStatusChanceBoost, hasAbnormalStatus,
 } from '../statuses.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 import {reconcileObservedStageRoll} from '../kernel/observed-reconcile.mjs';
@@ -110,7 +110,7 @@ export function buildStatus(h, k) {
   const foeDown = c => hasStatDown(c.target);
   const foeUp = c => hasStatUp(c.target);
   const hpAbove = c => c.self.hp > c.target.hp;
-  const bothStatus = c => (c.self.statuses?.length ?? 0) > 0 || foeStatus(c);
+  const bothStatus = c => hasAbnormalStatus(c.self, c.state) || foeStatus(c);
   const statusCount = c => c.target.statuses?.length ?? 0;
   const gate = (cond, act) => (c, a, kk, id) => (cond(c, a) ? act(c, a, kk, id) : false);
 

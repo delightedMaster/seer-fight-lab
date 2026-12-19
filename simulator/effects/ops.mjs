@@ -309,9 +309,9 @@ export function applyOutgoingAmp(ctx, pct, opts = {}) {
  * True when bench fighters on `side` are protected from HP and PP reductions
  * (delegated to `RULE_CHANNELS.BENCH_PROTECT_TEAM`, e.g. 4500 武心婵 / 3711 圣光莫妮卡 5 层宁界).
  */
-export function isBenchProtected(state, side) {
+export function isBenchProtected(state, side, { channel = 'both', benchFighter = null } = {}) {
   if (!state || side < 0 || side > 1) return false;
-  return queryRuleAny(RULE_CHANNELS.BENCH_PROTECT_TEAM, { state, side });
+  return queryRuleAny(RULE_CHANNELS.BENCH_PROTECT_TEAM, { state, side, channel, benchFighter });
 }
 
 /** Snapshot bench HP (all team battles, for SE 2532 offFieldDmgTaken) & move PP (when bench protection may apply). */
@@ -319,7 +319,7 @@ export function snapshotBenchResources(state) {
   if (!Array.isArray(state?.teams)) return null;
   const hasBench = (state.teams[0]?.length ?? 0) > 1 || (state.teams[1]?.length ?? 0) > 1;
   if (!hasBench) return null;
-  const trackPp = isBenchProtected(state, 0) || isBenchProtected(state, 1);
+  const trackPp = isBenchProtected(state, 0, { channel: 'pp' }) || isBenchProtected(state, 1, { channel: 'pp' });
   const sides = [[], []];
   for (let s = 0; s < 2; s++) {
     const act = state.active?.[s];
@@ -342,7 +342,8 @@ export function snapshotBenchResources(state) {
 export function syncBenchGuard(state, snap, log) {
   if (snap && Array.isArray(state?.teams)) {
     for (let s = 0; s < 2; s++) {
-      const protectedSide = isBenchProtected(state, s);
+      const hpProtected = isBenchProtected(state, s, { channel: 'hp' });
+      const ppProtected = isBenchProtected(state, s, { channel: 'pp' });
       const curAct = state.active?.[s];
       let sideOffDmg = 0;
       for (const entry of snap.sides[s]) {
@@ -351,14 +352,14 @@ export function syncBenchGuard(state, snap, log) {
         let hpBlocked = false;
         let ppBlocked = false;
         if (m.hp < entry.hp) {
-          if (protectedSide) {
+          if (hpProtected || isBenchProtected(state, s, { channel: 'hp', benchFighter: m })) {
             m.hp = entry.hp;
             hpBlocked = true;
           } else {
             sideOffDmg += entry.hp - m.hp;
           }
         }
-        if (protectedSide && entry.pps) {
+        if (ppProtected && entry.pps) {
           for (let j = 0; j < entry.pps.length; j++) {
             if (m.moves?.[j] && m.moves[j].pp < entry.pps[j]) {
               m.moves[j].pp = entry.pps[j];
@@ -384,7 +385,7 @@ export function syncBenchGuard(state, snap, log) {
 export function clearMoveSlotsPp(target, slots, ctx) {
   if (ctx?.state?.teams) {
     const tSide = findFighterSide(ctx.state, target);
-    if (tSide >= 0 && target !== ctx.state.fighters?.[tSide] && isBenchProtected(ctx.state, tSide)) {
+    if (tSide >= 0 && target !== ctx.state.fighters?.[tSide] && isBenchProtected(ctx.state, tSide, { channel: 'pp' })) {
       ctx?.log?.(`场下保护生效，阻止了 ${target.name} 场下 PP 被清除`);
       return false;
     }

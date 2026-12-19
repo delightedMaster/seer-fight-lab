@@ -26,16 +26,13 @@ import {
   clearPendingEffects,
   resolvePendingUnbeatenSkillEffects,
 } from './effects/registry.mjs';
-import { consumeNextSkillPriorityBonus } from './effects/meta-batch10b.mjs';
 import { resolveObservedZeroDamageBlock } from './damage-pipeline.mjs';
 import { emit, traitBlocks, traitCritImmunity } from './traits/index.mjs';
-import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.mjs';
+import { RULE_CHANNELS, queryRuleAny, queryRuleSum, runRuleHooks } from './kernel/rule-center.mjs';
 import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/type-pipeline.mjs';
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './effects/ops.mjs';
-import { isQilingFighter, qilingClearBanishOnLeave } from './traits/meta-ops-b10a.mjs';
-import { gelaoruiBlocksFoeStatusHitEffects, gelaoruiRecordParalysisEvent } from './traits/meta-ops-b10b.mjs';
 import { kongyuanOnBenchDeathVanish } from './traits/meta-ops-b12b.mjs';
 import {
   resolvePendingNotKoStatDrops,
@@ -346,7 +343,6 @@ export function createObservedEngine(deps) {
       } else if (outgoing) {
         const xuanwuExpel = expelled || queryRuleAny(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL, { state });
         runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side, fighter: outgoing, reason: xuanwuExpel ? 'expel' : 'voluntarySwitch', log: noopLog });
-        if (isQilingFighter(outgoing)) qilingClearBanishOnLeave(state, side);
         resetFighterOnSwitchOut(outgoing, {
           state,
           side,
@@ -457,7 +453,7 @@ export function createObservedEngine(deps) {
           }
         }
       }
-      gelaoruiRecordParalysisEvent(state, victim, stId, obsApplied);
+      runRuleHooks(RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE, { state, victim, statusId: stId, applied: obsApplied, log: noopLog });
     });
     try {
     const makeObsCtx = (holder, other, extra) =>
@@ -510,7 +506,7 @@ export function createObservedEngine(deps) {
       const mv = selectedMoves[s];
       if (!mv || mv.item || mv.switch != null || !fs[s]) continue;
       if (fs[s].nextPriority) delete fs[s].nextPriority;
-      consumeNextSkillPriorityBonus(fs[s]);
+      queryRuleSum(RULE_CHANNELS.PRIORITY_DELTA, { fighter: fs[s], foe: fs[1 - s], move: mv, state, approx: false, consumeNext: true });
     }
 
     // 3) Chronological skill actions
@@ -740,7 +736,8 @@ export function createObservedEngine(deps) {
       } else if (!wuweiForceExecObs && (cat === 1 || cat === 2)
           && queryRuleAny(RULE_CHANNELS.DISABLES_FOE_ATTACK_HIT_EFFECTS, { defender: target, attacker: self, move, state, observed: true })) {
         hitEffectsDisabled = true;
-      } else if (!wuweiForceExecObs && cat === 4 && gelaoruiBlocksFoeStatusHitEffects(self, target)) {
+      } else if (!wuweiForceExecObs && cat === 4
+          && queryRuleAny(RULE_CHANNELS.DISABLES_FOE_STATUS_HIT_EFFECTS, { actor: self, defender: target, move, state, observed: true })) {
         hitEffectsDisabled = true;
       } else if (!wuweiForceExecObs && act.hitEffectsDisabled) {
         hitEffectsDisabled = true;

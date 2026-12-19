@@ -189,6 +189,20 @@ export const monica3711 = defineSpirit({
   },
 
   rules: {
+    [RULE_CHANNELS.GRANT_PRIMARY_MARK]: {
+      priority: 50,
+      fn: ({ fighter, log }) => {
+        if (!fighter || fighter.monsterId !== 3711) return false;
+        const ts = fighter.traitState ?? (fighter.traitState = {});
+        const rec = ts['counter:ningjie'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
+        const before = rec.n ?? 0;
+        rec.n = Math.min(5, before + 1);
+        ts['counter:ningjie'] = rec;
+        if (rec.n > before) log?.(`${fighter.name} 获得 1 层「宁界之律」（当前 ${rec.n}/5）`);
+        return rec.n > before;
+      },
+    },
+
     // S2-1: 宁界之律每道 25% 免控（4 道 100%，boss 有效）
     [RULE_CHANNELS.BLOCKS_STATUS]: {
       priority: 20,

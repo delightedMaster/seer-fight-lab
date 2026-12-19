@@ -22,10 +22,6 @@ import { forcedFirst, FORCED_FIRST_BONUS } from '../effects/conditional-crit-pri
 import { hasPriorityBlockAura } from '../effects/spec-op-handlers.mjs';
 import { emit, traitApprox } from '../traits/index.mjs';
 import {
-  peekNextSkillPriorityBonus,
-  consumeNextSkillPriorityBonus,
-} from '../effects/meta-batch10b.mjs';
-import {
   RULE_CHANNELS,
   queryRuleAny,
   queryRuleFirst,
@@ -109,12 +105,6 @@ export function computeActionPriority({
       note('ruleForcedFirstTier', 0, `tier=${tier}`);
     }
 
-    const p994 = consumeNext ? consumeNextSkillPriorityBonus(fighter) : peekNextSkillPriorityBonus(fighter);
-    if (p994) {
-      value += p994;
-      note('nextSkillPrio994', p994);
-    }
-
     const slot = fighter.moves?.find(s => s.id === rawMove.ID);
     if (moveHasPriorityHook(m)) {
       let ctx;
@@ -185,7 +175,7 @@ export function computeActionPriority({
   const ruleDeltas = breakdown ? [] : null;
   const ruleDelta = queryRuleSum(
     RULE_CHANNELS.PRIORITY_DELTA,
-    { fighter, foe, move: m, state, approx },
+    { fighter, foe, move: m, state, approx, consumeNext },
     ruleDeltas ? { collect: ruleDeltas } : undefined,
   );
   if (ruleDelta) {

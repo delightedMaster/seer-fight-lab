@@ -2,6 +2,7 @@
 // Registered through conditional.mjs (single registration path). Specs stored on fighters are plain data
 // ({op:'heal'|'drain'|...}) interpreted by `runHealSpec`, which registry.mjs calls from `runSpec`.
 import {STAT_KEYS, hasStatUp, hasStatDown, clearFoeStatUps, clearStageSign, clearMoveSlotsPp} from './ops.mjs';
+import {hasAbnormalStatus} from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 
 /** Same argument-kind letters as conditional.mjs SHAPES. */
@@ -105,9 +106,9 @@ const ppSlots = fighter => fighter.moves || [];
 
 export function buildHealPp(h, k) {
   const {A, who, always, first, noko, ko, below, orElse, seq, inflict, damageAura, critTurns, allOf, roll, fail} = k;
-  const foeStatus = c => (c.target.statuses?.length ?? 0) > 0;
+  const foeStatus = c => hasAbnormalStatus(c.target, c.state);
   const noFoeStatus = c => !foeStatus(c);
-  const selfStatus = c => (c.self.statuses?.length ?? 0) > 0;
+  const selfStatus = c => hasAbnormalStatus(c.self, c.state);
   const crit = c => c.crit === true;
   const notCrit = c => !c.crit;
   const foeUp = c => hasStatUp(c.target);

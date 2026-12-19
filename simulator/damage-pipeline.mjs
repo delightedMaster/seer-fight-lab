@@ -9,10 +9,7 @@
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
-import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
-import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
-import {gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
 import {bailuoTryBlockAttackByMei, bailuoIgnoresDamageReduce, bailuoIgnoresDamageCap} from './traits/meta-ops-b11a.mjs';
 import {consumeFoeAtkFlatReduce, consumeFoeAtkCap, consumeIncomingHalfHit} from './effects/meta-batch11a.mjs';
 import {incomingMulFromSpecs} from './effects/meta-batch11b.mjs';
@@ -328,9 +325,9 @@ export function runAttackDamagePipeline({
   if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') && self.hp * 2 < self.maxHp) {
     selfPenaltyMul *= 0.5;
   }
-  // 4125 宙变之殢：每有 1 层，每次在场前 1 回合造成的非真实伤害减少一半
-  const leoScale = leonidaNonTrueDmgScale(self, state);
-  if (leoScale !== 1) selfPenaltyMul *= leoScale;
+  // 攻击方自身非真伤惩罚倍率通道（如 4125 宙变之殢）
+  const selfPenFactors = queryRuleFactors(RULE_CHANNELS.SELF_ATTACK_PENALTY_MUL, { attacker: self, defender: target, move, state });
+  for (const f of selfPenFactors) selfPenaltyMul *= f;
   let foeExtraMul = 1;
   // 天启星魂星盘转动当回合/下回合 99% 额外减伤（可被无视减伤 100% 穿透）
   const dialGuard = target.traitState?.['star:dialGuard'];
@@ -347,9 +344,6 @@ export function runAttackDamagePipeline({
     const ruleInExtra = queryRuleFactors(RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL, { target, attacker: self, move, state });
     for (const f of ruleInExtra) foeExtraMul *= f;
   }
-  // 4004 神驰万钧 2549：先手未触发麻痹，当回合受到的攻击伤害减少 70%
-  const gl2549Mul = gelaorui2549IncomingMul(target, state);
-  if (gl2549Mul !== 1 && !bypassReduce) foeExtraMul *= gl2549Mul;
   // 4644 协议II·限 2150/2153（1次受攻伤-50%）与 4717 瞬影绝冥 2034（回合受攻伤减免）
   if (amount > 0) foeExtraMul *= consumeIncomingHalfHit(target, log, null, bypassReduce);
   if (!bypassReduce) {
@@ -367,9 +361,11 @@ export function runAttackDamagePipeline({
   const effTraitMul = bypassReduce && traitMul < 1 ? 1 : softenMul(traitMul);
   const effHalveMul = bypassReduce && halveMul < 1 ? 1 : softenMul(halveMul);
   const effFoeAuraMul = bypassReduce && foeAuraMul < 1 ? 1 : softenMul(foeAuraMul);
-  const effTraitAddPct = bypassReduce && traitAddReducePct > 0
+  const ruleAddReducePct = queryRuleSum(RULE_CHANNELS.INCOMING_ADD_REDUCE_PCT, { target, attacker: self, move, state });
+  const totalTraitAddReducePct = traitAddReducePct + ruleAddReducePct;
+  const effTraitAddPct = bypassReduce && totalTraitAddReducePct > 0
     ? 0
-    : (huotuPierce50 && traitAddReducePct > 0 ? traitAddReducePct * 0.5 : traitAddReducePct);
+    : (huotuPierce50 && totalTraitAddReducePct > 0 ? totalTraitAddReducePct * 0.5 : totalTraitAddReducePct);
   if (ignoreReducePct > 0 && ignoreReducePct < 100) {
     const afterFoeReduce = applyDefensePct(reducePctSpecs, amount, effTraitMul * effHalveMul * effFoeAuraMul * foeExtraMul, effTraitAddPct);
     const restored = applyPartialIgnoreReduce(preMitigate, afterFoeReduce, ignoreReducePct);
@@ -496,11 +492,6 @@ export function runAttackDamagePipeline({
           if (amount === 0) blocked = true;
         }
       }
-      // 5000 圣灵谱尼 虚无：受攻伤后抵挡下 1 次技能伤害（仅挡红伤，不挡命中效果）
-      if (amount > 0 && puniTryConsumeXuwuBlock(target, {...move, ignoreDamageImmunity: Boolean(strike.ignoreAttackImmune)}, state, log)) {
-        amount = 0;
-        blocked = true;
-      }
       // 4444 百罗鬼帝 鬼祰·魅：直到下回合结束抵挡对手的攻击
       if (amount > 0 && !strike.ignoreAttackImmune && bailuoTryBlockAttackByMei(target, state, log)) {
         amount = 0;
@@ -510,21 +501,6 @@ export function runAttackDamagePipeline({
       if (amount > 0 && !strike.ignoreAttackImmune && queryRuleAny(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE, { target, attacker: self, move, state, log })) {
         amount = 0;
         blocked = true;
-      }
-      // 4808 步夜之靴 1011：免疫攻击红伤并直接扣除对手等量体力（遇带消回合的攻击技当回合直接失效）
-      if (amount > 0 && !strike.ignoreAttackImmune) {
-        const refCtx = effectContext(state, log, damage, target, self, {
-          turnIndex: defTurnIndex,
-          move,
-          side: 1 - side,
-          movedFirst: defMovedFirst,
-          hasFirstPriority: firstMover === 1 - side,
-        });
-        const ref1011 = tryHandle1011ReflectAtkDamage(target, self, move, amount, refCtx);
-        if (ref1011.immune) {
-          amount = 0;
-          blocked = true;
-        }
       }
       if (amount > 0 && !strike.ignoreAttackImmune) {
         const fx2006 = (target.effects || []).find(e => !e.delay && e.id === 2006 && e.spec?.op === 'attackImmune' && (e.hits == null || e.hits > 0));
@@ -550,7 +526,7 @@ export function runAttackDamagePipeline({
           hasFirstPriority: firstMover === 1 - side,
         });
         if (queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
-          target, attacker: self, amount, state, crit: Boolean(strike.critHit),
+          target, attacker: self, move, amount, channel: 'attack', state, crit: Boolean(strike.critHit),
           ignoreAttackImmune: Boolean(strike.ignoreAttackImmune),
           canReflect: !suppressed, log, ctx: blockCtx,
         })) {

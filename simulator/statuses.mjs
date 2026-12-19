@@ -3,7 +3,7 @@
 // Timing follows effectDes text; still needs live-log calibration.
 import {consumeBlockStatusHits} from './effects/spec-op-handlers.mjs';
 import {addStage} from './kernel/stage-pipeline.mjs';
-import {RULE_CHANNELS, runRuleHooks} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from './kernel/rule-center.mjs';
 
 /** Optional engine-provided pink-drain handler for status-immunity drains (e.g. SE 2059), avoiding circular imports. */
 let statusDrainHandler = null;
@@ -105,6 +105,16 @@ function battleRandomOrThrow(random) {
 
 export function hasStatusImmunity(fighter) {
   return (fighter?.effects || []).some((e) => !e.delay && (e.turns == null || e.turns > 0) && (e.id === 48 || e.spec?.op === 'immuneStatus'));
+}
+
+/**
+ * Generic abnormal-status presence check respecting `RULE_CHANNELS.TREATS_AS_NO_STATUS`
+ * (e.g. 4004 荣光之裁 masking generic "是否处于异常状态" checks without affecting specific-status checks).
+ */
+export function hasAbnormalStatus(fighter, state = null) {
+  if (!fighter?.statuses?.length) return false;
+  if (queryRuleAny(RULE_CHANNELS.TREATS_AS_NO_STATUS, { fighter, state })) return false;
+  return true;
 }
 
 export function hasControlImmunity(fighter) {

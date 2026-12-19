@@ -171,6 +171,20 @@ export const canglanPlugin = defineSpirit({
   },
 
   rules: {
+    [RULE_CHANNELS.GRANT_PRIMARY_MARK]: {
+      priority: 50,
+      fn: ({ fighter, log }) => {
+        if (!fighter || fighter.monsterId !== 3740) return false;
+        const ts = fighter.traitState ?? (fighter.traitState = {});
+        const rec = ts['canglan:eternalWater'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
+        const before = rec.n ?? 0;
+        rec.n = Math.min(8, before + 1);
+        ts['canglan:eternalWater'] = rec;
+        if (rec.n > before) log?.(`${fighter.name} 获得 1 层「沧海永流」（当前 ${rec.n}/8）`);
+        return rec.n > before;
+      },
+    },
+
     [RULE_CHANNELS.BLOCKS_SHIELD_GAIN]: {
       priority: 60,
       fn: ({ fighter }) => hasShiyanNoShield(fighter),
