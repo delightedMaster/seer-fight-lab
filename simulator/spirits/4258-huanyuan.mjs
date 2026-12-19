@@ -138,6 +138,7 @@ export function detectFoeDamageImmunityTypes(foe, state = null) {
   const add = (op) => types.add(op);
 
   if (hasTraitOp(foe, 'puniOnDamaged')
+    || hasTraitOp(foe, 'spirit:5000:onDamaged')
     || hasTraitOp(foe, 'spirit:4717:turnStart')
     || hasTraitOp(foe, 'younasiTurnStart')
     || hasPassiveTraitText(foe, 'attackImmune')

@@ -11,6 +11,8 @@ export {
   RULE_CHANNELS,
   registerRule,
   unregisterRule,
+  queryRuleFirst,
+  chainRuleNumber,
   queryRuleAny,
   queryRuleMax,
   queryRuleSum,

@@ -30,9 +30,11 @@ import {
   registerRule,
   unregisterRule,
   queryRuleAny,
+  chainRuleNumber,
   applyRuleMultipliers,
   applyRuleDamageCaps,
   listRules,
+  effectiveMaxHpOf,
   BATTLE_EVENTS,
   registerEventWatcher,
   unregisterEventWatcher,
@@ -1000,4 +1002,51 @@ test('M2 Kernel Channels & P0 Regressions (STATUS_REWRITE, critDamageZero, pink 
     assert.equal(totalPpLost, 5, 'SE#1663 nextSwitchInPpLoss must drain 5 PP on switch-in');
     assert.ok(incoming.hp < 1000, `3524 huangguLeaveDmg must damage switched-in replacement (hp=${incoming.hp})`);
   }
+});
+
+test('RuleCenter M4-E channels: chainRuleNumber composition, FLAT_STAT_BONUS, and BLOCKS_KO_EFFECTS dual-query contract', () => {
+  // 1. chainRuleNumber composes multiple priority-ordered rules without short-circuiting
+  const ch = 'test:chainFactor';
+  const idA = 'test_chain:a';
+  const idB = 'test_chain:b';
+  const idSkip = 'test_chain:skip';
+  registerRule(ch, idB, ({ baseFactor }) => baseFactor * 0.5, { priority: 30 });
+  registerRule(ch, idSkip, () => undefined, { priority: 25 });
+  registerRule(ch, idA, ({ baseFactor }) => Math.max(baseFactor, 2), { priority: 20 });
+  try {
+    assert.equal(chainRuleNumber(ch, {}, 1), 1); // 1 -> max(1,2)=2 -> 2*0.5=1
+    assert.equal(chainRuleNumber(ch, {}, 4), 2); // 4 -> max(4,2)=4 -> 4*0.5=2
+  } finally {
+    unregisterRule(ch, idA);
+    unregisterRule(ch, idSkip);
+    unregisterRule(ch, idB);
+  }
+
+  // 2. FLAT_STAT_BONUS feeds effectiveMaxHpOf + previewTurnOrder speed tiebreak
+  const idStat = 'test_m4e:flatStatBonus';
+  registerRule(RULE_CHANNELS.FLAT_STAT_BONUS, idStat, ({ fighter }) => (fighter?.traitState?._testFlatBonus ?? 0));
+  try {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 301,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 200 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 300, def: 300, spAtk: 300, spDef: 300, spd: 220 } }),
+      ],
+    }, mini);
+    assert.equal(effectiveMaxHpOf(s.fighters[0]), 1000);
+    assert.equal(previewTurnOrder(s, [1001, 1001], mini).first, 1);
+    s.fighters[0].traitState = { _testFlatBonus: 40 };
+    assert.equal(effectiveMaxHpOf(s.fighters[0]), 1040);
+    assert.equal(previewTurnOrder(s, [1001, 1001], mini).first, 0);
+  } finally {
+    unregisterRule(RULE_CHANNELS.FLAT_STAT_BONUS, idStat);
+  }
+
+  // 3. BLOCKS_KO_EFFECTS dual-query contract: attacker curse blocks defender death-KO, never attacker-self KO trigger
+  const attacker = { hp: 500, traitState: { bailuoCursePierce: true } };
+  const defender = { hp: 0, traitState: {} };
+  assert.equal(queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: defender, attacker, state: { boss: 0 } }), true);
+  assert.equal(queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: attacker }), false);
 });
