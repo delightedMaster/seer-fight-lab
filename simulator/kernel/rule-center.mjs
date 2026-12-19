@@ -205,6 +205,24 @@ export const RULE_CHANNELS = Object.freeze({
   MAX_TYPE_MULTIPLIER: 'maxTypeMultiplier',
   /** Synchronous hook fired when a fighter receives lethal damage (including treat-as-lethal hits). */
   ON_LETHAL_DAMAGE_MARK: 'onLethalDamageMark',
+  /** Guards preventing a fighter's round effects from being cleared. */
+  BLOCKS_CLEAR_ROUND: 'blocksClearRound',
+  /** Pre-hit defender power-threshold interceptor returning `{ slept?: boolean, blocked?: boolean }`. */
+  ON_DEFENDER_POWER_THRESHOLD: 'onDefenderPowerThreshold',
+  /** Synchronous attacker pre-strike modifier running on Category 1/2 hits before `power` hook. */
+  ON_BEFORE_ATTACK_STRIKE: 'onBeforeAttackStrike',
+  /** Returns true when defender's aura disables opponent attack-skill hit effects. */
+  DISABLES_FOE_ATTACK_HIT_EFFECTS: 'disablesFoeAttackHitEffects',
+  /** Returns true when defender's soul/aura blocks active toxic characteristics (e.g. 颤栗/静电). */
+  BLOCKS_ACTIVE_TOXIC_STATUS: 'blocksActiveToxicStatus',
+  /** Synchronous skill-hit hook running after hit/base-damage check and before `skillEffect`/`afterAttack`. */
+  ON_SKILL_HIT: 'onSkillHit',
+  /** Synchronous post-attack damage-mark resolver running after `afterAttack` on resolved attacks while defender lives. */
+  ON_POST_ATTACK_DAMAGE_MARK: 'onPostAttackDamageMark',
+  /** Synchronous pre-cast skill observation hook (`phase`: 'preNegation' | 'postNegation'). */
+  ON_PRE_CAST_OBSERVE: 'onPreCastObserve',
+  /** Additive outgoing pink (fixed/percent) damage amplification percentage (`queryRuleSum`). */
+  PINK_OUTGOING_AMP_PCT: 'pinkOutgoingAmpPct',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
@@ -277,7 +295,7 @@ export function queryRuleFirst(channel, query) {
   if (!list || list.length === 0) return undefined;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn(query);
-    if (val !== undefined && val !== null) return val;
+    if (val !== undefined && val !== null && val !== false) return val;
   }
   return undefined;
 }

@@ -17,7 +17,7 @@ import {
   previewTurnOrder,
 } from '../../engine.mjs';
 import { loadData, defaultDataRoot } from '../../data.mjs';
-import { setXieyanForm } from '../../traits/meta-ops-b9b.mjs';
+import { setXieyanForm } from '../../spirits/4554-xieyan.mjs';
 import { PRIMITIVES, traitBlocks } from '../../traits/index.mjs';
 import { applyOutgoingAmp, applyTypedSoulDamage } from '../../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../../effects/spec-op-handlers.mjs';
@@ -338,7 +338,7 @@ test('EventCenter: live stepBattle delivers all BATTLE_EVENTS cleanly without po
 test('SoulCompilerRegistry: lists glory + meta-batch1..14 and supports dynamic Batch 15+ registration', () => {
   const registered = listSoulCompilers();
   assert.equal(registered[0], 'glory');
-  for (const i of [9, 10, 11, 12, 14]) {
+  for (const i of [10, 11, 12, 14]) {
     assert.ok(registered.includes(`meta-batch${i}`), `Missing meta-batch${i} in ${JSON.stringify(registered)}`);
   }
 
@@ -436,9 +436,9 @@ test('Priority & RuleCenter regressions: IGNORE_FOE_PRIORITY (SE #2142), preview
 test('T1 migration: SpecOpRegistry, self-registered compilers/rules/onLeave, and SE #1647/#1885 DamageResult barrier vs immunity', () => {
   // 1. Self-registered soul compilers preserve exact remaining Batch deterministic priority order, followed by spirit plugins
   const compilers = listSoulCompilers();
-  assert.deepEqual(compilers.slice(0, 6), [
+  assert.deepEqual(compilers.slice(0, 5), [
     'glory',
-    'meta-batch9', 'meta-batch10', 'meta-batch11',
+    'meta-batch10', 'meta-batch11',
     'meta-batch12', 'meta-batch14',
   ]);
   assert.ok(compilers.includes('spirit:3788:soul'));

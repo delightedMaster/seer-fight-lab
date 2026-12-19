@@ -34,8 +34,6 @@ import { applyStageDeltaAll } from './kernel/stage-pipeline.mjs';
 import { reconcileObservedStageRoll } from './kernel/observed-reconcile.mjs';
 import { engineStatusFromClient } from './statuses.mjs';
 import { putStatus, rollStatusChance } from './effects/conditional-status.mjs';
-import { sorenClampFoeStages } from './traits/meta-ops-b9a.mjs';
-import { sateOnUseAttack, sateObserveFoeSkill } from './traits/meta-ops-b9b.mjs';
 import { puniConsumeElemNullFoe } from './traits/meta-ops-b10a.mjs';
 import { leonidaTrySundialNullify, gelaoruiOnFoeSkillTrigger } from './traits/meta-ops-b10b.mjs';
 import {
@@ -147,12 +145,9 @@ export function runFoeSkillNegationHooks({
     turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio,
   });
   const foeCtx = (withData = true) => makeCtx(target, self, foeExtra(), withData);
-  // 3414 索伦森：对手出手前检查能力等级压制（6 节点之一）
-  sorenClampFoeStages(target, self, state, log);
-  // 4354 萨特：对手使用技能时观测类型（同类型立刻获1次免控 / 不同类型战阶末获黯穹之尘）
-  sateObserveFoeSkill(target, self, move, state, foeCtx(true));
-  // 4354 萨特：持有黯穹之尘使用攻击技能时恢复全技能 2 点 PP（Miss 亦触发）
-  sateOnUseAttack(self, move, log);
+  runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
+    phase: 'preNegation', state, self, target, move, log, foeCtx,
+  });
   if (!negated && target.traits?.length) {
     const lock = foeCtx(false);
     emit('beforeFoeSkill', lock, target.traits);
@@ -175,16 +170,9 @@ export function runFoeSkillNegationHooks({
   if (!negated && target.hp > 0 && self.hp > 0) {
     gelaoruiOnFoeSkillTrigger(self, move, target, foeCtx(true));
   }
-  // 3414 索伦森登场消强附带：令对手下 1 次属性技能无效（非回合类次数效果）
-  if (!negated && Number(move.Category) === 4) {
-    const sorenBlockFx = (target.effects || []).find(e => !e.delay && e.spec?.op === 'sorenBlockFoeStatus' && (e.hits == null || e.hits > 0));
-    if (sorenBlockFx) {
-      sorenBlockFx.hits -= 1;
-      if (sorenBlockFx.hits <= 0) target.effects = target.effects.filter(e => e !== sorenBlockFx);
-      negated = true;
-      log(`${target.name} 登场魂印封属生效，令 ${self.name} 本次属性技能无效`);
-    }
-  }
+  runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
+    phase: 'postNegation', state, self, target, move, negated, log, foeCtx,
+  });
   return { negated };
 }
 

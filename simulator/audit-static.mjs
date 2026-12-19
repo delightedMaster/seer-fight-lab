@@ -272,7 +272,6 @@ export function runStaticAudit() {
     'effects/meta-batch10b.mjs': 6,
     'effects/meta-batch1b.mjs': 1,
     'effects/meta-batch4b.mjs': 2,
-    'effects/spec-op-handlers.mjs': 1,
   });
   const monsterIdHardcodeViolations = [];
   const monsterIdRe = /\.monsterId\s*[!=]==?\s*\d+/g;

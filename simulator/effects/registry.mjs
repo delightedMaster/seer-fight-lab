@@ -1842,6 +1842,7 @@ export function procTurnEndEffects(fighter, ctx) {
     if (activeTurn(effect) && effect.spec?.op === 'turnEndReflectDown') {
       const vec = GAME_STAT_KEYS.map(k => (fighter.stages[k] < 0 ? fighter.stages[k] : 0));
       if (vec.some(v => v < 0)) {
+        // 实机核验（match_20261212_131606_07 T4）：对手免弱（如 4500 SE#1992）时自身弱化依然先解除，再尝试反馈对手
         clearStageSign(fighter, 'down');
         applyStageVector(ctx, ctx.target, vec);
         ctx.log(`${fighter.name} 回合结束解除并反馈了自身能力下降状态`);
