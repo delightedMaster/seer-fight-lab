@@ -27,7 +27,7 @@ import {
 } from './effects/spec-op-handlers.mjs';
 import { emit, endTraitTurn } from './traits/index.mjs';
 import { clearRegisteredTurnState } from './traits/spirit-helpers.mjs';
-import { RULE_CHANNELS, queryRuleAny, runRuleHooks } from './kernel/rule-center.mjs';
+import { RULE_CHANNELS, queryRuleAny, runRuleHooks, hasRuleListeners } from './kernel/rule-center.mjs';
 import { BATTLE_EVENTS, emitBattleEvent, drainBattleEvents } from './kernel/event-center.mjs';
 import { SPEC_OP_PHASES, runRegisteredSpecOpsForPhase } from './kernel/spec-op-registry.mjs';
 import { applyStageDeltaAll } from './kernel/stage-pipeline.mjs';
@@ -211,7 +211,7 @@ export function runActionSkillAuraPhase({
   self, target, move, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx,
 }) {
   self._actionSkillGateIds = new Set();
-  if (hasSkillAura(self)) {
+  if (hasSkillAura(self) || hasRuleListeners(RULE_CHANNELS.ON_PRE_SKILL_AURA)) {
     procSkillAuras(self, makeCtx(self, target, {
       turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio,
     }, true));

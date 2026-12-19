@@ -3,6 +3,9 @@
 // Streak counting reuses effect 9's moveStreak (bumped on 'onUse', read after the attack or in the power hook).
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 import {stagedStatOf, applyOutgoingAmp, GAME_STAT_KEYS} from './ops.mjs';
+import {registerStayStateKeys} from '../traits/spirit-helpers.mjs';
+
+registerStayStateKeys(['se1163:uses']);
 
 export const DAMAGE_SHAPES = {
   428: 'n', 990: 'n', 422: 'p', 534: '', 943: 'p', 459: 'p', 593: 'bsp', 455: 'fn', 774: 'f', 728: 'f',
@@ -66,12 +69,31 @@ export function buildConditionalDamage(h, k) {
     1155: ['pink', (c, a, n) => c.self.maxHp * ramp(a, n) / 100],
     411: ['pink', (c, a, n) => c.target.hp * ramp(a, n) / 100],
     1072: ['pink', (c, a, n) => c.self.hp * ramp(a, n) / 100],
-    1163: ['pink', (c, a, n) => (stagedStatOf(c.self, 'spAtk') + stagedStatOf(c.self, 'spd')) * ramp(a, n) / 100],
     429: ['fixed', (c, a, n) => ramp(a, n)],
     497: ['fixed', (c, a, n) => ramp(a, n) * (foeCounter(c) ? 2 : 1)],
   };
 
   const defs = new Map();
+  // SE#1163: 累计在场使用次数（切招不重置，离场通过 stay 清理），按纯面板特攻+速度之和的百分比于技效时点造粉伤
+  defs.set(1163, {
+    hooks: ['onUse', 'skillEffect'],
+    apply(c, a) {
+      c.self.traitState ??= {};
+      const key = 'se1163:uses';
+      if (c.hook === 'onUse') {
+        const rec = c.self.traitState[key] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+        rec.n = (rec.n ?? 0) + 1;
+        c.self.traitState[key] = rec;
+        return true;
+      }
+      const uses = Math.max(1, c.self.traitState[key]?.n ?? 1);
+      const panelSum = (c.self.stats?.spAtk ?? 0) + (c.self.stats?.spd ?? 0);
+      const amt = panelSum * ramp(a, uses) / 100;
+      const n = h.applyPink(c, c.target, amt);
+      c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
+      return n > 0;
+    },
+  });
   for (const [idText, [cond, act]] of Object.entries(AFTER)) {
     const id = Number(idText);
     defs.set(id, {hooks: [id === 990 ? 'skillEffect' : 'afterAttack'], apply(c, a) { return cond(c, a) && act(c, a); }});

@@ -23,11 +23,10 @@ import {runFixedAura} from './conditional-damage.mjs';
 import {runStageSpec} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
-import {lianzhuLayers, applyStarEmperorBlessings, triggerTaoBenchLianzhu} from './meta-batch3b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
-import {RULE_CHANNELS, runRuleHooks} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
 import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
 import {isSishaGuilingActive} from '../traits/meta-ops-b11a.mjs';
 
@@ -41,7 +40,7 @@ function reg(id, def) {
 function skillHealBlocked(fighter, ctx = null) {
   if (isSishaGuilingActive(ctx?.state)) return true;
   if ((fighter.effects || []).some(effect => (effect.spec?.op === 'healBlock' || effect.spec?.op === 'healBlockPunish' || (effect.spec?.op === 'healReduce' && (effect.spec.pct ?? 0) >= 100)) && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
-  if ((ctx?.state?.boss ?? 0) === 0 && lianzhuLayers(fighter) > 0 && ctx?.state?.fighters?.some(f => f && f !== fighter && f.hp > 0 && f.monsterId === 4950)) return true;
+  if (queryRuleAny(RULE_CHANNELS.BLOCKS_SKILL_HEAL, { fighter, ctx })) return true;
   return false;
 }
 
@@ -1587,8 +1586,6 @@ export function procDealtAuras(fighter, ctx) {
 }
 
 export function hasSkillAura(fighter) {
-  if (fighter?.traitState?.['dihuang:starEmperorJoined']?.a === 1) return true;
-  if (fighter?.monsterId === 4950) return true;
   return (fighter.effects || []).some(effect => (effect.gate === 'skill' || effect.spec?.op === 'customSkillAura') && activeTurn(effect));
 }
 
@@ -1645,30 +1642,7 @@ export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
     }
   }
   if (phase !== 'preSkill') return;
-  // 帝皇之戎 (4950) 2584 瀚宇星皇支援：常驻星皇之佑（幂等补齐）；行动后星皇之赐（1/8×2=1/4）在 4950 拥有魂印时由 dihuangAfterSkill 统一结算，此处仅作无魂印兜底防双倍回血
-  if (fighter.hp > 0 && fighter.traitState?.['dihuang:starEmperorJoined']?.a === 1) {
-    applyStarEmperorBlessings(fighter, null);
-    if (!(fighter.monsterId === 4950 && fighter.traits?.length)) {
-      const frac = fighter.monsterId === 4950 ? 4 : 8;
-      const g = skillHeal(ctx, fighter, Math.floor(fighter.maxHp / frac));
-      if (g > 0) ctx.log(`${fighter.name} 触发「星皇之赐」（瀚宇星皇支援），恢复 ${g} 点体力`);
-    }
-  }
-  // 帝皇之戎 (4950) 连诛 (ED 578)：拥有魂印时由 dihuangAfterAttack 统一结算场下 1/8 真伤，此处仅作无魂印兜底防双倍扣血
-  if (fighter.monsterId === 4950 && !fighter.traits?.length && fighter.hp > 0 && [1, 2].includes(Number(ctx.move?.Category)) && ctx.state?.teams) {
-    const foeSide = ctx.state.fighters?.indexOf(ctx.target) ?? -1;
-    if (foeSide >= 0) {
-      const act = ctx.state.active?.[foeSide];
-      for (let k = 0; k < ctx.state.teams[foeSide].length; k++) {
-        const m = ctx.state.teams[foeSide][k];
-        if (k !== act && m.hp > 0 && lianzhuLayers(m) > 0) {
-          const dmg = Math.max(1, Math.floor(m.maxHp / 8));
-          m.hp = Math.max(0, m.hp - dmg);
-          ctx.log(`${m.name}（场下·连诛）受到 ${fighter.name} 攻击波及，承受 ${dmg} 点真实伤害`);
-        }
-      }
-    }
-  }
+  runRuleHooks(RULE_CHANNELS.ON_PRE_SKILL_AURA, { fighter, ctx, skillHeal });
 }
 
 export function procOnUse(effects, ctx) {
@@ -1839,10 +1813,6 @@ export function procTurnEndEffects(fighter, ctx) {
   if (!fighter?.effects?.length) return;
   for (const effect of [...fighter.effects]) {
     if (fighter.hp <= 0 || ctx.target.hp <= 0) break;
-    if (activeTurn(effect) && effect.spec?.op === 'dihuangTao') {
-      triggerTaoBenchLianzhu(ctx.state, fighter, ctx.log);
-      continue;
-    }
     if (activeTurn(effect) && effect.spec?.op === 'chenlvTurnEnd') {
       fighter.effects = fighter.effects.filter(e => e !== effect);
       const gainMark = fighter.traitState?.['leiyi:chenlvGain'];

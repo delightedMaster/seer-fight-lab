@@ -27,7 +27,8 @@ import {
 import {STATUS_DEFS} from '../simulator/statuses.mjs';
 import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
 import {leiyiAwakenedOverrides} from '../simulator/spirits/4946-leiyi.mjs';
-import {hasBafangZhenwudi, isDuelImmobilized} from '../simulator/traits/meta-ops-b4b.mjs';
+import {hasBafangZhenwudi} from '../simulator/spirits/4995-xuanwu.mjs';
+import {isDuelImmobilized} from '../simulator/spirits/4911-aiouliya.mjs';
 import {isWuweiSoul} from '../simulator/traits/meta-ops-b8.mjs';
 import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';

@@ -10,24 +10,12 @@ import {takeFoeUp} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
 
 export const META_BATCH3B_SHAPES = {
-  // 帝皇之戎 (4950)
+  // 共享 SE（原 4950 批次；专属 1343/1616/2580..2589 已迁至 spirits/4950-dihuangzhirong.mjs）
   663: 'tcD',
   1054: 'D',
   1207: 'tn',
-  1343: 'n',
-  1616: '',
   1647: 'tffn',
   2533: 'cDn',
-  2580: 't',
-  2581: 'nn',
-  2582: '',
-  2583: '',
-  2584: '',
-  2585: 'tnn',
-  2586: 'np',
-  2587: 'nt',
-  2588: 'pnpp',
-  2589: '',
   // 共享 SE（原 4000 批次；专属 SE 已迁至 spirits/4000-weiershi.mjs）
   1767: '',
   1892: 'tnfn',
@@ -57,81 +45,13 @@ function ensureSideState(state, side) {
   return state.sideState[side];
 }
 
-// 帝皇之戎 主位：0 = 帝皇之钺 (攻击主位), 1 = 帝皇之御 (防御/速度主位)
-export function dihuangRole(f) {
-  return f?.traitState?.['dihuang:role']?.n === 1 ? 1 : 0;
-}
-export function hasTao(f) {
-  return (f?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'dihuangTao');
-}
-export function lianzhuLayers(f) {
-  return Math.max(0, f?.traitState?.['counter:lianzhu']?.n ?? 0);
-}
-export function gainLianzhu(target, delta = 1, log = null) {
-  if (!target || !(delta > 0)) return 0;
-  const st = ensureTs(target);
-  const rec = st['counter:lianzhu'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-  rec.n += delta;
-  st['counter:lianzhu'] = rec;
-  log?.(`${target.name} 获得 ${delta} 层「连诛」（当前 ${rec.n} 层）`);
-  return rec.n;
-}
 export function isOffFieldTargetBlocked(state) {
   return (state?.fighters || []).some(
     f => f && f.hp > 0 && (f.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'blockOffFieldTarget'),
   );
 }
-/** 讨 (ED 577): 当持有「讨」的在场精灵成为己方场下精灵的效果目标时，该场下精灵获得 1 层「连诛」。 */
-export function notifyBenchTargetedActive(state, benchFighter, activeTarget, log = null) {
-  if (!benchFighter || !activeTarget || benchFighter === activeTarget) return 0;
-  if (!hasTao(activeTarget)) return 0;
-  if (isOffFieldTargetBlocked(state)) return 0;
-  return gainLianzhu(benchFighter, 1, log);
-}
-/** 回合末检查持有「讨」的在场精灵是否正受己方场下被动支援（星执者/瀚宇星皇/混沌地王封邪之嶂/圣光灵神SP/显式标记），为对应场下精灵附加 1 层连诛。 */
-export function triggerTaoBenchLianzhu(state, activeVictim, log = null) {
-  if (!state?.teams || !activeVictim || !hasTao(activeVictim) || isOffFieldTargetBlocked(state)) return 0;
-  const side = state.fighters?.indexOf(activeVictim) ?? -1;
-  if (side < 0) return 0;
-  const act = state.active?.[side];
-  const ss = state.sideState?.[side];
-  let granted = 0;
-  for (let k = 0; k < state.teams[side].length; k++) {
-    if (k === act) continue;
-    const m = state.teams[side][k];
-    if (!m) continue;
-    const targetsActive = (m.monsterId === 4643 && ss?.starKeeper?.active && (ss.starKeeper.energy ?? 0) > 0)
-      || (m.hp > 0 && m.monsterId === 3291)
-      || (m.hp > 0 && m.monsterId === 3516 && (m.traitState?.['counter:fengxie']?.n ?? 0) > 0)
-      || (m.hp > 0 && m.monsterId === 13311)
-      || (m.hp > 0 && m._targetedActiveRound === (state.round ?? 0));
-    if (targetsActive) {
-      gainLianzhu(m, 1, log);
-      granted += 1;
-    }
-  }
-  return granted;
-}
-/** 2584 瀚宇星皇支援：挂载常驻「星皇之佑」（免疫异常与能力下降，受帝皇之戎魂印保护回合不减）。 */
-export function applyStarEmperorBlessings(fighter, log = null) {
-  if (!fighter || fighter.hp <= 0) return false;
-  fighter.effects ??= [];
-  if (!fighter.effects.some(e => e.id === 48 && e.turns == null && e.origin === 'soul')) {
-    fighter.effects.push({
-      id: 48, kind: 'round', turns: null, hits: null, shield: null, bind: 'self', origin: 'soul',
-    });
-  }
-  if (!fighter.effects.some(e => e.spec?.op === 'statDownImmune' && e.turns == null)) {
-    fighter.effects.push({
-      id: 47, kind: 'turn', turns: null, hits: null, shield: null, bind: 'self', origin: 'soul',
-      spec: {op: 'statDownImmune'},
-    });
-  }
-  log?.(`${fighter.name} 获得「星皇之佑」（免疫异常与能力下降）`);
-  return true;
-}
 
-// 万霆神律·雷伊 雷辰 / 辰律 / 觉醒辅助与专属 SE (2571/2572/2573/2591) 已完整迁至 spirits/4946-leiyi.mjs
+// 帝皇之戎 (4950) 与 万霆神律·雷伊 (4946) 专属辅助及 SE 已迁至 simulator/spirits/
 
 function reverseSelfStatDown(c) {
   const { changed: flipped } = reverseStatDowns(c, c.self, { respectLock: true });
@@ -146,7 +66,7 @@ export function buildMetaBatch3B(h) {
   const pow = apply => ({hooks: ['power'], apply});
 
   return {
-    // =================== 帝皇之戎 (4950) ===================
+    // =================== 共享 SE（原 4950 批次；专属已迁至 spirits/4950-dihuangzhirong.mjs） ===================
     663: after((c, a) => {
       h.grantTurn(c.self, 663, a[0], {spec: {op: 'onFoeAttackStatus', chance: a[1], statusIdx: a[2]}});
     }),
@@ -169,15 +89,6 @@ export function buildMetaBatch3B(h) {
         c.log(`${c.self.name} 双倍吸取强化成功，${c.target.name} 下 ${a[0]} 回合先制-${a[1]}`);
       }
     }),
-    1343: {hooks: ['skillEffect'], apply(c, a) {
-      const res = c.clearRound(c.target);
-      if (!res.blocked && res.cleared > 0) {
-        h.grantTurn(c.self, 1343, null, {hits: a[0], spec: {op: 'convertAttackDamage'}});
-      }
-    }},
-    1616: out((c) => {
-      if ((c.rawFactor ?? 1) > 1) c.forceStab = true;
-    }),
     1647: after((c, a) => {
       h.grantTurn(c.self, 1647, a[0], {
         spec: {op: 'customSkillAura', kind: 'drainOrTrue', frac: a[1], thresh: a[2], trueDmg: a[3]},
@@ -189,102 +100,6 @@ export function buildMetaBatch3B(h) {
       for (const sl of c.self.moves || []) if ((sl.maxPp ?? 0) > sl.pp) sl.pp = Math.min(sl.maxPp, sl.pp + a[2]);
       c.log(`${c.self.name} 异常未触发，全技能恢复 ${a[2]} 点 PP`);
     }),
-    2580: after((c, a) => {
-      let ok = false;
-      if (dihuangRole(c.self) === 0) {
-        if (clearStatuses(c.self, c).length > 0) ok = true;
-      } else {
-        if (clearFoeStatUps(c, c.target).changed) ok = true;
-      }
-      if (ok && c.target.hp > 0) {
-        h.grantTurn(c.target, 2580, a[0], {spec: {op: 'switchBlock'}});
-        c.log(`${c.self.name} 触发成功，${c.target.name} ${a[0]} 回合内无法主动切换精灵`);
-      }
-    }),
-    2581: after((c, a) => {
-      const st = ensureTs(c.self);
-      const prevRec = st['dihuang:role'];
-      const prevRole = dihuangRole(c.self);
-      const subEmpty = st['dihuang:subDead']?.a === 1;
-      const nextRole = subEmpty ? prevRole : (prevRole === 0 ? 1 : 0);
-      const bonus = prevRec?.p ?? 0;
-      if (!subEmpty && bonus > 0) {
-        if (prevRole === 0) {
-          c.self.stats.atk = Math.max(1, (c.self.stats.atk ?? 0) - bonus);
-          c.self.stats.spd = (c.self.stats.spd ?? 0) + bonus;
-        } else {
-          c.self.stats.spd = Math.max(1, (c.self.stats.spd ?? 0) - bonus);
-          c.self.stats.atk = (c.self.stats.atk ?? 0) + bonus;
-        }
-      }
-      st['dihuang:role'] = {k: 'counter', a: 1, p: bonus, l: 0, b: 0, e: 0, n: nextRole};
-      const altType = nextRole === 0 ? 78 : 74; // 圣灵 战斗(78) / 战斗 自然(74)
-      const hits = nextRole === 0 ? a[0] : a[1];
-      h.grantTurn(c.self, 2581, null, {hits, spec: {op: 'bestAltType', types: [altType]}});
-      if (!subEmpty) c.log(`${c.self.name} 切换主位为「${nextRole === 0 ? '帝皇之钺' : '帝皇之御'}」`);
-    }),
-    2582: after(() => {}), // handled by canUseMoveSlot (exempt from PP check)
-    2583: after((c) => {
-      const marked = hasTao(c.target) || lianzhuLayers(c.target) > 0;
-      if (dihuangRole(c.self) === 0) {
-        h.grantTurn(c.target, 2583, marked ? 2 : 1, {spec: {op: 'blockStatus', chance: 100}});
-      } else {
-        putStatus(c, 'foe', marked ? 17 : 6, 1); // 瘫痪(17) or 疲惫(6)
-      }
-    }),
-    2584: after((c) => {
-      if (!(c.targetHpBefore > 0 && c.target.hp <= 0)) return false;
-      const side = c.side ?? c.state?.fighters?.indexOf(c.self) ?? -1;
-      const team = side >= 0 ? c.state?.teams?.[side] : null;
-      const alreadyHas = (team && team.some(m => m.monsterId === 3291))
-        || c.self.traitState?.['dihuang:starEmperorJoined']?.a === 1;
-      if (alreadyHas) return false;
-      ensureTs(c.self)['dihuang:starEmperorJoined'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
-      if (side >= 0 && c.state) {
-        ensureSideState(c.state, side).starEmperorJoined = true;
-      }
-      applyStarEmperorBlessings(c.self, c.log);
-      c.log(`${c.self.name} 击败对手，将「瀚宇星皇」作为额外精灵加入己方背包（触发星皇之赐×2与常驻星皇之佑）`);
-      return true;
-    }),
-    2585: after((c, a) => {
-      if (hasTao(c.target)) c.grantAttackImmune(c.self, {turns: a[0]});
-      if (lianzhuLayers(c.target) > 0) {
-        c.grantAttackImmune(c.self, {hits: a[1]});
-        grantImmuneStatusCharges(h, c, c.self, 2585, a[2]);
-      }
-    }),
-    2586: after((c, a) => {
-      h.grantTurn(c.self, 2586, null, {hits: a[0], spec: {op: 'ignoreReduce', pct: a[1]}});
-    }),
-    2587: after((c, a) => {
-      const cnt = c.target.statuses?.length ?? 0;
-      if (cnt > 0) {
-        clearStatuses(c.target, c);
-        const turns = Math.min(4, Math.floor(cnt / Math.max(1, a[0])) * a[1]);
-        if (turns > 0) putStatus(c, 'foe', 6, turns); // 无法行动 -> 疲惫
-      }
-    }),
-    2588: out((c, a) => {
-      if (c.movedFirst) {
-        const entries = Math.max(0, (c.self.traitState?.['dihuang:entries']?.n ?? 1) - 1);
-        const pct = Math.max(a[3], a[0] - Math.floor(entries / Math.max(1, a[1])) * a[2]);
-        applyOutgoingAmp(c, pct, {extra: false});
-      }
-    }),
-    2589: {
-      hooks: ['outgoing', 'afterAttack'],
-      apply(c) {
-        if (c.hook === 'outgoing') {
-          if (dihuangRole(c.self) === 1) c.computeLimitZero = true;
-        } else if (c.hook === 'afterAttack') {
-          if (dihuangRole(c.self) === 0 && c.dealt > 0 && c.self.hp > 0) {
-            const g = h.skillHeal(c, c.self, c.dealt);
-            if (g > 0) c.log(`${c.self.name}（帝皇之钺）将攻击伤害额外恢复 ${g} 点体力`);
-          }
-        }
-      },
-    },
 
     // =================== 共享 SE（原 4000 批次；专属已迁至 spirits/4000-weiershi.mjs） ===================
     1767: out((c) => { c.invertFoeUp = true; }),

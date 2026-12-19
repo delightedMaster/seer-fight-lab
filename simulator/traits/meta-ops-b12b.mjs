@@ -1356,3 +1356,5 @@ registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b12b:gelaonsiFoeStatus',
   ({ fighter, move }) => gelaonsiFoeStatusPriorityDelta(fighter, move), { priority: 20 });
 registerRule(RULE_CHANNELS.STATUS_REWRITE, 'b12b:gelaonsiStatusRewrite',
   (rw) => gelaonsiRewriteIncomingStatus(rw), { priority: 20 });
+registerRule(RULE_CHANNELS.ON_INSTANT_KILL_DEFEAT, 'b12b:liumengInstantKillDefeat',
+  ({ state, tgtSide, attacker, log }) => liumengOnInstantKillDefeat(state, tgtSide, attacker, log), { priority: 20 });

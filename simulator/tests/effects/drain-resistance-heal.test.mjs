@@ -75,13 +75,13 @@ test('DS-001 (4797): 魂印回合末吃 200 月亮走 percent 通道（吃百分
   sFix = stepBattle(sFix, [WAIT, WAIT], data);
   assert.equal(2000 - sFix.fighters[1].hp, 200, '200 eat-moon damage must NOT be reduced by fixedPct');
 
-  // 3) Full-HP DS-001 heals 0 -> deals 0 eat-moon damage
+  // 3) Full-HP DS-001 (S3-2, 实机 T202315 T11/T12): 满血触发第5档仍造成 200 百分比伤害（不以 g > 0 门控）
   let sFull = createBattle({
     seed: 10, mode: 'experimental',
     fighters: [ds, foeBase],
   }, data);
   sFull = stepBattle(sFull, [WAIT, WAIT], data);
-  assert.equal(sFull.fighters[1].hp, 2000, 'full-HP DS-001 eat-moon deals 0 damage');
+  assert.equal(sFull.fighters[1].hp, 1800, 'full-HP DS-001 tier-5 still deals 200 percent damage');
 });
 
 test('drainFrom + 通用魂印 drain 原语 + SE 1226/955/1189/1362/1613/1903/2477/emperorDrain 均受抗性制约且回血不受抗性削减', () => {

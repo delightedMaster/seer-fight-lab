@@ -10,8 +10,6 @@ import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTyp
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
-import {hasShiyanNoImmune} from './traits/meta-ops-b7a.mjs';
-import {hasBafangZhenwudi} from './traits/meta-ops-b4b.mjs';
 import {sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
 import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
@@ -204,7 +202,7 @@ export function runAttackDamagePipeline({
   damage,
 }) {
   const traces = {};
-  if (!(baseAmount > 0) && !(strike.counterRewriteAmount > 0)) {
+  if (!(baseAmount > 0) && !(strike.counterRewriteAmount > 0) && !(strike.preReduceFloor > 0)) {
     return {amount: 0, rawDamage: 0, preShieldAmount: 0, shieldAbsorbed: 0, blocked: false, blockedAmount: 0, convertedToHeal: 0, canReflect: false, critReflected: 0, capPinkReflected: 0, phases: traces};
   }
 
@@ -476,14 +474,10 @@ export function runAttackDamagePipeline({
   let blockedAmount = 0;
   let convertedToHeal = 0;
   const suppressed = Boolean(strike.damageSuppress);
-  const blockDisabled = suppressed || hasShiyanNoImmune(target);
+  const blockDisabled = suppressed || queryRuleAny(RULE_CHANNELS.BLOCKS_IMMUNE_GAIN, { fighter: target });
   if (!blockDisabled) {
     const preBlock = amount;
-    if (hasBafangZhenwudi(target) && amount > 0) {
-      amount = 0;
-      blocked = true;
-      log(`${target.name} 处于「八方真武帝」，免疫了本次攻击伤害`);
-    } else if (strike.critHit && hasCritImmuneReflectDirect(target) && amount > 0) {
+    if (strike.critHit && hasCritImmuneReflectDirect(target) && amount > 0) {
       applyCritImmuneReflectDirect(target, self, amount, state, log);
       amount = 0;
       blocked = true;

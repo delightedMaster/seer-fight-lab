@@ -17,6 +17,7 @@
  *   - 2169: 若记录异常为控制类全属性 +{0}*2，否则全属性 +{0} 且 {1} 回合全属性不低于当前值 (lockStatUp) (from meta-batch2b.mjs)
  */
 import {
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
 } from '../kernel/index.mjs';
@@ -109,6 +110,40 @@ export const beliante4643 = defineSpirit({
   families: ['meta-beliante-1844'],
   assumptions: [BELIANTE_1844_ASSUMPTION],
   compilerPriority: 200,
+
+  rules: {
+    // 队友阵亡（非蓓丽安特自身）为星执者补充 300 点能量
+    [RULE_CHANNELS.ON_KO_TEAM_EFFECT]: {
+      priority: 30,
+      fn({ phase, state, fighter, koSide, log }) {
+        if (phase !== 'preDeath' || koSide < 0 || !fighter || fighter.monsterId === 4643) return false;
+        const sk = state?.sideState?.[koSide]?.starKeeper;
+        if (!sk?.active) return false;
+        sk.energy += 300;
+        log?.(`${fighter.name} 阵亡，星执者获得 300 点能量（当前 ${sk.energy}）`);
+        return true;
+      },
+    },
+    // S5 星执者使用技能后真伤：提升至 finally 使用级，miss/被无效仍结算
+    [RULE_CHANNELS.ON_SKILL_USED_FINALLY]: {
+      priority: 30,
+      fn({ state, self, target, side, damage, log }) {
+        const sk = state?.sideState?.[side]?.starKeeper;
+        if (!sk?.active || !(sk.energy > 0) || !self || self.hp <= 0 || !target || target.hp <= 0) return false;
+        const spend = Math.min(sk.energy, Math.max(150, Math.floor(sk.energy * 0.15)));
+        sk.energy -= spend;
+        const td = damage(target, spend, { channel: 'trueDamage', source: self });
+        log?.(`星执者消耗 ${spend} 点能量，对 ${target.name} 造成 ${td} 点真实伤害（剩余能量 ${sk.energy}）`);
+        if (sk.energy <= 0) {
+          sk.active = false;
+          delete sk.recordedStatusId;
+          delete self._starConvertStatus;
+          log?.('星执者能量耗尽消失');
+        }
+        return true;
+      },
+    },
+  },
 
   primitives: {
     // =================== 蓓丽安特 (1844) ===================

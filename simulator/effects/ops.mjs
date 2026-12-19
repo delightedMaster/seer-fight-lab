@@ -4,7 +4,8 @@ import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
 import {createDamageResult} from '../damage-result.mjs';
 import {fighterSide as findFighterSide, effectiveMaxHpOf} from '../traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
+import {BATTLE_EVENTS, emitBattleEvent} from '../kernel/event-center.mjs';
 export {effectiveMaxHpOf};
 import {
   applyPinkOutgoingAmp,
@@ -513,6 +514,38 @@ export function applyTypedSoulDamage(ctx, target, baseAmount, typeId, label) {
   const dealt = ctx.damage(target, raw, {channel: 'attribute', source: ctx.self, moveType: typeId});
   ctx.log?.(`${ctx.self.name}「${label}」对 ${target.name} 造成 ${dealt} 点属性伤害（克制 ×${mult}）`);
   return dealt;
+}
+
+/**
+ * Query whether an instant-kill / `forceHpToZero` attempt against `target` is intercepted.
+ */
+export function interceptInstantKill(state, attacker, target, log) {
+  if (!target || target.hp <= 0) return true;
+  const tgtSide = findFighterSide(state, target);
+  return queryRuleAny(RULE_CHANNELS.IMMUNE_INSTANT_KILL, { state, attacker, target, tgtSide, log });
+}
+
+/**
+ * Unified instant-kill execution pipeline honoring `IMMUNE_INSTANT_KILL`,
+ * `ON_INSTANT_KILL_DEFEAT`, and `BATTLE_EVENTS.INSTANT_KILL_RESOLVED`.
+ */
+export function executeInstantKill(state, attacker, target, log, {syncTeamCountsFn = null, noteKoFn = null} = {}) {
+  if (!target || target.hp <= 0) return 0;
+  const tgtSide = findFighterSide(state, target);
+  if (interceptInstantKill(state, attacker, target, log)) {
+    emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker, target, origHp: target.hp, tgtSide, blocked: true });
+    return 0;
+  }
+  const origHp = target.hp;
+  target.hp = 0;
+  log?.(`${target.name} 被秒杀（体力归 0）`);
+  noteKoFn?.(target);
+  if ((state?.boss ?? 0) === 0 && tgtSide >= 0) {
+    runRuleHooks(RULE_CHANNELS.ON_INSTANT_KILL_DEFEAT, { state, tgtSide, attacker, target, log });
+  }
+  syncTeamCountsFn?.(state);
+  emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker, target, origHp, tgtSide, blocked: false });
+  return origHp;
 }
 
 

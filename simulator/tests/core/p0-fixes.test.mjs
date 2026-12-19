@@ -10,9 +10,9 @@ import {buildPeakFighterConfig} from '../../../rl/builds.mjs';
 import {soulOptions} from '../../souls/catalog.mjs';
 import {applyStatus, addWeaknessLayer, hasStatusImmunity, STATUS_DEFS, CLIENT_STATUS_NAMES, engineStatusFromClient, tickStatusDurations, setStatusAttemptObserver} from '../../statuses.mjs';
 import {keerhuode3432} from '../../spirits/3432-keerhuode.mjs';
-import {longyanIgnoresShield} from '../../traits/meta-ops-b7a.mjs';
+import {longyanIgnoresShield} from '../../spirits/4712-longyan.mjs';
 import {hasComputeLimit} from '../../spirits/4797-ds001.mjs';
-import {dihuangRole} from '../../effects/meta-batch3b.mjs';
+import {dihuangRole} from '../../spirits/4950-dihuangzhirong.mjs';
 import {hasDs001ResonanceMatch, isDs001ComputeLimited, effectiveCharacteristicChance} from '../../equipment/characteristics.mjs';
 
 describe('p0-engine-fixes', () => {
@@ -727,12 +727,12 @@ test('P0-1: 3740 怒涛·沧岚 (1932 & 1014) 战阶末受攻判盾免 vs 未受
     const opp = dummy({stats: {hp: 1500, atk: 300, def: 250, spAtk: 300, spDef: 250, spd: 200}});
     const b0 = createBattle({seed: 101, challenger: 0, fighters: [canglan, opp]}, data);
 
-    // 1a) 本回合受攻（lastAttackTakenRound === state.round）-> 战阶末获下 1 次攻击免疫，不回血
+    // 1a) 本回合受攻（lastAttackTakenRound === state.round）-> 战阶末获下 1 次攻击伤害免疫（挡伤），不回血
     const cHit = cloneBattleState(b0);
     cHit.fighters[0].hp = 600;
     cHit.fighters[0].lastAttackTakenRound = 1;
     const bHit = stepBattle(cHit, [wait, wait], data);
-    assert.ok(bHit.fighters[0].attackImmuneHits >= 1, `${soulId}: 本回合受攻(lastAttackTakenRound)应获得下1次攻击免疫`);
+    assert.ok(bHit.fighters[0].attackDamageImmuneHits >= 1, `${soulId}: 本回合受攻(lastAttackTakenRound)应获得下1次攻击伤害免疫(挡伤)`);
     assert.equal(bHit.fighters[0].hp, 600, `${soulId}: 本回合受攻分支不应触发未受击回血`);
 
     // 1b) 兼容旧对象结构 lastAttackTaken = {r: state.round}
@@ -740,16 +740,16 @@ test('P0-1: 3740 怒涛·沧岚 (1932 & 1014) 战阶末受攻判盾免 vs 未受
     cLegacy.fighters[0].hp = 600;
     cLegacy.fighters[0].lastAttackTaken = {r: 1};
     const bLegacy = stepBattle(cLegacy, [wait, wait], data);
-    assert.ok(bLegacy.fighters[0].attackImmuneHits >= 1, `${soulId}: 兼容 lastAttackTaken.r 也应获得攻击免疫`);
+    assert.ok(bLegacy.fighters[0].attackDamageImmuneHits >= 1, `${soulId}: 兼容 lastAttackTaken.r 也应获得攻击伤害免疫(挡伤)`);
 
-    // 1c) 本回合未受攻（即使上回合受过攻 lastAttackTakenRound=0）-> 战阶末回血并造伤，不获攻击免疫
+    // 1c) 本回合未受攻（即使上回合受过攻 lastAttackTakenRound=0）-> 战阶末回血并造伤，不获攻击伤害免疫
     const cMiss = cloneBattleState(b0);
     cMiss.fighters[0].hp = 600;
     cMiss.fighters[0].lastAttackTakenRound = 0;
     cMiss.fighters[0].lastAttackTaken = 150;
     const foeHpBefore = cMiss.fighters[1].hp;
     const bMiss = stepBattle(cMiss, [wait, wait], data);
-    assert.equal(bMiss.fighters[0].attackImmuneHits, 0, `${soulId}: 本回合未受攻不应获攻击免疫`);
+    assert.equal(bMiss.fighters[0].attackDamageImmuneHits, 0, `${soulId}: 本回合未受攻不应获攻击伤害免疫`);
     assert.ok(bMiss.fighters[0].hp > 600, `${soulId}: 本回合未受攻应回复体力`);
     assert.ok(bMiss.fighters[1].hp < foeHpBefore, `${soulId}: 本回合未受攻应对敌造成等量回复伤害`);
   }

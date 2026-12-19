@@ -10,32 +10,18 @@ import {takeFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {setFighterType} from '../kernel/type-pipeline.mjs';
 
 export const META_BATCH7A_SHAPES = {
-  // 萨瑞卡 (3637)
+  // 共享 SE（原 Batch 7A；3740/4126/4712 专属已迁至 simulator/spirits/）
   1154: 'tnn',
   502: 'tf',
-  // 怒涛·沧岚 (3740)
   581: 'n',
   1194: 't',
-  2262: '',
   2098: 'tnnn',
-  2263: 'n',
   1399: 'Dn',
-  2264: 'p',
-  // 乌拉诺斯 (4126)
-  834: 'tt',
-  67: 'f',
-  869: 'ppp',
   810: 'n',
-  // 龙琰 (4712)
   1794: 'fnn',
   1441: 'n',
-  1762: 'pDn',
-  1348: 'tn',
-  2255: 'n',
   1185: 'f',
-  1212: 'ntn',
   1139: 'tDD',
-  // 上古魔尊·库贝萨 (3741)
   34: 'n',
   479: 'nnnn',
   785: '',
@@ -129,42 +115,9 @@ export function buildMetaBatch7A(h) {
       return true;
     }),
 
-    // 2262: 对手的蚀砚之泪滴数高于自身的永恒之水道数时获得道数等同于蚀砚之泪滴数的永恒之水
-    2262: after((c) => {
-      const tears = Math.max(0, c.target.traitState?.['canglan:shiyanTear']?.n ?? 0);
-      const ts = ensureTs(c.self);
-      const cur = ts['canglan:eternalWater']?.n ?? 0;
-      if (tears <= cur) return false;
-      ts['canglan:eternalWater'] = {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: Math.min(8, tears)};
-      c.log(`${c.self.name} 永恒之水提升至 ${Math.min(8, tears)} 道`);
-      return true;
-    }),
-
     // 2098: 下{0}回合自身所有技能先制+{1}，自身先制等级大于{2}时提升为+{3}
     2098: after((c, a) => {
       h.turnAura(c, 2098, a[0], {op: 'priorityConditional', bonus: a[1], gt: a[2], boosted: a[3]});
-      return true;
-    }),
-
-    // 2263: 消耗自身的护盾值，每消耗{0}点附加给对手1回合的冻伤与1滴蚀砚之泪
-    2263: after((c, a) => {
-      const shield = c.self.shield ?? 0;
-      if (shield <= 0 || a[0] <= 0) return false;
-      c.self.shieldLostThisRound = (c.self.shieldLostThisRound ?? 0) + shield;
-      breakShield(c.self, c.target, c);
-      c.log(`${c.self.name} 消耗全部 ${shield} 点护盾`);
-      const count = Math.floor(shield / a[0]);
-      if (count > 0 && c.target.hp > 0) {
-        const freezeId = eng(5);
-        for (let k = 0; k < count; k++) {
-          putStatus(c, 'foe', freezeId, 1);
-          const fts = ensureTs(c.target);
-          const rec = fts['canglan:shiyanTear'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-          if (rec.n < 4) rec.n += 1;
-          fts['canglan:shiyanTear'] = rec;
-        }
-        c.log(`${c.target.name} 被附加 ${count} 滴蚀砚之泪（当前 ${c.target.traitState?.['canglan:shiyanTear']?.n ?? 0}/4）`);
-      }
       return true;
     }),
 
@@ -178,61 +131,6 @@ export function buildMetaBatch7A(h) {
       h.grantTurn(c.self, 1399, null, {hits: a[1], kind: 'round', spec: {op: 'blockStatusHits'}});
       c.log(`${c.self.name} 追加异常未触发，免疫下 ${a[1]} 次受到的异常状态`);
       return true;
-    }),
-
-    // 2264: 附加自身最大体力{0}%百分比伤害，每有1道永恒之水改1/8为真伤，对手每有1滴蚀砚之泪改1/4为吸取
-    2264: after((c, a) => {
-      if (c.target.hp <= 0) return false;
-      const base = Math.floor((c.self.maxHp * a[0]) / 100);
-      if (base <= 0) return false;
-      const waters = Math.max(0, Math.min(8, c.self.traitState?.['canglan:eternalWater']?.n ?? 0));
-      const tears = Math.max(0, Math.min(4, c.target.traitState?.['canglan:shiyanTear']?.n ?? 0));
-      const truePart = Math.floor((base * waters) / 8);
-      const pctPart = base - truePart;
-      let totalDealt = 0;
-      if (pctPart > 0) totalDealt += h.hurt(c, c.target, {fixed: pctPart}, 'percent');
-      if (truePart > 0 && c.target.hp > 0) totalDealt += h.hurt(c, c.target, {fixed: truePart}, 'trueDamage');
-      if (totalDealt > 0) {
-        c.log(`${c.target.name} 受到 ${totalDealt} 点王·浩露倾天伤害（真伤占比 ${waters}/8）`);
-      }
-      if (tears > 0 && totalDealt > 0 && c.self.hp > 0) {
-        const drainAmt = Math.floor((totalDealt * tears) / 4);
-        if (drainAmt > 0) {
-          const gained = h.skillHeal(c, c.self, drainAmt);
-          c.log(`${c.self.name} 蚀砚之泪（${tears}/4）吸取恢复 ${gained} 点体力`);
-        }
-      }
-      return totalDealt > 0;
-    }),
-
-    // 834: {0}回合内自身能力提升状态被消除或吸取时，{1}回合内对手属性技能无效
-    834: after((c, a) => {
-      h.grantTurn(c.self, 834, a[0], {spec: {op: 'onStatUpClearedBlockStatusSkill', blockTurns: a[1]}});
-      c.log(`${c.self.name} ${a[0]} 回合内能力提升被消除/吸取时，对手 ${a[1]} 回合属性技能无效`);
-      return true;
-    }),
-
-    // 67: 当次攻击击败对方时减少对方下次出战精灵的最大体力1/{0}
-    67: after((c, a) => {
-      if (!(c.targetHpBefore > 0 && c.target.hp <= 0) || !c.state?.sideState) return false;
-      const oppSs = c.state.sideState[1 - c.side];
-      if (oppSs) oppSs.nextEntryMaxHpCutFrac = Math.max(oppSs.nextEntryMaxHpCutFrac ?? 0, a[0]);
-      c.log(`击败 ${c.target.name}，对手下次出战精灵最大体力减少 1/${a[0]}`);
-      return true;
-    }),
-
-    // 869: 附加自身速度{0}%的百分比伤害，每次触发增加{1}%，最高{2}%
-    869: after((c, a) => {
-      const ts = ensureTs(c.self);
-      const key = `skill:869:${c.move?.ID ?? 0}`;
-      const rec = ts[key] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-      const pct = Math.min(a[2], a[0] + rec.n * a[1]);
-      rec.n += 1;
-      ts[key] = rec;
-      const raw = Math.floor((c.self.stats.spd * pct) / 100);
-      const n = h.hurt(c, c.target, {fixed: raw}, 'percent');
-      c.log(`${c.target.name} 受到速度 ${pct}% 的 ${n} 点百分比伤害`);
-      return n > 0;
     }),
 
     // 810: 每次命中对手后此技能威力下降{0}点
@@ -276,39 +174,6 @@ export function buildMetaBatch7A(h) {
       return true;
     }),
 
-    // 1762: 出手时若自身体力低于对手则{0}%令对手{1}，未触发则令自身下回合所有技能先制+{2}
-    1762: after((c, a) => {
-      if (c.self.hp < c.target.hp && rollStatusChance(c, a[0])) {
-        const sid = eng(a[1]);
-        if (sid && putStatus(c, 'foe', sid, null)) return true;
-      }
-      c.self.nextPriority = (c.self.nextPriority ?? 0) + a[2];
-      c.log(`${c.self.name} 下回合所有技能先制 +${a[2]}`);
-      return true;
-    }),
-
-    // 1348: {0}回合内若对手使用属性技能则随机附加{1}种异常状态，未触发则消除对手回合类效果
-    1348: after((c, a) => {
-      h.grantTurn(c.self, 1348, a[0], {spec: {op: 'onFoeStatusRandomStatusOrClear', count: a[1]}});
-      c.log(`${c.self.name} ${a[0]} 回合内对手使用属性技能时随机附加 ${a[1]} 种异常，未触发则消回合`);
-      return true;
-    }),
-
-    // 2255: 将对手的系别变为{0}系，若对手的系别中带有{0}系则对手下次使用的技能无效
-    2255: after((c, a) => {
-      if (c.target.hp <= 0) return false;
-      const hadType = sharesTypeComponent(c.target.type, a[0], c.state?.data);
-      const shiftRes = setFighterType(c.state, c.target, a[0], {source: c.self, temp: true, log: c.log});
-      if (!shiftRes.blocked) {
-        c.log(`${c.target.name} 的属性变为系别 ${a[0]}`);
-      }
-      if (hadType) {
-        c.target._nextSkillNegated = true;
-        c.log(`${c.target.name} 原带该系别，下次使用的技能无效`);
-      }
-      return true;
-    }),
-
     // 1185: 消耗自身当前体力的1/{0}并使对手受到等量百分比伤害
     1185: after((c, a) => {
       const spend = Math.floor(c.self.hp / a[0]);
@@ -317,18 +182,6 @@ export function buildMetaBatch7A(h) {
       const n = h.hurt(c, c.target, {fixed: spend}, 'percent');
       c.log(`${c.self.name} 消耗 ${spend} 点体力，${c.target.name} 受到 ${n} 点百分比伤害`);
       return n > 0;
-    }),
-
-    // 1212: 消耗自身全部体力，使己方下只出战精灵令对手下{0}次使用的攻击技能无效且{1}回合内造成的攻击伤害额外提升{2}%
-    1212: after((c, a) => {
-      c.self.hp = 0;
-      if (c.state?.sideState?.[c.side]) {
-        const ss = c.state.sideState[c.side];
-        ss.nextAllyNegateFoeAtkHits = Math.max(ss.nextAllyNegateFoeAtkHits ?? 0, a[0]);
-        ss.nextAllyExtraAmp = {turns: a[1], pct: a[2]};
-      }
-      c.log(`${c.self.name} 消耗全部体力退场，己方下只出战精灵获攻击无效护持与 ${a[1]} 回合 +${a[2]}% 伤害`);
-      return true;
     }),
 
     // 1139: 消除敌我双方回合类效果并令双方{1}{0}回合，自身{2}状态解除后则恢复自身全部体力
