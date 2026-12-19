@@ -2,7 +2,7 @@
 // Kept isolated in this module so engine.mjs / damage-pipeline.mjs / statuses.mjs / ops.mjs / conditional-stage.mjs
 // only need minimal single-line helper hooks.
 import {applyStatus, consumeStatusChanceBoost, STATUS_DEFS} from '../statuses.mjs';
-import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleSum} from '../kernel/rule-center.mjs';
 import {hasLockStatDownOn, hasLockStatUpOn} from '../kernel/stage-pipeline.mjs';
 import {
   addStage,
@@ -94,9 +94,7 @@ export function applyPartialIgnoreReduce(preReduce, postReduce, ignoreReducePct)
 // 5. pinkOutgoingAmp (4903 1469 / 3541 2458): 提升自身造成的固伤/百分比伤害
 export function applyPinkOutgoingAmp(source, amount) {
   if (!source || !(amount > 0)) return amount;
-  let totalPct = (source.monsterId === 3613 && source.soul?.id === 'effectIcon:1825' && source.traits?.length > 0)
-    ? Math.max(0, Math.min(3, source.traitState?.['moruier:cores']?.n ?? 0)) * 10
-    : 0;
+  let totalPct = queryRuleSum(RULE_CHANNELS.PINK_OUTGOING_AMP_PCT, { source, amount });
   for (const e of source.effects || []) {
     if (isActiveEffect(e) && e.spec?.op === 'pinkOutgoingAmp' && (e.spec.pct ?? 0) !== 0) {
       totalPct += e.spec.pct;

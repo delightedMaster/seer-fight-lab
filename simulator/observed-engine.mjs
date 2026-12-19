@@ -34,8 +34,6 @@ import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './effects/ops.mjs';
-import { recordLeftStatusesForSide } from './traits/meta-ops-b9a.mjs';
-import { zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, sateConsumeDustOnHit } from './traits/meta-ops-b9b.mjs';
 import { isQilingFighter, qilingClearBanishOnLeave } from './traits/meta-ops-b10a.mjs';
 import { gelaoruiBlocksFoeStatusHitEffects, gelaoruiRecordParalysisEvent } from './traits/meta-ops-b10b.mjs';
 import { kongyuanOnBenchDeathVanish } from './traits/meta-ops-b12b.mjs';
@@ -346,7 +344,6 @@ export function createObservedEngine(deps) {
           kongyuanOnBenchDeathVanish(state, outgoing, side, noopLog);
         }
       } else if (outgoing) {
-        recordLeftStatusesForSide(state, side, outgoing);
         const xuanwuExpel = expelled || queryRuleAny(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL, { state });
         runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side, fighter: outgoing, reason: xuanwuExpel ? 'expel' : 'voluntarySwitch', log: noopLog });
         if (isQilingFighter(outgoing)) qilingClearBanishOnLeave(state, side);
@@ -740,7 +737,8 @@ export function createObservedEngine(deps) {
         hitEffectsDisabled = true;
       } else if (!wuweiForceExecObs && atkBlockedByAura && dealt === 0) {
         hitEffectsDisabled = true;
-      } else if (!wuweiForceExecObs && (cat === 1 || cat === 2) && zhaoyunDisableFoeAtkHitEffects(target)) {
+      } else if (!wuweiForceExecObs && (cat === 1 || cat === 2)
+          && queryRuleAny(RULE_CHANNELS.DISABLES_FOE_ATTACK_HIT_EFFECTS, { defender: target, attacker: self, move, state, observed: true })) {
         hitEffectsDisabled = true;
       } else if (!wuweiForceExecObs && cat === 4 && gelaoruiBlocksFoeStatusHitEffects(self, target)) {
         hitEffectsDisabled = true;
@@ -807,7 +805,16 @@ export function createObservedEngine(deps) {
         foeIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio: movedFirst, makeCtx: makeObsCtx, withData: true,
       });
       if (!hitEffectsDisabled && (cat === 1 || cat === 2)) {
-        sateConsumeDustOnHit(self, move, noopLog);
+        runRuleHooks(RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE, {
+          state, self, target, move, strike: null, log: noopLog, observed: true,
+        });
+      }
+      if (self.hp > 0 && target.hp > 0) {
+        runRuleHooks(RULE_CHANNELS.ON_SKILL_HIT, {
+          state, self, target, move, effMove: move, cat,
+          isAttack: cat === 1 || cat === 2,
+          ctx: actx, log: noopLog, strike: null, observed: true,
+        });
       }
       if (!hitEffectsDisabled && effects.length && effectsHaveHook(effects, 'skillEffect')) {
         applySkillHook('skillEffect', effects, actx);
@@ -861,7 +868,6 @@ export function createObservedEngine(deps) {
         emit('onKo', makeObservedContext(state, target, self, { side: foeIdx }, data), target.traits);
         if (targetHpAfter === 0) target.hp = 0;
       }
-      if (self.hp > 0 && target.hp > 0) zhaoyunOnHitSkill(self, target, state, actx);
       if (!hitEffectsDisabled && effects.length) {
         applySkillHook('afterAttack', effects, actx);
       }

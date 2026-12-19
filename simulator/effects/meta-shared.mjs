@@ -10,6 +10,7 @@
 import { putStatus } from './conditional-status.mjs';
 import { clearStatuses, engineStatusFromClient } from '../statuses.mjs';
 import { reverseStatDowns } from '../kernel/stage-pipeline.mjs';
+import { breakShield } from './ops.mjs';
 
 export const META_SHARED_SHAPES = {
   // 547: 4358 杰特洛 / 4633 腐坏幽魔·克劳里菲 — 使敌我双方同时{0}{1}回合
@@ -76,8 +77,9 @@ export function buildMetaShared(h) {
       c.log(`${c.self.name} ${a[0]} 回合内受攻击后令对手下 ${a[1]} 回合属性技能无效`);
     }),
     1215: after((c, a) => {
-      const cleared = c.clearShieldBarrier(c.target);
-      if ((cleared.shield + cleared.barrier) > 0) {
+      // 仅消除对手护盾，保留护罩（barrier）
+      const clearedShield = breakShield(c.target, c.self, c);
+      if (clearedShield > 0) {
         const mult = c.self.hp < c.target.hp ? 2 : 1;
         h.buffAll(c, -a[0] * mult, c.target);
       }

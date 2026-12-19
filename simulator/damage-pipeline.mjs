@@ -10,7 +10,6 @@ import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTyp
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleMax, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
-import {sorenBlocksIncomingAttackDmg} from './traits/meta-ops-b9a.mjs';
 import {puniTryConsumeXuwuBlock} from './traits/meta-ops-b10a.mjs';
 import {leonidaNonTrueDmgScale} from './traits/meta-ops-b10b.mjs';
 import {gelaorui2549IncomingMul, tryHandle1011ReflectAtkDamage} from './effects/meta-batch10b.mjs';
@@ -497,15 +496,6 @@ export function runAttackDamagePipeline({
           if (amount === 0) blocked = true;
         }
       }
-      if (amount > 0) {
-        const sorenRes = sorenBlocksIncomingAttackDmg(target, self, amount, {
-          state, ignoreAttackImmune: Boolean(strike.ignoreAttackImmune), log,
-        });
-        if (sorenRes.blocked) {
-          amount = 0;
-          blocked = true;
-        }
-      }
       // 5000 圣灵谱尼 虚无：受攻伤后抵挡下 1 次技能伤害（仅挡红伤，不挡命中效果）
       if (amount > 0 && puniTryConsumeXuwuBlock(target, {...move, ignoreDamageImmunity: Boolean(strike.ignoreAttackImmune)}, state, log)) {
         amount = 0;
@@ -560,7 +550,9 @@ export function runAttackDamagePipeline({
           hasFirstPriority: firstMover === 1 - side,
         });
         if (queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
-          target, attacker: self, amount, state, crit: Boolean(strike.critHit), canReflect: !suppressed, log, ctx: blockCtx,
+          target, attacker: self, amount, state, crit: Boolean(strike.critHit),
+          ignoreAttackImmune: Boolean(strike.ignoreAttackImmune),
+          canReflect: !suppressed, log, ctx: blockCtx,
         })) {
           amount = 0;
           blocked = true;

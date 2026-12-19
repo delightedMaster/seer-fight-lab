@@ -67,16 +67,6 @@ import {procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import {
-  recordLeftStatusesForSide, tickSuojieEntryImm, suojieCheckIncomingPowerThreshold, suojieOnKoTransfer,
-  applySuojieEntryHandoffs, consumeSuojie2108Buff,
-  moruierOnDefeated, applyMoruierEntryBlessing, tickMoruierBlessingTurnEnd,
-} from './traits/meta-ops-b9a.mjs';
-import {
-  zhaoyunHasWushuang, zhaoyunBlocksStatus, zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, zhaoyunTickTurnEnd, zhaoyunOnDefeated,
-  sateConsumeDustOnHit,
-  xieyanOnSelfAttackHit, xieyanBlocksClearOnFoeNoSkill, procXieyanMarksAfterDamage, flushXieyanAnnihilateEnd,
-} from './traits/meta-ops-b9b.mjs';
-import {
   puniCaptureActionSnapshot, puniResolveSamsaraTurnEnd,
   isQilingFighter, qilingApplyInitialShields, qilingOnFoeVoluntarySwitch,
   qilingTriggerSacredMarkBattleEnd, qilingIsBanished, qilingClearBanishOnLeave,
@@ -1372,7 +1362,6 @@ export function forceExpelFoe(state, foeSide, log) {
   const outgoing = state.fighters[foeSide];
   const opp = state.fighters[1 - foeSide];
   ensureSideState(state, foeSide).lastOutSlot = cur;
-  recordLeftStatusesForSide(state, foeSide, outgoing);
   runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: foeSide, fighter: outgoing, reason: 'expel', log });
   resetFighterOnSwitchOut(outgoing, {
     state,
@@ -1510,16 +1499,9 @@ function applySideEntryHandoffs(state, side, log) {
     heal: entryHeal,
   });
   applySpecEntryHandoffs(state, side, () => battleRandom(state), log);
-  applyMoruierEntryBlessing(state, side, log);
   const entryCtx = entryOpp
     ? effectContext(state, log, entryDmgSys.damage, entryOpp, f, {side: 1 - side}, state.data)
     : null;
-  applySuojieEntryHandoffs(state, side, {
-    state, log, random: () => battleRandom(state),
-    damage: entryDmgSys.damage,
-    heal: entryHeal,
-    applyPink: (t, amt) => entryDmgSys.damage(t, amt, {channel: 'percent', source: entryOpp}),
-  });
   if (foeSs?.foeNextNoEffect > 0) {
     f._nextMoveNoEffect = foeSs.foeNextNoEffect;
     foeSs.foeNextNoEffect = 0;
@@ -2281,7 +2263,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     grantMustCrit:(f,spec)=>grantMustCrit(f,spec,log),
     createRound:createRoundEffect,
     clearRound:f=>{
-      if (xieyanBlocksClearOnFoeNoSkill(f, peerOf(f), state, log)) {
+      if (queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_ROUND, { target: f, foe: peerOf(f), state, log })) {
         return {cleared: 0, blocked: true, removed: []};
       }
       const res = clearRoundEffects(f,{onClear:fx=>{
@@ -2304,8 +2286,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       }
       return res;
     },
-    blocksClearStatUp:victim=>xieyanBlocksClearOnFoeNoSkill(victim, peerOf(victim), state, log)
-      || queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, {victim, target: victim, attacker: peerOf(victim), state}),
+    blocksClearStatUp:victim=>queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, {victim, target: victim, attacker: peerOf(victim), state, log}),
     describeRound:describeRoundEffect,
     // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
     canStage:(who,delta)=>canStageForFighter(state, who, delta, { self, target }),
@@ -2434,7 +2415,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       outgoing.pendingSwitchHeal = 0;
     }
     ensureSideState(state, s).lastOutSlot = state.active[s];
-    recordLeftStatusesForSide(state, s, outgoing);
     const xuanwuExpel = queryRuleAny(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL, { state });
     runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: s, fighter: outgoing, reason: xuanwuExpel ? 'expel' : 'voluntarySwitch', log });
     if (isQilingFighter(outgoing)) qilingClearBanishOnLeave(state, s);
@@ -2621,11 +2601,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           runRegisteredOnLeave(f, { state, side: koSide, foe: fs[1 - koSide], reason: 'ko', log });
           huanyuanOnDeath(f, state, koSide, log);
           const killer = fs[1 - koSide];
-          recordLeftStatusesForSide(state, koSide, f);
           procSpecOnFoeKo(state, f, killer, ensureSideState, log);
-          suojieOnKoTransfer(state, killer, f, koSide, log);
-          moruierOnDefeated(state, f, koSide, log);
-          zhaoyunOnDefeated(f, log);
           if (killer?.hp > 0 && isYingzhengFighter(killer)) yingzhengOnKo(killer, f, {state, log});
           if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide, koEffectsBlocked: queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: killer })}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
         }
@@ -2975,8 +2951,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     // 自然扣除 PP 延后至「行动结束时」（时点一览 §5.1 L357），此处先判定并保留免扣原因与随机数序列。
     const freePpConsumeReason = queryRuleFirst(RULE_CHANNELS.FREE_PP_SLOT, { fighter: self, slot, state, phase: 'consume' });
     let naturalPpFreeReason = null;
-    if (zhaoyunHasWushuang(self, state)) naturalPpFreeReason = `${self.name} 处于「龙胆世无双」，使用技能不消耗 PP`;
-    else if (ppSavedBy2569) naturalPpFreeReason = `${self.name} 极度·冰点触发不消耗 PP`;
+    if (ppSavedBy2569) naturalPpFreeReason = `${self.name} 极度·冰点触发不消耗 PP`;
     else if (ppSavedByGem) naturalPpFreeReason = `${self.name} 触发活力维持宝石，本次未消耗 PP`;
     else if (typeof freePpConsumeReason === 'string' && freePpConsumeReason) naturalPpFreeReason = freePpConsumeReason;
     else if (self.type === 223 && (self.traitState?.['counter:shentu']?.n ?? 0) > 0) naturalPpFreeReason = `${self.name} 处于神灵系，使用技能不消耗 PP`;
@@ -3028,16 +3003,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     } = runAttackerBeforeSkillHooks({
       self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, ppBefore, makeCtx: makeSkillActionCtx,
     });
-    // 4599 索杰德尔魂印命起侧：对手使用威力不高于 40*命起 的攻击技能时减少 1 层命起并令对手睡眠，未触发则可穿盔免疫此次攻击
+    // 防守侧威力阈值拦截通道（如对手使用低威力攻击技触发控场/攻击免疫）
     if (!negated && [1, 2].includes(Number(move.Category))) {
       const sjCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
-      const sjRes = suojieCheckIncomingPowerThreshold(state, target, self, move, sjCtx);
-      if (sjRes.slept) {
+      const sjRes = queryRuleFirst(RULE_CHANNELS.ON_DEFENDER_POWER_THRESHOLD, {
+        state, target, attacker: self, move, ctx: sjCtx, log,
+      });
+      if (sjRes?.slept) {
         state.lastTurnSkillFailed[i] = true;
         log(`${self.name} 因对手魂印陷入睡眠，本次出手被打断`);
         continue;
       }
-      if (sjRes.blocked) {
+      if (sjRes?.blocked) {
         const preIgnoresAtk = beforeIgnoreAtkImm || skillEffectIgnoresAttack(effects)
           || (self.effects || []).some(e => !e.delay && e.spec?.op === 'ignoreAttackImmune' && (e.hits == null || e.hits > 0));
         if (!preIgnoresAtk) {
@@ -3321,17 +3298,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (moveTurnIndex === 1 && move.SideEffect?.includes(978) && move.SideEffect?.includes(2328)) {
       applyStealAndReverseFoeUp(strike);
     }
-    // 4599 往生虚冥叹 (2108): 下次攻击变威力 +40*命起 且无视对手坚硬特性减伤
+    // 攻击命中前攻击方增幅/威力修正通道
     if ([1, 2].includes(Number(move.Category))) {
-      const sj2108 = consumeSuojie2108Buff(self);
-      if (sj2108 && sj2108.powerAdd > 0) {
-        strike.power += sj2108.powerAdd;
-        strike._ignoreJianying = true;
-      }
-      // 4354 黯穹之尘：命中时消耗并使当回合攻击伤害额外提升 80%（×1.8）
-      if (sateConsumeDustOnHit(self, move, log)) {
-        applyOutgoingAmp(strike, 80, {extra: true});
-      }
+      runRuleHooks(RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE, {
+        state, self, target, move, strike, log, applyOutgoingAmp,
+      });
     }
     // 条件变威力 SE#882 与同技前置吸强(1012)/消强(794)联动（Gap Audit L100）：先执行排在 882 之前的 1012/794，再计算 882 变威力
     const earlySkillEffectSet = new Set();
@@ -3591,12 +3562,18 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       strike.critReflectAmount = critReflectAmount;
       strike.critHit = critHit && (!foeCritImmune || critSuppressed);
     }
-    if (self.hp > 0 && target.hp > 0 && self.traits?.length) {
-      emit('onSkillHit', effectContext(state, log, damage, self, target, {
+    if (self.hp > 0 && target.hp > 0) {
+      const skillHitCtx = effectContext(state, log, damage, self, target, {
         turnIndex: moveTurnIndex, move, side: i, hit: true, crit: critHit,
         initialDamage: incoming, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio,
         slot, ppBefore, strike,
-      }, data), self.traits);
+      }, data);
+      if (self.traits?.length) emit('onSkillHit', skillHitCtx, self.traits);
+      runRuleHooks(RULE_CHANNELS.ON_SKILL_HIT, {
+        state, self, target, move, effMove, cat: Number(move.Category),
+        isAttack: [1, 2].includes(Number(move.Category)),
+        ctx: skillHitCtx, log, strike,
+      });
     }
     // ！技能效果时点！（时点一览 §5.1）：位于技能命中时（初伤公式）之后、增减伤/锁伤/挡伤/护盾/终伤之前。
     // 即时断回合等技能命中效果在此结算，回合类效果在生效前被断则当次不再生效；被封效果时同时屏蔽 skillEffect 与 afterAttack。
@@ -3604,9 +3581,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       !e.delay && (e.turns == null || e.turns > 0) && (e.hits == null || e.hits > 0) && e.spec?.op === 'disableHitEffects'
       && (!e.spec.attacksOnly || [1, 2].includes(Number(move.Category)))
     );
-    const hitEffectsDisabledByZhaoyun = !wuweiForceExec && [1, 2].includes(Number(move.Category)) && zhaoyunDisableFoeAtkHitEffects(target, state);
+    const hitEffectsDisabledByDefenderAura = !wuweiForceExec && [1, 2].includes(Number(move.Category))
+      && queryRuleAny(RULE_CHANNELS.DISABLES_FOE_ATTACK_HIT_EFFECTS, { defender: target, attacker: self, move, state, log });
     const hitEffectsDisabledByGelaorui = !wuweiForceExec && Number(move.Category) === 4 && gelaoruiBlocksFoeStatusHitEffects(self, target);
-    const hitEffectsDisabledByAura = Boolean(disableHitFx) || hitEffectsDisabledByZhaoyun || hitEffectsDisabledByGelaorui || isSishaGuilingActive(state);
+    const hitEffectsDisabledByAura = Boolean(disableHitFx) || hitEffectsDisabledByDefenderAura || hitEffectsDisabledByGelaorui || isSishaGuilingActive(state);
     if (disableHitFx && disableHitFx.hits != null) {
       disableHitFx.hits -= 1;
       if (disableHitFx.hits <= 0) self.effects = self.effects.filter(e => e !== disableHitFx);
@@ -3788,8 +3766,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           const toxHit = toxChance >= 100 ? true : (!meanRoll && toxChance > 0 && battleRandom(state) * 100 < toxChance);
           if (toxHit) {
             log(`${self.name} 触发「${toxCh.name}」特性`);
-            if (zhaoyunBlocksStatus(target, state)) {
-              log(`${target.name} 龙胆魂免抵挡了主动毒特性`);
+            if (queryRuleAny(RULE_CHANNELS.BLOCKS_ACTIVE_TOXIC_STATUS, { target, attacker: self, state, log })) {
+              log(`${target.name} 魂印免疫抵挡了主动毒特性`);
             } else {
               applyStatus(target, toxCh.statusId, null, log, self, false, () => battleRandom(state), {activeToxic: true});
             }
@@ -3877,13 +3855,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       foeHadStatUpBeforeSkill,
       damageResult: attackResult,
     }, data);
-    // 技能命中时（晚于初伤、早于技效）：4421 赵云吸3/6项能力+3分支状态结算（含属性技能）；4554 圣谕邪魇按形态附加圣诰/邪诲
-    if (self.hp > 0 && target.hp > 0) {
-      zhaoyunOnHitSkill(self, target, state, actx);
-      if (attackResolved && [1, 2].includes(Number(move.Category))) {
-        xieyanOnSelfAttackHit(self, target, state, log);
-      }
-    }
     // 5000 神灵救世光 1240：下 1 次自身技能附加自身最大体力 1/3 百分比伤害（攻/属均触发；在本次 afterAttack 前消耗旧次数，避免 31143 当回合自消耗）
     if (self.hp > 0 && target.hp > 0) consumePuni1240Charge(self, target, actx);
     if (!hitEffectsDisabled) {
@@ -3899,9 +3870,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       damage, log, clearRound: t => clearRoundEffects(t),
       canStage: (w, d) => canStageForFighter(state, w, d, { self: target, target: self }),
     });
-    // 4554 圣谕邪魇 圣诰/邪诲全局受击后结算（不限攻击方）：先触发全层效果，再按红伤 > 面板威力掉 1 层
+    // 全局受击后印记结算通道（不限攻击方）
     if (attackResolved && [1, 2].includes(Number(move.Category)) && target.hp > 0) {
-      procXieyanMarksAfterDamage(self, target, effMove, dealt, actx);
+      runRuleHooks(RULE_CHANNELS.ON_POST_ATTACK_DAMAGE_MARK, {
+        state, attacker: self, target, move: effMove, dealt, ctx: actx, log,
+      });
     }
     runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved });
     if (target.hp > 0) {
@@ -4194,13 +4167,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       delete f.traitState['longyan:cureWatch'];
       log(`${f.name} 目标异常状态解除，恢复全部体力（+${g}）`);
     }
-    tickSuojieEntryImm(f);
-    tickMoruierBlessingTurnEnd(f, log);
-    flushXieyanAnnihilateEnd(f, log);
     xinghuangTickProtectionTurnEnd(f, state, log);
     tickIceCurseTurnEnd(f, state, log);
   }
-  zhaoyunTickTurnEnd(state, log);
   tickSishaGuilingTurnEnd(state, log);
   // 3739 苍茫树海回合结束后消失检查（晚于灵魂指引与回合结束）
   for (let s = 0; s < 2; s++) maluodisiTreeSeaAfterTurnEnd(state, s, log);
