@@ -64,12 +64,11 @@ export function countStatusSkillBlocks(fighter) {
 
 export function installRuneChainOrCurse(c, mult = 2) {
   const self = c.self;
-  const hasCurseSoul = self?.monsterId === 3741
-    && (self.traitState?.['kubesa:spellSeal']?.a === 1 || self.moves?.some(s => s.id === 29246));
+  const hasCurseSoul = self?.traitState?.['kubesa:spellSeal']?.a === 1 || Boolean(self?.moves?.some(s => s.id === 29246));
   if (hasCurseSoul) {
-    // 符文咒印 (effectDes:450 / signIcon:146): 3回合内，对手下1次属性技能无效，或对手使用攻击技能后受到等量真伤；触发后消失
+    // 符文咒印 (effectDes:450 / signIcon:146): 3回合内，对手下1次属性技能无效，或对手使用攻击技能后受到等量真伤（含致死受击）；触发后消失
     self.effects = (self.effects || []).filter(e => e.spec?.op !== 'kubesaRuneCurse');
-    c.grantTurn?.(self, 2394, 3, {spec: {op: 'kubesaRuneCurse'}});
+    c.grantTurn?.(self, 2394, 3, {spec: {op: 'kubesaRuneCurse', allowDead: true}});
     c.log?.(`${self.name} 获得 3 回合「符文咒印」`);
     return true;
   }

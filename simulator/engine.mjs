@@ -16,7 +16,7 @@ import {
   ensureStatuses,
 } from './statuses.mjs';
 import {STAT_KEYS, STAT_NAMES, GAME_STAT_NAMES, hasStatUp, clearStageSign, clearMoveSlotsPp, applyOutgoingAmp, applyChanneledDamage, applyTypedSoulDamage, resetShield, isBenchActive, snapshotBenchResources, syncBenchGuard, interceptInstantKill, executeInstantKill} from './effects/ops.mjs';
-import {resetStages, setStage} from './kernel/stage-pipeline.mjs';
+import {resetStages, setStage, mirrorEffectiveStage} from './kernel/stage-pipeline.mjs';
 import {setFighterType, revertFighterType, tickShentuTypeDecay} from './kernel/type-pipeline.mjs';
 import {resolveRoundPrioritiesPipeline} from './kernel/priority-pipeline.mjs';
 export {GAME_STAT_NAMES};
@@ -63,14 +63,9 @@ import {createObservedEngine} from './observed-engine.mjs';
 import './spirits/index.mjs';
 registerStayStatePrefixes(['se906:']);
 import {isHealBlocked, traitsHaveHook} from './traits/engine-ops.mjs';
-import {hasGammaCritGuard, consumeGammaCritGuard, mirrorEffectiveStage, isShentuDivine, hasQiaoCritGuard, consumeQiaoCritGuard} from './traits/meta-ops.mjs';
-import {gainShentuLayers, procShieldBreakAuras} from './effects/meta-batch1b.mjs';
+import {procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
-import {
-  gaia4947ObserveLowProbResist, gaia4947ObserveLowProbChar,
-  isWuweiSoul, resolveWuweiFifthMove, onWuweiKill,
-} from './traits/meta-ops-b8.mjs';
 import {
   recordLeftStatusesForSide, tickSuojieEntryImm, suojieCheckIncomingPowerThreshold, suojieOnKoTransfer,
   applySuojieEntryHandoffs, consumeSuojie2108Buff,
@@ -1350,12 +1345,10 @@ export function canUseMoveSlot(fighter, slot) {
   if (slot.fifth && fighter.traitState?.['zax:fifthLocked']?.a === 1) return false;
   if (slot.pp > 0) return true;
   if (slot.freePp) return true;
-  // 雷伊觉醒 / 免 PP 规则通道（含 3711/3740/4186/4800/4950 等独立插件）
+  // 雷伊觉醒 / 免 PP 规则通道（含 3311/3711/3740/4186/4661/4800/4950 等独立插件）
   if ((fighter.traitState?.['leiyi:awaken']?.l ?? 0) > 0) return true;
   if (fighter.type === 223 && slot.id === 38626) return true;
-  if (isShentuDivine(fighter)) return true; // 神途之熠 597：神灵系时使用技能不受 PP 值限制
   if (queryRuleAny(RULE_CHANNELS.FREE_PP_SLOT, { fighter, slot })) return true;
-  if (isWuweiSoul(fighter)) return true;
   if (kongyuanIgnoresPpForMove(fighter, slot)) return true;
   return false;
 }
@@ -2517,7 +2510,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     runRuleHooks(RULE_CHANNELS.ON_STATUS_CHANCE, { state, attacker, chance, log, source: 'finalize' });
   } : null);
   // 不灭战魂·盖亚 2147：场下观察对方每次<=10%抗性触发（本步结束时解除）
-  setStatusResistObserver(state.teams ? (victim, resPct) => gaia4947ObserveLowProbResist(state, victim, resPct, log) : null);
+  setStatusResistObserver(state.teams ? (victim, resPct) => {
+    runRuleHooks(RULE_CHANNELS.ON_LOW_PROB_OBSERVED, { state, kind: 'resist', victim, chance: resPct, log });
+  } : null);
   // 4004 圣光格劳瑞 2121 + 4921 天堂极龙兽 2117 + 4761 琉梦 1972：观测异常尝试与进入事件
   setStatusAttemptObserver((victim, stId, applied) => {
     gelaoruiRecordParalysisEvent(state, victim, stId, applied);
@@ -2557,10 +2552,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (!f || f.hp > 0 || fainted.has(f)) return false;
     const koSide = fs.indexOf(f);
     const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f) || (koSide >= 0 && bailuoBlocksFoeKoEffects(fs[1 - koSide]));
-    // Effect 2610 (圣光灵神 神诏之诀别): 受到致死伤害时获得 1 层神途之熠
-    if (!f._shentu2610NotedThisZero && f.traits?.length && f.moves?.some(sl => getMoveById(data, sl.id)?.SideEffect?.includes(2610))) {
-      f._shentu2610NotedThisZero = true;
-      gainShentuLayers(f, 1, log);
+    // 受到致死伤害时标记通道（如 3311 圣光灵神 神诏之诀别 SE#2610）
+    if (!f._shentu2610NotedThisZero && f.traits?.length) {
+      runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: f, data, getMoveById, log });
     }
     if (!defeatBlocksKo) {
       // 机盖 (3056) 在战斗阶段行动中 0 血时登记至「机盖弹伤」节点（晚于行动后/行动结束时、早于死亡结算时点）
@@ -2598,9 +2592,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       runRuleHooks(RULE_CHANNELS.ON_KO_TEAM_EFFECT, { phase: 'preDeath', state, fighter: f, koSide, log });
       const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f) || (koSide >= 0 && bailuoBlocksFoeKoEffects(fs[1 - koSide]));
       if (f.traits?.length) {
-        if (!f._shentu2610NotedThisZero && f.moves?.some(sl => getMoveById(data, sl.id)?.SideEffect?.includes(2610))) {
-          f._shentu2610NotedThisZero = true;
-          gainShentuLayers(f, 1, log);
+        if (!f._shentu2610NotedThisZero) {
+          runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: f, data, getMoveById, log });
         }
         fainted.add(f);
         if (defeatBlocksKo) {
@@ -2630,7 +2623,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           const killer = fs[1 - koSide];
           recordLeftStatusesForSide(state, koSide, f);
           procSpecOnFoeKo(state, f, killer, ensureSideState, log);
-          onWuweiKill(state, killer, koSide, log);
           suojieOnKoTransfer(state, killer, f, koSide, log);
           moruierOnDefeated(state, f, koSide, log);
           zhaoyunOnDefeated(f, log);
@@ -2747,8 +2739,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const treatAsLethal = queryRuleAny(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL, { fighter: target, source: attacker, channel: 'attack', amount, state });
     if (!target.traits?.length || target.hp <= 0 || (!(amount >= target.hp) && !treatAsLethal)) return amount;
     // Effect 2610 (圣光灵神 神诏之诀别): 受到致死伤害时获得 1 层神途之熠（含被 13311 视为致死伤害的非致死命中）
-    if (treatAsLethal && amount < target.hp && target.moves?.some(sl => getMoveById(data, sl.id)?.SideEffect?.includes(2610))) {
-      gainShentuLayers(target, 1, log);
+    if (treatAsLethal && amount < target.hp) {
+      runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: target, data, getMoveById, log, treatAsLethal: true });
     }
     const ctx=effectContext(state, log, damage, target, attacker, {turnIndex:turn, move, side:1-i, movedFirst:firstSide===1-i, damageAmount:totalHitAmount});
     emit('surviveLethal', ctx, target.traits);
@@ -2938,9 +2930,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     const freeNingjie = (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0
       || (self.type === 223 && slot.id === 38626)
-      || isShentuDivine(self)
       || queryRuleAny(RULE_CHANNELS.FREE_PP_SLOT, { fighter: self, slot, state })
-      || isWuweiSoul(self, state)
       || kongyuanIgnoresPpForMove(self, slot, state);
     if (slot.pp <= 0 && !freeNingjie) { log(`${self.name} 的所选技能 PP 已耗尽，无法出招`); continue; }
     self._usedSkillRound = state.round;
@@ -2956,11 +2946,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const foeMovedFirst = actedFirst ? false : actedSecond ? true : null;
     const foeTurnIndex = actedFirst ? 1 : actedSecond ? 0 : null;
     if (state._lastMoveSlotBySide) state._lastMoveSlotBySide[i] = slot;
-    const wuweiActive = isWuweiSoul(self, state);
+    const wuweiActive = queryRuleAny(RULE_CHANNELS.FORCES_ZERO_PP_EXEC, { fighter: self, slot, state });
     const ppBefore = slot.pp;
     const wuweiForceExec = wuweiActive && ppBefore === 0;
-    if (wuweiActive) {
-      move = resolveWuweiFifthMove(self, move, data, getMoveById, state);
+    const resolvedMove = queryRuleFirst(RULE_CHANNELS.RESOLVE_EFFECTIVE_MOVE, { fighter: self, move, data, getMoveById, state });
+    if (resolvedMove) {
+      move = resolvedMove;
     }
     if ([1, 2].includes(Number(move.Category))) {
       state._roundAtkUsed = state.round;
@@ -3155,6 +3146,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           });
           procTriggers(target, trigCtx, 'foeAttack');
           procSpecTriggers(target, trigCtx, 'foeAttack');
+          runRuleHooks(RULE_CHANNELS.ON_ATTACK_BLOCKED_PRE_HIT, { state, attacker: self, target, move, log, ctx: trigCtx });
         }
         if (!retryWeiershi('voided')) {
         runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx, attackBlocked: [1, 2].includes(Number(move.Category))});
@@ -3341,6 +3333,23 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         applyOutgoingAmp(strike, 80, {extra: true});
       }
     }
+    // 条件变威力 SE#882 与同技前置吸强(1012)/消强(794)联动（Gap Audit L100）：先执行排在 882 之前的 1012/794，再计算 882 变威力
+    const earlySkillEffectSet = new Set();
+    if ([1, 2].includes(Number(move.Category)) && move.SideEffect?.includes(882)) {
+      const idx882 = effects.findIndex(e => e.id === 882);
+      const earlyStageEffects = idx882 > 0
+        ? effects.slice(0, idx882).filter(e => (e.id === 1012 || e.id === 794) && SKILL_EFFECTS.get(e.id)?.hooks.includes('skillEffect'))
+        : [];
+      if (earlyStageEffects.length) {
+        const earlyCtx = effectContext(state, log, damage, self, target, {
+          turnIndex: moveTurnIndex, move, side: i, dealt: 0, strikeDamage: 0, crit: false,
+          hit: true, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio,
+          targetHpBefore: target.hp, slot, ppBefore, variablePower: false, strike,
+        }, data);
+        applySkillHook('skillEffect', earlyStageEffects, earlyCtx);
+        for (const e of earlyStageEffects) earlySkillEffectSet.add(e);
+      }
+    }
     applySkillHook('power', effects, strike);
     // 变威力（PVE 百科「变威力」；simulation-battle-system 引官方说明 L128）：本技能的命中效果改了威力，
     // 即按当前状态重新结算伤害。变威力不受烧伤等面板威力减半影响，结算靠前的增伤
@@ -3415,7 +3424,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     let striking = [1,2].includes(effCat) && power>0;
     // 时点一览 §5.1 第 19 步：克制(34)/星光·克制(929)后手重写红伤为当回合受击红伤 × mult
-    const counterEff = effects.find(e => (e.id === 34 && self.monsterId !== 3741) || e.id === 929);
+    const counterEff = effects.find(e => (e.id === 34 && !queryRuleAny(RULE_CHANNELS.BYPASS_COUNTER_REWRITE, { fighter: self, move, state })) || e.id === 929);
     if (counterEff && [1, 2].includes(effCat) && (self._roundRedDmgTaken ?? 0) > 0) {
       const mult = Math.max(1, counterEff.args?.[0] ?? 2);
       strike.counterRewriteAmount = Math.floor(self._roundRedDmgTaken * mult);
@@ -3475,7 +3484,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       // 统一最小克制倍数通道（如 3577 光之惩戒·英卡洛斯：攻击技能克制系数至少为 2，含 0 倍与微弱，保留 >2 如 4 倍）
       const minTypeMult = queryRuleMax(RULE_CHANNELS.MIN_TYPE_MULTIPLIER, { attacker: self, defender: target, move, state }, { floor: false });
       if (minTypeMult > 0 && factor < minTypeMult) factor = minTypeMult;
-      if ((state.boss ?? 0) === 0 && traitHasPassive(target, self, state, 'inkalosTypeCapPassive') && factor > 2) factor = 2;
+      const maxTypeCap = queryRuleFirst(RULE_CHANNELS.MAX_TYPE_MULTIPLIER, { attacker: self, defender: target, move, state });
+      if (typeof maxTypeCap === 'number' && maxTypeCap > 0 && factor > maxTypeCap) factor = maxTypeCap;
       strike.factor = factor;
       let same=strike.forceStab ? 1.5 : stabMultiplier(self.type,effectiveMoveType,data);
       if (self.traitState?.['passive:dragonStab']?.a === 1 && effectiveMoveType === 15) same = 1.5;
@@ -3540,13 +3550,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       // Batch 29 r2 (group B): defender crit immunity zeroes this hit in BLOCK (and reflects in DETECT) unless damageSuppress is active.
       foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
       critSuppressed = Boolean(strike.damageSuppress);
-      if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0 && hasGammaCritGuard(target)) {
-        foeCritImmune = {op: 'gammaCritGuard'};
-        if (!critSuppressed) consumeGammaCritGuard(target, log, () => battleRandom(state));
-      }
-      if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0 && hasQiaoCritGuard(target)) {
-        foeCritImmune = {op: 'qiaoCritGuard'};
-        if (!critSuppressed) consumeQiaoCritGuard(target, log, f => clearRoundEffects(f));
+      if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0) {
+        const critGuard = queryRuleFirst(RULE_CHANNELS.INTERCEPT_CRIT_GUARD, {
+          target, attacker: self, incoming, state, critSuppressed, log,
+          random: () => battleRandom(state),
+          clearRound: f => clearRoundEffects(f),
+        });
+        if (critGuard) foeCritImmune = critGuard;
       }
       if (!foeCritImmune && critHit && incoming > 0 && critDamageZero(target)) {
         foeCritImmune = {op: 'critDamageZero'};
@@ -3623,7 +3633,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         koEffectsBlocked: queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: self }),
         instantKill: tgt => executeInstantKill(state, self, tgt, log, {syncTeamCountsFn: syncTeamCounts, noteKoFn: tryImmediateRebirth}),
       }, data);
-      applySkillHook('skillEffect', effects, skillFxCtx);
+      const remainingSkillFx = earlySkillEffectSet.size ? effects.filter(e => !earlySkillEffectSet.has(e)) : effects;
+      if (remainingSkillFx.length) applySkillHook('skillEffect', remainingSkillFx, skillFxCtx);
       if ((strike.fallbackFloor > 0 || strike.preReduceFloor > 0) && !striking) {
         striking = true;
         incoming = Math.max(strike.fallbackFloor ?? 0, strike.preReduceFloor ?? 0);
@@ -3688,7 +3699,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         let shunshaOrigHp = 0;
         if (!pipe.blocked && factor > 0 && target.hp > 0 && self.characteristic === 'shunsha') {
           const instChance = effectiveCharacteristicChance(self, state, i);
-          gaia4947ObserveLowProbChar(state, i, instChance, log);
+          runRuleHooks(RULE_CHANNELS.ON_LOW_PROB_OBSERVED, { state, kind: 'char', side: i, chance: instChance, log });
           const instHit = instChance >= 100
             ? true
             : (!meanRoll && instChance > 0 && battleRandom(state) * 100 < instChance);
@@ -3761,7 +3772,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         // 特性·回神：体力降至 <= 1/8 最大体力时概率回满
         if (dealt > 0 && target.hp > 0 && target.hp * 8 <= target.maxHp && target.characteristic === 'huishen') {
           const hsChance = effectiveCharacteristicChance(target, state, targetSide);
-          gaia4947ObserveLowProbChar(state, targetSide, hsChance, log);
+          runRuleHooks(RULE_CHANNELS.ON_LOW_PROB_OBSERVED, { state, kind: 'char', side: targetSide, chance: hsChance, log });
           const hsHit = hsChance >= 100 ? true : (!meanRoll && hsChance > 0 && battleRandom(state) * 100 < hsChance);
           if (hsHit) {
             const g = heal(target, target.maxHp - target.hp);
@@ -3773,7 +3784,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
             && (self.characteristic === 'zhanli' || self.characteristic === 'jingdian')) {
           const toxCh = CHARACTERISTICS[self.characteristic];
           const toxChance = effectiveCharacteristicChance(self, state, i);
-          gaia4947ObserveLowProbChar(state, i, toxChance, log);
+          runRuleHooks(RULE_CHANNELS.ON_LOW_PROB_OBSERVED, { state, kind: 'char', side: i, chance: toxChance, log });
           const toxHit = toxChance >= 100 ? true : (!meanRoll && toxChance > 0 && battleRandom(state) * 100 < toxChance);
           if (toxHit) {
             log(`${self.name} 触发「${toxCh.name}」特性`);
@@ -3909,7 +3920,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     runActionEndHooksPhase({ self, actx, data, getMoveById });
     if (target && target._statUpClearedCount > 0) flushSpecStatUpCleared(target, self, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}));
     self._statUpClearedCount = 0;
-    if (attackResolved && dealt > 0 && target.hp > 0 && self.hp > 0 && target.traits?.length && target.monsterId !== 3524) {
+    if (attackResolved && dealt > 0 && target.hp > 0 && self.hp > 0 && target.traits?.length && !queryRuleAny(RULE_CHANNELS.DEFER_AFTER_FOE_ACTION, { defender: target, state })) {
       const selfPpBeforeAfa = snapshotMovePps(self);
       emit('afterFoeAction', effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: true, crit: critHit, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}), target.traits);
       checkFoePpDropAndMark(self, selfPpBeforeAfa, state.round);
@@ -3946,18 +3957,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       log(`${self.name} 目标异常状态解除，恢复全部体力（+${g}）`);
     }
     } finally {
-      runRuleHooks(RULE_CHANNELS.ON_SKILL_USED_FINALLY, { state, self, target, side: i, move, slot, damage, heal, log });
-      if (self.monsterId === 3896 && self.hp > 0 && target.hp > 0 && [1, 2].includes(Number(move.Category))) {
-        emit('afterAttackAttempt', effectContext(state, log, damage, self, target, {move, side: i}, data), self.traits);
-      }
+      runRuleHooks(RULE_CHANNELS.ON_SKILL_USED_FINALLY, {
+        state, self, target, side: i, move, slot, damage, heal, log, data,
+        makeCtx: (who, other, extra) => effectContext(state, log, damage, who, other, { move, ...extra }, data),
+        emitTrait: (hook, ctx, traits) => emit(hook, ctx, traits),
+      });
       if (self.hp > 0 && target.hp > 0 && [1, 2].includes(Number(move.Category))) {
         lusiwangAfterAttackAttempt(self, target, move, state, log);
       }
       if (self.hp > 0 && target.hp > 0 && isMhwt2038(self)) {
         mhwtTryPoAnChuanQiong(self, target, state, effectContext(state, log, damage, self, target, {side: i, move}, data), getMoveById);
-      }
-      if (target.monsterId === 3524 && target.hp > 0 && target.traits?.length) {
-        emit('afterFoeAction', effectContext(state, log, damage, target, self, {move, side: 1 - i}, data), target.traits);
       }
       // 自然扣除 PP 时点（时点一览 §5.1 行动结束时）：晚于技效时与行动后回 PP，故技效回满 PP 后仍会自然扣减。
       let ppPaidNow = 0;
@@ -4043,7 +4052,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (foeBpe) foeBpe._statUpClearedCount = 0;
       if (f.hp > 0 && f.traits?.length) {
         emit('battlePhaseEnd', effectContext(state, log, damage, f, foeBpe, {}), f.traits);
-      } else if (f.hp <= 0 && f.monsterId === 3673 && f.traits?.length) {
+      } else if (f.hp <= 0 && f.traits?.length && queryRuleAny(RULE_CHANNELS.ALLOW_FAINTED_BATTLE_PHASE_END, { fighter: f, state, firstActorKilled: false })) {
         emit('battlePhaseEnd', effectContext(state, log, damage, f, foeBpe, {}), f.traits);
       }
       // 天启星魂星盘转动当回合战阶结束：对手随机 1 项技能 PP 归零
@@ -4067,7 +4076,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     for (const f of endOrder) {
       const fSide = fs.indexOf(f);
       if (fSide < 0) continue;
-      if (f.hp <= 0 && f.monsterId === 3673 && f.traits?.length) {
+      if (f.hp <= 0 && f.traits?.length && queryRuleAny(RULE_CHANNELS.ALLOW_FAINTED_BATTLE_PHASE_END, { fighter: f, state, firstActorKilled: true })) {
         emit('battlePhaseEnd', effectContext(state, log, damage, f, fs[1 - fSide], {}), f.traits);
       }
     }

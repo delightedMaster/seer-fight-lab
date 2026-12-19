@@ -34,7 +34,6 @@ import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './effects/ops.mjs';
-import { isWuweiSoul } from './traits/meta-ops-b8.mjs';
 import { recordLeftStatusesForSide } from './traits/meta-ops-b9a.mjs';
 import { zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, sateConsumeDustOnHit } from './traits/meta-ops-b9b.mjs';
 import { isQilingFighter, qilingClearBanishOnLeave } from './traits/meta-ops-b10a.mjs';
@@ -537,7 +536,7 @@ export function createObservedEngine(deps) {
       const foeMovedFirst = !movedFirst;
       const moveSlot = (self.moves || []).find(sl => Number(sl.id) === Number(move.ID)) ?? null;
       const ppBefore = moveSlot?.pp;
-      const wuweiActiveObs = isWuweiSoul(self, state);
+      const wuweiActiveObs = queryRuleAny(RULE_CHANNELS.FORCES_ZERO_PP_EXEC, { fighter: self, slot: moveSlot, state });
       const wuweiForceExecObs = wuweiActiveObs && (moveSlot?.pp ?? 1) === 0;
       const bafangActive = queryRuleAny(RULE_CHANNELS.BYPASS_PRE_CAST_NEGATION, { fighter: self, target, move, state });
       let effects = [];
@@ -878,7 +877,7 @@ export function createObservedEngine(deps) {
       }
       runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved: cat === 1 || cat === 2 });
       runActionEndHooksPhase({ self, actx, data, getMoveById });
-      if ((cat === 1 || cat === 2) && dealt > 0 && target.hp > 0 && self.hp > 0 && target.traits?.length && target.monsterId !== 3524) {
+      if ((cat === 1 || cat === 2) && dealt > 0 && target.hp > 0 && self.hp > 0 && target.traits?.length && !queryRuleAny(RULE_CHANNELS.DEFER_AFTER_FOE_ACTION, { defender: target, state })) {
         emit('afterFoeAction', makeObsCtx(target, self, {
           turnIndex: foeTurnIndex,
           move,
@@ -967,7 +966,7 @@ export function createObservedEngine(deps) {
     for (let s = 0; s < 2; s++) {
       const f = fs[s];
       if (!f || !f.traits?.length) continue;
-      if (f.hp > 0 || f.monsterId === 3673) {
+      if (f.hp > 0 || queryRuleAny(RULE_CHANNELS.ALLOW_FAINTED_BATTLE_PHASE_END, { fighter: f, state, firstActorKilled: false })) {
         emit('battlePhaseEnd', makeObsCtx(f, fs[1 - s], { side: s }), f.traits);
       }
     }

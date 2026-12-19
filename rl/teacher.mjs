@@ -36,11 +36,12 @@ import {
 } from '../simulator/equipment/characteristics.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {mirrorCount} from '../simulator/spirits/3432-keerhuode.mjs';
-import {shentuLayers, nimingLayers, huangguLayers} from '../simulator/effects/meta-batch1b.mjs';
+import {shentuLayers} from '../simulator/spirits/3311-shengguang-lingshen.mjs';
+import {nimingLayers, huangguLayers} from '../simulator/spirits/3524-qiaolienide.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns} from '../simulator/spirits/4800-wujishengwu.mjs';
 import {devilCurseLayers} from '../simulator/effects/meta-batch4b.mjs';
 import {starDialTicks, isStarDialReturning} from '../simulator/spirits/4677-starsoul.mjs';
-import {hasGammaCritGuard} from '../simulator/traits/meta-ops.mjs';
+import {hasGammaCritGuard} from '../simulator/spirits/3896-gamma.mjs';
 import {
   getLegalActionMask,
   actionIndexToEngine,

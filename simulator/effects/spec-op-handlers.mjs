@@ -441,7 +441,9 @@ export function procTimedSpecEffects(fighter, ctx, timing) {
     }
 
     if (op === 'delayedFixedBomb') {
-      // Fires on the final turn of its countdown (right before tickRoundEffects decrements 1 -> 0).
+      // Caster-bound (`actsOn: 'foe'`) bombs detonate on caster's T+a[0] action in procSkillAuras;
+      // target-bound bombs (legacy/test direct push) detonate on final turnEnd before 1 -> 0.
+      if (effect.spec?.actsOn === 'foe') continue;
       if (effect.turns === 1 && !effect._detonated) {
         effect._detonated = true;
         const amt = effect.spec.amount ?? 0;

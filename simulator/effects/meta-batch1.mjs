@@ -11,18 +11,13 @@ import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mj
 import {takeFoeUp, clearSelfDown} from './conditional-stage.mjs';
 
 export const META_BATCH1_SHAPES = {
-  // 艾夏拉 (3673) & 共享高复用原语
+  // 共享高复用原语（3673/3896 专属 SE 已迁至独立插件）
   928: 'n',
   1440: 'n',
   1700: 'n',
   710: 't',
   1322: 'tcDn',
   1235: 'tcn',
-  1365: 'cDpp',
-  // 伽玛星魂 (3896)
-  1474: 'tn',
-  1242: 'cpcp',
-  1470: '',
   // 共享 SE (3432/3637/4444)
   871: 'tn',
 };
@@ -183,48 +178,6 @@ export function buildMetaBatch1(h, {clearedRound}) {
     const changed = clearMoveSlotsPp(c.target, picks, c);
     if (changed) c.log(`${c.target.name} 随机 ${picks.length} 项技能 PP 归零`);
     return changed;
-  });
-
-  def(1365, '命中后概率异常，已损体力按比例提升概率', ['afterAttack'], (c, a) => {
-    const lostPct = Math.floor(((c.self.maxHp - c.self.hp) * 100) / c.self.maxHp);
-    const steps = a[2] > 0 ? Math.floor(lostPct / a[2]) : 0;
-    const baseChance = Math.min(100, a[0] + steps * a[3]);
-    if (!rollStatusChance(c, baseChance)) {
-      c.log(`异常未触发（基础概率 ${baseChance}%）`);
-      return false;
-    }
-    return putStatus(c, 'foe', eng(a[1]));
-  });
-
-  // ---- 伽玛星魂 (3896) ----
-  def(1474, 'N回合内能力提升被消除时按项数附加固伤', ['afterAttack'], (c, a) => {
-    h.grantTurn(c.self, 1474, a[0], {spec: {op: 'onStatUpCleared', fixedPerStat: a[1]}});
-    h.announceTurn(c, c.self, 1474, a[0]);
-    return true;
-  });
-
-  def(1242, '概率伤害翻倍，未触发则下次概率与倍率递增', ['outgoing'], (c, a) => {
-    if (!c.self.traitState) c.self.traitState = {};
-    const rec = c.self.traitState['ramp:1242'] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
-    const misses = rec.n ?? 0;
-    const chance = Math.min(100, a[0] + misses * a[2]);
-    const mult = misses > 0 ? a[3] : a[1];
-    if (roll(c, chance)) {
-      rec.n = 0;
-      c.self.traitState['ramp:1242'] = rec;
-      c.log(`${c.self.name} 触发 ${mult} 倍伤害（概率 ${chance}%）`);
-      return applyOutgoingAmp(c, (mult - 1) * 100, {extra: true});
-    }
-    rec.n = misses + 1;
-    c.self.traitState['ramp:1242'] = rec;
-    c.log(`${c.self.name} 翻倍未触发，下次概率提升至 ${Math.min(100, a[0] + rec.n * a[2])}%（${a[3]}倍）`);
-    return false;
-  });
-
-  def(1470, '天赋值越高技能威力越大', ['power'], (c) => {
-    const iv = Number.isInteger(c.self.iv) ? c.self.iv : 31;
-    c.power = Math.max(1, Math.floor((180 * iv) / 31));
-    return true;
   });
 
   // ---- 共享 SE (871) ----

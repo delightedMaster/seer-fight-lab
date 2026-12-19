@@ -62,6 +62,10 @@ export const kubesaPlugin = defineSpirit({
         fighter?.monsterId === KUBESA_ID && kubesaCanEndureLethal(fighter, state) && amount >= hpBefore
       ),
     },
+    [RULE_CHANNELS.BYPASS_COUNTER_REWRITE]: {
+      priority: 30,
+      fn: ({ fighter }) => fighter?.monsterId === KUBESA_ID,
+    },
   },
 
   timings: {
@@ -203,7 +207,7 @@ export const kubesaPlugin = defineSpirit({
     // 1393: {0}回合内每回合使用技能则令对手防御-{1}、速度-{2}，未触发则附加对手最大体力1/{3}的百分比伤害
     1393: {
       shape: 'tnnf',
-      after(c, a, h) {
+      skillEffect(c, a, h) {
         h.skillGate(c, 1393, a[0], { op: 'roundStatDownOrPercent', def: a[1], spd: a[2], frac: a[3] });
         return true;
       },

@@ -476,3 +476,22 @@ export function reflectStatDowns(ctx, from, to, { mult = 1, keys = STAT_KEYS } =
   }
   return { changed: count > 0, count, reflectedMap };
 }
+
+/**
+ * Effective stat-stage view accounting for inverted-down floor counters (`counter:niming`)
+ * and mirror-copy stage counters (`counter:mirror`). Pure stage-view math with no spirit IDs.
+ */
+export function mirrorEffectiveStage(fighter, foe, key, rawStage) {
+  if (!fighter) return rawStage;
+  let stage = rawStage;
+  const niming = Math.max(0, Math.min(5, fighter?.traitState?.['counter:niming']?.n ?? 0));
+  if (niming > 0 && stage < 0) {
+    stage = Math.min(6, Math.max(-stage, niming));
+  }
+  if (!foe) return stage;
+  const mirrors = Math.max(0, Math.min(4, fighter?.traitState?.['counter:mirror']?.n ?? 0));
+  if (mirrors <= 0) return stage;
+  const foeStage = foe.stages?.[key] ?? 0;
+  if (!(stage < foeStage)) return stage;
+  return Math.min(6, Math.max(stage, Math.max(mirrors, Math.max(0, foeStage))));
+}

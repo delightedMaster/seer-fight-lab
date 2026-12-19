@@ -21,7 +21,6 @@ import {
 import { forcedFirst, FORCED_FIRST_BONUS } from '../effects/conditional-crit-priority.mjs';
 import { hasPriorityBlockAura } from '../effects/spec-op-handlers.mjs';
 import { emit, traitApprox } from '../traits/index.mjs';
-import { isWuweiSoul, resolveWuweiFifthMove } from '../traits/meta-ops-b8.mjs';
 import {
   peekNextSkillPriorityBonus,
   consumeNextSkillPriorityBonus,
@@ -29,6 +28,7 @@ import {
 import {
   RULE_CHANNELS,
   queryRuleAny,
+  queryRuleFirst,
   queryRuleMax,
   queryRuleSum,
 } from './rule-center.mjs';
@@ -73,11 +73,11 @@ export function computeActionPriority({
 
   let m = move;
   const rawMove = m;
-  if (m && !approx && getMoveById && isWuweiSoul(fighter, state)) {
-    const resolved = resolveWuweiFifthMove(fighter, m, data, getMoveById, state);
+  if (m && !approx && getMoveById) {
+    const resolved = queryRuleFirst(RULE_CHANNELS.RESOLVE_EFFECTIVE_MOVE, { fighter, move: m, data, getMoveById, state });
     if (resolved && resolved !== m) {
       m = resolved;
-      note('wuweiFifth', 0, `${rawMove.ID}->${m.ID}`);
+      note('effectiveMove', 0, `${rawMove.ID}->${m.ID}`);
     }
   }
 
@@ -249,9 +249,7 @@ export function resolveRoundPrioritiesPipeline({
 
   for (let i = 0; i < 2; i++) {
     if (!selected[i] || selected[i].item || selected[i].switch != null) continue;
-    const effMove = isWuweiSoul(fs[i], state)
-      ? resolveWuweiFifthMove(fs[i], selected[i], data, getMoveById, state)
-      : selected[i];
+    const effMove = queryRuleFirst(RULE_CHANNELS.RESOLVE_EFFECTIVE_MOVE, { fighter: fs[i], move: selected[i], data, getMoveById, state }) ?? selected[i];
     // 统一先制归零通道（2504 / 2603 / 雷伊觉醒 / 2142 / 冰魄·柯尔德寂杀之魄）
     if (Number.isFinite(priority[1 - i]) && queryRuleAny(RULE_CHANNELS.IGNORE_FOE_PRIORITY, {
       self: fs[i], foe: fs[1 - i], move: effMove, foePriority: priority[1 - i], state,
