@@ -216,12 +216,12 @@ export function buildMetaBatch4A(h) {
       }
     }},
 
-    // =================== 魔灵王·斯摩亚蒂 (3541) ===================
+    // =================== 魔灵王·斯摩亚蒂 (3541) / 原始黑洞·尤纳斯 (4717) ===================
+    // 571: {0}回合后若自身出手则造成{1}点固定伤害（绑定自身、turns=a[0]+1、于第 a[0] 个后续回合出手时引爆，重复使用不叠加）
     571: after((c, a) => {
-      // 重复使用无法叠加
-      const exists = (c.target.effects || []).some(e => e.spec?.op === 'delayedFixedBomb' && (e.turns == null || e.turns > 0));
+      const exists = (c.self.effects || []).some(e => e.spec?.op === 'delayedFixedBomb' && e.spec?.actsOn === 'foe' && (e.turns == null || e.turns > 0));
       if (exists) return false;
-      h.grantTurn(c.target, 571, a[0], {spec: {op: 'delayedFixedBomb', amount: a[1], sourceSide: c.side}});
+      h.grantTurn(c.self, 571, a[0] + 1, { gate: 'skill', spec: { op: 'delayedFixedBomb', amount: a[1], sourceSide: c.side, actsOn: 'foe' } });
       return true;
     }),
     1115: after((c, a) => {

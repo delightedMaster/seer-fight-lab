@@ -1630,6 +1630,18 @@ export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
         runMetaBatch2SkillAura(effect, fighter, ctx, CONDITIONAL_HELPERS);
       }
     } else if (effect.gate === 'skill') {
+      if (effect.spec?.op === 'delayedFixedBomb' && effect.spec?.actsOn === 'foe') {
+        if (phase === 'preSkill' && effect.turns === 1 && !effect._detonated && ctx.target?.hp > 0) {
+          effect._detonated = true;
+          const amt = effect.spec.amount ?? 0;
+          if (amt > 0) {
+            const dealt = hurt(ctx, ctx.target, { fixed: amt }, 'fixed');
+            ctx.log?.(`${ctx.target.name} 受到延迟引爆的 ${dealt} 点固定伤害`);
+          }
+          fighter.effects = (fighter.effects || []).filter(e => e !== effect);
+        }
+        continue;
+      }
       const effectPhase = isStageVecGate ? 'afterAttack' : 'preSkill';
       if (effectPhase !== phase) continue;
       // skillGate() already fired an aura granted by this action's own afterAttack hook.
@@ -1900,7 +1912,7 @@ export function procDamageReflect(target, attacker, amount, ctx) {
  */
 export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) {
   if (Number(move?.Category) !== 4) return false;
-  const selfAuras = (fighter?.effects || []).filter(e => activeTurn(e) && e.spec?.op === 'blockStatus' && !e.spec.actsOn);
+  const selfAuras = (fighter?.effects || []).filter(e => activeTurn(e) && (e.spec?.op === 'blockStatus' || e.spec?.op === 'blockAnySkill') && !e.spec.actsOn);
   for (const effect of selfAuras) {
     if ((effect.spec.chance ?? 100) < 100 && random() * 100 >= effect.spec.chance) continue;
     if (effect.spec.left != null) {
@@ -1910,10 +1922,10 @@ export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) 
       effect.hits -= 1;
       if (effect.hits <= 0) fighter.effects = fighter.effects.filter(e => e !== effect);
     }
-    log(`${fighter.name} 因属性技能无效，「${move.Name}」未生效`);
+    log(`${fighter.name} 因${effect.spec?.op === 'blockAnySkill' ? '技能无效' : '属性技能无效'}，「${move.Name}」未生效`);
     return true;
   }
-  for (const effect of foeActingAuras(foe, 'blockStatus')) {
+  for (const effect of [...foeActingAuras(foe, 'blockStatus'), ...foeActingAuras(foe, 'blockAnySkill')]) {
     if ((effect.spec.chance ?? 100) < 100 && random() * 100 >= effect.spec.chance) continue;
     if (effect.spec.left != null) {
       effect.spec.left -= 1;
@@ -1938,9 +1950,9 @@ export function statusMoveBlockedByAura(fighter, move, random, log, foe = null) 
 export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
   if (![1, 2].includes(Number(move?.Category))) return false;
   const selfHit = (fighter?.effects || []).find(
-    e => activeTurn(e) && e.spec?.op === 'blockAttack' && !e.spec.actsOn
+    e => activeTurn(e) && (e.spec?.op === 'blockAttack' || e.spec?.op === 'blockAnySkill') && !e.spec.actsOn
   );
-  const foeHit = !selfHit ? foeActingAuras(foe, 'blockAttack')[0] : null;
+  const foeHit = !selfHit ? (foeActingAuras(foe, 'blockAttack')[0] || foeActingAuras(foe, 'blockAnySkill')[0]) : null;
   const hit = selfHit || foeHit;
   if (hit) {
     const holder = selfHit ? fighter : foe;
@@ -1951,7 +1963,7 @@ export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
       hit.hits -= 1;
       if (hit.hits <= 0 && holder) holder.effects = holder.effects.filter(e => e !== hit);
     }
-    log?.(`${fighter.name} 因攻击技能无效，「${move.Name}」未生效`);
+    log?.(`${fighter.name} 因${hit.spec?.op === 'blockAnySkill' ? '技能无效' : '攻击技能无效'}，「${move.Name}」未生效`);
     return true;
   }
   const typeBlock = foeActingAuras(foe, 'blockAttackByType').find(e => Number(move?.Type) === e.spec.typeId);

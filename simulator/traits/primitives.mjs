@@ -4,8 +4,6 @@ import {applyStatusResult, clearStatuses, STATUS_DEFS, hasStatusImmunity} from '
 import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-ops.mjs';
-import {installMetaPrimitives, validateMetaPrimitive} from './meta-ops.mjs';
-import {installMetaB8Primitives} from './meta-ops-b8.mjs';
 import {installMetaB9APrimitives} from './meta-ops-b9a.mjs';
 import {installMetaB9BPrimitives} from './meta-ops-b9b.mjs';
 import {installMetaB10APrimitives} from './meta-ops-b10a.mjs';
@@ -403,8 +401,6 @@ export const PRIMITIVES = {
 installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
 installDamageR2Primitives(PRIMITIVES); // batch 29 r2: crit damage, defence ignore, power floor, PP refund, panel percent
 installStatefulPrimitives(PRIMITIVES); // batch 29 round 2: counters and speed stage (stateful-ops.mjs)
-installMetaPrimitives(PRIMITIVES); // meta top 20 souls (meta-ops.mjs)
-installMetaB8Primitives(PRIMITIVES); // meta batch 8 souls (4947, 4661)
 installMetaB9APrimitives(PRIMITIVES); // meta batch 9A souls (4599, 3414, 3613)
 installMetaB9BPrimitives(PRIMITIVES); // meta batch 9B souls (4421, 4354, 4554)
 installMetaB10APrimitives(PRIMITIVES); // meta batch 10A core souls (5000, 3577, 3986, 3739)
@@ -423,7 +419,9 @@ export function validatePrimitive(node) {
   validateEnginePrimitive(node);
   validateDamageR2Primitive(node);
   validateStatefulPrimitive(node);
-  validateMetaPrimitive(node);
+  if (node?.op === 'gammaHpDiffTrue' && node.pct != null && (!Number.isFinite(node.pct) || node.pct <= 0)) {
+    throw Error('体力差真伤比例无效');
+  }
   if (node.target != null && !['self', 'foe'].includes(node.target)) throw Error('魂印目标无效');
   const finite = (n, min = 0) => { if (!Number.isFinite(n) || n < min) throw Error('魂印参数无效'); };
   const integer = (n, min = 0) => { finite(n,min); if (!Number.isInteger(n)) throw Error('魂印整数参数无效'); };

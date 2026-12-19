@@ -14,7 +14,8 @@ import {
   blocksFifthSkill, hasOverclock, hasSubjugated, hasStatusImmunity,
 } from '../simulator/statuses.mjs';
 import {mirrorCount} from '../simulator/spirits/3432-keerhuode.mjs';
-import {shentuLayers, nimingLayers, huangguLayers} from '../simulator/effects/meta-batch1b.mjs';
+import {shentuLayers} from '../simulator/spirits/3311-shengguang-lingshen.mjs';
+import {nimingLayers, huangguLayers} from '../simulator/spirits/3524-qiaolienide.mjs';
 import {getScales} from '../simulator/spirits/4500-wuxinchan.mjs';
 import {getWudao} from '../simulator/spirits/4766-miezhan-gaia.mjs';
 import {isXinAlive, isXinDead} from '../simulator/spirits/3788-hunyuan-tianzun.mjs';
@@ -22,7 +23,7 @@ import {ningjieLayers} from '../simulator/spirits/3711-shengguang-monika.mjs';
 import {heroGloryLayers, wuzhuTurns, weiqieTurns} from '../simulator/spirits/4800-wujishengwu.mjs';
 import {devilCurseLayers} from '../simulator/effects/meta-batch4b.mjs';
 import {starDialTicks, isStarDialReturning} from '../simulator/spirits/4677-starsoul.mjs';
-import {hasGammaCritGuard} from '../simulator/traits/meta-ops.mjs';
+import {hasGammaCritGuard} from '../simulator/spirits/3896-gamma.mjs';
 import {STAT_KEYS} from '../simulator/effects/ops.mjs';
 import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 

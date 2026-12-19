@@ -143,6 +143,24 @@ export const miezhanGaia4766 = defineSpirit({
       fn: ({ target, attacker, amount, state, crit, canReflect, log, ctx }) =>
         Boolean(resolveGaiaWudaoBlock(target, attacker, amount, { state, crit, canReflect, log, ctx }).blocked),
     },
+    // S2/S3/S4 (Gap Audit L79): SE#2301 等攻击无效盾挡住对手攻击时仍按当前武道条件推进衍化
+    [RULE_CHANNELS.ON_ATTACK_BLOCKED_PRE_HIT]: {
+      priority: 10,
+      fn: ({ state, attacker, target, log, ctx }) => {
+        if ((state?.boss ?? 0) !== 0 || !target?.traits?.length || target.monsterId !== 4766) return false;
+        const wd = getWudao(target);
+        if (!wd) return false;
+        const st = ensureTs(target);
+        const totalRounds = st['wudao:totalRounds']?.n ?? target.turnsOnField ?? 1;
+        const shouldEvolve =
+          (wd.path === 0 && totalRounds <= 10) ||
+          (wd.path === 1 && (attacker?.turnsOnField ?? 1) > 2) ||
+          wd.path === 2;
+        if (!shouldEvolve) return false;
+        evolveWudao(target, ctx || { log });
+        return true;
+      },
+    },
   },
 
   primitives: {

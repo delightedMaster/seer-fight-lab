@@ -105,7 +105,7 @@ export function buildConditionalExecute(h) {
   // 773 / 705 / 529: HP swaps
   defs.set(773, {hooks: ['afterAttack'], apply: (c) => (c.self.hp < c.target.hp ? swapHp(c) : false)});
   defs.set(705, {hooks: ['afterAttack'], apply: swapHp});
-  defs.set(529, {hooks: ['afterAttack'], apply: swapPercent});
+  defs.set(529, {hooks: ['skillEffect'], apply: swapPercent});
   // 556: 命中后自身体力降为 1
   defs.set(556, {hooks: ['afterAttack'], apply(c) {
     if (c.self.hp <= 1) return false;

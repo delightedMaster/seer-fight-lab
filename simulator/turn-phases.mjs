@@ -243,7 +243,8 @@ export function runSkillVoidedHooks({
 export function runFoeTriggerPhase({
   target, self, move, cat, dealt, strikeDamage, hit, crit, foeIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx, withData = false,
 }) {
-  if (!(self.hp > 0 && target.hp > 0 && target.effects?.length && [1, 2, 4].includes(cat))) return;
+  const hasDeadAllowed = (target?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.allowDead);
+  if (!(self.hp > 0 && (target.hp > 0 || hasDeadAllowed) && target.effects?.length && [1, 2, 4].includes(cat))) return;
   const on = cat === 4 ? 'foeStatus' : 'foeAttack';
   const trigCtx = makeCtx(target, self, {
     turnIndex: foeTurnIndex,

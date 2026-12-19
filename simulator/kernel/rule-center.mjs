@@ -185,6 +185,26 @@ export const RULE_CHANNELS = Object.freeze({
   ON_SKILL_USED_FINALLY: 'onSkillUsedFinally',
   /** Synchronous reaction fired when an instant-kill successfully defeats a target. */
   ON_INSTANT_KILL_DEFEAT: 'onInstantKillDefeat',
+  /** Returns true when defender's `afterFoeAction` soul hook must be deferred to action `finally` (use-level). */
+  DEFER_AFTER_FOE_ACTION: 'deferAfterFoeAction',
+  /** Returns true when a fainted fighter still runs `battlePhaseEnd` soul hooks. */
+  ALLOW_FAINTED_BATTLE_PHASE_END: 'allowFaintedBattlePhaseEnd',
+  /** Stateful critical-hit guard interceptors (returns `{ op }` if blocking incoming crit damage). */
+  INTERCEPT_CRIT_GUARD: 'interceptCritGuard',
+  /** Synchronous observer for low-probability resistance / characteristic activations (`kind`: 'resist' | 'char'). */
+  ON_LOW_PROB_OBSERVED: 'onLowProbObserved',
+  /** Resolves an effective replacement move (e.g. transforming moves into a fifth-skill chain). */
+  RESOLVE_EFFECTIVE_MOVE: 'resolveEffectiveMove',
+  /** Returns true when a fighter executes 0-PP moves forcefully and inverts PP consumption on cast. */
+  FORCES_ZERO_PP_EXEC: 'forcesZeroPpExec',
+  /** Returns true when a fighter's move bypasses generic counter-rewrite (SE#34) semantics. */
+  BYPASS_COUNTER_REWRITE: 'bypassCounterRewrite',
+  /** Synchronous hook fired when an incoming attack is negated pre-hit by an attack-block aura. */
+  ON_ATTACK_BLOCKED_PRE_HIT: 'onAttackBlockedPreHit',
+  /** Maximum type-effectiveness multiplier cap for incoming strikes (e.g. cap at 2x). */
+  MAX_TYPE_MULTIPLIER: 'maxTypeMultiplier',
+  /** Synchronous hook fired when a fighter receives lethal damage (including treat-as-lethal hits). */
+  ON_LETHAL_DAMAGE_MARK: 'onLethalDamageMark',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

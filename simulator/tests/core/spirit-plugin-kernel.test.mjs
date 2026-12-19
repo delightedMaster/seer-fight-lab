@@ -92,13 +92,13 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('spirit:4946:rule:onStatusChance'));
   assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('b14:mhwtStatusChance'));
   assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4946:rule:onPostTurnEnd'));
-  assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('b8:buwuTurnEnd'));
+  assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4947:rule:onPostTurnEnd'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:3711:rule:ampExtraMultiplier'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('b10b:mixiuli817Incoming'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:4717:rule:ampExtraMultiplier'));
   assert.ok(listRules(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE).includes('spirit:4717:rule:immuneAttackDamage'));
   assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('spirit:4766:rule:interceptAttackBlock'));
-  assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('b8:gaia4947ShengzhidaoBlock'));
+  assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('spirit:4947:rule:interceptAttackBlock'));
   assert.ok(listSpiritPlugins().some(p => p.id === 3788));
   assert.ok(listSpiritPlugins().some(p => p.id === 4762));
 

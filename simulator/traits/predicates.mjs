@@ -3,7 +3,7 @@ import {STAT_KEYS} from '../effects/ops.mjs';
 import {installEnginePredicates, validateEnginePredicate} from './engine-ops.mjs';
 import {installDamageR2Predicates, validateDamageR2Predicate} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 import {installStatefulPredicates, validateStatefulPredicate} from './stateful-ops.mjs';
-import {installMetaPredicates, validateMetaPredicate} from './meta-ops.mjs';
+import {hasOverclock} from '../statuses.mjs';
 
 function compare(op, left, right) {
   if (op === 'lt') return left < right;
@@ -110,12 +110,17 @@ export const PREDICATES = {
     const present = node.present ?? true;
     return present ? on : !on;
   },
+  minLevel(node, ctx) {
+    return (ctx.self?.level ?? 100) >= node.level;
+  },
+  hasOverclock(_node, ctx) {
+    return hasOverclock(ctx.self);
+  },
 };
 
 installEnginePredicates(PREDICATES); // batch 5
 installDamageR2Predicates(PREDICATES); // batch 29 r2 (damage)
 installStatefulPredicates(PREDICATES); // batch 29 round 2 (stateful-ops.mjs)
-installMetaPredicates(PREDICATES); // meta top 20 souls (meta-ops.mjs)
 
 export function testPredicate(node, ctx) {
   const fn = PREDICATES[node.op];
@@ -127,7 +132,9 @@ export function validatePredicate(node) {
   validateEnginePredicate(node);
   validateDamageR2Predicate(node);
   validateStatefulPredicate(node);
-  validateMetaPredicate(node);
+  if (node?.op === 'minLevel' && (!Number.isInteger(node.level) || node.level < 1)) {
+    throw Error('等级条件无效');
+  }
   if (!node || !Object.hasOwn(PREDICATES,node.op)) throw Error('魂印谓词无效');
   if (node.who!=null&&!['self','foe'].includes(node.who)) throw Error('魂印条件对象无效');
   if (['hpBelow','hpCompare'].includes(node.op)) {

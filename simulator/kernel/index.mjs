@@ -167,6 +167,7 @@ export {
   reverseStatUps,
   stealStatUps,
   reflectStatDowns,
+  mirrorEffectiveStage,
 } from './stage-pipeline.mjs';
 
 export {
