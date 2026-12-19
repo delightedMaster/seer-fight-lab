@@ -302,15 +302,17 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
   let def = STATUS_DEFS[statusId];
   if (!def) throw Error(`未建模异常 ${statusId}`);
   if (!Array.isArray(fighter.statuses)) fighter.statuses = [];
+  // 神觉·米斯蒂克 (1878) / 蚩庸之锁 (277) / 格劳恩斯 (3407): 施法侧禁附异常优先拦截，
+  // 依 2026.11.13 官方修复 #5 独立于受击方免控且不计入受击方 _statusAttemptedThisRound。
+  if (!convert && !reflected && !activeToxic && source && source !== fighter && (source._blockAttackDebuffs || source._blockStatusInflict)) {
+    if (source._miZhouResistCap) source._miZhouResistCap = 0;
+    log(`${source.name} 本次技能无法附加异常状态，${def.name}未生效`);
+    return false;
+  }
   if (!convert) fighter._statusAttemptedThisRound = true;
   if (!convert && !reflected && source && source !== fighter) recordInflictAttempt(source, statusId);
   const miZhouCap = !convert && !reflected && source?._miZhouResistCap ? source._miZhouResistCap : 0;
   if (!convert && !reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
-  // 神觉·米斯蒂克 (1878) / 蚩庸之锁 (277): 攻击技能无法附加异常状态
-  if (!convert && !reflected && !activeToxic && source && source !== fighter && source._blockAttackDebuffs) {
-    log(`${source.name} 攻击技能无法附加异常状态，${def.name}未生效`);
-    return false;
-  }
   const bypassImmunity = ignoreImmunity || (!convert && !reflected && source?._shenhunIgnoreStatus === true);
   // Conversions (转化, helper 4002/122 and 130) are not 附加: immunity and reflect do not respond to them.
   if (!convert && !bypassImmunity && !activeToxic && moonNightBlocks(source, fighter, statusId)) {
@@ -426,15 +428,16 @@ export function applyStatus(fighter, statusId, turns, log, source, reflected, ra
 }
 
 export function addWeaknessLayer(fighter, log, source, reflected, random, {ignoreImmunity = false} = {}) {
+  // 神觉·米斯蒂克 (1878) / 蚩庸之锁 (277) / 格劳恩斯 (3407): 施法侧禁附异常优先拦截，不计入受击方受异常记录
+  if (!reflected && source && source !== fighter && (source._blockAttackDebuffs || source._blockStatusInflict)) {
+    if (source._miZhouResistCap) source._miZhouResistCap = 0;
+    log(`${source.name} 本次技能无法附加异常状态，衰弱未生效`);
+    return false;
+  }
   fighter._statusAttemptedThisRound = true;
   if (!reflected && source && source !== fighter) recordInflictAttempt(source, 11);
   const miZhouCap = !reflected && source?._miZhouResistCap ? source._miZhouResistCap : 0;
   if (!reflected && source?._miZhouResistCap) source._miZhouResistCap = 0;
-  // 神觉·米斯蒂克 (1878) / 蚩庸之锁 (277): 攻击技能无法附加异常状态
-  if (!reflected && source && source !== fighter && source._blockAttackDebuffs) {
-    log(`${source.name} 攻击技能无法附加异常状态，衰弱未生效`);
-    return false;
-  }
   const bypassImmunity = ignoreImmunity || (!reflected && source?._shenhunIgnoreStatus === true);
   if (!bypassImmunity && moonNightBlocks(source, fighter, 11)) {
     log(`${fighter.name} 因没夜之月免疫非限制类异常，衰弱未生效`);

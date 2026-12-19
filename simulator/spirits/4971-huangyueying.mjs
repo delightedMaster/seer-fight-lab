@@ -716,10 +716,11 @@ export const huangyueying4971 = defineSpirit({
       shape: 'ppp',
       label: '攻伤吸血与残血追粉',
       after(c, a, h) {
-        if ((c.state?.boss ?? 0) !== 0 || !c.self || c.self.hp <= 0 || !(c.dealt > 0)) return false;
+        // 2026.12.4 官方修复 #6：SE#2630 攻伤吸血为主动恢复，死亡结算点前自身体力为 0 时仍可触发救回
+        if ((c.state?.boss ?? 0) !== 0 || !c.self || !(c.dealt > 0)) return false;
         const healAmt = Math.floor((c.dealt * a[0]) / 100);
         if (healAmt <= 0) return false;
-        const gained = h.skillHeal(c, c.self, healAmt);
+        const gained = h.skillHeal(c, c.self, healAmt, { allowZeroHp: true });
         c.log?.(`${c.self.name} 额外恢复 ${gained} 点体力`);
         if (gained > 0 && c.target && c.target.hp > 0 && c.target.hp < (effectiveMaxHpOf(c.target) * a[1]) / 100) {
           const pinkAmt = Math.floor((gained * a[2]) / 100);

@@ -1109,3 +1109,93 @@ test('Wave A kernel primitives: ON_ATTRIBUTE_DAMAGE_TAKEN and STAGE_VIEW accurac
     unregisterRule(RULE_CHANNELS.STAGE_VIEW, idSv);
   }
 });
+
+test('Wave B+ core contracts: execute-after-afterHit, caster status-block isolation, and 0-HP active recovery', () => {
+  // 1. Red-damage ON_DAMAGE_EXECUTE_CHECK runs strictly AFTER defender afterHit (2026.11.20 #4)
+  const order = [];
+  const primAfterHit = '__test_waveBp_afterHit';
+  const idExec = 'test_waveBp:execAfterHit';
+  PRIMITIVES[primAfterHit] = () => { order.push('defender:afterHit'); };
+  registerRule(RULE_CHANNELS.ON_DAMAGE_EXECUTE_CHECK, idExec, ({ attacker, victim }) => {
+    if (attacker.monsterId === 1 && victim.monsterId === 2) order.push('attacker:ON_DAMAGE_EXECUTE_CHECK');
+    return false;
+  });
+  try {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 411,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 300, def: 200, spAtk: 200, spDef: 200, spd: 300 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    s.fighters[1].traits = [{ hook: 'afterHit', op: primAfterHit }];
+    stepBattle(s, [1001, 1003], mini);
+    assert.deepEqual(order, ['defender:afterHit', 'attacker:ON_DAMAGE_EXECUTE_CHECK']);
+  } finally {
+    delete PRIMITIVES[primAfterHit];
+    unregisterRule(RULE_CHANNELS.ON_DAMAGE_EXECUTE_CHECK, idExec);
+  }
+
+  // 2. Caster-side _blockAttackDebuffs intercepts before defender immunity: no _statusAttemptedThisRound, no teamImmuneStatusCharges consumed (2026.11.13 #5)
+  const idBlockDebuff = 'test_waveBp:blockDebuff';
+  const idRecordStatus = 'test_waveBp:recordStatus';
+  const primInflict = '__test_waveBp_inflict';
+  let statusRecorded = 0;
+  registerRule(RULE_CHANNELS.BLOCKS_ATTACK_SIDE_DEBUFF, idBlockDebuff, ({ attacker }) => attacker.monsterId === 1);
+  registerRule(RULE_CHANNELS.ON_STATUS_ATTEMPT_RECORD, idRecordStatus, () => { statusRecorded++; return true; });
+  PRIMITIVES[primInflict] = (_node, ctx) => {
+    if (!ctx.blocksStatus?.(ctx.foe, 1)) {
+      applyStatusResult(ctx.foe, 1, 2, ctx.log, ctx.self, ctx.random);
+    }
+  };
+  try {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 412,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 1000, atk: 300, def: 200, spAtk: 200, spDef: 200, spd: 300 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    s.fighters[0].traits = [{ hook: 'afterSkill', op: primInflict }];
+    s.sideState[1].teamImmuneStatusCharges = 2;
+    const next = stepBattle(s, [1001, 1003], mini);
+    assert.equal(next.sideState[1].teamImmuneStatusCharges, 2, 'caster-side status block must not consume defender team immune charges');
+    assert.equal(Boolean(next.fighters[1]._statusAttemptedThisRound), false, 'caster-side status block must not mark defender _statusAttemptedThisRound');
+    assert.equal(statusRecorded, 0, 'caster-side status block must not trigger ON_STATUS_ATTEMPT_RECORD');
+  } finally {
+    delete PRIMITIVES[primInflict];
+    unregisterRule(RULE_CHANNELS.BLOCKS_ATTACK_SIDE_DEBUFF, idBlockDebuff);
+    unregisterRule(RULE_CHANNELS.ON_STATUS_ATTEMPT_RECORD, idRecordStatus);
+  }
+
+  // 3. Pre-death-checkpoint active recovery (SE#927 lowHpHealAndPink with allowZeroHp) saves 0-HP attacker (2026.11.6 #3)
+  const primReflectFatal = '__test_waveBp_reflectFatal';
+  PRIMITIVES[primReflectFatal] = (_node, ctx) => {
+    ctx.damage(ctx.foe, 9999, { channel: 'trueDamage', source: ctx.self });
+  };
+  try {
+    const mini = makeMiniData();
+    const s = createBattle({
+      seed: 413,
+      mode: 'experimental',
+      fighters: [
+        makeFighter(1, { stats: { hp: 900, atk: 300, def: 200, spAtk: 200, spDef: 200, spd: 300 } }),
+        makeFighter(2, { stats: { hp: 1000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    s.fighters[0].effects.push({
+      id: 927, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self',
+      spec: { op: 'customSkillAura', kind: 'lowHpHealAndPink', frac: 3, thresh: 2 },
+    });
+    s.fighters[1].traits = [{ hook: 'afterHit', op: primReflectFatal }];
+    const next = stepBattle(s, [1001, 1003], mini);
+    assert.equal(next.fighters[0].hp, 300, 'SE#927 active recovery should revive 0-HP attacker before death checkpoint');
+    assert.equal(next.winner ?? null, null, 'revived attacker must not lose battle');
+  } finally {
+    delete PRIMITIVES[primReflectFatal];
+  }
+});
