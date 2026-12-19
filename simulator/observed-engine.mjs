@@ -34,14 +34,12 @@ import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './effects/ops.mjs';
-import { runLongyanCurse } from './traits/meta-ops-b7a.mjs';
 import { isWuweiSoul } from './traits/meta-ops-b8.mjs';
 import { recordLeftStatusesForSide } from './traits/meta-ops-b9a.mjs';
 import { zhaoyunDisableFoeAtkHitEffects, zhaoyunOnHitSkill, sateConsumeDustOnHit } from './traits/meta-ops-b9b.mjs';
 import { isQilingFighter, qilingClearBanishOnLeave } from './traits/meta-ops-b10a.mjs';
 import { gelaoruiBlocksFoeStatusHitEffects, gelaoruiRecordParalysisEvent } from './traits/meta-ops-b10b.mjs';
 import { kongyuanOnBenchDeathVanish } from './traits/meta-ops-b12b.mjs';
-import { hasAliveXuanwuInBag, hasBafangZhenwudi, onFighterLeaveDuel } from './traits/meta-ops-b4b.mjs';
 import {
   resolvePendingNotKoStatDrops,
   runFoeSkillPreCastHooks,
@@ -350,8 +348,8 @@ export function createObservedEngine(deps) {
         }
       } else if (outgoing) {
         recordLeftStatusesForSide(state, side, outgoing);
-        const xuanwuExpel = expelled || hasAliveXuanwuInBag(state);
-        onFighterLeaveDuel(state, outgoing, xuanwuExpel ? 'expel' : 'voluntarySwitch', noopLog);
+        const xuanwuExpel = expelled || queryRuleAny(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL, { state });
+        runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side, fighter: outgoing, reason: xuanwuExpel ? 'expel' : 'voluntarySwitch', log: noopLog });
         if (isQilingFighter(outgoing)) qilingClearBanishOnLeave(state, side);
         resetFighterOnSwitchOut(outgoing, {
           state,
@@ -541,7 +539,7 @@ export function createObservedEngine(deps) {
       const ppBefore = moveSlot?.pp;
       const wuweiActiveObs = isWuweiSoul(self, state);
       const wuweiForceExecObs = wuweiActiveObs && (moveSlot?.pp ?? 1) === 0;
-      const bafangActive = hasBafangZhenwudi(self);
+      const bafangActive = queryRuleAny(RULE_CHANNELS.BYPASS_PRE_CAST_NEGATION, { fighter: self, target, move, state });
       let effects = [];
       try {
         effects = parseEffects(move);
@@ -578,11 +576,11 @@ export function createObservedEngine(deps) {
         }));
       }
 
-      // 龙琰 (4712 / 1914) 虐龙古咒：属性技出手时消除对手回合类（奇数次）/能力提升（偶数次）
-      if (self.monsterId === 4712 && self.soul?.id === 'effectIcon:1914' && cat === 4 && (state.boss ?? 0) === 0 && self.hp > 0) {
-        runLongyanCurse(self, target, move, state, makeObservedContext(state, self, target, {
-          turnIndex: movedFirst ? 0 : 1, move, side: sIdx, movedFirst,
-        }, data), { applyDamage: false });
+      if (cat === 4 && (state.boss ?? 0) === 0 && self.hp > 0) {
+        runRuleHooks(RULE_CHANNELS.ON_BEFORE_STATUS_SKILL, {
+          state, self, target, move, applyDamage: false,
+          ctx: makeObservedContext(state, self, target, { turnIndex: movedFirst ? 0 : 1, move, side: sIdx, movedFirst }, data),
+        });
       }
 
       // Collapse uncertain beliefs if this observed action provides decisive evidence

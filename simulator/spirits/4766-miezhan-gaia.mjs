@@ -270,10 +270,10 @@ export const miezhanGaia4766 = defineSpirit({
       },
     }),
 
-    // 2294: 衍化武道
+    // 2294: 衍化武道（技效时点，被狮盔/盾无效时不衍化）
     2294: () => ({
       shape: '',
-      hooks: ['onUse'],
+      hooks: ['skillEffect'],
       apply(c) {
         if (c.observed && c.observedEndSnapshots && c.side != null) {
           const prevWd = c.self?.traitState?.['wudao:state'];

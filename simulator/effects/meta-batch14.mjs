@@ -20,7 +20,7 @@ import {putStatus, rollStatusChance} from './conditional-status.mjs';
 import {engineStatusFromClient} from '../statuses.mjs';
 import {hasLockStatUp, hasLockStatDown, isActiveEffect, consumeEffectCharge} from './spec-op-handlers.mjs';
 import {applyTypedSoulDamage, effectiveMaxHpOf} from './ops.mjs';
-import {hasShiyanNoShield} from '../traits/meta-ops-b7a.mjs';
+import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
 import {
   weiyueHasYongjun,
   weiyueHasJueyuan,
@@ -462,7 +462,7 @@ function createMetaBatch14Effects(h = null) {
       const noShield = (c.self.shield ?? 0) <= 0;
       const baseVal = noShield ? a[0] * 2 : a[0];
       applyTypedSoulDamage(c, c.target, baseVal, 69, '圣临巡礼');
-      if (c.self.hp > 0 && !hasShiyanNoShield(c.self)) {
+      if (c.self.hp > 0 && !queryRuleAny(RULE_CHANNELS.BLOCKS_SHIELD_GAIN, { fighter: c.self })) {
         if ((c.self.shield ?? 0) < baseVal) {
           c.self.shield = baseVal;
           c.log?.(`${c.self.name} 获得 ${baseVal} 点护盾（不可叠加）`);

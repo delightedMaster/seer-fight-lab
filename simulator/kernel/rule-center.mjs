@@ -151,6 +151,40 @@ export const RULE_CHANNELS = Object.freeze({
   ON_ENTRY_PRE_SOUL: 'onEntryPreSoul',
   /** Synchronous post-soul entry hook running after all entering sides finish `onEntry` soul emits. */
   ON_ENTRY_POST_SOUL: 'onEntryPostSoul',
+  /** Synchronous hook fired when a fighter is KO'd (team-level energy/cleanup reactions). */
+  ON_KO_TEAM_EFFECT: 'onKoTeamEffect',
+  /** Synchronous hook fired when a fighter leaves the field (`reason`: 'voluntarySwitch' | 'expel' | 'ko'). */
+  ON_FIGHTER_LEAVE_FIELD: 'onFighterLeaveField',
+  /** Synchronous hook fired before a Category-4 status skill executes. */
+  ON_BEFORE_STATUS_SKILL: 'onBeforeStatusSkill',
+  /** Synchronous hook fired when a benched fighter targets an active fighter. */
+  ON_BENCH_TARGET_REACTION: 'onBenchTargetReaction',
+  /** Returns true when a fighter's defeat/KO-triggered effects are sealed. */
+  BLOCKS_KO_EFFECTS: 'blocksKoEffects',
+  /** Returns true when a fighter cannot gain or benefit from shields. */
+  BLOCKS_SHIELD_GAIN: 'blocksShieldGain',
+  /** Returns true when a fighter's attack/status block & immunity guards are disabled. */
+  BLOCKS_IMMUNE_GAIN: 'blocksImmuneGain',
+  /** Returns true when an attacker ignores opponent shields on outgoing attacks. */
+  IGNORE_SHIELD_OUTGOING: 'ignoreShieldOutgoing',
+  /** Caps incoming pink (fixed/percent) damage based on defender shield/state (`queryRuleFirst`). */
+  PINK_SHIELD_CAP: 'pinkShieldCap',
+  /** Returns true when voluntary switches are treated as forced expels. */
+  FORCE_VOLUNTARY_SWITCH_AS_EXPEL: 'forceVoluntarySwitchAsExpel',
+  /** Returns true when a fighter is immobilized and cannot act (e.g. duel without usable 5th move). */
+  IMMOBILIZES_FIGHTER: 'immobilizesFighter',
+  /** Transforms a fighter's selected move/slot before execution (`queryRuleFirst`). */
+  CONVERT_SELECTED_MOVE: 'convertSelectedMove',
+  /** Returns true when a fighter's skill healing is blocked. */
+  BLOCKS_SKILL_HEAL: 'blocksSkillHeal',
+  /** Returns true when an actor's skill bypasses pre-cast/block negation auras. */
+  BYPASS_PRE_CAST_NEGATION: 'bypassPreCastNegation',
+  /** Synchronous pre-skill aura hook running during `procSkillAuras('preSkill')`. */
+  ON_PRE_SKILL_AURA: 'onPreSkillAura',
+  /** Synchronous use-level skill hook running in `finally` even on miss/void/block. */
+  ON_SKILL_USED_FINALLY: 'onSkillUsedFinally',
+  /** Synchronous reaction fired when an instant-kill successfully defeats a target. */
+  ON_INSTANT_KILL_DEFEAT: 'onInstantKillDefeat',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

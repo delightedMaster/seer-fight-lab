@@ -269,13 +269,11 @@ export function runStaticAudit() {
 
   // 7e. Cross-spirit monsterId === hardcode ratchet in engine.mjs & effects/*.mjs (only allowed to shrink, never grow)
   const MONSTER_ID_RATCHET = Object.freeze({
-    'engine.mjs': 10,
+    'engine.mjs': 6,
     'effects/meta-batch10b.mjs': 6,
     'effects/meta-batch1b.mjs': 1,
-    'effects/meta-batch3b.mjs': 5,
     'effects/meta-batch4b.mjs': 2,
     'effects/meta-batch7a.mjs': 1,
-    'effects/registry.mjs': 5,
     'effects/spec-op-handlers.mjs': 1,
   });
   const monsterIdHardcodeViolations = [];

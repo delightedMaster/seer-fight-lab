@@ -11,7 +11,7 @@ import {DEFAULT_GEMS, isGen2ControlGemEffect, effectiveCharacteristicChance} fro
 import {peakResistance} from '../../resistance.mjs';
 import {hasDili, hasLiangjie} from '../../statuses.mjs';
 import {chenlvPoints} from '../../spirits/4946-leiyi.mjs';
-import {qitunLayers} from '../../traits/meta-ops-b4b.mjs';
+import {qitunLayers} from '../../spirits/4995-xuanwu.mjs';
 
 const data = loadData({dataRoot: defaultDataRoot()});
 const meta = JSON.parse(fs.readFileSync(new URL('../../meta-top20.json', import.meta.url), 'utf8'));

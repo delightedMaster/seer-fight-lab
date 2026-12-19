@@ -43,7 +43,7 @@ export function triggerDiluEntryEffects(ctx, count) {
   if (n >= 2) {
     self.effects.push({
       id: 2090, kind: 'turn', turns: 2, hits: null, shield: null, bind: 'self', origin: 'soul',
-      spec: { op: 'outgoingMul', a: 2, attacksOnly: true },
+      spec: { op: 'outgoingMul', a: 2, attacksOnly: true, extra: true },
     });
   }
   if (n >= 3) {
@@ -121,6 +121,17 @@ export const dilu4903 = defineSpirit({
   ],
 
   rules: {
+    // S1-1 一阶登场效果：2 回合内受到的技能伤害（含红伤与属性伤害）不超过自身最大体力的 25%
+    [RULE_CHANNELS.SKILL_DAMAGE_CAP]: {
+      priority: 40,
+      fn: ({ target, state }) => {
+        if ((state?.boss ?? 0) !== 0 || !target || target.hp <= 0) return null;
+        const capFx = (target.effects || []).find(
+          (e) => !e.delay && (e.turns == null || e.turns > 0) && e.id === 2090 && e.spec?.op === 'damageCap' && e.spec.max > 0,
+        );
+        return capFx ? capFx.spec.max : null;
+      },
+    },
     [RULE_CHANNELS.ON_SKILL_FAILED]: {
       priority: 100,
       fn: ({ self, target, move, state, ctx, reason, attackBlocked }) => {
@@ -209,9 +220,13 @@ export const dilu4903 = defineSpirit({
       const round = ctx.state?.round ?? 0;
       if (ctx.dealt > 300) {
         st['dilu:highDmg'] = { k: 'mark', a: 1, p: 0, l: 0, b: round, e: 0 };
+        const amt = Math.floor(ctx.foe.maxHp / 3);
         if (ctx.foe.hp > 0) {
-          const amt = Math.floor(ctx.foe.maxHp / 3);
           drainFrom(ctx, ctx.foe, amt, 'percent');
+        } else if (ctx.self.hp > 0 && amt > 0) {
+          // 实机抓包（T193829 T17 / T185940 T17）：单次 >300 伤害击杀对手时仍回复自身 1/3 对手最大体力
+          const g = ctx.heal?.(ctx.self, amt) ?? 0;
+          if (g > 0) ctx.log?.(`${ctx.self.name} 单次伤害 > 300 击杀对手，仍回复 ${g} 点体力`);
         }
       } else if (ctx.foe.hp > 0 && ctx.dealt === 0 && ctx.self.hp > 0 && ctx.self.hp * 2 < ctx.self.maxHp) {
         const foeHp = ctx.foe.hp;

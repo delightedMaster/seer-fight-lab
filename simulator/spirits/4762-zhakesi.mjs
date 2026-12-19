@@ -180,9 +180,13 @@ export const zhakesiPlugin = defineSpirit({
     afterAttack(ctx) {
       if (!isPvpBattle(ctx.state) || ctx.koEffectsBlocked) return false;
       if (ctx.foe && ctx.foe.hp <= 0) {
+        const ts = ensureTraitState(ctx.self);
+        const koKey = `${ctx.state?.round ?? 0}:${ctx.foe.monsterId}:${ctx.foe.name}`;
+        if (ts['zax:lastKoBoost'] === koKey) return false;
+        ts['zax:lastKoBoost'] = koKey;
+        // 5 场实机抓包铁证：击败对手仅提升全能力 +35 与 maxHp +35，当前 hp 不变
         for (const k of ['atk', 'def', 'spAtk', 'spDef', 'spd']) ctx.self.stats[k] += 35;
         ctx.self.maxHp += 35;
-        ctx.self.hp += 35;
         addDevilCurse(ctx.self, 2, ctx.log);
         return true;
       }
@@ -246,18 +250,19 @@ export const zhakesiPlugin = defineSpirit({
         const layers = pp ? addDevilCurse(c.self, pp, c.log) : devilCurseLayers(c.self);
         if (layers > 5 && c.target.hp > 0) {
           c.log(`${c.self.name} 魔王咒怨（${layers} 层 > 5）触发绝灭秒杀！`);
-          const killed = c.instantKill?.(c.target);
-          if (!killed && c.target.hp > 0 && c.strike) {
+          if (c.strike) {
             const team = c.state.teams?.[1 - c.side] ?? [c.target];
-            c.strike.fallbackFloor = team.reduce((sum, m) => sum + (m.vanished ? 0 : m.maxHp), 0);
+            const totalMaxHp = team.reduce((sum, m) => sum + (m.vanished ? 0 : m.maxHp), 0);
+            c.strike.preReduceFloor = Math.max(c.strike.preReduceFloor ?? 0, totalMaxHp);
           }
+          c.instantKill?.(c.target);
         }
       },
     },
-    // 2296 限界归无：同步对方最低体力上限并削减其余五维
+    // 2296 限界归无：技效时点（红伤前）同步对方最低体力上限并削减其余五维，避免先击杀在场目标误落场下
     2296: {
       shape: '',
-      after(c) {
+      skillEffect(c) {
         if (!c.state?.teams) return;
         const foeSide = c.state.fighters.indexOf(c.target);
         if (foeSide < 0) return;

@@ -6,7 +6,7 @@ import { compileSoulText } from '../../souls/compile.mjs';
 import { parseEffects } from '../../effects/validation.mjs';
 import { SKILL_EFFECTS } from '../../effects/registry.mjs';
 import { PRIMITIVES } from '../../traits/primitives.mjs';
-import { executeInstantKill } from '../../traits/meta-ops-b4b.mjs';
+import { executeInstantKill } from '../../effects/ops.mjs';
 import { isMoveStoneMoveId, resolveMoveStoneMove } from '../../equipment/move-stones.mjs';
 import {
   decodeStageCharacteristic,
@@ -68,7 +68,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.TREAT_DAMAGE_AS_LETHAL).includes('spirit:13311:rule:treatDamageAsLethal'));
 
   const killIds = listRules(RULE_CHANNELS.IMMUNE_INSTANT_KILL);
-  assert.ok(killIds.includes('b4b:xuanwuImmuneKill'));
+  assert.ok(killIds.includes('spirit:4995:rule:immuneInstantKill'));
   assert.ok(killIds.includes('b12b:liumengHope'));
   assert.ok(killIds.includes('spirit:4762:rule:immuneInstantKill'));
 

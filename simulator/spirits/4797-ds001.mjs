@@ -101,10 +101,10 @@ export function ds001TurnEnd(_node, ctx) {
     anyHit = true;
   }
   if (ctx.random() * 100 < chance) {
-    const g = ctx.heal(ctx.self, 200);
-    // 首发文案（2025-08-01）与社区实机测得该吃月亮伤害通道为百分比伤害（130粉，百伤），
-    // 虽然后期客户端文案改写为「固定伤害」，服务端实际仍按 percent 通道结算。
-    if (g > 0 && ctx.foe?.hp > 0) applyChanneledDamage(ctx, ctx.foe, g, 'percent');
+    ctx.heal(ctx.self, 200);
+    // 首发文案（2025-08-01）与社区实机测得该收益为固定 200 百分比伤害（满血仍生效，见 T202315 T11/T12），
+    // 不以实际回血量 g > 0 门控。
+    if (ctx.foe?.hp > 0) applyChanneledDamage(ctx, ctx.foe, 200, 'percent');
     anyHit = true;
   }
   if (anyHit) {
@@ -130,7 +130,7 @@ export function compileDs0011987(text) {
     rules: [
       { hook: 'onEntry', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'ds001Entry' }] },
       { hook: 'turnStart', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'ds001TurnStart' }] },
-      { hook: 'battlePhaseEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'ds001TurnEnd' }] },
+      { hook: 'turnEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'ds001TurnEnd' }] },
     ],
   };
 }
