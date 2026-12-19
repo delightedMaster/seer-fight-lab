@@ -39,7 +39,7 @@ import {createDamageResult} from './damage-result.mjs';
 import {FORCED_FIRST_BONUS, critDamageImmune, critDamageZero, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredSkillState, effectiveMaxHpOf} from './traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleMax, queryRuleSum, runRuleHooks, applyRuleMultipliers, applyRuleDamageCaps, hasRuleListeners} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, chainRuleNumber, queryRuleMax, queryRuleSum, runRuleHooks, applyRuleMultipliers, applyRuleDamageCaps, hasRuleListeners} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
 import {
@@ -3386,10 +3386,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         if (fAlt > factor) factor = fAlt;
       }
       {
-        const ruleFactor = queryRuleFirst(RULE_CHANNELS.EFFECTIVE_TYPE_MULTIPLIER, {
-          baseFactor: factor, effectiveMoveType, self, target, side: i, state, data, strike, strikeEffectiveness,
-        });
-        if (typeof ruleFactor === 'number' && Number.isFinite(ruleFactor)) factor = ruleFactor;
+        factor = chainRuleNumber(RULE_CHANNELS.EFFECTIVE_TYPE_MULTIPLIER, {
+          effectiveMoveType, self, target, side: i, state, data, strike, strikeEffectiveness,
+        }, factor);
       }
       // 统一最小克制倍数通道（如 3577 光之惩戒·英卡洛斯：攻击技能克制系数至少为 2，含 0 倍与微弱，保留 >2 如 4 倍）
       const minTypeMult = queryRuleMax(RULE_CHANNELS.MIN_TYPE_MULTIPLIER, { attacker: self, defender: target, move, state }, { floor: false });

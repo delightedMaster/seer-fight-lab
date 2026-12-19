@@ -335,6 +335,27 @@ export function queryRuleFirst(channel, query) {
 }
 
 /**
+ * Sequentially pipe a finite numeric value through all registered rules on `channel`.
+ * Each rule receives `{ ...query, [field]: cur }` and may return a finite number to update `cur`,
+ * or `null`/`undefined`/`false` to leave `cur` unchanged.
+ * @param {string} channel
+ * @param {Object} query
+ * @param {number} initialValue
+ * @param {{field?: string}} [opts]
+ * @returns {number}
+ */
+export function chainRuleNumber(channel, query, initialValue, { field = 'baseFactor' } = {}) {
+  const list = CHANNELS.get(channel);
+  if (!list || list.length === 0) return initialValue;
+  let cur = initialValue;
+  for (let i = 0; i < list.length; i++) {
+    const val = list[i].fn({ ...query, [field]: cur });
+    if (typeof val === 'number' && Number.isFinite(val)) cur = val;
+  }
+  return cur;
+}
+
+/**
  * Return true if ANY registered rule on `channel` returns truthy for `query` (short-circuits).
  * @param {string} channel
  * @param {Object} query

@@ -372,21 +372,21 @@ export const bailuo4444 = defineSpirit({
       priority: 40,
       fn: ({ attacker, state }) => hasGhostMark(attacker, 'liang', state),
     },
-    // S1-2：对手无法触发被击败效果（封印对手被击败类效果）
+    // S1-2：对手无法触发被击败效果（仅在死亡结算携带 attacker 时封印被击败方，绝不反封击杀方自身）
     [RULE_CHANNELS.BLOCKS_KO_EFFECTS]: {
       priority: 60,
       fn: (q) => {
-        if (!q) return false;
-        // 引擎在死亡结算查询中附带 attacker（击杀方）；技能后检查则以 fighter=击杀方。
-        if ('attacker' in q) return Boolean(q.attacker?.traitState?.bailuoCursePierce);
-        return Boolean(q.fighter?.traitState?.bailuoCursePierce);
+        if (!q || !('attacker' in q)) return false;
+        return Boolean(q.attacker?.traitState?.bailuoCursePierce);
       },
     },
     // 鬼祰·魅：直到下回合结束抵挡对手的攻击（不被普通穿盔穿透）
     [RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK]: {
       priority: 35,
-      fn: ({ target, state, log }) => {
+      fn: ({ target, amount, channel, state, log }) => {
         if (!target || !hasGhostMark(target, 'mei', state)) return false;
+        if (channel && channel !== 'attack' && channel !== 'attribute') return false;
+        if (typeof amount === 'number' && !(amount > 0)) return false;
         if ((state?.boss ?? 0) !== 0) return false;
         log?.('鬼祰·魅抵挡了对手的攻击');
         return true;

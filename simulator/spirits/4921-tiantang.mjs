@@ -251,6 +251,7 @@ export const tiantang4921 = defineSpirit({
     [RULE_CHANNELS.EFFECTIVE_TYPE_MULTIPLIER]: {
       priority: 30,
       fn: ({ baseFactor, effectiveMoveType, self, target, state, data }) => {
+        if (!isPvpBattle(state)) return undefined;
         const round = state?.round;
         const resolvedData = data ?? state?.data ?? null;
         let factor = baseFactor;
