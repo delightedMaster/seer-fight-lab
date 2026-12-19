@@ -15,8 +15,11 @@
  */
 import {
   BATTLE_EVENTS,
+  RULE_CHANNELS,
   defineSpirit,
   registerSpiritPlugin,
+  queryRuleAny,
+  runRegisteredSpecOp,
   effectiveMaxHpOf,
   reverseStatDowns,
   fighterSide,
@@ -64,8 +67,30 @@ function safeHeal(ctx, fighter, amount) {
   return fighter.hp - before;
 }
 
-function ensureOutgoingMul(ctx) {
-  if (ctx && typeof ctx.outgoingMul !== 'number') ctx.outgoingMul = 1;
+function skillHealWithGuard(ctx, fighter, amount) {
+  const raw = Math.max(0, Math.floor(amount));
+  if (!fighter || fighter.hp <= 0 || raw <= 0) return 0;
+  if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: ctx?.state })) {
+    ctx?.log?.(`${fighter.name} 处于「四杀鬼囹」，无法恢复体力`);
+    return 0;
+  }
+  const punishFx = (fighter.effects || []).find(
+    (e) => e && !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healBlockPunish',
+  );
+  if (punishFx) {
+    runRegisteredSpecOp(punishFx.spec, { ...(ctx || {}), self: fighter, fighter, amount: raw });
+    ctx?.log?.(`${fighter.name} 无法通过自身技能恢复体力`);
+    return 0;
+  }
+  const blocked = (fighter.effects || []).some(
+    (e) => e && !e.delay && (e.turns == null || e.turns > 0)
+      && (e.spec?.op === 'healBlock' || (e.spec?.op === 'healReduce' && (e.spec.pct ?? 0) >= 100)),
+  ) || queryRuleAny(RULE_CHANNELS.BLOCKS_SKILL_HEAL, { fighter, ctx });
+  if (blocked) {
+    ctx?.log?.(`${fighter.name} 无法通过自身技能恢复体力`);
+    return 0;
+  }
+  return safeHeal(ctx, fighter, raw);
 }
 
 /**
@@ -125,13 +150,14 @@ export function runPishenBenchFeatherRescue(state, side, log = null) {
   const team = state.teams?.[side];
   if (!Array.isArray(team)) return false;
 
-  const ppi = team.find((m) => m && m !== active && m.hp > 0 && isPishenFighter(m));
+  const ppi = team.find((m) => isBenchActive(m) && m !== active && isPishenFighter(m));
   if (!ppi) return false;
 
-  if (active.hp * 2 >= active.maxHp || active.hp >= ppi.hp) return false;
+  const activeMax = effectiveMaxHpOf(active);
+  if (active.hp * 2 >= activeMax || active.hp >= ppi.hp) return false;
 
   ss.pishenFeathers = feathers - 1;
-  const targetHp = Math.min(effectiveMaxHpOf(active), ppi.hp);
+  const targetHp = Math.min(activeMax, ppi.hp);
   const gain = Math.max(0, targetHp - active.hp);
   active.hp = targetHp;
   log?.(`${ppi.name} 消耗 1 片神羽（剩余 ${ss.pishenFeathers}），将 ${active.name} 体力直接增加至 ${active.hp}（+${gain}，无视禁疗/减疗）`);
@@ -171,7 +197,7 @@ export const pishen4732 = defineSpirit({
       if (!ctx || !ctx.self || !isAttackMove(ctx)) return false;
       const pct = pishenAliveAlliesBonusPct(ctx.self, ctx.state);
       if (!(pct > 0)) return false;
-      ensureOutgoingMul(ctx);
+      if (typeof ctx.outgoingMul !== 'number') ctx.outgoingMul = 1;
       applyOutgoingAmp(ctx, pct, {extra: true});
       return true;
     },
@@ -197,7 +223,7 @@ export const pishen4732 = defineSpirit({
       if (dealt > 0 && pct > 0 && selfReal.hp > 0) {
         const healAmt = Math.floor((dealt * pct) / 100);
         if (healAmt > 0) {
-          const gained = safeHeal(ctx, selfReal, healAmt);
+          const gained = skillHealWithGuard(ctx, selfReal, healAmt);
           if (gained > 0) ctx.log?.(`${selfReal.name} 魂印吸取恢复 ${gained} 点体力`);
           fired = true;
         }

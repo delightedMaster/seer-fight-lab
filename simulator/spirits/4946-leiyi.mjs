@@ -9,6 +9,7 @@
  */
 import {
   RULE_CHANNELS,
+  BATTLE_EVENTS,
   defineSpirit,
   registerSpiritPlugin,
   ensureTraitState,
@@ -23,11 +24,12 @@ import {
   breakShield,
   clearFoeStatUps,
   clearStageSign,
+  isBenchActive,
 } from '../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
+import { putStatus } from '../effects/conditional-status.mjs';
 import {
   applyStatus,
-  applyStatusResult,
   clearStatuses,
   finalizeStatusChance,
 } from '../statuses.mjs';
@@ -171,7 +173,7 @@ export function leiyiObserveFoeStatusChance(state, attacker, chance, log) {
   if (aSide < 0) return 0;
   const side = 1 - aSide;
   for (const m of state.teams[side] || []) {
-    if (!m || m === state.fighters[side] || m.hp <= 0 || !hasLeiyiSoul(m)) continue;
+    if (!isBenchActive(m) || m === state.fighters[side] || !hasLeiyiSoul(m)) continue;
     const hpPct = Math.floor((m.hp * 100) / Math.max(1, m.maxHp));
     if (!(chance < hpPct) || !leiyiAllLeiNamed(m, state)) continue;
     return grantChenlv(m, 1, state.round ?? 0, log);
@@ -196,7 +198,8 @@ export function resolveChenlvTurnEnd(state, makeCtx) {
     const ctx = makeCtx(self, foe);
     ctx.clearRound?.(foe);
     clearFoeStatUps(ctx, foe);
-    if (!ctx.blocksStatus?.(foe, PARALYSIS)) applyStatusResult(foe, PARALYSIS, null, ctx.log, self, ctx.random);
+    const statusCtx = { ...ctx, self, target: foe, log: ctx.log ?? (() => {}), random: ctx.random ?? Math.random };
+    putStatus(statusCtx, 'foe', PARALYSIS, null);
     ctx.log(`辰律生效：消除 ${foe.name} 的回合类效果与能力提升并令其麻痹`);
     resolved++;
   }
@@ -254,6 +257,31 @@ export const leiyi4946Plugin = defineSpirit({
       priority: 10,
       fn: ({ state, makeCtx }) => resolveChenlvTurnEnd(state, makeCtx) > 0,
     },
+    // SE#2574 场地绑定：3 回合内双方在场精灵无法成为场下精灵的效果目标（切人保留）
+    [RULE_CHANNELS.OFF_FIELD_BLOCKED]: {
+      priority: 20,
+      fn: ({ state }) => Boolean(
+        (state?.sideState?.[0]?.blockOffFieldTurns ?? 0) > 0
+        || (state?.sideState?.[1]?.blockOffFieldTurns ?? 0) > 0,
+      ),
+    },
+  },
+
+  events: {
+    [BATTLE_EVENTS.TURN_END]: {
+      priority: 25,
+      fn: (_ev, ctx) => {
+        const state = ctx?.state;
+        if (!state?.sideState) return;
+        for (const s of [0, 1]) {
+          const ss = state.sideState[s];
+          if (ss?.blockOffFieldTurns > 0) {
+            ss.blockOffFieldTurns -= 1;
+            if (ss.blockOffFieldTurns <= 0) delete ss.blockOffFieldTurns;
+          }
+        }
+      },
+    },
   },
 
   timings: {
@@ -267,13 +295,33 @@ export const leiyi4946Plugin = defineSpirit({
       } else {
         st['leiyi:noUpBoost'] = { k: 'mark', a: 1, p: 0, l: 0, b: roundNum, e: 0 };
       }
-      // 场上存在点亮的雷辰（己方辰律额外视为点亮的雷辰）则转化为自身的雷辰并尽可能以“ㄣ”形连接
+      // 场上存在点亮的雷辰（己方辰律及对手在场雷辰/辰律）则转化为自身的雷辰并尽可能以“ㄣ”形连接
       const cl = chenlvPoints(ctx.self);
       if (cl > 0 && ownLeichen(ctx.self) < 4) {
         const moved = lightLeichen(ctx.self, cl, { shaped: true });
         if (moved > 0) {
           st['counter:chenlv'].n -= moved;
           ctx.log(`${ctx.self.name} 将 ${moved} 点辰律转化为自身点亮的雷辰（以“ㄣ”形连接，当前 ${ownLeichen(ctx.self)}/4）`);
+        }
+      }
+      if (ctx.foe && ctx.foe.hp > 0 && ownLeichen(ctx.self) < 4) {
+        const foeOwn = ownLeichen(ctx.foe);
+        if (foeOwn > 0) {
+          const moved = lightLeichen(ctx.self, foeOwn, { shaped: true });
+          if (moved > 0) {
+            ctx.foe.traitState['counter:leichen'].n -= moved;
+            ctx.log(`${ctx.self.name} 将对手 ${ctx.foe.name} 的 ${moved} 颗雷辰转化为自身点亮的雷辰（以“ㄣ”形连接，当前 ${ownLeichen(ctx.self)}/4）`);
+          }
+        }
+      }
+      if (ctx.foe && ctx.foe.hp > 0 && ownLeichen(ctx.self) < 4) {
+        const foeCl = chenlvPoints(ctx.foe);
+        if (foeCl > 0) {
+          const moved = lightLeichen(ctx.self, foeCl, { shaped: true });
+          if (moved > 0) {
+            ctx.foe.traitState['counter:chenlv'].n -= moved;
+            ctx.log(`${ctx.self.name} 将对手 ${ctx.foe.name} 的 ${moved} 点辰律转化为自身点亮的雷辰（以“ㄣ”形连接，当前 ${ownLeichen(ctx.self)}/4）`);
+          }
         }
       }
       return true;
@@ -313,12 +361,17 @@ export const leiyi4946Plugin = defineSpirit({
         ctx.heal(ctx.self, ctx.dealt);
       }
       if (ctx.foe.hp <= 0) return true;
-      // 2571 秒杀对象：下次对秒杀对象使用攻击技能直接秒杀!
-      if (st['leiyi:executeTarget']?.n === ctx.foe.monsterId && ctx.move?.ID !== 38537) {
-        st['leiyi:executeTarget'].n = 0;
-        const kill = ctx.foe.hp;
-        ctx.damage(ctx.foe, kill, { channel: 'trueDamage', source: ctx.self });
-        ctx.log(`${ctx.self.name} 对已声明的秒杀对象 ${ctx.foe.name} 触发必杀！`);
+      // 2571 秒杀对象：下次对秒杀对象使用攻击技能直接秒杀（走标准 instantKill 通道，尊重免秒；同回合声明不自触发）
+      const execRec = st['leiyi:executeTarget'];
+      const curRound = ctx.state?.round ?? 0;
+      if (execRec?.n === ctx.foe.monsterId && (execRec.b == null ? ctx.move?.ID !== 38537 : execRec.b < curRound)) {
+        execRec.n = 0;
+        if (typeof ctx.instantKill === 'function') {
+          ctx.instantKill(ctx.foe);
+        } else {
+          ctx.damage(ctx.foe, ctx.foe.hp, { channel: 'direct', source: ctx.self });
+        }
+        ctx.log(`${ctx.self.name} 对已声明的秒杀对象 ${ctx.foe.name} 触发秒杀！`);
         return true;
       }
       // 回合开始对手有强化：附加 70 × 强化项数 固定伤害
@@ -333,8 +386,8 @@ export const leiyi4946Plugin = defineSpirit({
       const chance = finalizeStatusChance(ctx.self, hpPct, ctx.log);
       let para = false;
       if (chance > 0 && ctx.random() * 100 < chance) {
-        if (ctx.blocksStatus?.(ctx.foe, PARALYSIS)) ctx.log(`${ctx.foe.name} 免疫异常，麻痹未生效`);
-        else para = applyStatusResult(ctx.foe, PARALYSIS, null, ctx.log, ctx.self, ctx.random).succeeded === true;
+        const statusCtx = { ...ctx, self: ctx.self, target: ctx.foe, log: ctx.log ?? (() => {}), random: ctx.random ?? Math.random };
+        para = putStatus(statusCtx, 'foe', PARALYSIS, null) === true;
       }
       if (!para && ctx.foe.hp > 0) {
         const amt = Math.floor(ctx.foe.hp * 0.7);
@@ -358,7 +411,11 @@ export const leiyi4946Plugin = defineSpirit({
       // 每场限 1 次：战斗阶段结束时体力 < 1/3 -> 恢复所有体力、消除对手回合类效果和护盾、获得 4 颗点亮的雷辰并尽可能以“ㄣ”形连接
       if (!st['once:leiyiAwaken'] && ctx.self.hp * 3 < ctx.self.maxHp) {
         st['once:leiyiAwaken'] = { k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0 };
-        ctx.self.hp = ctx.self.maxHp;
+        const healWant = Math.max(0, ctx.self.maxHp - ctx.self.hp);
+        if (healWant > 0) {
+          if (typeof ctx.heal === 'function') ctx.heal(ctx.self, healWant);
+          else ctx.self.hp = ctx.self.maxHp;
+        }
         if (ctx.foe?.hp > 0) {
           ctx.clearRound?.(ctx.foe);
           // 官方/DD/SBL 口径：仅消除对手护盾效果，不消除护罩
@@ -415,7 +472,7 @@ export const leiyi4946Plugin = defineSpirit({
         const cnt = leichenCount(c.self);
         if (cnt > 0) {
           consumeLeichen(c.self, 1);
-          st['leiyi:executeTarget'] = { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: c.target.monsterId };
+          st['leiyi:executeTarget'] = { k: 'counter', a: 1, p: 0, l: 0, b: c.state?.round ?? 0, e: 0, n: c.target.monsterId };
           c.log(`${c.self.name} 消耗 1 颗雷辰，声明 ${c.target.name} 为秒杀对象！`);
         }
       },

@@ -17,6 +17,8 @@ import {
   SPEC_OP_PHASES,
   defineSpirit,
   registerSpiritPlugin,
+  queryRuleAny,
+  runRegisteredSpecOp,
   isPvpBattle,
   hasTraitOp,
   effectiveMaxHpOf,
@@ -106,6 +108,26 @@ function skillHealSafe(h, c, fighter, amount) {
   const amt = Math.max(0, Math.floor(amount));
   if (!fighter || fighter.hp <= 0 || amt <= 0) return 0;
   if (h?.skillHeal) return h.skillHeal(c, fighter, amt);
+  if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: c?.state })) {
+    c?.log?.(`${fighter.name} 处于「四杀鬼囹」，无法恢复体力`);
+    return 0;
+  }
+  const punishFx = (fighter.effects || []).find(
+    (e) => e && !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'healBlockPunish',
+  );
+  if (punishFx) {
+    runRegisteredSpecOp(punishFx.spec, { ...(c || {}), self: fighter, fighter, amount: amt });
+    c?.log?.(`${fighter.name} 无法通过自身技能恢复体力`);
+    return 0;
+  }
+  const blocked = (fighter.effects || []).some(
+    (e) => e && !e.delay && (e.turns == null || e.turns > 0)
+      && (e.spec?.op === 'healBlock' || (e.spec?.op === 'healReduce' && (e.spec.pct ?? 0) >= 100)),
+  ) || queryRuleAny(RULE_CHANNELS.BLOCKS_SKILL_HEAL, { fighter, ctx: c });
+  if (blocked) {
+    c?.log?.(`${fighter.name} 无法通过自身技能恢复体力`);
+    return 0;
+  }
   if (typeof c?.heal === 'function') return c.heal(fighter, amt);
   const cap = effectiveMaxHpOf(fighter) ?? fighter.maxHp ?? fighter.hp;
   const before = fighter.hp;
@@ -180,11 +202,11 @@ export const peitefeide4163 = defineSpirit({
       if (shieldVal > 0) {
         const drain = Math.floor(shieldVal * 0.7);
         applyChanneledDamage(ctx, foe, drain, 'percent');
-        ctx.heal?.(self, drain);
+        skillHealSafe(null, ctx, self, drain);
         let petrified = false;
-        const roll = (typeof ctx.random === 'function' ? ctx.random() : Math.random()) * 100;
-        if (roll < 70) {
-          petrified = inflictStatus(foe, self, eng(9), ctx);
+        const petrifyId = eng(9);
+        if (safeRollStatusChance(ctx, 70, { statusId: petrifyId })) {
+          petrified = inflictStatus(foe, self, petrifyId, ctx);
         }
         if (!petrified) {
           for (const k of STAT_KEYS) addStage(self, k, 1);

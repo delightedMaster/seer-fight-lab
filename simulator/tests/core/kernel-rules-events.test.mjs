@@ -648,7 +648,7 @@ test('Live-capture priority Round 2 regressions: 4500 1994/红鳞, 4358 免弱, 
   }
 
   // 7c. 4358 杰特洛 (1905) vs passive stat-down-immune foe (5000 圣灵谱尼):
-  // when 4358 has lower HP+SPD and ATK+SpATK, passive 免弱 must NOT inflate failCount to 3 (no clearRound / no PP drain)
+  // per 杰特洛(绊).md S2-1 (Gap Audit L336), passive 免弱 counts as failed trigger -> failCount=3 (clearRound + 1 PP drain)
   {
     const f0 = {
       monsterId: 4358, moveIds: [35809, 27933, 27934, 35813, 38358], soul: { mode: 'model', id: 'effectIcon:1905' },
@@ -660,11 +660,13 @@ test('Live-capture priority Round 2 regressions: 4500 1994/红鳞, 4358 免弱, 
     };
     let s = createBattle({ seed: 93, mode: 'experimental', fighters: [f0, f1] }, realData);
     s.fighters[1].effects.push({ id: 9992, kind: 'turn', turns: 3, bind: 'self', spec: {} });
-    const ppBefore = s.fighters[1].moves[1].pp;
+    const ppBefore = s.fighters[1].moves.map(m => m.pp);
+    const totalPpBefore = ppBefore.reduce((a, b) => a + b, 0);
     s = stepBattle(s, [{ type: 'item', item: 'hp' }, { type: 'item', item: 'hp' }], realData);
-    assert.equal(s.fighters[0].traitState.jieteluoFailCount, 1, 'only def+spDef comparison failed -> failCount=1');
-    assert.ok(s.fighters[1].effects.some(e => e.id === 9992), 'foe round effect preserved when failCount < 3');
-    assert.equal(s.fighters[1].moves[1].pp, ppBefore, 'foe PP not drained when failCount < 3');
+    assert.equal(s.fighters[0].traitState.jieteluoFailCount, 3, '2 stat-down-blocked comparisons + 1 higher stat -> failCount=3');
+    assert.equal(s.fighters[1].effects.some(e => e.id === 9992), false, 'foe round effect cleared when failCount === 3');
+    const totalPpAfter = s.fighters[1].moves.reduce((a, m) => a + m.pp, 0);
+    assert.equal(totalPpAfter, totalPpBefore - 3, 'foe 5 skills drained by 1 each (5000 Life restores 2 skills by +1)');
   }
 
   // 7d. 4599 灵巢之主·索杰德尔 suojie:2108 (+2 next-attack priority) clears on voluntary switch-out

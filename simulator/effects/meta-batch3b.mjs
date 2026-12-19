@@ -162,15 +162,23 @@ export function buildMetaBatch3B(h) {
       }
     }),
     2570: {
-      hooks: ['voided'],
+      hooks: ['voided', 'miss'],
       apply(c) {
         c.clearRound(c.target);
         const g = h.skillHeal(c, c.self, c.self.maxHp);
-        c.log(`${c.self.name} 技能失效反制，消除对手回合效果并恢复 ${g} 点体力`);
+        c.log(`${c.self.name} 技能未命中/失效反制，消除对手回合效果并恢复 ${g} 点体力`);
       },
     },
     2574: after((c, a) => {
-      h.grantTurn(c.self, 2574, a[0], {spec: {op: 'blockOffFieldTarget'}});
+      const turns = Math.max(1, Number(a[0]) || 1);
+      if (c.state && (c.side === 0 || c.side === 1)) {
+        const ss = ensureSideState(c.state, c.side);
+        ss.blockOffFieldTurns = Math.max(ss.blockOffFieldTurns ?? 0, turns);
+        c.log?.(`${c.self.name} 展开场下封锁，${turns} 回合内双方在场精灵无法成为场下精灵的效果目标`);
+        return true;
+      }
+      h.grantTurn(c.self, 2574, turns, {spec: {op: 'blockOffFieldTarget'}});
+      return true;
     }),
   };
 }

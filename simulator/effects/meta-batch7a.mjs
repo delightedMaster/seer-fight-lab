@@ -151,11 +151,11 @@ export function buildMetaBatch7A(h) {
 
     // 1794: 技能无效时恢复自身最大体力的1/{0}且下{1}次受到的攻击伤害额外减少{2}%
     1794: {
-      hooks: ['voided'],
+      hooks: ['voided', 'miss'],
       apply(c, a) {
         const gained = h.skillHeal(c, c.self, Math.floor(c.self.maxHp / a[0]));
         h.grantTurn(c.self, 1794, null, {hits: a[1], spec: {op: 'incoming', kind: 'attack', pct: a[2], extra: true}});
-        c.log(`${c.self.name} 技能无效，恢复 ${gained} 点体力且下 ${a[1]} 次受攻减伤 ${a[2]}%`);
+        c.log(`${c.self.name} 技能未命中/无效，恢复 ${gained} 点体力且下 ${a[1]} 次受攻减伤 ${a[2]}%`);
         return true;
       },
     },

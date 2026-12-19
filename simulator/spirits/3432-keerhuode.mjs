@@ -68,11 +68,13 @@ export function addMirrorProgress(fighter, points, log) {
   return gained;
 }
 
-export function grantMoonNight(h, c, target, owner, turns) {
-  if (!(turns > 0)) return false;
-  const existing = (target.effects || []).find((e) => e.spec?.op === 'moonNight');
+export function grantMoonNight(_h, c, target, owner, turns) {
+  if (!(turns > 0) || !target || !owner) return false;
+  target.effects ??= [];
+  const existing = target.effects.find((e) => e.spec?.op === 'moonNight');
   if (existing) {
     existing.turns = Math.max(existing.turns ?? 0, turns);
+    existing.origin = 'soul';
     existing.spec.ownerId = owner.monsterId;
   } else {
     target.effects.push({
@@ -82,6 +84,7 @@ export function grantMoonNight(h, c, target, owner, turns) {
       hits: null,
       shield: null,
       bind: 'target',
+      origin: 'soul',
       spec: { op: 'moonNight', celestialKind: 'moon', ownerId: owner.monsterId },
     });
   }
@@ -119,7 +122,7 @@ export function compileKorhodeSoul(text) {
         },
       ],
     },
-    { hook: 'turnEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'korhodeTurnEnd' }] },
+    { hook: 'battlePhaseEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'korhodeTurnEnd' }] },
   ];
   return { supported: true, rules, families: ['meta-korhode-2150'], assumptions: [KORHODE_2150_ASSUMPTION] };
 }
@@ -186,7 +189,7 @@ export const keerhuode3432 = defineSpirit({
       const mirrors = mirrorCount(self);
       if (foeAff.length) {
         if (mirrors <= 0) {
-          foe.statuses = foe.statuses.filter((s) => STATUS_DEFS[s.id]?.tab !== 3);
+          clearStatuses(foe, ctx, { predicate: (_s, def) => def?.tab === 3 });
           ctx.log(`${self.name} 解除了 ${foe.name} 的全部附属类异常状态`);
         } else {
           const pool = foeAff.slice();
@@ -196,9 +199,9 @@ export const keerhuode3432 = defineSpirit({
             const j = Math.floor(ctx.random() * pool.length);
             picked.push(pool.splice(j, 1)[0]);
           }
-          foe.statuses = foe.statuses.filter((s) => STATUS_DEFS[s.id]?.tab !== 3);
+          clearStatuses(foe, ctx, { predicate: (_s, def) => def?.tab === 3 });
           for (const st of picked) {
-            self.statuses = (self.statuses || []).filter((s) => s.id !== st.id);
+            clearStatuses(self, ctx, { predicate: (s) => s.id === st.id });
             self.statuses.push({ ...st });
             const gained = ctx.heal(self, Math.floor(self.maxHp * 0.3));
             for (const slot of self.moves || []) slot.pp = Math.min(slot.maxPp, slot.pp + 1);
@@ -227,22 +230,8 @@ export const keerhuode3432 = defineSpirit({
           const cleared = selfCount;
           clearStatuses(self, ctx);
           const moonTurns = cleared * 2;
-          const existing = (foe.effects || []).find((e) => e.spec?.op === 'moonNight');
-          if (existing) {
-            existing.turns = (existing.turns ?? 0) + moonTurns;
-            existing.spec.ownerId = self.monsterId;
-          } else {
-            foe.effects.push({
-              id: 2579,
-              kind: 'turn',
-              turns: moonTurns,
-              hits: null,
-              shield: null,
-              bind: 'target',
-              spec: { op: 'moonNight', celestialKind: 'moon', ownerId: self.monsterId },
-            });
-          }
-          ctx.log(`${self.name} 解除自身 ${cleared} 种异常状态，为 ${foe.name} 附加 ${moonTurns} 回合没夜之月`);
+          ctx.log(`${self.name} 解除自身 ${cleared} 种异常状态`);
+          grantMoonNight(null, ctx, foe, self, moonTurns);
         }
       }
       return true;
@@ -277,7 +266,7 @@ export const keerhuode3432 = defineSpirit({
         },
       ],
     },
-    { hook: 'turnEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'korhodeTurnEnd' }] },
+    { hook: 'battlePhaseEnd', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'korhodeTurnEnd' }] },
   ],
 
   rules: {

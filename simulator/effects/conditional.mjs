@@ -245,7 +245,7 @@ export function buildConditional(h) {
     723: [last, priority('foe', A(0), NEG(1))],
     933: [noko, critHits(A(0))],
     984: [noko, priority('self', ONE, A(0))],
-    820: [noko, priority('self', A(0), A(1))], 1218: [noko, priority('self', A(0), A(1))],
+    820: [noko, priority('self', A(0), A(1), true)], 1218: [noko, priority('self', A(0), A(1))],
     1082: [below(0), pink((c, a) => c.self.maxHp * a[1] / 100)],
     // 「恢复自身等量体力」: 吐月亮伤害与回血按标称值独立结算，不因对手抗性/护罩/免粉削减回复量。
     1709: [always, (c, a) => {

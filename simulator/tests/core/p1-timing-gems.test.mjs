@@ -616,10 +616,9 @@ test('7. meanRoll: true 下 >=100% 特性（算力乱流/英雄之诫）必触�
 
   // 5) 回神 (huishen) + 算力共振 + 算力乱流 = 100% -> meanRoll: true 降至 <=1/8 HP 时必回满
   const dsHs = metaCfg(4797, {characteristic: 'huishen', stats: {hp: 1000, atk: 100, def: 200, spAtk: 100, spDef: 200, spd: 100}});
-  const foeHs = plainGaia({characteristic: 'huishen', stats: {hp: 1000, atk: 200, def: 200, spAtk: 100, spDef: 200, spd: 400}});
+  const foeHs = plainGaia({characteristic: 'huishen', stats: {hp: 1000, atk: 50, def: 200, spAtk: 100, spDef: 200, spd: 400}});
   const bHs = createBattle({seed: 4, mode: 'experimental', fighters: [dsHs, foeHs]}, data);
   bHs.fighters[0].hp = 120;
-  bHs.fighters[0].stages.def = 6;
   bHs.fighters[0].traitState['ds:turbulence'] = {k: 'mark', a: 1, p: 0, l: 0, b: 1, e: 0};
   bHs.fighters[0].traitState['ds:limit'] = {k: 'mark', a: 0, p: 0, l: 1, b: 0, e: 0};
   const rHs = stepBattle(bHs, [wait, 19366], data, undefined, {meanRoll: true});

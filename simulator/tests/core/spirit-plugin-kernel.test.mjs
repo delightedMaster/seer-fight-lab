@@ -96,7 +96,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4947:rule:onPostTurnEnd'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:3711:rule:ampExtraMultiplier'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('b10b:mixiuli817Incoming'));
-  assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:4717:rule:ampExtraMultiplier'));
+  assert.ok(listRules(RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE).includes('spirit:4717:rule:onBeforeAttackStrike'));
   assert.ok(listRules(RULE_CHANNELS.IMMUNE_ATTACK_DAMAGE).includes('spirit:4717:rule:immuneAttackDamage'));
   assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('spirit:4766:rule:interceptAttackBlock'));
   assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('spirit:4947:rule:interceptAttackBlock'));

@@ -99,6 +99,10 @@ export function starSoulEntry(_node, ctx) {
   const curRound = ctx.state?.round ?? 0;
   const targetRound = (curRound === 0 || ctx.state?.phase === 'switch') ? curRound + 1 : curRound;
   performStarQi(ctx.self, targetRound, ctx.log, ctx.random);
+  // 满 12 刻回返期切换登场当回合同步授予可穿盔免攻（避免与 turnStart 重复叠加）
+  if (ctx.self.hp > 0 && isStarDialReturning(ctx.self) && (ctx.self.attackImmuneTurns ?? 0) < 1) {
+    ctx.grantAttackImmune?.(ctx.self, { turns: 1 });
+  }
   return true;
 }
 
@@ -153,8 +157,10 @@ export function starSoulAfterAttack(_node, ctx) {
 
 export function starSoulTurnStart(_node, ctx) {
   if (ctx.approx || ctx.self.hp <= 0 || !isStarDialReturning(ctx.self)) return false;
-  // 回返期间：每回合免疫对手的攻击
-  ctx.grantAttackImmune?.(ctx.self, { turns: 1 });
+  // 回返期间：每回合免疫对手的攻击（若本回合登场已授予则不重复叠加）
+  if ((ctx.self.attackImmuneTurns ?? 0) < 1) {
+    ctx.grantAttackImmune?.(ctx.self, { turns: 1 });
+  }
   return true;
 }
 
