@@ -19,6 +19,7 @@ import {
   ensureTraitState,
   isPvpBattle,
   hasTraitOp,
+  calcTypeEffectiveness,
 } from '../kernel/index.mjs';
 import {
   STAT_KEYS,
@@ -28,7 +29,6 @@ import {
 import { engineStatusFromClient } from '../statuses.mjs';
 import { procStatUpClearedAuras } from '../effects/meta-batch1.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
-import { calcTypeEffectiveness } from '../effects/meta-batch11b.mjs';
 
 const eng = (idx) => engineStatusFromClient(idx);
 

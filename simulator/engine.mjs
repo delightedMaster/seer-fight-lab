@@ -68,24 +68,6 @@ import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import { procOnFoeTurnClearedAuras } from './effects/meta-batch10a.mjs';
 import {
-  bailuoBlocksFoeKoEffects,
-  isSishaGuilingActive, tickSishaGuilingTurnEnd,
-  huanyuanStatBonus, huanyuanOnDeath,
-  huanyuanRunTransferredTurnStart, huanyuanRunTransferredTurnEnd,
-  keleifudeActionPhaseEnd,
-  tiantangOnStatusApplied, tiantangOptimalOffenseMult, tiantangOptimalDefenseMult,
-} from './traits/meta-ops-b11a.mjs';
-import {
-  isYingzhengFighter,
-  yingzhengRecordFoeVoluntarySwitch, yingzhengOnKo,
-} from './traits/meta-ops-b11b.mjs';
-import {
-  consumeKeleifude1600SwitchWatch,
-} from './effects/meta-batch11a.mjs';
-import {
-  applyHealReduce,
-} from './effects/meta-batch11b.mjs';
-import {
   kenzhateShouldEvade,
   isXinghuangFighter, applyXinghuangBlessingHeal,
   xinghuangTickProtectionTurnEnd,
@@ -119,6 +101,7 @@ import {
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 import {
+  applyHealReduce,
   applyPinkOutgoingAmp,
   applySpecEntryHandoffs,
   checkFoePpDropAndMark,
@@ -1888,10 +1871,11 @@ export function actingSpeed(fighter, foe, state, foeMove = null, ownMove = null)
   }
   const base = (!bonus && eff === fighter.stages.spd) ? stagedStat(fighter, 'spd') : fighter.stats.spd * stageMultiplier(eff);
   const ignored = traitIgnoredFoeSpeed(foe, state);
-  return ignored > 0 ? Math.max(0, base - ignored) : base;
+  const flatSpd = queryRuleSum(RULE_CHANNELS.FLAT_STAT_BONUS, { fighter, state, stat: 'spd' });
+  return (ignored > 0 ? Math.max(0, base - ignored) : base) + (Number.isFinite(flatSpd) ? flatSpd : 0);
 }
 /** Attacker stat in the damage formula. Effect 51 uses the foe's base stat (`stats[key]`) with the attacker's own stage. */
-export function attackStat(fighter, key, foe, invertSelfDown = false) {
+export function attackStat(fighter, key, foe, invertSelfDown = false, state = null) {
   const copied = foe && fighter.effects?.some(e => e.id === 51 && e.turns > 0);
   // Batch 5 (highAttack soul): atk and spAtk both use the higher panel value; stages stay per stat.
   const base = copied ? foe.stats[key] : fighter.highAtk && (key === 'atk' || key === 'spAtk') ? Math.max(fighter.stats.atk, fighter.stats.spAtk) : fighter.stats[key];
@@ -1899,15 +1883,17 @@ export function attackStat(fighter, key, foe, invertSelfDown = false) {
   // 'ignore'：自身弱化不生效（无极圣武「将自身的能力下降视为对手的能力下降」，弱化转到对手防御项）
   if (invertSelfDown === 'ignore' && stage < 0) stage = 0;
   else if (invertSelfDown && stage < 0) stage = -stage;
-  return base * stageMultiplier(stage);
+  const flat = queryRuleSum(RULE_CHANNELS.FLAT_STAT_BONUS, { fighter, state, stat: key });
+  return base * stageMultiplier(stage) + (Number.isFinite(flat) ? flat : 0);
 }
 /** Defender stat in the damage formula. `ignoreUp` (效果 195 / 494 / 486) counts its positive stages as 0. */
-export function defenseStat(fighter, key, ignoreUp, foe, invertFoeUp = false, extraStage = 0) {
+export function defenseStat(fighter, key, ignoreUp, foe, invertFoeUp = false, extraStage = 0, state = null) {
   const base = foe && fighter.effects?.some(e => e.id === 45 && e.turns > 0) ? foe.stats[key] : fighter.stats[key];
   const baseStage = mirrorEffectiveStage(fighter, foe, key, fighter.stages[key]);
   let stage = invertFoeUp && baseStage > 0 ? -baseStage : (ignoreUp ? Math.min(0, baseStage) : baseStage);
   if (extraStage) stage = Math.max(-6, Math.min(6, stage + extraStage));
-  return base * stageMultiplier(stage);
+  const flat = queryRuleSum(RULE_CHANNELS.FLAT_STAT_BONUS, { fighter, state, stat: key });
+  return base * stageMultiplier(stage) + (Number.isFinite(flat) ? flat : 0);
 }
 /**
  * Step-wise attack rounding (waterfast/seer-battle docs; 2026 Bilibili low-power test; see
@@ -2417,10 +2403,11 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     );
     applySideEntryHandoffs(state, s, log);
     if (!xuanwuExpel) {
-      runRuleHooks(RULE_CHANNELS.ON_VOLUNTARY_SWITCH_IN, { state, side: s, incoming, foe: fs[1 - s], log });
-      yingzhengRecordFoeVoluntarySwitch(state, s);
       const watchCtx = effectContext(state, log, null, fs[1 - s], incoming, {side: 1 - s}, data);
-      consumeKeleifude1600SwitchWatch(state, s, watchCtx, () => battleRandom(state));
+      runRuleHooks(RULE_CHANNELS.ON_VOLUNTARY_SWITCH_IN, {
+        state, side: s, incoming, foe: fs[1 - s], log, ctx: watchCtx,
+        random: () => battleRandom(state),
+      });
       // 4853 梅赫维特 朝曦：主动切换登场时立即选择并使用 1 号位技能，回合结束获得对应唱词
       if ((state.boss ?? 0) === 0 && isMhwt2038(incoming) && incoming.hp > 0) {
         const slot1 = incoming.moves?.[0];
@@ -2469,7 +2456,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   // 4004 圣光格劳瑞 2121 + 4921 天堂极龙兽 2117 + 4761 琉梦 1972：观测异常尝试与进入事件
   setStatusAttemptObserver((victim, stId, applied) => {
     runRuleHooks(RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE, { state, victim, statusId: stId, applied, log });
-    tiantangOnStatusApplied(state, victim, stId, applied, log);
     if (applied) emitBattleEvent(state, BATTLE_EVENTS.STATUS_APPLIED, { victim, statusId: stId, side: fs.indexOf(victim) });
     const vSide = fs.indexOf(victim);
     if (applied && vSide >= 0 && liumengHasHope(state, vSide)) {
@@ -2504,7 +2490,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   function tryImmediateRebirth(f) {
     if (!f || f.hp > 0 || fainted.has(f)) return false;
     const koSide = fs.indexOf(f);
-    const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f) || (koSide >= 0 && bailuoBlocksFoeKoEffects(fs[1 - koSide]));
+    const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f, attacker: koSide >= 0 ? fs[1 - koSide] : null, state }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f);
     // 受到致死伤害时标记通道（如 3311 圣光灵神 神诏之诀别 SE#2610）
     if (!f._shentu2610NotedThisZero && f.traits?.length) {
       runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: f, data, getMoveById, log });
@@ -2540,7 +2526,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     try {
       const koSide = fs.indexOf(f);
       runRuleHooks(RULE_CHANNELS.ON_KO_TEAM_EFFECT, { phase: 'preDeath', state, fighter: f, koSide, log });
-      const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f) || (koSide >= 0 && bailuoBlocksFoeKoEffects(fs[1 - koSide]));
+      const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f, attacker: koSide >= 0 ? fs[1 - koSide] : null, state }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f);
       if (f.traits?.length) {
         if (!f._shentu2610NotedThisZero) {
           runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: f, data, getMoveById, log });
@@ -2568,10 +2554,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
             f.traitState._leoZhoubianOnKo = f.traitState.leoZhoubian;
           }
           runRegisteredOnLeave(f, { state, side: koSide, foe: fs[1 - koSide], reason: 'ko', log });
-          huanyuanOnDeath(f, state, koSide, log);
           const killer = fs[1 - koSide];
           procSpecOnFoeKo(state, f, killer, ensureSideState, log);
-          if (killer?.hp > 0 && isYingzhengFighter(killer)) yingzhengOnKo(killer, f, {state, log});
           if (killer?.hp > 0) dispatchCarriedSkillHook('onLethal', killer, effectContext(state, log, damage, killer, f, {side: 1 - koSide, koEffectsBlocked: queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: killer })}, data), data, getMoveById, parseEffects, SKILL_EFFECTS);
         }
         runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: koSide, fighter: f, reason: 'ko', log });
@@ -2715,7 +2699,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     const foePpBeforeTs = snapshotMovePps(foeTs);
     if (foeTs) foeTs._statUpClearedCount = 0;
     if(f.hp>0 && f.traits?.length) emit('turnStart', effectContext(state, log, damage, f, foeTs, {selectedMove: selected[sideIdx]}), f.traits);
-    huanyuanRunTransferredTurnStart(state, sideIdx, log);
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'transferredTurnStart', state, side: sideIdx, fighter: f, foe: foeTs, log });
     if(f.hp>0) procSpecTurnStart(f, heal, state, log);
     const moon = (f.effects || []).find(e => !e.delay && e.turns > 0 && e.spec?.op === 'moonNight');
     if (moon && f.hp > 0) applyStatus(f, 27, moon.turns, log, undefined, false, () => battleRandom(state), {convert: true});
@@ -3407,9 +3391,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         });
         if (typeof ruleFactor === 'number' && Number.isFinite(ruleFactor)) factor = ruleFactor;
       }
-      // 4921 天堂极龙兽 2117：未溢出时下回合以圣灵/光/圣灵光最优系别计算攻防克制
-      factor = tiantangOptimalOffenseMult(self, target, data, factor, state);
-      factor = tiantangOptimalDefenseMult(self, target, effectiveMoveType, data, factor, state);
       // 统一最小克制倍数通道（如 3577 光之惩戒·英卡洛斯：攻击技能克制系数至少为 2，含 0 倍与微弱，保留 >2 如 4 倍）
       const minTypeMult = queryRuleMax(RULE_CHANNELS.MIN_TYPE_MULTIPLIER, { attacker: self, defender: target, move, state }, { floor: false });
       if (minTypeMult > 0 && factor < minTypeMult) factor = minTypeMult;
@@ -3430,9 +3411,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
       const effAtkKey = strike.useMaxAtk && self.stats.atk > self.stats.spAtk ? 'atk' : (strike.useMaxAtk && self.stats.spAtk > self.stats.atk ? 'spAtk' : (effCat===1?'atk':'spAtk'));
-      const atk = archangelHasZeroAtk(self, state) ? 0 : (attackStat(self,effAtkKey,target,strike.ignoreSelfDown ? 'ignore' : Boolean(strike.invertSelfDown)) + (strike.extraAtkStat ?? 0) + huanyuanStatBonus(self, state));
+      const atk = archangelHasZeroAtk(self, state) ? 0 : (attackStat(self,effAtkKey,target,strike.ignoreSelfDown ? 'ignore' : Boolean(strike.invertSelfDown), state) + (strike.extraAtkStat ?? 0));
       strike.attackStat = atk;
-      const defNow=()=>(defenseStat(target,effCat===1?'def':'spDef',strike.ignoreFoeUp,self,Boolean(strike.invertFoeUp),strike.foeDefStageShift ?? 0) + huanyuanStatBonus(target, state))*(1-(strike.defIgnorePct??0)/100);
+      const defNow=()=>defenseStat(target,effCat===1?'def':'spDef',strike.ignoreFoeUp,self,Boolean(strike.invertFoeUp),strike.foeDefStageShift ?? 0, state)*(1-(strike.defIgnorePct??0)/100);
       const rollDraw=battleRandom(state);
       roll=meanRoll ? 236/255 : (217+Math.floor(rollDraw*39))/255;
       const calcBase=def=>factor===0 ? 0 : Math.max(1, Math.floor(attackRollRaw(self.level, power, atk, def, factor, same, roll, 1)));
@@ -3543,7 +3524,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       && queryRuleAny(RULE_CHANNELS.DISABLES_FOE_ATTACK_HIT_EFFECTS, { defender: target, attacker: self, move, state, log });
     const hitEffectsDisabledByDefenderStatusAura = !wuweiForceExec && Number(move.Category) === 4
       && queryRuleAny(RULE_CHANNELS.DISABLES_FOE_STATUS_HIT_EFFECTS, { actor: self, defender: target, move, state, log });
-    const hitEffectsDisabledByAura = Boolean(disableHitFx) || hitEffectsDisabledByDefenderAura || hitEffectsDisabledByDefenderStatusAura || isSishaGuilingActive(state);
+    const hitEffectsDisabledByAura = Boolean(disableHitFx) || hitEffectsDisabledByDefenderAura || hitEffectsDisabledByDefenderStatusAura || queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state });
     if (disableHitFx && disableHitFx.hits != null) {
       disableHitFx.hits -= 1;
       if (disableHitFx.hits <= 0) self.effects = self.effects.filter(e => e !== disableHitFx);
@@ -3959,16 +3940,16 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
   }
   } finally { state.inBattlePhase = false; }
-  // 4644 克雷弗德 德莱赫默追击（行动阶段结束后：选择了技能且无法行动的回合执行额外行动）
+  // 行动阶段结束钩子（如 4644 克雷弗德 德莱赫默追击：选择了技能且无法行动的回合执行额外行动）
   for (const s of order) {
     if (fs[s].hp > 0 && fs[1 - s].hp > 0) {
-      keleifudeActionPhaseEnd(
-        fs[s], fs[1 - s], state,
-        Boolean(state._roundChoseSkill?.[s]),
-        Boolean(state._roundActed?.[s]),
-        effectContext(state, log, damage, fs[s], fs[1 - s], {side: s}, data),
-        log,
-      );
+      const actionEndCtx = effectContext(state, log, damage, fs[s], fs[1 - s], {side: s}, data);
+      runRuleHooks(RULE_CHANNELS.ON_ACTION_PHASE_END, {
+        state, self: fs[s], foe: fs[1 - s], side: s,
+        choseSkill: Boolean(state._roundChoseSkill?.[s]),
+        acted: Boolean(state._roundActed?.[s]),
+        ctx: actionEndCtx, damage, heal, data, log,
+      });
     }
   }
   activeActor=-1;
@@ -4039,7 +4020,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       data,
       makeCtx: makeRoundCtx,
       getMoveById,
-      afterTraits: () => huanyuanRunTransferredTurnEnd(state, fSide, log),
+      afterTraits: () => runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'transferredTurnEnd', state, side: fSide, fighter: f, foe: foeTe, log }),
     });
     checkFoePpDropAndMark(foeTe, foePpBeforeTe, state.round);
     if (foeTe && foeTe._statUpClearedCount > 0) flushSpecStatUpCleared(foeTe, f, effectContext(state, log, damage, foeTe, f, {}));
@@ -4133,7 +4114,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     xinghuangTickProtectionTurnEnd(f, state, log);
     tickIceCurseTurnEnd(f, state, log);
   }
-  tickSishaGuilingTurnEnd(state, log);
   runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'postTick', state, fs, endOrder, log });
   // 死亡结算时点③（时点一览 §9 L488-491）：在回合结束后②之后、§10 新版未(被)击败之前统一结算死亡与反同归于尽
   resolveDeathCheckpoint(firstSide);

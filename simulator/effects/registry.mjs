@@ -27,7 +27,6 @@ import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
-import {isSishaGuilingActive} from '../traits/meta-ops-b11a.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -37,7 +36,7 @@ function reg(id, def) {
 }
 
 function skillHealBlocked(fighter, ctx = null) {
-  if (isSishaGuilingActive(ctx?.state)) return true;
+  if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: ctx?.state })) return true;
   if ((fighter.effects || []).some(effect => (effect.spec?.op === 'healBlock' || effect.spec?.op === 'healBlockPunish' || (effect.spec?.op === 'healReduce' && (effect.spec.pct ?? 0) >= 100)) && !effect.delay && (effect.turns == null || effect.turns > 0))) return true;
   if (queryRuleAny(RULE_CHANNELS.BLOCKS_SKILL_HEAL, { fighter, ctx })) return true;
   return false;
@@ -63,7 +62,7 @@ function checkHealBlockPunish(fighter, attemptedAmount, ctx = null) {
 
 function skillHeal(ctx, fighter, amount) {
   if (fighter === ctx.self) {
-    if (isSishaGuilingActive(ctx?.state)) {
+    if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: ctx?.state })) {
       ctx.log(`${fighter.name} 处于「四杀鬼囹」，无法恢复体力`);
       return 0;
     }
@@ -1747,7 +1746,7 @@ export function auraIgnoresFoeUp(fighter) {
   return (fighter.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'ignoreFoeUp');
 }
 
-const MOVE_IGNORE_FOE_UP_SE = new Set([2155, 2265, 2566]);
+const MOVE_IGNORE_FOE_UP_SE = new Set([2265]);
 
 /**
  * Resolve read-only stat-stage view overrides (`ignoreFoeUp`, `invertFoeUp`, `invertSelfDown`, `ignoreSelfDown`)
@@ -1999,8 +1998,9 @@ export function procTriggers(holder, ctx, on) {
       continue;
     }
     if (on === 'foeStatus' && effect.spec?.op === 'onFoeStatusBlockAtk') {
-      CONDITIONAL_HELPERS.delayedAura(ctx, 738, effect.spec.blockTurns, {op: 'blockAttack'}, ctx.target);
-      ctx.log(`${ctx.target.name} 下 ${effect.spec.blockTurns} 回合攻击技能无效`);
+      CONDITIONAL_HELPERS.delayedAura(ctx, 738, effect.spec.blockTurns, {op: 'noAtkDmg'}, ctx.target);
+      CONDITIONAL_HELPERS.delayedAura(ctx, 738, effect.spec.blockTurns, {op: 'disableHitEffects', attacksOnly: true}, ctx.target);
+      ctx.log(`${ctx.target.name} 下 ${effect.spec.blockTurns} 回合攻击技能无法造成伤害且命中效果失效`);
       continue;
     }
     if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackStatus') {

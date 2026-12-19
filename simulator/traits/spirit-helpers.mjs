@@ -14,6 +14,7 @@
 /** @typedef {import('../types.mjs').Fighter} Fighter */
 /** @typedef {import('../types.mjs').BattleState} BattleState */
 /** @typedef {import('../types.mjs').TraitHookContext} TraitHookContext */
+import { RULE_CHANNELS, queryRuleSum } from '../kernel/rule-center.mjs';
 
 /** @type {Set<string>} */
 export const STAY_STATE_KEYS = new Set();
@@ -306,7 +307,10 @@ export function adjustAllMovePp(fighter, delta, data = null) {
  * @returns {number}
  */
 export function effectiveMaxHpOf(fighter) {
-  return (fighter?.maxHp || 0) + (fighter?.tempMaxHp || 0);
+  if (!fighter) return 0;
+  const base = (fighter.maxHp || 0) + (fighter.tempMaxHp || 0);
+  const bonus = queryRuleSum(RULE_CHANNELS.FLAT_STAT_BONUS, { fighter, stat: 'maxHp' });
+  return base + (Number.isFinite(bonus) ? bonus : 0);
 }
 
 /**
@@ -397,7 +401,41 @@ export function calcTypeEffectiveness(atkType, defType, data, ctx) {
       if (typeof v === 'number' && Number.isFinite(v)) return v;
     } catch { /* fall through */ }
   }
-  if (!atkType || !defType) return 1;
+  if (atkType == null || defType == null) return 1;
+
+  // Seer unpacked data format: `types` / `relations` arrays with per-type `en` aliases.
+  if (Array.isArray(data?.types) && Array.isArray(data?.relations)) {
+    try {
+      const combineRelation = (x, y) => {
+        if (x === 2 && y === 2) return 4;
+        if (x === 0 || y === 0) return (x + y) / 4;
+        return (x + y) / 2;
+      };
+      const types = data.types;
+      const at = types.find(t => t.id === atkType) || types.find(t => String(t.id) === String(atkType));
+      const dt = types.find(t => t.id === defType) || types.find(t => String(t.id) === String(defType));
+      const toArr = (entry, fallback) => {
+        if (!entry) return [fallback];
+        if (Array.isArray(entry.en)) return entry.en.length ? entry.en : [fallback];
+        if (entry.en != null) return [entry.en];
+        if (Array.isArray(entry.enNames)) return entry.enNames.length ? entry.enNames : [fallback];
+        return [fallback];
+      };
+      const aes = toArr(at, atkType);
+      const des = toArr(dt, defType);
+      const relations = data.relations;
+      const rel = (x, y) => {
+        const factor = relations.find(r => r.type === x)?.Opponent?.find(o => o.type === y)?.multiple;
+        return typeof factor === 'number' && Number.isFinite(factor) ? factor : 1;
+      };
+      if (aes.length === 1 && des.length === 1) return rel(aes[0], des[0]);
+      if (aes.length === 1) return combineRelation(rel(aes[0], des[0]), rel(aes[0], des[1]));
+      const against = y => combineRelation(rel(aes[0], y), rel(aes[1], y));
+      return des.length === 1 ? against(des[0]) : (against(des[0]) + against(des[1])) / 2;
+    } catch {
+      return 1;
+    }
+  }
 
   const tables = [data?.effectiveness, data?.typeEffectiveness, data?.relations, data?.typeRelations];
   for (const table of tables) {

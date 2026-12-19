@@ -335,11 +335,14 @@ test('EventCenter: live stepBattle delivers all BATTLE_EVENTS cleanly without po
   }
 });
 
-test('SoulCompilerRegistry: lists glory + meta-batch1..14 and supports dynamic Batch 15+ registration', () => {
+test('SoulCompilerRegistry: lists glory + meta-batch12/14 + spirit plugins and supports dynamic Batch 15+ registration', () => {
   const registered = listSoulCompilers();
   assert.equal(registered[0], 'glory');
-  for (const i of [11, 12, 14]) {
+  for (const i of [12, 14]) {
     assert.ok(registered.includes(`meta-batch${i}`), `Missing meta-batch${i} in ${JSON.stringify(registered)}`);
+  }
+  for (const id of [4258, 4444, 4468, 4644, 4921]) {
+    assert.ok(registered.includes(`spirit:${id}:soul`), `Missing spirit:${id}:soul in ${JSON.stringify(registered)}`);
   }
 
   const testId = 'meta-batch15-test';
@@ -434,15 +437,17 @@ test('Priority & RuleCenter regressions: IGNORE_FOE_PRIORITY (SE #2142), preview
 });
 
 test('T1 migration: SpecOpRegistry, self-registered compilers/rules/onLeave, and SE #1647/#1885 DamageResult barrier vs immunity', () => {
-  // 1. Self-registered soul compilers preserve exact remaining Batch deterministic priority order, followed by spirit plugins
+  // 1. Self-registered soul compilers preserve exact remaining legacy deterministic priority order, followed by spirit plugins
   const compilers = listSoulCompilers();
-  assert.deepEqual(compilers.slice(0, 4), [
+  assert.deepEqual(compilers.slice(0, 3), [
     'glory',
-    'meta-batch11',
     'meta-batch12', 'meta-batch14',
   ]);
   assert.ok(compilers.includes('spirit:3788:soul'));
   assert.ok(compilers.includes('spirit:4762:soul'));
+  for (const id of [4258, 4444, 4468, 4644, 4921]) {
+    assert.ok(compilers.includes(`spirit:${id}:soul`), `Missing spirit:${id}:soul compiler`);
+  }
 
   // 2. Self-registered onLeave handlers include migrated spirit:4500:onLeave and b14:mhwtOnLeave
   const leaveIds = listOnLeaveHandlers();

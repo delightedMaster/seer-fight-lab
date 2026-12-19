@@ -35,6 +35,51 @@ export function consumeEffectCharge(fighter, effect) {
   }
 }
 
+/** 次数型受攻倍率：减伤可以被穿透，易伤仍生效。 */
+export function consumeIncomingHalfHit(defender, amount, log = null, bypassReduce = false) {
+  const effLog = typeof amount === 'function' ? amount : log;
+  const hasAmount = typeof amount === 'number';
+  let factor = 1;
+  for (const fx of defender?.effects ?? []) {
+    if (!isActiveEffect(fx) || fx.spec?.op !== 'incomingMul' || (fx.hits == null && fx.spec.left == null)) continue;
+    const pct = fx.spec.pct;
+    if (!pct || (bypassReduce && pct < 0)) continue;
+    consumeEffectCharge(defender, fx);
+    factor *= Math.max(0, 1 + pct / 100);
+    effLog?.(`${defender.name} 本次受到的攻击伤害${pct > 0 ? '提升' : '减少'} ${Math.abs(pct)}%`);
+  }
+  if (!hasAmount) return factor;
+  return Math.max(0, Math.floor(amount * factor));
+}
+
+/** Effect 761: apply active `healReduce` effects on a fighter to a heal amount. */
+export function applyHealReduce(fighter, amount) {
+  const raw = Math.max(0, Math.floor(amount ?? 0));
+  if (!fighter || raw <= 0) return raw;
+  let totalPct = 0;
+  for (const e of fighter.effects || []) {
+    if (isActiveEffect(e) && e.spec?.op === 'healReduce' && (e.spec.pct ?? 0) > 0) {
+      totalPct += e.spec.pct;
+    }
+  }
+  if (totalPct <= 0) return raw;
+  const clamped = Math.min(100, totalPct);
+  return Math.max(0, Math.floor((raw * (100 - clamped)) / 100));
+}
+
+/** Effect 2034: aggregate active `incomingMul` effects on a defender. */
+export function incomingMulFromSpecs(defender) {
+  if (!defender?.effects?.length) return 1;
+  let mul = 1;
+  for (const e of defender.effects) {
+    if (isActiveEffect(e) && e.spec?.op === 'incomingMul' && e.hits == null && e.spec?.left == null) {
+      const pct = e.spec.pct ?? 0;
+      mul *= Math.max(0, 1 + pct / 100);
+    }
+  }
+  return mul;
+}
+
 // 1. lockStatDown (4000 2075 / 4676 1684) + existing forbidClearReverseStatDown
 export function hasLockStatDown(fighter) {
   return hasLockStatDownOn(fighter);

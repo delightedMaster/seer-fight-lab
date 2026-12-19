@@ -4,8 +4,6 @@ import {applyStatusResult, clearStatuses, STATUS_DEFS, hasStatusImmunity} from '
 import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-ops.mjs';
-import {installMetaB11APrimitives} from './meta-ops-b11a.mjs';
-import {installMetaB11BPrimitives} from './meta-ops-b11b.mjs';
 import {installMetaB12APrimitives} from './meta-ops-b12a.mjs';
 import {installMetaB12BPrimitives} from './meta-ops-b12b.mjs';
 import {installMetaB14Primitives} from './meta-ops-b14.mjs';
@@ -397,8 +395,7 @@ export const PRIMITIVES = {
 installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
 installDamageR2Primitives(PRIMITIVES); // batch 29 r2: crit damage, defence ignore, power floor, PP refund, panel percent
 installStatefulPrimitives(PRIMITIVES); // batch 29 round 2: counters and speed stage (stateful-ops.mjs)
-installMetaB11APrimitives(PRIMITIVES); // meta batch 11A sparring souls (4444, 4258, 4644, 4921)
-installMetaB11BPrimitives(PRIMITIVES); // meta batch 11B sparring souls (4468, 4717, 4163)
+
 installMetaB12APrimitives(PRIMITIVES); // meta batch 12A sparring souls (4749, 3291, 4732, 4942)
 installMetaB12BPrimitives(PRIMITIVES); // meta batch 12B sparring souls (4586, 3407, 4622, 4761)
 installMetaB14Primitives(PRIMITIVES); // meta batch 14 sparring souls (4510, 4840, 4853, 4355, 4648)

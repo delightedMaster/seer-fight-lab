@@ -35,7 +35,6 @@ import { reconcileObservedStageRoll } from './kernel/observed-reconcile.mjs';
 import { engineStatusFromClient } from './statuses.mjs';
 import { putStatus, rollStatusChance } from './effects/conditional-status.mjs';
 import { tryHandle817OnAttacked } from './effects/meta-batch10b.mjs';
-import { consumeNullFoeFirstAttack, consumeBlockAnySkill } from './effects/meta-batch11a.mjs';
 import { isKenzhateFighter, onKenzhateFoeUseSkill } from './traits/meta-ops-b12a.mjs';
 import { mhwtOnAfterSkill } from './traits/meta-ops-b14.mjs';
 
@@ -152,8 +151,6 @@ export function runFoeSkillNegationHooks({
   })) {
     negated = true;
   }
-  if (!negated && consumeBlockAnySkill(self, move, log)) negated = true;
-  if (!negated && consumeNullFoeFirstAttack(target, self, move, actedFirst, log)) negated = true;
   if (!negated && Number(move.Category) === 4 && queryRuleAny(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL, { actor: self, opponent: target, move, state, log })) {
     negated = true;
     log(`${target.name} 魂印封属生效，令 ${self.name} 本次属性技能无效`);
