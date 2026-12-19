@@ -13,7 +13,7 @@ import {
 import {pickObservedStageKeys, reconcileObservedHpCondition} from '../kernel/observed-reconcile.mjs';
 import {GEM_POWER_BONUS, GEM_NI_MING, GEM_JI_FENG, GEM_XUN_LEI, GEM_ZHEN_MU, GEM_MI_ZHOU, isGen2ControlGemEffect} from '../equipment/gems.mjs';
 import {parseEffects, registerEffectShape, unregisterEffectShape} from './validation.mjs';
-import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, clearStatuses, engineStatusFromClient} from '../statuses.mjs';
+import {STATUS_INFLICT, STATUS_DEFS, CLIENT_STATUS_NAMES, tryInflictFromEffect, applyStatus, clearStatuses, engineStatusFromClient, hasAbnormalStatus} from '../statuses.mjs';
 import {buildConditional} from './conditional.mjs';
 import {registerUncertaintyKind} from '../kernel/worldline.mjs';
 import {runHealSpec} from './conditional-heal.mjs';
@@ -27,7 +27,6 @@ import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
-import {qilingIsBenchHpProtected} from '../traits/meta-ops-b10a.mjs';
 import {isSishaGuilingActive} from '../traits/meta-ops-b11a.mjs';
 
 export const SKILL_EFFECTS = new Map();
@@ -1293,17 +1292,17 @@ reg(986, {hooks: ['outgoing'], apply(ctx, args) {
 }});
 
 reg(1001, {hooks: ['afterAttack'], apply(ctx, args) {
-  const delta = ctx.target.statuses?.length ? args[0] * 2 : args[0];
+  const delta = hasAbnormalStatus(ctx.target, ctx.state) ? args[0] * 2 : args[0];
   return buffAll(ctx, delta);
 }});
 
 reg(1048, {hooks: ['outgoing'], apply(ctx, args) {
-  if (!ctx.target.statuses?.length) return false;
+  if (!hasAbnormalStatus(ctx.target, ctx.state)) return false;
   return applyOutgoingAmp(ctx, args[0], {extra: true});
 }});
 
 reg(1084, {hooks: ['afterAttack'], apply(ctx, args) {
-  const amount = ctx.target.statuses?.length ? args[0] * 2 : args[0];
+  const amount = hasAbnormalStatus(ctx.target, ctx.state) ? args[0] * 2 : args[0];
   const n = hurt(ctx, ctx.target, {fixed: amount}, 'fixed');
   ctx.log(`${ctx.target.name} 受到 ${n} 点固定伤害`);
   return n > 0;

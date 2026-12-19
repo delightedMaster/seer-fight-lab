@@ -23,7 +23,7 @@ import {
   legalSwitchSlots,
   isSwitchBlocked,
 } from '../../engine.mjs';
-import { effectiveMaxHpOf } from '../../traits/meta-ops-b10a.mjs';
+import { effectiveMaxHpOf } from '../../traits/spirit-helpers.mjs';
 import { loadReadyRoster } from '../../../rl/roster.mjs';
 
 function hasLocalData() {

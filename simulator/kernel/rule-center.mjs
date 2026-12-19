@@ -223,6 +223,28 @@ export const RULE_CHANNELS = Object.freeze({
   ON_PRE_CAST_OBSERVE: 'onPreCastObserve',
   /** Additive outgoing pink (fixed/percent) damage amplification percentage (`queryRuleSum`). */
   PINK_OUTGOING_AMP_PCT: 'pinkOutgoingAmpPct',
+  /** Pre-cast incoming skill negation interceptors running in `runFoeSkillNegationHooks`. */
+  NEGATE_INCOMING_SKILL: 'negateIncomingSkill',
+  /** Returns true when a specific bench slot cannot be voluntarily switched in (e.g. banished). */
+  BLOCKS_BENCH_SLOT_SWITCH: 'blocksBenchSlotSwitch',
+  /** Interceptor that may break/consume a defender's attack-immunity layer before it blocks damage. */
+  TRY_BREAK_ATTACK_IMMUNITY: 'tryBreakAttackImmunity',
+  /** Synchronous observer fired whenever a status infliction attempt completes (`applied` boolean). */
+  ON_STATUS_APPLIED_OBSERVE: 'onStatusAppliedObserve',
+  /** Returns true when defender's aura disables opponent status-skill (Cat 4) hit effects. */
+  DISABLES_FOE_STATUS_HIT_EFFECTS: 'disablesFoeStatusHitEffects',
+  /** Returns true when a fighter is treated as having no abnormal status for generic status checks. */
+  TREATS_AS_NO_STATUS: 'treatsAsNoStatus',
+  /** Additive incoming generic attack-damage reduction percentage (`queryRuleSum`). */
+  INCOMING_ADD_REDUCE_PCT: 'incomingAddReducePct',
+  /** Multiplicative attacker-side non-true damage penalty factors (`queryRuleFactors`). */
+  SELF_ATTACK_PENALTY_MUL: 'selfAttackPenaltyMul',
+  /** Synchronous hook granting a fighter's primary soul mark (used by team-wide mark triggers). */
+  GRANT_PRIMARY_MARK: 'grantPrimaryMark',
+  /** Synchronous skill-action observer (`phase`: 'failed' | 'preAfterAttack' | 'postAfterAttack'). */
+  ON_FOE_ACTION_OBSERVE: 'onFoeActionObserve',
+  /** Synchronous hook fired when a fighter voluntarily switches in (not expelled). */
+  ON_VOLUNTARY_SWITCH_IN: 'onVoluntarySwitchIn',
 });
 
 /** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */

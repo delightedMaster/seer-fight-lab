@@ -34,14 +34,7 @@ import { applyStageDeltaAll } from './kernel/stage-pipeline.mjs';
 import { reconcileObservedStageRoll } from './kernel/observed-reconcile.mjs';
 import { engineStatusFromClient } from './statuses.mjs';
 import { putStatus, rollStatusChance } from './effects/conditional-status.mjs';
-import { puniConsumeElemNullFoe } from './traits/meta-ops-b10a.mjs';
-import { leonidaTrySundialNullify, gelaoruiOnFoeSkillTrigger } from './traits/meta-ops-b10b.mjs';
-import {
-  tryHandle817OnAttacked,
-  tryHandle1622FoeStatus,
-  proc1622TurnEnd,
-  consumeGelaorui2553NullNextSkill,
-} from './effects/meta-batch10b.mjs';
+import { tryHandle817OnAttacked } from './effects/meta-batch10b.mjs';
 import { consumeNullFoeFirstAttack, consumeBlockAnySkill } from './effects/meta-batch11a.mjs';
 import { isKenzhateFighter, onKenzhateFoeUseSkill } from './traits/meta-ops-b12a.mjs';
 import { mhwtOnAfterSkill } from './traits/meta-ops-b14.mjs';
@@ -153,22 +146,17 @@ export function runFoeSkillNegationHooks({
     emit('beforeFoeSkill', lock, target.traits);
     negated = lock.skillNegated === true;
   }
-  // Batch 10 对手技能无效/封属判定（圣谱元素 / 雷王2553 / 古王旧日之晷 / 统一封属通道 / 初始之源1622）
-  if (!negated && puniConsumeElemNullFoe(self, target, log)) negated = true;
-  if (!negated && consumeGelaorui2553NullNextSkill(self, log)) negated = true;
+  // 统一对手技能无效判定通道（先于通用封属）
+  if (!negated && queryRuleAny(RULE_CHANNELS.NEGATE_INCOMING_SKILL, {
+    actor: self, opponent: target, move, slot, ppBefore, actedFirst, state, log, foeCtx,
+  })) {
+    negated = true;
+  }
   if (!negated && consumeBlockAnySkill(self, move, log)) negated = true;
   if (!negated && consumeNullFoeFirstAttack(target, self, move, actedFirst, log)) negated = true;
-  if (!negated && leonidaTrySundialNullify(self, { ...move, pp: slot?.pp, ppBefore }, target, state, log)) negated = true;
   if (!negated && Number(move.Category) === 4 && queryRuleAny(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL, { actor: self, opponent: target, move, state, log })) {
     negated = true;
     log(`${target.name} 魂印封属生效，令 ${self.name} 本次属性技能无效`);
-  }
-  if (!negated && Number(move.Category) === 4) {
-    if (tryHandle1622FoeStatus(target, self, move, foeCtx(true))) negated = true;
-  }
-  // 4004 圣光格劳瑞登场单次触发器（对手下1次攻技异常转3倍麻痹 / 下1次属技麻痹1回合）
-  if (!negated && target.hp > 0 && self.hp > 0) {
-    gelaoruiOnFoeSkillTrigger(self, move, target, foeCtx(true));
   }
   runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
     phase: 'postNegation', state, self, target, move, negated, log, foeCtx,
@@ -310,7 +298,6 @@ export function runTurnEndEffectsPhase({
     const teCtx = makeCtx(fighter, foe, { side }, true);
     procTurnEndEffects(fighter, teCtx);
     procTimedSpecEffects(fighter, teCtx, 'turnEnd');
-    proc1622TurnEnd(fighter, teCtx);
     runRegisteredSpecOpsForPhase(fighter, SPEC_OP_PHASES.TURN_END, teCtx);
   }
   if (fighter.hp > 0 && fighter.traits?.length) {

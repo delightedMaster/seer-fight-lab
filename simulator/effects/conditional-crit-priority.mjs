@@ -17,6 +17,7 @@
 // need the actual order or the actual crit (movedFirst, crit) run on 'afterAttack' or 'outgoing' instead.
 // `c.hook` tells a dual-hook effect which pass it is in: the priority pass has no hook, the others set it.
 import {hasStatUp, hasStatDown} from './ops.mjs';
+import {hasAbnormalStatus} from '../statuses.mjs';
 import {bumpStreak, streakCount} from './conditional-heal.mjs';
 import {takeFoeUp, reverseFoeUp, clearSelfDown} from './conditional-stage.mjs';
 
@@ -129,8 +130,8 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
   const foeUp = c => hasStatUp(c.target);
   const selfDown = c => hasStatDown(c.self);
   const foeDown = c => hasStatDown(c.target);
-  const selfStatus = c => (c.self.statuses?.length ?? 0) > 0;
-  const foeNoStatus = c => (c.target.statuses?.length ?? 0) === 0;
+  const selfStatus = c => hasAbnormalStatus(c.self, c.state);
+  const foeNoStatus = c => !hasAbnormalStatus(c.target, c.state);
   const foeShield = c => (c.target.shield ?? 0) > 0;
   const selfHigher = c => c.self.hp > c.target.hp;
   const selfLower = c => c.self.hp < c.target.hp;

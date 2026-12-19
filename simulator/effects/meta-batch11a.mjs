@@ -578,7 +578,7 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
       for (const m of aliveFoes) {
         const isBench = m !== c.target;
         let dealt = 0;
-        if (isBench && foeSide >= 0 && isBenchProtected(c.state, foeSide)) {
+        if (isBench && foeSide >= 0 && isBenchProtected(c.state, foeSide, { channel: 'hp', benchFighter: m })) {
           dealt = 0;
         } else {
           dealt = applyFixedDmg(c, m, dmg);

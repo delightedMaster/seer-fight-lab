@@ -266,6 +266,20 @@ export const laiyinhate3516 = defineSpirit({
   },
 
   rules: {
+    [RULE_CHANNELS.GRANT_PRIMARY_MARK]: {
+      priority: 50,
+      fn: ({ fighter, log }) => {
+        if (!fighter || fighter.monsterId !== 3516) return false;
+        const ts = fighter.traitState ?? (fighter.traitState = {});
+        const rec = ts['counter:fengxie'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
+        const before = rec.n ?? 0;
+        rec.n = Math.min(4, before + 1);
+        ts['counter:fengxie'] = rec;
+        if (rec.n > before) log?.(`${fighter.name} 获得 1 层「封邪之嶂」（当前 ${rec.n}/4）`);
+        return rec.n > before;
+      },
+    },
+
     [RULE_CHANNELS.ON_HEAL_COMMITTED]: {
       priority: 50,
       fn: ({ state, fighter, amount, requested, hurt, restore, heal }) => {
