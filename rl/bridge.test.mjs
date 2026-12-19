@@ -42,7 +42,7 @@ test('rl/bridge.mjs (1v1) loads READY roster, enforces sports pool, and runs hig
     assert.equal(info.obs_mode, 'live');
     assert.ok(info.roster.length >= 12, `expected >=12 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {
-      global: 42, fighter: 163, action: 34, num_fighters: 2, num_actions: 7,
+      global: 42, fighter: 171, action: 34, num_fighters: 2, num_actions: 7,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -51,7 +51,7 @@ test('rl/bridge.mjs (1v1) loads READY roster, enforces sports pool, and runs hig
     assert.equal(reset.obs0.length, 16);
     assert.equal(reset.obs0[0].global.length, 42);
     assert.equal(reset.obs0[0].fighters.length, 2);
-    assert.equal(reset.obs0[0].fighters[0].length, 163);
+    assert.equal(reset.obs0[0].fighters[0].length, 171);
     assert.equal(reset.obs0[0].history.length, 6);
     assert.equal(reset.obs0[0].history[0].length, 20);
     assert.equal(reset.obs0[0].actions.length, 7);
@@ -91,7 +91,7 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 6);
     assert.deepEqual(info.dims, {
-      global: 42, fighter: 163, action: 34, num_fighters: 12, num_actions: 13,
+      global: 42, fighter: 171, action: 34, num_fighters: 12, num_actions: 13,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -206,7 +206,7 @@ test('rl/encoder.mjs exposes round-class auras in oracle mode and masks server-i
       [structuredClone(roster[2].config), structuredClone(roster[3].config)],
     ],
   }, data);
-  assert.equal(st.maxRounds, 50, 'team battles default to 50 rounds');
+  assert.equal(st.maxRounds, 49, 'team battles default to 49 rounds');
   st.fighters[0].attackImmuneHits = 1;
   st.fighters[0].mustCritHits = 1;
   st.fighters[0].effects = [
@@ -301,7 +301,7 @@ test('rl/encoder.mjs exposes round-class auras in oracle mode and masks server-i
   assert.equal(obsUnrev.fighters[3][122], 0, 'live FOW: unseen bench foe never leaks xy:form');
 });
 
-test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 terminal reward on 50-round draw', async () => {
+test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 terminal reward on 49-round draw', async () => {
   const bridge = startBridge(2, 2);
   try {
     const gamma = 0.995;
@@ -311,7 +311,7 @@ test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 termin
     let discPow = 1;
     let outcome0 = null;
     for (let s = 0; s < 160; s++) {
-      // Both sides spam HP potions -> forces a 50-round draw!
+      // Both sides spam HP potions -> forces a 49-round draw!
       const res = await bridge.send({
         cmd: 'step_batch',
         actions0: [5, 5],
@@ -331,11 +331,11 @@ test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 termin
         }
       }
     }
-    assert.equal(outcome0, 'draw', 'spamming HP potions should hit 50-round draw');
+    assert.equal(outcome0, 'draw', 'spamming HP potions should hit 49-round draw');
     const desc = await bridge.send({cmd: 'describe_env', env_idx: 0});
-    assert.equal(desc.round, 50, 'draw should occur exactly at round 50');
+    assert.equal(desc.round, 49, 'draw should occur exactly at round 49');
     // For identical symmetric initial states or any initial state, discounted PBRS sum equals -0.6 * phi(s_0), bounded in [-0.6, 0.6]
-    // More importantly, re-running with shaping=0 must give strictly 0.0 on the same 50-round draw:
+    // More importantly, re-running with shaping=0 must give strictly 0.0 on the same 49-round draw:
     await bridge.send({cmd: 'reset_batch', seeds: [303, 304]});
     let zeroShpSum = 0;
     let zeroOutcome = null;
@@ -355,7 +355,7 @@ test('rl/bridge.mjs PBRS telescopes with zero cycle arbitrage and gives 0 termin
       }
     }
     assert.equal(zeroOutcome, 'draw');
-    assert.equal(zeroShpSum, 0, '50-round draw reward with shaping=0 must be strictly 0');
+    assert.equal(zeroShpSum, 0, '49-round draw reward with shaping=0 must be strictly 0');
     assert.ok(Math.abs(discSum0) <= 0.6 + 1e-6, `PBRS discounted sum on draw (${discSum0}) must telescope to -w*phi(s0) with no unbounded drift`);
   } finally {
     bridge.close();
@@ -459,8 +459,8 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   }
   assert.ok(obsAfterRace.fighters[0][83] > 0, 'precise immStatusTurns encoded at fighter index 83');
 
-  // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121) + visible buffs (122..155)
-  assert.equal(FIGHTER_DIM, 163, 'FIGHTER_DIM expanded to 163 (+7 Batch 14 server-visible soul buffs)');
+  // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121) + visible buffs (122..162) + extended statuses (163..170)
+  assert.equal(FIGHTER_DIM, 171, 'FIGHTER_DIM expanded to 171 (+8 extended abnormal statuses > 28)');
   assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
   assert.equal(obsAfterRace.history[0].length, 20, 'HISTORY_DIM = 20 (+mySkillFailed, +foeSkillFailed)');
   assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');
@@ -1025,4 +1025,48 @@ test('translateStatusesAndEffects maps client cid 21 to status 39 (抵抗异常)
   const res = translateStatusesAndEffects([{id: 21, turns: 2}], [], 1000, 4766);
   assert.deepEqual(res.statuses, [{id: 39, turns: 2}]);
   assert.equal(res.effects.some(e => e.id === 48), false, 'cid 21 must not produce effect 48 immunity');
+});
+
+test('rl/encoder.mjs encodes every STATUS_DEFS abnormal status (1..39) including 神游(34) and 空定(30)', async () => {
+  const {encodeObservation, FIGHTER_DIM} = await import('./encoder.mjs');
+  const {STATUS_DEFS} = await import('../simulator/statuses.mjs');
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+  const rosterById = new Map(roster.map(r => [r.id, r]));
+
+  const mkState = () => createBattle({
+    seed: 4242,
+    mode: 'experimental',
+    teams: [[structuredClone(rosterById.get(3788).config)], [structuredClone(rosterById.get(4766).config)]],
+  }, data);
+
+  const baseline = encodeObservation(mkState(), 0, {data, moveById, monsterById, monsterVocab, moveVocab, obsMode: 'live'});
+  assert.equal(baseline.fighters[0].length, FIGHTER_DIM);
+  assert.equal(FIGHTER_DIM, 171);
+
+  for (const idStr of Object.keys(STATUS_DEFS)) {
+    const sid = Number(idStr);
+    const st = mkState();
+    st.fighters[0].statuses = [{id: sid, turns: 2}];
+    const obs = encodeObservation(st, 0, {data, moveById, monsterById, monsterVocab, moveVocab, obsMode: 'live'});
+    const diffs = [];
+    for (let i = 0; i < FIGHTER_DIM; i++) {
+      if (Math.abs(obs.fighters[0][i] - baseline.fighters[0][i]) > 1e-6) diffs.push(i);
+    }
+    assert.ok(diffs.length > 0, `STATUS_DEFS[${sid}] (${STATUS_DEFS[sid].name}) must map to at least one fighter feature`);
+  }
+
+  // Spot-check exact slots for the 8 extended statuses (> 28) plus legacy alias 216 -> 凝滞(38)
+  const expectedSlots = [
+    [30, 163], [32, 164], [34, 165], [35, 166],
+    [36, 167], [37, 168], [38, 169], [216, 169], [39, 170],
+  ];
+  for (const [sid, idx] of expectedSlots) {
+    const st = mkState();
+    st.fighters[0].statuses = [{id: sid, turns: 2}];
+    const obs = encodeObservation(st, 0, {data, moveById, monsterById, monsterVocab, moveVocab, obsMode: 'live'});
+    assert.ok(Math.abs(obs.fighters[0][idx] - 0.5) < 1e-6, `status ${sid} (2 turns) should encode 0.5 at index ${idx}, got ${obs.fighters[0][idx]}`);
+  }
 });

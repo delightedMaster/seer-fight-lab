@@ -178,7 +178,7 @@ function initBattleTranslation(battle, ctx, {side = 'player', obsMode = 'live', 
   const inferredChallenger = inferObservedChallenger(battle, ctx.moveById);
   const state = {
     round: 0,
-    maxRounds: K > 1 ? 50 : 10,
+    maxRounds: K > 1 ? 49 : 10,
     challenger: inferredChallenger.challenger,
     challengerKnown: inferredChallenger.challengerKnown,
     phase: 'battle',

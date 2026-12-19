@@ -33,21 +33,11 @@ DEFAULT_MATRIX_PATH = Path(__file__).resolve().parent / "checkpoints" / "matchup
 COMB_9_6 = np.array(list(itertools.combinations(range(9), 6)), dtype=np.int32)  # (84, 6)
 COMB_12_3 = np.array(list(itertools.combinations(range(12), 3)), dtype=np.int32)  # (220, 3)
 
-# Known lead-specialist bonuses (subtle tie-breaker / lead affinity in Peak 6v6):
-# e.g. 混元天尊 (3788 首发封切), 帝皇之戎 (4950 首发帝皇之钺), 镇世·乔特鲁德 (4186 压场), 灭战神决·盖亚 (4766)
-LEAD_AFFINITY_BY_ID: dict[int, float] = {
-    3788: 0.035,  # 混元天尊: 首发封切 + 辛护场
-    4950: 0.030,  # 帝皇之戎: 首发帝皇之钺 (+100攻 + 副位御解异免控先制+2)
-    4186: 0.025,  # 镇世·乔特鲁德: 双龙高盾压场
-    4766: 0.020,  # 灭战神决·盖亚: 血之道起手挡伤转邪
-    3311: 0.015,  # 圣光灵神: 首发万金油
-    4800: 0.015,  # 无极圣武: 登场挂武诛+砥砺/威怯
-    4126: 0.015,  # 乌拉诺斯: 极速首发/主切传神王血契
-    4971: 0.010,  # 黄月英: 登场消强盾罩异常+封属
-    13311: 0.010, # 圣光灵神SP: 首发神魂之器穿免体系
-    4000: -0.015, # 薇尔诗: 站位/残局收益更偏中后盘
-    4946: -0.010, # 万霆神律·雷伊: 残血觉醒/中后盘收割
-}
+# Manual lead-specialist affinities (cleared 2026-12-18):
+# The previous hand-tuned bonuses/penalties (e.g. 混元天尊 +0.035) were on the same scale as the
+# top1-vs-top2 matrix lead gap and overrated some leads. Lead selection is now purely matrix-driven
+# (`0.65 * avg_mu + 0.35 * worst_mu`); add only data-verified entries here in the future.
+LEAD_AFFINITY_BY_ID: dict[int, float] = {}
 
 # Positional BP slot preferences (1-based slots 1..6 -> 0-based indices 0..5):
 # Only monsters with explicit positional soul mechanics (e.g. 薇尔诗 checks slot±1 and slot±2).

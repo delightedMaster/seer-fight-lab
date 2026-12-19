@@ -1119,7 +1119,7 @@ rl.on('line', async (line) => {
         if (done) {
           if (outcome === 'A') r0 += 1.0;
           else if (outcome === 'B') r0 -= 1.0;
-          // outcome === 'draw' (equal alive count at 50-round timeout or mutual KO): strictly 0.0 terminal reward
+          // outcome === 'draw' (equal alive count at 49-round timeout or mutual KO): strictly 0.0 terminal reward
         }
         const r1 = -r0;
 
