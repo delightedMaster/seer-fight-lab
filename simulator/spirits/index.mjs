@@ -7,6 +7,7 @@
  * `engine.mjs`, `traits/primitives.mjs`, `souls/compile.mjs`, or `effects/conditional.mjs`.
  */
 import './3056-shengjia-gaia.mjs';
+import './3291-xinghuang.mjs';
 import './3311-shengguang-lingshen.mjs';
 import './3414-suolunsen.mjs';
 import './3425-oscar.mjs';
@@ -64,6 +65,7 @@ import './4903-dilu.mjs';
 import './4911-aiouliya.mjs';
 import './4921-tiantang.mjs';
 import './4930-dihuangkaijia.mjs';
+import './4942-akexiya.mjs';
 import './4946-leiyi.mjs';
 import './4947-bumie-gaia.mjs';
 import './4950-dihuangzhirong.mjs';

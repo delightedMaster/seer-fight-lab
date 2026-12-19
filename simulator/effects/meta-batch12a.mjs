@@ -1,30 +1,20 @@
-// Meta Batch 12A Core-4 skill SideEffects (20 missing effects):
+// Meta Batch 12A retained skill SideEffects:
 // #4749 对神兵器肯扎特 (5): 1508, 1076, 692, 1228, 2220
-// #3291 瀚宇星皇 (5): 1094, 1095, 1096, 1097, 1098
-// #4942 极度冰凌·阿克希亚 (8): 1055, 2568, 1023, 2093, 2567, 2569, 1101, 2280
-// (#4732 闪光皮神 1719/1279 -> simulator/spirits/4732-pishen.mjs)
+// Shared (4942/4586/3407): 2093
+// (#3291 1094..1098 -> spirits/3291-xinghuang.mjs; #4732 1719/1279 -> spirits/4732-pishen.mjs;
+//  #4942 1055/2568/1023/2567/2569/1101/2280 -> spirits/4942-akexiya.mjs)
 import {SPEC_OP_PHASES, registerSpecOps} from '../kernel/spec-op-registry.mjs';
-import {reverseStatDowns} from '../kernel/stage-pipeline.mjs';
+import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
 import {
   STAT_KEYS,
   addStage,
   applyChanneledDamage,
-  clearMoveSlotsPp,
-  clearStageSign,
-  hasStatDown,
   hasStatUp,
+  effectiveMaxHpOf,
 } from './ops.mjs';
-import {grantImmuneStatusCharges, grantTeamStatusImmune, procStatUpClearedAuras} from './meta-batch1.mjs';
 import {putStatus} from './conditional-status.mjs';
-import {hasLockStatDown, hasLockStatUp, isActiveEffect} from './spec-op-handlers.mjs';
+import {isActiveEffect} from './spec-op-handlers.mjs';
 import {RANDOM_STATUS_IDS} from './meta-batch7a.mjs';
-import {effectiveMaxHpOf} from './ops.mjs';
-import {
-  grantIceCurse,
-  hasAkeBenchFrostArmor,
-  triggerAkeDefeatedEffect,
-  triggerXinghuangFury,
-} from '../traits/meta-ops-b12a.mjs';
 
 export const META_BATCH12A_SHAPES = {
   // #4749 对神兵器肯扎特 (5)
@@ -33,21 +23,8 @@ export const META_BATCH12A_SHAPES = {
   692: 't',
   1228: 'tn',
   2220: '',
-  // #3291 瀚宇星皇 (5)
-  1094: '',
-  1095: '',
-  1096: '',
-  1097: '',
-  1098: '',
-  // #4942 极度冰凌·阿克希亚 (8)
-  1055: 't',
-  2568: 'n',
-  1023: 'tcf',
+  // Shared (4942/4586/3407)
   2093: 'tfftp',
-  2567: 't',
-  2569: '',
-  1101: 'cqn',
-  2280: '',
 };
 
 export const META_BATCH12A_ARG_SPEC = Object.fromEntries(
@@ -217,8 +194,8 @@ export function applyCritImmuneReflectDirect(defender, attacker, critAmount, sta
   let reflected = 0;
   if (attacker && attacker.hp > 0 && amt > 0) {
     const attSide = state?.fighters?.indexOf(attacker) ?? -1;
-    if (attSide >= 0 && hasAkeBenchFrostArmor(state, attSide)) {
-      log?.(`${attacker.name} 受「霜域血装」庇护，阻止了 ${defender.name} 的体力直接扣除`);
+    if (attSide >= 0 && queryRuleAny(RULE_CHANNELS.BLOCKS_DIRECT_HP_REWRITE, { state, targetSide: attSide, target: attacker, source: defender, log })) {
+      // Blocked by direct HP rewrite guard (logged by rule)
     } else {
       reflected = Math.min(attacker.hp, amt);
       attacker.hp = Math.max(0, attacker.hp - reflected);
@@ -329,49 +306,6 @@ export function runMetaBatch12ASpecOp(spec, ctx, h = null) {
       return true;
     }
 
-    case 'xinghuang1095FoeStatusDrainPp': {
-      if (!isPvp(safeCtx) || !target || target.hp <= 0) return false;
-      const minPp = spec.minPp ?? 1;
-      const maxPp = spec.maxPp ?? 3;
-      const span = Math.max(1, maxPp - minPp + 1);
-      let anyDropped = false;
-      for (const sl of target.moves || []) {
-        if (sl && typeof sl.pp === 'number' && sl.pp > 0) {
-          const drop = minPp + Math.floor(random() * span);
-          sl.pp = Math.max(0, sl.pp - drop);
-          anyDropped = true;
-        }
-      }
-      if (anyDropped) {
-        log(`${self?.name ?? '瀚宇星皇'}「瀚空之门」触发，${target.name} 所有技能随机降低 ${minPp}-${maxPp} 点 PP`);
-      }
-      return anyDropped;
-    }
-
-    case 'xinghuang1095FoeAtkPercent': {
-      if (!isPvp(safeCtx) || !target || target.hp <= 0) return false;
-      const denom = Math.max(1, spec.denom ?? 3);
-      const raw = Math.floor((target.maxHp ?? 0) / denom);
-      if (raw <= 0) return false;
-      const dealt = applyPercentDmg(safeCtx, target, raw);
-      if (dealt > 0) {
-        log(`${self?.name ?? '瀚宇星皇'}「瀚空之门」反制攻击，对 ${target.name} 造成 ${dealt} 点百分比伤害`);
-      }
-      return dealt > 0;
-    }
-
-    case 'xinghuang1096SkillDrain': {
-      if (!isPvp(safeCtx) || !self || self.hp <= 0 || !target || target.hp <= 0) return false;
-      if (round > 0 && spec.lastFiredRound === round) return false;
-      if (round > 0) spec.lastFiredRound = round;
-      const denom = Math.max(1, spec.denom ?? 3);
-      const lowHalf = spec.lowHalfDouble !== false && self.hp * 2 < self.maxHp;
-      const amt = Math.floor(((target.maxHp ?? 0) * (lowHalf ? 2 : 1)) / denom);
-      if (amt <= 0) return false;
-      const {removed, gained} = drainPercent(h, safeCtx, target, amt);
-      return removed > 0 || gained > 0;
-    }
-
     case 'onUseSkillDrainOrHealBlock': {
       if (!self || self.hp <= 0 || !target || target.hp <= 0) return false;
       if (round > 0 && spec.lastFiredRound === round) return false;
@@ -403,26 +337,6 @@ export function runMetaBatch12ASpecOp(spec, ctx, h = null) {
 export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
   const after = (apply, label) => (label ? {hooks: ['afterAttack'], label, apply} : {hooks: ['afterAttack'], apply});
   const pow = (apply) => ({hooks: ['power'], apply});
-
-  const invokeFury = (c, furyId, extraOpts = {}) => triggerXinghuangFury(
-    c.self,
-    c.target,
-    c.move,
-    c.state,
-    c.data ?? c.state?.data ?? null,
-    {
-      furyId,
-      ctx: c,
-      random: c.random,
-      log: c.log,
-      turnIndex: c.turnIndex,
-      movedFirst: c.movedFirst,
-      ampAddPct: c.ampAddPct,
-      ampExtraMuls: c.ampExtraMuls,
-      outgoingMul: c.outgoingMul,
-      ...extraOpts,
-    },
-  );
 
   return {
     // ==================== #4749 对神兵器肯扎特 (5) ====================
@@ -468,188 +382,7 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
       return true;
     }),
 
-    // ==================== #3291 瀚宇星皇 (5) ====================
-
-    // 1094 (圣世惩杀 []): 消回合成功随机2技PP归0；消强成功下2回合怒气概率+20%；结束后对手hp>0则50%触发星皇之怒
-    1094: {
-      hooks: ['skillEffect', 'afterAttack'],
-      apply(c) {
-        if (c.hook === 'afterAttack') {
-          // 3. 技能结束后对手体力 > 0 → 触发星皇之怒
-          if (c.self?.hp > 0 && c.target?.hp > 0) {
-            const res = invokeFury(c, 1094);
-            return Boolean(res.triggered);
-          }
-          return false;
-        }
-        let fired = false;
-        const round = c.state?.round ?? c.round ?? 0;
-
-        // 1. 消除对手回合类效果，成功则令对手随机 2 项有 PP 技能归零（PvP）
-        if (c.target && typeof c.clearRound === 'function') {
-          const res = c.clearRound(c.target);
-          if ((res?.cleared ?? 0) > 0) {
-            c.log?.(`${c.self.name} 消除了 ${c.target.name} 的回合类效果`);
-            fired = true;
-            if (isPvp(c)) {
-              const avail = (c.target.moves || []).filter((sl) => sl && sl.pp > 0);
-              if (avail.length > 0) {
-                const picked = sampleWithoutReplacement(avail, Math.min(2, avail.length), c.random ?? Math.random);
-                clearMoveSlotsPp(c.target, picked, c);
-                c.log?.(`${c.self.name} 令 ${c.target.name} 随机 ${picked.length} 项技能 PP 归零`);
-              }
-            }
-          }
-        }
-
-        // 2. 消除对手能力提升状态，成功则下 2 回合星皇之怒概率 +20%（PvP）
-        if (c.target && hasStatUp(c.target) && !c.blocksClearStatUp?.(c.target) && !hasLockStatUp(c.target)) {
-          const cnt = STAT_KEYS.filter((k) => (c.target.stages?.[k] ?? 0) > 0).length;
-          if (clearStageSign(c.target, 'up')) {
-            c.log?.(`${c.self.name} 消除了 ${c.target.name} 的能力提升状态`);
-            procStatUpClearedAuras(c.target, c.self, cnt, c);
-            if (isPvp(c)) {
-              const ts = ensureTs(c.self);
-              ts.xinghuang1094ChanceStart = round + 1;
-              ts.xinghuang1094ChanceUntil = round + 2;
-              c.log?.(`${c.self.name} 下 2 回合使用技能触发星皇之怒的概率提升 20%`);
-            }
-            fired = true;
-          }
-        }
-
-        return fired;
-      },
-    },
-
-    // 1095 (瀚空之门 []): 3回合敌用属性技命中前全技降1-3PP + 3回合敌用攻技受1/3粉 + 己方2次免控 + 星皇之怒
-    1095: after((c) => {
-      h.grantTurn(c.self, 1095, 3, {spec: {op: 'xinghuang1095FoeStatusDrainPp', minPp: 1, maxPp: 3}});
-      h.grantTurn(c.self, 109501, 3, {spec: {op: 'xinghuang1095FoeAtkPercent', denom: 3}});
-      grantTeamStatusImmune(h, c, c.self, 109502, 2);
-      c.log?.(`${c.self.name}「瀚空之门」生效：3 回合属性反制降PP、攻击反制1/3百分比伤害，免疫下 2 次异常`);
-      if (c.self?.hp > 0 && c.target?.hp > 0) {
-        invokeFury(c, 1095);
-      }
-      return true;
-    }, '瀚空之门'),
-
-    // 1096 (命宇轮回 []): 全属性+1(低半血翻倍) + 4回合用技吸1/3(低半血翻倍) + 下2次怒气概率翻倍 + 星皇之怒
-    1096: after((c) => {
-      const lowHalf = c.self && c.self.hp * 2 < c.self.maxHp;
-      h.buffAll(c, lowHalf ? 2 : 1, c.self);
-      const spec = {op: 'xinghuang1096SkillDrain', denom: 3, lowHalfDouble: true};
-      if (typeof h.skillGate === 'function') h.skillGate(c, 1096, 4, spec);
-      else h.grantTurn(c.self, 1096, 4, {gate: 'skill', born: c.round, spec});
-      const ts = ensureTs(c.self);
-      ts.xinghuang1096DoubleChanceHits = 2;
-      c.log?.(`${c.self.name}「命宇轮回」生效：4 回合使用技能吸血，且下 2 次使用技能触发星皇之怒概率翻倍`);
-      if (c.self?.hp > 0 && c.target?.hp > 0) {
-        // 「下 2 次」不消耗刚挂上的次数
-        invokeFury(c, 1096, {consumeDoubleChance: false});
-      }
-      return true;
-    }, '命宇轮回'),
-
-    // 1097 (亘古圣辰决 []): 攻伤<280令对手疲惫；结束后对手hp>0触发星皇之怒；§10 未击败则下1回合对手攻技无效
-    1097: {
-      hooks: ['afterAttack', 'unbeatenEnd'],
-      apply(c, a) {
-        if (c.hook === 'unbeatenEnd') {
-          if (c.target?.hp > 0) {
-            h.grantTurn(c.target, 109701, 1, {delay: 1, bind: 'foe', spec: {op: 'blockAttack', chance: 100}});
-            c.log?.(`${c.self.name} 未击败对手，令 ${c.target.name} 下 1 回合使用的攻击技能无效`);
-            return true;
-          }
-          return false;
-        }
-        let fired = false;
-        if ((c.dealt ?? 0) < 280 && c.target?.hp > 0) {
-          // 疲惫 = engine status 6
-          if (putStatus(c, 'foe', 6, null)) fired = true;
-        }
-        if (c.self?.hp > 0 && c.target?.hp > 0) {
-          const res = invokeFury(c, 1097);
-          if (res.triggered) fired = true;
-        }
-        if (h.scheduleUnbeaten(c, 1097, a, 'noko')) fired = true;
-        return fired;
-      },
-    },
-
-    // 1098 (万皇宗魄决 []): 暴击率+20%每次+20%最高100%；暴击后下2次怒气攻技二次伤害不减；结束后对手hp>0触发星皇之怒
-    1098: {
-      hooks: ['outgoing', 'afterAttack'],
-      apply(c) {
-        const ts = ensureTs(c.self);
-        if (c.hook === 'outgoing') {
-          if (!c._xinghuang1098CritRateApplied) {
-            const uses = ts.xinghuang1098Uses || 0;
-            const rate = Math.min(1, 0.2 * (uses + 1));
-            c.critBonus = (c.critBonus ?? 0) + rate;
-            if (rate >= 1) c.sureCrit = true;
-            c._xinghuang1098CritRateApplied = true;
-          }
-          return true;
-        }
-        // afterAttack
-        ts.xinghuang1098Uses = Math.min(4, (ts.xinghuang1098Uses || 0) + 1);
-        if (c.crit || c.critHit) {
-          ts.xinghuang1098FullDmgHits = 2;
-          c.log?.(`${c.self.name} 打出致命一击，下 2 次触发星皇之怒的攻击技能二次伤害不会减少`);
-        }
-        if (c.self?.hp > 0 && c.target?.hp > 0) {
-          invokeFury(c, 1098);
-        }
-        return true;
-      },
-    },
-
-    // ==================== #4942 极度冰凌·阿克希亚 (8) ====================
-
-    // 1055 (极度·寒魄 [turns]): 消除对手能力提升，成功则下{0}回合令对手使用的攻击技能无效
-    1055: after((c, a) => {
-      if (!c.target || !hasStatUp(c.target) || c.blocksClearStatUp?.(c.target) || hasLockStatUp(c.target)) {
-        return false;
-      }
-      const cnt = STAT_KEYS.filter((k) => (c.target.stages?.[k] ?? 0) > 0).length;
-      if (!clearStageSign(c.target, 'up')) return false;
-      c.log?.(`${c.self.name} 消除了 ${c.target.name} 的能力提升状态`);
-      procStatUpClearedAuras(c.target, c.self, cnt, c);
-      if (c.target.hp > 0) {
-        h.grantTurn(c.target, 1055, a[0], {
-          delay: 1,
-          bind: 'foe',
-          spec: {op: 'blockAttack', chance: 100},
-        });
-        c.log?.(`${c.target.name} 下 ${a[0]} 回合使用的攻击技能无效`);
-      }
-      return true;
-    }),
-
-    // 2568 (极度·寒魄 [hits]): 反转自身能力下降，成功则令对手下{0}次属性技能无效
-    2568: {hooks: ['skillEffect'], apply(c, a) {
-      if (!reverseSelfStatDown(c)) return false;
-      if (c.target && c.target.hp > 0) {
-        h.grantTurn(c.target, 2568, null, {
-          countBased: true,
-          bind: 'foe',
-          spec: {op: 'blockStatus', chance: 100, left: a[0]},
-        });
-        c.log?.(`${c.self.name} 反转能力下降成功，令 ${c.target.name} 下 ${a[0]} 次使用的属性技能无效`);
-      }
-      return true;
-    }},
-
-    // 1023 (冰凌·拥天 [turns, dodgePct, healDenom]): {0}回合内{1}%闪避对手攻击，若对手MISS则回自身最大体力1/{2}
-    1023: after((c, a) => {
-      h.grantTurn(c.self, 1023, a[0], {
-        spec: {op: 'evade', dodge: a[1], missHealDenom: a[2]},
-      });
-      c.log?.(`${c.self.name} 获得 ${a[0]} 回合 ${a[1]}% 闪避攻击（对手未命中则恢复最大体力的 1/${a[2]}）`);
-      return true;
-    }, '闪避回血'),
-
+    // ==================== 共享 SE (4942 / 4586 / 3407) ====================
     // 2093 (冰凌·雪舞 / 告命诗途 / 雷之脉动 / 多彩宏光 [turns, denom, lowDenom, blockTurns, blockPct]):
     // {0}回合内使用技能吸取对手最大体力1/{1}，自身体力低于1/{2}时翻倍，吸取后对手体力未减少则{3}回合内降疗{4}%/封回血
     2093: after((c, a) => {
@@ -665,89 +398,6 @@ export function buildMetaBatch12A(h = FALLBACK_HELPERS) {
       c.log?.(`${c.self.name} 获得 ${a[0]} 回合用技吸血光环（吸取对手 1/${a[1]} 最大体力，低 1/${a[2]} 翻倍，未掉血则 ${a[3]} 回合封回血）`);
       return true;
     }, '用技吸血封疗'),
-
-    // 2567 (冰凌·雪舞 [turns]): 获得{0}回合冰呪
-    2567: after((c, a) => grantIceCurse(c.self, a[0], c.log)),
-
-    // 2569 (极度·冰点 []): 对方有含秒杀特性 → 取消被击败要求直接触发被击败效果；每1个秒杀特性命中+100、20%不耗PP
-    2569: {
-      hooks: ['accuracy', 'onUse', 'afterAttack'],
-      apply(c) {
-        const foeSide = resolveFoeSide(c);
-        const cnt = countFoeInstakillCharacteristics(c.state, foeSide, c.target);
-        if (cnt <= 0) return false;
-
-        if (c.hook === 'accuracy') {
-          c.accuracyAdd = (c.accuracyAdd ?? 0) + cnt * 100;
-          return true;
-        }
-        if (c.hook === 'onUse') {
-          // 若引擎未在扣 PP 节点调用 ake2569ShouldSavePp，则此处按 20%*cnt 返还 1 点 PP（防双返）
-          if (!c._pp2569Handled && c.slot && typeof c.slot.pp === 'number') {
-            c._pp2569Handled = true;
-            const pct = Math.min(100, cnt * 20);
-            const rng = c.random ?? Math.random;
-            if (pct >= 100 || rng() * 100 < pct) {
-              const cap = c.slot.maxPp ?? c.slot.MaxPP ?? c.slot.pp + 1;
-              c.slot.pp = Math.min(cap, c.slot.pp + 1);
-              c.log?.(`${c.self?.name ?? '自身'}「极度·冰点」检测到对方 ${cnt} 个瞬杀特性，本次未消耗 PP`);
-              return true;
-            }
-          }
-          return false;
-        }
-        // afterAttack：取消被击败要求，直接触发极度冰凌·阿克希亚被击败效果
-        const res = triggerAkeDefeatedEffect(c.self, c.target, c.state, c.data ?? c.state?.data ?? null, c);
-        return Boolean(res?.branch);
-      },
-    },
-
-    // 1101 (极度·冰点 / 忘川极地 [chance, zeroPpCount, statDrop]):
-    // 命中后{0}%秒杀对方；MISS则自身死亡 + 对手随机{1}个技能PP归0 + 对手全属性-{2}
-    1101: {
-      hooks: ['afterAttack', 'miss'],
-      apply(c, a) {
-        if (c.hook === 'miss') {
-          if (c.self && c.self.hp > 0) {
-            if (typeof c.damage === 'function') c.damage(c.self, c.self.hp, {channel: 'direct', source: c.self});
-            else c.self.hp = 0;
-          }
-          let zeroed = 0;
-          if (c.target && c.target.hp > 0) {
-            const avail = (c.target.moves || []).filter((sl) => sl && sl.pp > 0);
-            if (avail.length > 0) {
-              const picked = sampleWithoutReplacement(avail, Math.min(a[1], avail.length), c.random ?? Math.random);
-              clearMoveSlotsPp(c.target, picked, c);
-              zeroed = picked.length;
-            }
-            h.buffAll(c, -Math.abs(a[2]), c.target);
-          }
-          c.log?.(`${c.self?.name ?? '自身'} 技能未命中，自身阵亡；${c.target?.name ?? '对手'} 随机 ${zeroed} 项技能 PP 归零且全属性 -${Math.abs(a[2])}`);
-          return true;
-        }
-        // afterAttack
-        if (!c.target || c.target.hp <= 0) return false;
-        const rng = c.random ?? Math.random;
-        if (a[0] < 100 && rng() * 100 >= a[0]) {
-          c.log?.(`${c.self?.name ?? '自身'} 秒杀未触发`);
-          return false;
-        }
-        const loss = h.kill ? h.kill(c) : FALLBACK_HELPERS.kill(c);
-        c.log?.(`${c.target.name} 被秒杀，失去 ${loss} 点体力`);
-        return loss > 0;
-      },
-    },
-
-    // 2280 (极度·忘川 / 纸帷幕·诡叙使 []): 技能无效时，对手下回合无法主动切换精灵
-    2280: {
-      hooks: ['voided'],
-      apply(c) {
-        if (!c.target || c.target.hp <= 0) return false;
-        h.grantTurn(c.target, 2280, 1, {delay: 1, bind: 'foe', spec: {op: 'switchBlock'}});
-        c.log?.(`${c.self?.name ?? '自身'} 技能无效，${c.target.name} 下回合无法主动切换精灵`);
-        return true;
-      },
-    },
   };
 }
 
@@ -755,8 +405,5 @@ export const META_BATCH12A_EFFECTS = buildMetaBatch12A(FALLBACK_HELPERS);
 
 registerSpecOps([
   ['onFoeAtkRandomStatusOrClear', [SPEC_OP_PHASES.FOE_ATTACK_TRIGGER]],
-  ['xinghuang1095FoeStatusDrainPp', [SPEC_OP_PHASES.FOE_STATUS_PRE]],
-  ['xinghuang1095FoeAtkPercent', [SPEC_OP_PHASES.FOE_ATTACK_TRIGGER]],
-  ['xinghuang1096SkillDrain', [SPEC_OP_PHASES.RUN_SPEC]],
   ['onUseSkillDrainOrHealBlock', [SPEC_OP_PHASES.RUN_SPEC]],
 ], runMetaBatch12ASpecOp);

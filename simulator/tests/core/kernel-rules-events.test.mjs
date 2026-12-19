@@ -22,7 +22,7 @@ import { PRIMITIVES, traitBlocks } from '../../traits/index.mjs';
 import { applyOutgoingAmp, applyTypedSoulDamage } from '../../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../../effects/spec-op-handlers.mjs';
 import { grantTeamStatusImmune } from '../../effects/meta-batch1.mjs';
-import { applyXinghuangBlessingHeal } from '../../traits/meta-ops-b12a.mjs';
+import { applyXinghuangBlessingHeal } from '../../spirits/3291-xinghuang.mjs';
 import { applyStatus } from '../../statuses.mjs';
 import { tickShentuTypeDecay } from '../../kernel/type-pipeline.mjs';
 import {

@@ -435,9 +435,15 @@ export const kelaolifei4633 = defineSpirit({
         const foeMax = Math.max(1, effectiveMaxHpOf(c.target));
         const selfRatio = c.self.hp / selfMax;
         const foeRatio = c.target.hp / foeMax;
+        const foeSide = c.state?.fighters?.indexOf(c.target) ?? (c.side === 0 ? 1 : (c.side === 1 ? 0 : -1));
+        const foeRewriteBlocked = foeSide >= 0 && queryRuleAny(RULE_CHANNELS.BLOCKS_DIRECT_HP_REWRITE, {
+          state: c.state, targetSide: foeSide, target: c.target, source: c.self, log: c.log,
+        });
         c.self.hp = Math.max(1, Math.min(selfMax, Math.round(selfMax * foeRatio)));
-        c.target.hp = Math.max(1, Math.min(foeMax, Math.round(foeMax * selfRatio)));
-        c.log?.(`${c.self.name} 与 ${c.target.name} 对调了体力百分比`);
+        if (!foeRewriteBlocked) {
+          c.target.hp = Math.max(1, Math.min(foeMax, Math.round(foeMax * selfRatio)));
+          c.log?.(`${c.self.name} 与 ${c.target.name} 对调了体力百分比`);
+        }
 
         if (c.self.hp / selfMax > c.target.hp / foeMax) {
           const sid = eng(a[1]);

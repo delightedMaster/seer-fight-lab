@@ -570,11 +570,12 @@ export function runAttackDamagePipeline({
   const preShieldAmount = amount;
   if (strike.ignoreShield && strike._ignoreShield2383 && (target.shield ?? 0) > 0 && preShieldAmount > 0) {
     const ign = strike._ignoreShield2383;
-    const stacks = Math.floor((target.shield ?? 0) / ign.step);
+    const ignoredShield = Math.min(preShieldAmount, target.shield ?? 0);
+    const stacks = Math.floor(ignoredShield / ign.step);
     if (stacks > 0) {
       self.traitState ??= {};
       self.traitState.mhwt2383NextAmpPct = (self.traitState.mhwt2383NextAmpPct ?? 0) + stacks * ign.pct;
-      log(`${self.name}「合奏·常昼大诰」无视 ${target.shield} 点护盾，下 1 次攻击伤害提升 ${stacks * ign.pct}%`);
+      log(`${self.name}「合奏·常昼大诰」无视 ${ignoredShield} 点护盾，下 1 次攻击伤害提升 ${stacks * ign.pct}%`);
     }
   }
   amount = applyShieldGuards(target, amount, log, {ignoreShield: strike.ignoreShield});

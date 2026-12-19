@@ -119,7 +119,7 @@ export function buildMetaBatch2B(h) {
     2303: after((c, a) => {
       if (c.self.hp >= c.self.maxHp) {
         const cost = Math.floor(c.self.maxHp / a[0]);
-        c.damage(c.self, cost, {channel: 'percent', source: c.self});
+        c.damage(c.self, cost, {channel: 'direct', source: c.self, nonSkillDamage: true});
         const sid = eng(a[1]);
         if (sid) putStatus(c, 'foe', sid, null);
       } else {
