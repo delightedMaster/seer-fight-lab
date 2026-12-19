@@ -121,7 +121,7 @@ export function createObservedReplaySim(state, sideIdx, ctx) {
     active: [...state.active],
     seed: 1,
     mode: 'experimental',
-    maxRounds: state.maxRounds || 50,
+    maxRounds: state.maxRounds || 49,
     challenger: state.challenger ?? 0,
     skipLimitations: true,
   }, ctx.data);
@@ -384,7 +384,7 @@ export function hydrateSimState(live, ctx, seed) {
     teams: teamCfgs,
     seed: (seed >>> 0),
     mode: 'experimental',
-    maxRounds: liveState.maxRounds || 50,
+    maxRounds: liveState.maxRounds || 49,
     challenger: liveState.challenger ?? 0,
     skipLimitations: true,
   }, ctx.data);

@@ -564,7 +564,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
           teams: [foeCfgs, foeCfgs],
           seed: sim.rng,
           mode: 'experimental',
-          maxRounds: state.maxRounds || (K > 1 ? 50 : 10),
+          maxRounds: state.maxRounds || (K > 1 ? 49 : 10),
           challenger: worldChallenger,
           skipLimitations: true,
         }, ctx.data);
@@ -625,7 +625,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
         teams: teamCfgs,
         seed: ((baseSeed + w * 7919 + 17) >>> 0) || 1,
         mode: 'experimental',
-        maxRounds: state.maxRounds || (K > 1 ? 50 : 10),
+        maxRounds: state.maxRounds || (K > 1 ? 49 : 10),
         challenger: worldChallenger,
         skipLimitations: true,
       }, ctx.data);

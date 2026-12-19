@@ -232,7 +232,7 @@ class TranslateTests(unittest.TestCase):
             expected.parent.name in ("sports", "wild")
             or expected.parent.name.endswith(("v5_refresh_300upd", "v5_dualpool", "v4_h6"))
         )
-        allowed_dims = {(42, 163, 34), (42, 156, 34), (34, 122, 34)} if is_modern else {(34, 112, 34)}
+        allowed_dims = {(42, 171, 34), (42, 163, 34), (42, 156, 34), (34, 122, 34)} if is_modern else {(34, 112, 34)}
 
         battle = _sample_battle()
         mid_base = {k: v for k, v in battle.items() if k != "result"}
@@ -895,7 +895,7 @@ class TranslateTests(unittest.TestCase):
 
         self0 = live_t1["obs"]["fighters"][0]
         foe0 = live_t1["obs"]["fighters"][2]
-        self.assertEqual(len(self0), 163)
+        self.assertEqual(len(self0), 171)
         self.assertAlmostEqual(self0[156], 1.0, places=5)       # Sign 45 拥君之盾
         self.assertAlmostEqual(self0[157], 1.0, places=5)       # Sign 46 绝缘之罩
         self.assertAlmostEqual(self0[159], 1.0, places=5)       # Sign 141 曝

@@ -29,11 +29,17 @@ import {getPublicNeutralStats, HISTORY_LEN} from './live-memory.mjs';
 
 export {HISTORY_LEN};
 export const GLOBAL_DIM = 42;
-export const FIGHTER_DIM = 163;
+export const FIGHTER_DIM = 171;
 export const ACTION_DIM = 34;
 export const HISTORY_DIM = 20;
 export const HISTORY_ID_DIM = 4;
 export const MAX_STATUS_ID = 28;
+// Modeled abnormal statuses with engine ID > 28 not already placed at indices 90..92 (29星赐/31砥砺/33星哲):
+// 163: 空定(30), 164: 雷解(32), 165: 神游(34), 166: 渐冻(35), 167: 狂暴(36), 168: 星赎(37), 169: 凝滞(38), 170: 抵抗异常(39)
+export const EXTRA_STATUS_IDS = Object.freeze([30, 32, 34, 35, 36, 37, 38, 39]);
+const EXTRA_STATUS_OFFSET = new Map([
+  [30, 0], [32, 1], [34, 2], [35, 3], [36, 4], [37, 5], [38, 6], [216, 6], [39, 7],
+]);
 // Core 6 Peak control status IDs encoded for build-aware resistance features: 睡眠(8), 害怕(7), 疲惫(6), 麻痹(5), 冰封(16), 焚烬(20)
 const CORE_RES_IDS = [8, 7, 6, 5, 16, 20];
 
@@ -475,6 +481,21 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   vec[p++] = activeOrSelf && ts?.['lusiwang:starSea']?.a === 1
     ? clamp((ts['lusiwang:starSea'].l ?? 1) / 3, 0.25, 1) : 0;                                        // 161: 星光·鲁斯王 星海之浸(Sign 97)
   vec[p++] = f.monsterId === 4648 && ts?.lusiwangReviveUsed ? 1 : 0;                                  // 162: 星光·鲁斯王 100级复活已消耗(下场保留)
+
+  // Extended abnormal statuses > 28 (8) -> total 171
+  // Covers all remaining STATUS_DEFS IDs not in [1..28] or [29,31,33]:
+  // 163: 空定(30), 164: 雷解(32), 165: 神游(34), 166: 渐冻(35), 167: 狂暴(36), 168: 星赎(37), 169: 凝滞(38/216), 170: 抵抗异常(39)
+  const extraStatusBase = p;
+  if (statuses && statuses.length) {
+    for (let i = 0; i < statuses.length; i++) {
+      const s = statuses[i];
+      const off = EXTRA_STATUS_OFFSET.get(s.id);
+      if (off !== undefined) {
+        vec[extraStatusBase + off] = s.turns == null ? 1 : clamp(s.turns / 4, 0.2, 1);
+      }
+    }
+  }
+  p += EXTRA_STATUS_IDS.length;
 }
 
 function encodeFighter(f, isSelf, isActive, activeFoe = null) {
@@ -656,7 +677,7 @@ export function encodeObservationInto(
   const foeTeam = hasTeams ? state.teams[1 - side] : [foe];
   const selfAct = hasTeams ? state.active[side] : 0;
   const foeAct = hasTeams ? state.active[1 - side] : 0;
-  const maxRounds = state.maxRounds ?? (K > 1 ? 50 : 10);
+  const maxRounds = state.maxRounds ?? (K > 1 ? 49 : 10);
   const isLive = obsMode === 'live';
 
   // Resolve monster lookup lazily if caller didn't pre-build monsterById
