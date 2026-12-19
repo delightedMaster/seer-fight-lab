@@ -1,7 +1,7 @@
 // Meta Top 20 Batch 1A skill SideEffects (圣甲·盖亚 3056, 艾夏拉 3673, 伽玛星魂 3896, 柯尔霍德 3432 + shared Top 20 primitives).
-import {RULE_CHANNELS, registerRule, runRuleHooks} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, registerRule, runRuleHooks, queryRuleAny} from '../kernel/rule-center.mjs';
 import {
-  STAT_KEYS, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp, registerStatUpClearedHandler,
+  STAT_KEYS, addStage, applyOutgoingAmp, clearMoveSlotsPp, hasStatUp, registerStatUpClearedHandler,
 } from './ops.mjs';
 import {procSpecStatUpCleared} from './spec-op-handlers.mjs';
 import {
@@ -128,6 +128,44 @@ registerStatUpClearedHandler((victim, attacker, count, ctx) => {
   return a || b;
 });
 
+// SE#1322: 若本回合未受击/对手出属性技或跳过导致未触发，在战斗阶段末执行补偿（对手全属性 -a[3]）
+registerRule(RULE_CHANNELS.ON_ROUND_LIFECYCLE, 'batch1:se1322NoHitComp', ({ phase, state, fs, endOrder, log }) => {
+  if (phase !== 'battlePhaseEnd' || !state || !fs) return false;
+  const round = state.round ?? 0;
+  let any = false;
+  for (const holder of endOrder ?? fs) {
+    if (!holder || holder.hp <= 0) continue;
+    const hSide = fs.indexOf(holder);
+    if (hSide < 0) continue;
+    const foe = fs[1 - hSide];
+    if (!foe || foe.hp <= 0) continue;
+    for (const fx of holder.effects || []) {
+      if (fx.id !== 1322 || fx.spec?.op !== 'trigger' || fx.delay || (fx.turns != null && fx.turns <= 0)) continue;
+      if (fx.spec.lastFiredRound === round) continue;
+      // 刚在本回合施放 1322（先手/后手）且对手未出手攻击时也仅在未触发时补偿；跳过施放当回合自身刚挂上的效果若尚未轮到对手行动
+      if (fx.born != null && fx.born === round && (holder.lastAttackTakenRound ?? -1) !== round && state._roundChoiceKinds?.[1 - hSide] == null) {
+        continue;
+      }
+      fx.spec.lastFiredRound = round;
+      const delta = -(fx.spec.args?.[3] ?? 1);
+      if (queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN, { fighter: foe, battle: state })) {
+        log?.(`${foe.name} 免疫能力下降，1322 未触发补偿未生效`);
+        continue;
+      }
+      let changed = false;
+      for (const k of STAT_KEYS) {
+        const before = foe.stages?.[k] ?? 0;
+        if (addStage(foe, k, delta) !== before) changed = true;
+      }
+      if (changed) {
+        log?.(`${holder.name} 的 1322 未触发，补偿令 ${foe.name} 全属性 ${delta}`);
+        any = true;
+      }
+    }
+  }
+  return any;
+}, { priority: 50 });
+
 export function buildMetaBatch1(h, {clearedRound}) {
   const defs = new Map();
   const def = (id, label, hooks, apply) => defs.set(id, {hooks, label, apply});
@@ -158,11 +196,17 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   def(1322, '受击概率异常，未触发则对手全属性下降', ['afterAttack', 'trigger'], (c, a) => {
     if (c.hook !== 'trigger') {
-      h.grantTurn(c.self, 1322, a[0], {spec: {op: 'trigger', on: 'hit', triggerOnMiss: true, id: 1322, args: a.slice()}});
+      h.grantTurn(c.self, 1322, a[0], {spec: {op: 'trigger', on: 'hit', triggerOnMiss: true, id: 1322, args: a.slice(), lastFiredRound: null}});
       h.announceTurn(c, c.self, 1322, a[0]);
       return true;
     }
-    if (rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2]))) return true;
+    const round = c.state?.round ?? c.round;
+    const fx = (c.self?.effects || []).find(e => e.id === 1322 && e.spec?.op === 'trigger' && !e.delay && (e.turns == null || e.turns > 0));
+    if (fx && round != null) {
+      if (fx.spec.lastFiredRound === round) return false;
+      fx.spec.lastFiredRound = round;
+    }
+    if (c.hit !== false && rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2]))) return true;
     return h.buffAll(c, -a[3], c.target);
   });
 

@@ -110,7 +110,6 @@ export function buildConditionalDamage(h, k) {
 
   // Power hook (runs before outgoing multipliers, on the strike context).
   const POW = {
-    645: [(c, a) => c.self.hp < c.self.maxHp / a[0], (c, a) => { c.power *= a[1]; return true; }],
     132: [selfLower, c => { c.power *= 2; return true; }],
     845: [(c, a) => c.self.hp > c.self.maxHp / a[0], (c, a) => { c.power *= 1 + a[1] / 100; return true; }],
     1652: [always, (c, a) => {
@@ -123,6 +122,11 @@ export function buildConditionalDamage(h, k) {
   for (const [idText, [cond, act]] of Object.entries(POW)) {
     defs.set(Number(idText), {hooks: ['power'], apply(c, a) { return cond(c, a) && act(c, a); }});
   }
+  // 645: 伪变威力（低体力时额外乘算增伤，不触发 variablePower，保留常规 AMP 与威力宝石）
+  defs.set(645, {hooks: ['outgoing'], label: '低血额外增伤', apply(c, a) {
+    if (!(c.self.hp < c.self.maxHp / a[0])) return false;
+    return applyOutgoingAmp(c, (a[1] - 1) * 100, { extra: true });
+  }});
   // 1443: consecutive-use power ramp (streak bumped on 'onUse').
   defs.set(1443, {hooks: ['onUse', 'power'], apply(c, a) {
     if (c.hook === 'onUse') return bumpStreak(c);

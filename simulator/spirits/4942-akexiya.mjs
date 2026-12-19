@@ -561,17 +561,17 @@ export const akexiya4942 = defineSpirit({
     }),
 
     // 2280 (极度·忘川 []): 技能无效时，对手下回合无法主动切换精灵
-    2280: {
+    2280: (h) => ({
       shape: '',
       label: '无效封切',
       hooks: ['voided'],
-      apply(c, _a, h) {
+      apply(c) {
         if (!c.target || c.target.hp <= 0) return false;
         h.grantTurn(c.target, 2280, 1, { delay: 1, bind: 'foe', spec: { op: 'switchBlock' } });
         c.log?.(`${c.self?.name ?? '自身'} 技能无效，${c.target.name} 下回合无法主动切换精灵`);
         return true;
       },
-    },
+    }),
   },
 });
 

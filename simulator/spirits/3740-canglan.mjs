@@ -5,7 +5,7 @@
  *   - Soul compilers (awakened `1932` via defineSpirit at default priority 200; legacy `1014` via registerSoulCompiler at priority 200)
  *   - Soul primitives (`canglan1932*`, `canglan1014*`)
  *   - Scoped state lifecycle (`canglan:entryShield`, `canglan:1014Amp`, `canglan:eternalWater` cleared when < 8 on leave)
- *   - Cross-spirit RuleCenter rules (`BLOCKS_SHIELD_GAIN`, `BLOCKS_IMMUNE_GAIN`, `PINK_SHIELD_CAP`, `FREE_PP_SLOT`, `ON_FIGHTER_ENTER`, `ON_KO_TEAM_EFFECT`)
+ *   - Cross-spirit RuleCenter rules (`BLOCKS_SHIELD_GAIN`, `BLOCKS_IMMUNE_GAIN`, `PINK_SHIELD_CAP`, `FREE_PP_SLOT`, `ON_KO_TEAM_EFFECT`)
  *   - Exclusive skill SideEffects (`2262`, `2263`, `2264`; shared `2098` / `1399` / `1154` remain in `effects/`)
  *
  * Gap-audit fixes applied:
@@ -13,6 +13,7 @@
  *   - S2-2: `FREE_PP_SLOT` requires `(slot?.pp ?? 0) > 0` so 0-PP skills cannot be forcibly selected while unshielded.
  *   - S3-1: `canglan1932BattleEnd` / `canglan1014BattleEnd` grant `grantAttackDamageImmune({ hits: 1 })` (挡伤) instead of `grantAttackImmune` (狮盔).
  *   - S4-1: `onLeave` clears `canglan:eternalWater` when `< 8` stacks (preserves at `8` stacks).
+ *   - S4-2: 蚀砚之泪 binds strictly to the individual opponent fighter (no `sideState` propagation to teammates).
  *   - M2-4: `SE#2262` adds `tears` stacks to `canglan:eternalWater` via `addEternalWater` (capped at 8) instead of overwriting.
  *   - M3-3: `SE#2263` runs in `skillEffect` (before `afterSkill`), uses `breakShield` (fires `procShieldBreakAuras`), clears `canglan:entryShield`, and adds tears via `addShiyanTear`.
  */
@@ -22,13 +23,10 @@ import {
   registerSpiritPlugin,
   registerSoulCompiler,
   ensureTraitState,
-  ensureSideStateObj,
-  fighterSide,
   isPvpBattle,
   isApprox,
 } from '../kernel/index.mjs';
 import { breakShield } from '../effects/ops.mjs';
-import { isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
 
@@ -55,18 +53,13 @@ export function addEternalWater(f, n, log) {
   return rec.n;
 }
 
-export function addShiyanTear(target, n, state, log) {
+export function addShiyanTear(target, n, _state, log) {
   if (!target || !(n > 0)) return 0;
   const ts = ensureTraitState(target);
   const rec = ts['canglan:shiyanTear'] ?? { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0 };
   const before = rec.n;
   rec.n = Math.min(4, before + n);
   ts['canglan:shiyanTear'] = rec;
-  const fSide = fighterSide(state, target);
-  if (fSide >= 0 && state) {
-    const ss = ensureSideStateObj(state, fSide);
-    if (ss) ss.canglanShiyanTears = rec.n;
-  }
   if (rec.n > before) log?.(`${target.name} 被附加 ${rec.n - before} 滴蚀砚之泪（当前 ${rec.n}/4）`);
   return rec.n;
 }
@@ -80,8 +73,10 @@ export function clearShiyanTearsIfCanglanDead(state) {
       (m) => m && m.hp > 0 && m.monsterId === CANGLAN_ID && m.soul?.id === CANGLAN_1932_SOUL,
     );
     const foeSide = 1 - side;
-    if (!canglanAlive && (state.sideState?.[foeSide]?.canglanShiyanTears ?? 0) > 0) {
-      state.sideState[foeSide].canglanShiyanTears = 0;
+    if (!canglanAlive) {
+      if (state.sideState?.[foeSide]?.canglanShiyanTears) {
+        state.sideState[foeSide].canglanShiyanTears = 0;
+      }
       for (const m of state.teams[foeSide] || []) {
         if (m?.traitState) delete m.traitState['canglan:shiyanTear'];
       }
@@ -209,24 +204,6 @@ export const canglanPlugin = defineSpirit({
       fn: ({ fighter, slot, phase }) => {
         if (!((slot?.pp ?? 0) > 0) || !isCanglanUnshielded(fighter)) return false;
         return phase === 'consume' ? `${fighter.name} 不处于护盾状态，使用技能不消耗 PP` : true;
-      },
-    },
-
-    [RULE_CHANNELS.ON_FIGHTER_ENTER]: {
-      priority: 60,
-      fn: ({ state, side, fighter }) => {
-        if (!state || !fighter || !isPvpBattle(state) || side < 0 || side > 1) return false;
-        const ss = state.sideState?.[side];
-        if (!((ss?.canglanShiyanTears ?? 0) > 0)) return false;
-        if (isOffFieldTargetBlocked(state)) return false;
-        const foeTeam = state.teams?.[1 - side];
-        const canglanAlive = Array.isArray(foeTeam) && foeTeam.some(
-          (m) => m && m.hp > 0 && m.monsterId === CANGLAN_ID && m.soul?.id === CANGLAN_1932_SOUL,
-        );
-        if (!canglanAlive) return false;
-        const ts = ensureTraitState(fighter);
-        ts['canglan:shiyanTear'] = { k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: ss.canglanShiyanTears };
-        return true;
       },
     },
 

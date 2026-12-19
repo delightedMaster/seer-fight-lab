@@ -17,7 +17,7 @@ function compileKenzhate4749(text) {
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhateTurnStart'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhatePriority'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhateModifyOutgoing'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhateTurnEnd'}]},
+      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhateBattlePhaseEnd'}]},
     ],
   };
 }

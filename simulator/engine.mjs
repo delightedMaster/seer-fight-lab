@@ -31,7 +31,7 @@ import {
   skillHitCount, turnEffectLabel, effectsHaveHook,
   statusMoveBlockedByAura, attackMoveBlockedByAura, procTriggers,
   consumeOutgoingAuraCharges, clearPendingEffects, resolvePendingUnbeatenSkillEffects,
-  gemPowerBonus, gemAccuracyModifier,
+  gemPowerBonus, gemAccuracyModifier, skillHeal,
 } from './effects/registry.mjs';
 import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
@@ -534,9 +534,9 @@ export function procBarrierBreakAuras(fighter, foe, log) {
   if (!matching.length) return fired;
   fighter.effects = fighter.effects.filter(e => e.spec?.op !== 'onBarrierBreakBlock');
   for (const fx of matching) {
-    foe.effects.push({
-      id: fx.id, kind: 'turn', turns: null, hits: fx.spec.hits, shield: null, bind: 'target',
-      spec: {op: 'blockAttack'},
+    fighter.effects.push({
+      id: fx.id, kind: 'turn', turns: null, hits: fx.spec.hits, shield: null, bind: 'self',
+      spec: {op: 'blockAttack', actsOn: 'foe'},
     });
     log?.(`${fighter.name} 的护罩消失，${foe.name} 下 ${fx.spec.hits} 次攻击技能无效`);
   }
@@ -673,10 +673,23 @@ export function critChance(move, effects = []) {
   return Math.max(base, fromEffect);
 }
 
-export function takeMustCrit(fighter) {
+export function hasMustCrit(fighter, state = null, side = -1) {
+  ensureGuardFields(fighter);
+  if (fighter.mustCritHits > 0 || fighter.mustCritTurns > 0) return true;
+  const s = side >= 0 ? side : (state?.fighters?.indexOf(fighter) ?? -1);
+  return s >= 0 && (state?.sideState?.[s]?.mustCritHits ?? 0) > 0;
+}
+
+export function takeMustCrit(fighter, state = null, side = -1) {
   ensureGuardFields(fighter);
   if (fighter.mustCritHits > 0) {
     fighter.mustCritHits -= 1;
+    return true;
+  }
+  const s = side >= 0 ? side : (state?.fighters?.indexOf(fighter) ?? -1);
+  const ss = s >= 0 ? state?.sideState?.[s] : null;
+  if ((ss?.mustCritHits ?? 0) > 0) {
+    ss.mustCritHits -= 1;
     return true;
   }
   return fighter.mustCritTurns > 0;
@@ -1087,10 +1100,19 @@ function createBattleDamageSystem(state, log, data = null, {
     }
     if (dealt > 0 && channel === 'trueDamage') {
       if (state) state.roundTrueDmg = (state.roundTrueDmg ?? 0) + dealt;
-      if (state && !m._keerdeCounted && runRuleHooks(RULE_CHANNELS.ON_TRUE_DAMAGE_TAKEN, {
-        fighter: f, amount: dealt, state, log: emitLog, meta: m, clearRound: t => clearRoundEffects(t),
-      })) {
-        m._keerdeCounted = true;
+      if (state && !m._keerdeCounted) {
+        const trueDmgCtx = fSide >= 0
+          ? effectContext(state, emitLog, damage, f, fs[1 - fSide], { side: fSide }, data)
+          : { state, log: emitLog, random: () => battleRandom(state), clearRound: t => clearRoundEffects(t) };
+        if (runRuleHooks(RULE_CHANNELS.ON_TRUE_DAMAGE_TAKEN, {
+          fighter: f, amount: dealt, state, log: emitLog, meta: m,
+          side: fSide >= 0 ? fSide : undefined,
+          foe: fSide >= 0 ? fs[1 - fSide] : (m.source ?? null),
+          clearRound: t => clearRoundEffects(t),
+          ctx: trueDmgCtx,
+        })) {
+          m._keerdeCounted = true;
+        }
       }
     }
     if (dealt > 0 && channel === 'attribute' && f.hp > 0 && state && !m._inAfterDamage) {
@@ -2974,7 +2996,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (![1, 2].includes(cat) || target.hp <= 0) return;
       const defKey = cat === 1 ? 'def' : 'spDef';
       if ((target.stages?.[defKey] ?? 0) <= 0) return;
-      let critOnNegated = forcedCritAgainst(target) || takeMustCrit(self) || queryRuleAny(RULE_CHANNELS.FORCE_CRIT, { fighter: self, target, side: i, state });
+      let critOnNegated = forcedCritAgainst(target) || takeMustCrit(self, state, i) || queryRuleAny(RULE_CHANNELS.FORCE_CRIT, { fighter: self, target, side: i, state });
       if (!critOnNegated) {
         let chance = Math.max(critChance(move, effects), fighterCritBonus(self));
         const forced = self.traits?.length ? traitMustCrit(self, target, state) : null;
@@ -3043,7 +3065,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (!bafangActive && attackMoveBlockedByAura(self, move, log, target)) {
       if (forceSkillExec) {
         log(`${self.name} 处于觉醒状态，技能命中效果强制生效`);
-      } else if (forceHitCritFx && (self.mustCritHits > 0 || self.mustCritTurns > 0 || forcedCritAgainst(target))) {
+      } else if (forceHitCritFx && (hasMustCrit(self, state, i) || forcedCritAgainst(target))) {
         forceHitCritFx.spec.left -= 1;
         if (forceHitCritFx.spec.left <= 0) self.effects = self.effects.filter(e => e !== forceHitCritFx);
         forcedCritBy2380 = true;
@@ -3119,7 +3141,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (!retryPower && ((!bafangActive && !wuweiForceExec && mustMissByMove) || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitNeeded)))) {
       let rescuedBy2380 = false;
       if (forceHitCritFx && !forcedCritBy2380) {
-        const preCrit = self.mustCritHits > 0 || self.mustCritTurns > 0 || forcedCritAgainst(target)
+        const preCrit = hasMustCrit(self, state, i) || forcedCritAgainst(target)
           || battleRandom(state) < Math.max(critChance(move, effects), fighterCritBonus(self));
         if (preCrit) {
           forceHitCritFx.spec.left -= 1;
@@ -3433,7 +3455,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       if (ignoreAttackImmune && incoming > 0 && (target.attackImmuneHits > 0 || target.attackImmuneTurns > 0)) {
         ignoredAttackImmune = true;
       }
-      critHit = forcedCritBy2380 || strike.sureCrit === true || strike.mustCrit === true || forcedCritAgainst(target) || takeMustCrit(self) || queryRuleAny(RULE_CHANNELS.FORCE_CRIT, { fighter: self, target, side: i, state });
+      critHit = forcedCritBy2380 || strike.sureCrit === true || strike.mustCrit === true || forcedCritAgainst(target) || takeMustCrit(self, state, i) || queryRuleAny(RULE_CHANNELS.FORCE_CRIT, { fighter: self, target, side: i, state });
       if (!critHit) {
         let chance = critChance(effMove, effects);
         if (strike.extraCritRate != null) chance = Math.max(chance, strike.extraCritRate);
@@ -3448,16 +3470,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         }
       }
       // Batch 29 r2 (group B): defender crit immunity zeroes this hit in BLOCK (and reflects in DETECT) unless damageSuppress is active.
+      // 伽玛星魂 / 乔列尼德首次暴击挡伤（INTERCEPT_CRIT_GUARD）已移至 damage-pipeline.mjs 9. BLOCK（20. 规范挡伤时点），
+      // 避免早于 skillEffect / 暴击后置流程拦截并还原“暴击跳伽玛”与穿盔语义。
       foeCritImmune = critHit && incoming > 0 ? traitCritImmunity(target, self, state, () => battleRandom(state), turnInfoFor(state, target)) : null;
       critSuppressed = Boolean(strike.damageSuppress);
-      if (!foeCritImmune && critHit && incoming > 0 && (state.boss ?? 0) === 0) {
-        const critGuard = queryRuleFirst(RULE_CHANNELS.INTERCEPT_CRIT_GUARD, {
-          target, attacker: self, incoming, state, critSuppressed, log,
-          random: () => battleRandom(state),
-          clearRound: f => clearRoundEffects(f),
-        });
-        if (critGuard) foeCritImmune = critGuard;
-      }
       if (!foeCritImmune && critHit && incoming > 0 && critDamageZero(target)) {
         foeCritImmune = {op: 'critDamageZero'};
         log(`${target.name} 免疫致命一击伤害`);
@@ -3565,6 +3581,7 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
         applyShieldGuards: (t, amt, lg, opts) => applyShieldGuards(t, amt, lg, {...opts, fengxieLayers}),
         applyPink: (_who, amt) => Math.max(0, Math.floor(amt)),
         damage,
+        clearRound: f => clearRoundEffects(f),
       });
       if (incoming > 0 && (pipe.blocked || pipe.preShieldAmount === 0)) {
         runRuleHooks(RULE_CHANNELS.ON_ATTACK_ZEROED_BY_DEFENSE, { state, attackerSide: i, attacker: self, defender: target, pipe, log });
@@ -3856,7 +3873,8 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
             const pick = avail[Math.floor(battleRandom(state) * avail.length)];
             clearMoveSlotsPp(target, [pick], effectContext(state, log, damage, self, target, {}));
           }
-          const g = heal(self, val);
+          const pactCtx = effectContext(state, log, damage, self, target, {turnIndex: moveTurnIndex, move, side: i}, data);
+          const g = skillHeal(pactCtx, self, val);
           log(`${self.name}「神王血契」令对手随机1技能PP归零并恢复 ${g} 点体力`);
         }
       }
@@ -3982,6 +4000,10 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           log(`${f.name} 星盘转动触发，尝试令 ${foe.name}「${pick.name || pick.id}」PP 归零`);
         }
       }
+      if (f.hp > 0 && foeBpe?.hp > 0 && f.effects?.length) {
+        const noHitCtx = effectContext(state, log, damage, f, foeBpe, { side: fSide, dealt: 0, crit: false, hit: false }, data);
+        procTriggers(f, noHitCtx, 'noHitEnd');
+      }
       checkFoePpDropAndMark(foeBpe, foePpBeforeBpe, state.round);
       if (foeBpe && foeBpe._statUpClearedCount > 0) flushSpecStatUpCleared(foeBpe, f, effectContext(state, log, damage, foeBpe, f, {}));
     }
@@ -4030,6 +4052,13 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
   benchSnap = syncBenchGuard(state, benchSnap, log);
   // 统一回合后置清算通道（如 4946 辰律、4947 不武等当回合获得的印记清算）
   runRuleHooks(RULE_CHANNELS.ON_POST_TURN_END, { state, makeCtx: (f, foe) => effectContext(state, log, damage, f, foe, {}) });
+  for (let s = 0; s < fs.length; s++) {
+    const f = fs[s];
+    const foe = fs[1 - s];
+    if (f && f._statUpClearedCount > 0) {
+      flushSpecStatUpCleared(f, foe, effectContext(state, log, damage, f, foe, { side: s }));
+    }
+  }
   // 蓓丽安特 星执者回合末回血 + 辛之印记/宁界惩罚回合递减 + 蚩庸之锁场下递减 + 亮节回 PP
   for (const s of firstOrder) {
     const ss = state.sideState?.[s];

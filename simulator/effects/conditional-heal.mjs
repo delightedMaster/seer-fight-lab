@@ -4,6 +4,9 @@
 import {STAT_KEYS, hasStatUp, hasStatDown, clearFoeStatUps, clearStageSign, clearMoveSlotsPp} from './ops.mjs';
 import {hasAbnormalStatus} from '../statuses.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
+import {registerStayStatePrefixes} from '../traits/spirit-helpers.mjs';
+
+registerStayStatePrefixes(['se1233:uses:']);
 
 /** Same argument-kind letters as conditional.mjs SHAPES. */
 export const HEAL_SHAPES = {
@@ -315,9 +318,21 @@ export function buildHealPp(h, k) {
     if (c.hook === 'onUse') return bumpStreak(c);
     return doDrain(h, c, {amt: amount(a, streakCount(c))});
   }});
+  // 1233: 累计使用次数（非连续 moveStreak）在 onUse 累加；afterAttack 按累计次数计算百分比吸血。
   const defs = new Map([
     [837, streakDef((a, n) => ({flat: Math.min(a[2], a[0] + (n - 1) * a[1])}))],
-    [1233, streakDef((a, n) => ({pct: Math.min(a[2], a[0] + (n - 1) * a[1])}))],
+    [1233, {hooks: ['onUse', 'afterAttack'], apply(c, a) {
+      c.self.traitState ??= {};
+      const key = `se1233:uses:${c.move?.ID ?? 0}`;
+      if (c.hook === 'onUse') {
+        const rec = c.self.traitState[key] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+        rec.n = (rec.n ?? 0) + 1;
+        c.self.traitState[key] = rec;
+        return true;
+      }
+      const uses = Math.max(1, c.self.traitState[key]?.n ?? 1);
+      return doDrain(h, c, {amt: {pct: Math.min(a[2], a[0] + (uses - 1) * a[1])}});
+    }}],
   ]);
   return {T, defs, conds: {clearedRound, clearedUp, foeStatus, noFoeStatus}};
 }

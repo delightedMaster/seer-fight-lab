@@ -122,13 +122,14 @@ export function buildMetaBatch7A(h) {
 
     // 1399: 消除对手回合类效果，消除成功则对手{0}，未触发则自身免疫下{1}次受到的异常状态
     1399: skillFx((c, a) => {
-      const {cleared} = c.clearRound(c.target);
-      if (!cleared) return false;
-      c.log(`${c.target.name} 回合类效果被消除`);
-      const sid = eng(a[0]);
-      if (sid && putStatus(c, 'foe', sid, null)) return true;
+      const {cleared, blocked} = c.clearRound(c.target);
+      if (!blocked && cleared > 0) {
+        c.log(`${c.target.name} 回合类效果被消除`);
+        const sid = eng(a[0]);
+        if (sid && putStatus(c, 'foe', sid, null)) return true;
+      }
       h.grantTurn(c.self, 1399, null, {hits: a[1], kind: 'round', spec: {op: 'blockStatusHits'}});
-      c.log(`${c.self.name} 追加异常未触发，免疫下 ${a[1]} 次受到的异常状态`);
+      c.log(`${c.self.name} ${!blocked && cleared > 0 ? '追加异常' : '断回合'}未触发，免疫下 ${a[1]} 次受到的异常状态`);
       return true;
     }),
 

@@ -200,6 +200,12 @@ export function applyCritImmuneReflectDirect(defender, attacker, critAmount, sta
       reflected = Math.min(attacker.hp, amt);
       attacker.hp = Math.max(0, attacker.hp - reflected);
       log?.(`${defender.name} 免疫了致命一击伤害，并直接扣除 ${attacker.name} ${reflected} 点体力`);
+      if (attacker.hp <= 0 && reflected > 0 && state?.inBattlePhase) {
+        const foeActed = attSide >= 0 && state._roundChoiceKinds?.[1 - attSide] !== 'none';
+        queryRuleAny(RULE_CHANNELS.LETHAL_SURVIVE, {
+          fighter: attacker, state, foeActed, log, data: state.data,
+        });
+      }
     }
   } else {
     log?.(`${defender.name} 免疫了本次致命一击伤害`);

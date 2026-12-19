@@ -6,6 +6,7 @@
 import {RULE_CHANNELS, registerRule} from '../kernel/rule-center.mjs';
 import {
   applyChanneledDamage,
+  applyOutgoingAmp,
 } from '../effects/ops.mjs';
 import {applyDamageResistance} from '../resistance.mjs';
 import {
@@ -483,10 +484,10 @@ export function kongyuanModifyOutgoing(...args) {
     ctx.ignoreSelfDown = true;
     changed = true;
   }
-  // ② 5号位「卪」永久增伤：+10% × stacks
+  // ② 5号位「卪」永久增伤：+10% × stacks（通用加算 AMP）
   const jieStacks = self.traitState?.kongyuanJieStacks ?? 0;
   if (jieStacks > 0) {
-    ctx.outgoingMul = (ctx.outgoingMul ?? 1) * (1 + 0.1 * jieStacks);
+    applyOutgoingAmp(ctx, 10 * jieStacks, {extra: false});
     changed = true;
   }
   // ③ 兜底处理 SE 2094 每篇诗章 +20% 伤害（与 SE 2094 outgoing hook 互斥防双算）
@@ -507,17 +508,20 @@ export function kongyuanModifyIncoming(...args) {
   if (!self || self.hp <= 0 || !isPvp(ctx)) return false;
   const ts = ensureTs(self);
   let changed = false;
-  // ① 4号位「卌」挂的对手下次攻击伤害 -40%
+  // ① 4号位「卌」挂的对手下次攻击伤害 -40%（通用加算减伤槽）
   if ((ts.kongyuanXiReduceHits ?? 0) > 0) {
-    if (!isApprox(ctx)) ts.kongyuanXiReduceHits -= 1;
-    ctx.incomingMul = (ctx.incomingMul ?? 1) * 0.6;
+    if (!isApprox(ctx)) {
+      ts.kongyuanXiReduceHits -= 1;
+      ts.kongyuanXiConsumedRound = getRound(ctx);
+    }
+    ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + 40;
     emitLog(ctx.log, `${self.name} 触发「卌」减伤，本次受到的攻击伤害减少 40%`);
     changed = true;
   }
-  // ② 5号位「卪」永久受攻伤 -10% × stacks
+  // ② 5号位「卪」永久受攻伤 -10% × stacks（通用加算减伤槽）
   const jieStacks = ts.kongyuanJieStacks ?? 0;
   if (jieStacks > 0) {
-    ctx.incomingMul = (ctx.incomingMul ?? 1) * Math.max(0, 1 - 0.1 * jieStacks);
+    ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + 10 * jieStacks;
     changed = true;
   }
   return changed;
@@ -1294,7 +1298,7 @@ export function liumengModifyIncoming(...args) {
   const {self, ctx} = parsePrimArgs(args);
   if (!self || self.hp <= 0 || !isPvp(ctx)) return false;
   if (self.traitState?.liumengFoeCounterRound === getRound(ctx)) {
-    ctx.incomingMul = (ctx.incomingMul ?? 1) * 0.5;
+    ctx.reduceAddPct = (ctx.reduceAddPct ?? 0) + 50;
     return true;
   }
   return false;
@@ -1416,5 +1420,19 @@ registerRule(RULE_CHANNELS.ON_KO_TEAM_EFFECT, 'b12b:gelaonsi2481AnyKo', ({ phase
       emitLog(log, `${killer.name} 击败对手，记录 ${groups} 组印记将于对方下只精灵出场时结算`);
     }
   }
+  return true;
+}, { priority: 50 });
+
+// 4586 S1-4 (卌): 对手攻击未命中/无效时也消耗 1 次「卌」减伤计数
+registerRule(RULE_CHANNELS.ON_FOE_ACTION_OBSERVE, 'b12b:kongyuanXiMissConsume', ({ phase, state, defender, move, log }) => {
+  if (phase !== 'failed' || !state || !defender || defender.hp <= 0) return false;
+  if (!isPvp(null, state) || !move || ![1, 2].includes(Number(move.Category))) return false;
+  const ts = defender.traitState;
+  if (!ts || !((ts.kongyuanXiReduceHits ?? 0) > 0)) return false;
+  const round = state.round ?? 0;
+  if (ts.kongyuanXiConsumedRound === round) return false;
+  ts.kongyuanXiReduceHits -= 1;
+  ts.kongyuanXiConsumedRound = round;
+  emitLog(log, `${defender.name} 的「卌」减伤因对手使用攻击技能（未命中/无效）消耗 1 次`);
   return true;
 }, { priority: 50 });

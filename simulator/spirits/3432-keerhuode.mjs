@@ -145,19 +145,10 @@ export const keerhuode3432 = defineSpirit({
       return false;
     },
 
-    // 柯尔霍德 (2150) 受伤按占当前体力百分比减伤（上限50%），累计减伤每500获1面弥沦之镜
-    korhodeIncomingReduce(_node, ctx) {
-      if (ctx.approx) return false;
-      const base = ctx.incoming ?? ctx.incomingBase ?? ctx.strikeDamage ?? 0;
-      const hp = Math.max(1, ctx.self.hp);
-      if (!(base > 0)) return false;
-      const pct = Math.min(50, Math.floor((base * 100) / hp));
-      if (pct <= 0) return false;
-      ctx.incomingMul *= (100 - pct) / 100;
-      const reduced = Math.floor((base * pct) / 100);
-      ctx.log(`${ctx.self.name} 魂印减伤 ${pct}%（减少 ${reduced} 点）`);
-      addMirrorProgress(ctx.self, reduced, ctx.log);
-      return true;
+    // 柯尔霍德 (2150) 受伤减伤与弥沦之镜蓄池已移至 RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL（采样 AMP/AMP_EXTRA 后基数）；
+    // 此原语保留为 AST 兼容空操作标记。
+    korhodeIncomingReduce() {
+      return false;
     },
 
     // 柯尔霍德 (2150) 造伤按占自身体力百分比回血（上限50%），累计回血每500获1面弥沦之镜
@@ -275,6 +266,21 @@ export const keerhuode3432 = defineSpirit({
         move?.SideEffect?.includes(2504) && !self?.traitState?.['used:2504']?.a && foePriority > 0
       ),
       priority: 10,
+    },
+    // 柯尔霍德 (2150) 额外减伤(乘算)：在 AMP / AMP_EXTRA / REDUCE_FLAT 之后的伤害基数上计算减伤比例与弥沦之镜累计池
+    [RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL]: {
+      priority: 10,
+      fn: ({ target, state, amount, log }) => {
+        if ((state?.boss ?? 0) !== 0 || target?.monsterId !== 3432 || target?.soul?.id !== 'effectIcon:2150') return null;
+        if (!(amount > 0)) return null;
+        const hp = Math.max(1, target.hp);
+        const pct = Math.min(50, Math.floor((amount * 100) / hp));
+        if (pct <= 0) return null;
+        const reduced = Math.floor((amount * pct) / 100);
+        log?.(`${target.name} 魂印减伤 ${pct}%（减少 ${reduced} 点）`);
+        addMirrorProgress(target, reduced, log);
+        return (100 - pct) / 100;
+      },
     },
   },
 

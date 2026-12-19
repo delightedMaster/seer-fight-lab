@@ -195,6 +195,7 @@ export function runAttackDamagePipeline({
   applyShieldGuards,
   applyPink,
   damage,
+  clearRound = null,
 }) {
   const traces = {};
   if (!(baseAmount > 0) && !(strike.counterRewriteAmount > 0) && !(strike.preReduceFloor > 0)) {
@@ -334,14 +335,8 @@ export function runAttackDamagePipeline({
   if (dialGuard?.a === 1 && dialGuard.l > 0 && !bypassReduce) {
     foeExtraMul *= 0.01;
   }
-  // 乌拉诺斯 神王血盾：登场首回合受到的攻击伤害随机减少 25%-50%
-  if ((target.traitState?.['uranus:bloodShield']?.n ?? 0) > 0 && (target.turnsOnField ?? 1) <= 1 && !bypassReduce) {
-    const cutPct = 25 + Math.floor(random() * 26);
-    foeExtraMul *= (100 - cutPct) / 100;
-    log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${cutPct}%`);
-  }
   if (!bypassReduce) {
-    const ruleInExtra = queryRuleFactors(RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL, { target, attacker: self, move, state });
+    const ruleInExtra = queryRuleFactors(RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL, { target, attacker: self, move, state, amount, log });
     for (const f of ruleInExtra) foeExtraMul *= f;
   }
   // 4644 协议II·限 2150/2153（1次受攻伤-50%）与 4717 瞬影绝冥 2034（回合受攻伤减免）
@@ -362,7 +357,13 @@ export function runAttackDamagePipeline({
   const effHalveMul = bypassReduce && halveMul < 1 ? 1 : softenMul(halveMul);
   const effFoeAuraMul = bypassReduce && foeAuraMul < 1 ? 1 : softenMul(foeAuraMul);
   const ruleAddReducePct = queryRuleSum(RULE_CHANNELS.INCOMING_ADD_REDUCE_PCT, { target, attacker: self, move, state });
-  const totalTraitAddReducePct = traitAddReducePct + ruleAddReducePct;
+  // 乌拉诺斯 神王血盾：登场首回合受到的攻击伤害随机减少 25%-50%（通用减伤加算槽，与晨曦/皇御等加算）
+  let uranusShieldCutPct = 0;
+  if ((target.traitState?.['uranus:bloodShield']?.n ?? 0) > 0 && (target.turnsOnField ?? 1) <= 1 && !bypassReduce) {
+    uranusShieldCutPct = 25 + Math.floor(random() * 26);
+    log(`${target.name} 的「神王血盾」使本次攻击伤害减少 ${uranusShieldCutPct}%`);
+  }
+  const totalTraitAddReducePct = traitAddReducePct + ruleAddReducePct + uranusShieldCutPct;
   const effTraitAddPct = bypassReduce && totalTraitAddReducePct > 0
     ? 0
     : (huotuPierce50 && totalTraitAddReducePct > 0 ? totalTraitAddReducePct * 0.5 : totalTraitAddReducePct);
@@ -487,10 +488,24 @@ export function runAttackDamagePipeline({
         amount = 0;
         blocked = true;
       } else {
-        const afterSpecBlock = applyDefenseBlocks(specs, afterGuard, {random, suppressBlock: false});
-        if (afterSpecBlock !== afterGuard) {
-          amount = afterSpecBlock;
-          if (amount === 0) blocked = true;
+        if (strike.critHit && (state?.boss ?? 0) === 0) {
+          const critGuard = queryRuleFirst(RULE_CHANNELS.INTERCEPT_CRIT_GUARD, {
+            target, attacker: self, incoming: afterGuard, state,
+            critSuppressed: suppressed,
+            ignoreAttackImmune: Boolean(strike.ignoreAttackImmune),
+            log, random, clearRound,
+          });
+          if (critGuard) {
+            amount = 0;
+            blocked = true;
+          }
+        }
+        if (amount > 0) {
+          const afterSpecBlock = applyDefenseBlocks(specs, afterGuard, {random, suppressBlock: false});
+          if (afterSpecBlock !== afterGuard) {
+            amount = afterSpecBlock;
+            if (amount === 0) blocked = true;
+          }
         }
       }
       // 统一常驻攻击免疫通道（可被穿盔/无视攻击免疫穿透，如 4717 原始黑洞·尤纳斯 1919）
