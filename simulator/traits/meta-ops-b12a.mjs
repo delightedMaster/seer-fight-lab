@@ -423,6 +423,7 @@ export const META_B12A_PRIMITIVES = {
   kenzhatePriority: wrap(kenzhatePriority),
   kenzhateModifyOutgoing: wrap(kenzhateModifyOutgoing),
   kenzhateTurnEnd: wrap(kenzhateTurnEnd),
+  kenzhateBattlePhaseEnd: wrap(kenzhateTurnEnd),
 };
 
 export function installMetaB12APrimitives(PRIMITIVES) {

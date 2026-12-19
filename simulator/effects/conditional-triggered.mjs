@@ -124,8 +124,29 @@ export function buildConditionalTriggered(h, {clearedRound}) {
   trig(724, '受击概率回1/N体力', 'hit', (c, a) => (roll(c, a[1]) ? heal(c, c.self, c.self.maxHp / a[2]) : false));
   trig(775, '受大伤害回满体力', 'hit', (c, a) => (c.dealt > a[1] ? heal(c, c.self, c.self.maxHp - c.self.hp) : false));
   // 1188 / 1200 / 1195: the status (or stat / clear) branch runs only when the one before it did not apply.
-  trig(1188, '受击令对手异常，未触发则吸取', 'hit', (c, a) => (putStatus(c, 'foe', eng(a[1])) ? true : drainFoe(c, c.target.maxHp / a[2])));
-  trig(1200, '受击概率令对手异常，未触发则消除', 'hit', (c, a) => (rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : clearedRound(c)));
+  // 1188 / 1200 additionally compensate when the foe attacks and misses (triggerOnMiss) or never lands an attack this round (fallbackOnNoHit).
+  def(1188, '受击令对手异常，未触发则吸取', ['afterAttack', 'trigger'], (c, a) => {
+    if (c.hook !== 'trigger') {
+      h.grantTurn(c.self, 1188, a[0], {born: c.round, spec: {op: 'trigger', on: 'hit', id: 1188, args: a.slice(), triggerOnMiss: true, fallbackOnNoHit: true}});
+      h.announceTurn(c, c.self, 1188, a[0]);
+      return true;
+    }
+    if (c.triggerOn === 'attackMiss' || c.triggerOn === 'noHitEnd') {
+      return drainFoe(c, c.target.maxHp / a[2]);
+    }
+    return putStatus(c, 'foe', eng(a[1])) ? true : drainFoe(c, c.target.maxHp / a[2]);
+  });
+  def(1200, '受击概率令对手异常，未触发则消除', ['afterAttack', 'trigger'], (c, a) => {
+    if (c.hook !== 'trigger') {
+      h.grantTurn(c.self, 1200, a[0], {born: c.round, spec: {op: 'trigger', on: 'hit', id: 1200, args: a.slice(), triggerOnMiss: true, fallbackOnNoHit: true}});
+      h.announceTurn(c, c.self, 1200, a[0]);
+      return true;
+    }
+    if (c.triggerOn === 'attackMiss' || c.triggerOn === 'noHitEnd') {
+      return clearedRound(c);
+    }
+    return rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : clearedRound(c);
+  });
   trig(1195, '受击概率令对手异常，未触发则固伤', 'hit', (c, a) => (rollStatusChance(c, a[1]) && putStatus(c, 'foe', eng(a[2])) ? true : fixedTo(c, c.target, a[3])));
   trig(545, '受大伤害则令对手异常', 'hit', (c, a) => (c.dealt > a[1] ? putStatus(c, 'foe', eng(a[2])) : false));
   trig(462, '受攻击反弹固定伤害', 'hit', (c, a) => (c.dealt > 0 ? fixedTo(c, c.target, a[1]) : false));

@@ -72,8 +72,8 @@ export const gamma3896 = defineSpirit({
     },
     [RULE_CHANNELS.INTERCEPT_CRIT_GUARD]: {
       priority: 10,
-      fn: ({ target, state, critSuppressed, log, random }) => {
-        if ((state?.boss ?? 0) !== 0 || !hasGammaCritGuard(target)) return null;
+      fn: ({ target, state, critSuppressed, ignoreAttackImmune, log, random }) => {
+        if ((state?.boss ?? 0) !== 0 || ignoreAttackImmune || !hasGammaCritGuard(target)) return null;
         if (!critSuppressed) consumeGammaCritGuard(target, log, random);
         return { op: 'gammaCritGuard' };
       },

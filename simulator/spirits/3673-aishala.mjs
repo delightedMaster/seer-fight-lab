@@ -46,7 +46,8 @@ export const aishala3673 = defineSpirit({
   rules: {
     [RULE_CHANNELS.ALLOW_FAINTED_BATTLE_PHASE_END]: {
       priority: 10,
-      fn: ({ fighter, state }) => isPvpBattle(state) && fighter?.monsterId === AISHALA_ID && Boolean(fighter.traits?.length),
+      fn: ({ fighter, state, firstActorKilled }) =>
+        !firstActorKilled && isPvpBattle(state) && fighter?.monsterId === AISHALA_ID && Boolean(fighter.traits?.length),
     },
   },
 

@@ -114,7 +114,7 @@ test('must-crit and priority auras start next round and last N rounds', () => {
   assert.equal(crit.mustCritTurns, 2);
   assert.ok(texts(critRun.next).includes('精灵1 下 2 回合攻击必定致命一击'));
   assert.equal(self(run({hp: [300, 1]}, fx(582, [2]))).mustCritTurns, 0);
-  assert.equal(self(run({}, fx(933, [3]))).mustCritHits, 3);
+  assert.equal(run({}, fx(933, [3])).next.sideState[0].mustCritHits, 3);
   assert.equal(self(run({}, fx(475, [100000, 2]))).mustCritTurns, 2);
   assert.equal(self(run({}, fx(475, [1, 2]))).mustCritTurns, 0);
   const prio = self(run({}, fx(984, [2]))).effects.find(e => e.id === 984);
@@ -417,10 +417,15 @@ test('HP conditions: 132 compares current HP, 845 and 645 read the self HP ratio
     SKILL_EFFECTS.get(hook).apply(c, args);
     return c.power;
   };
+  const outgoing = (hook, args, self, foe) => {
+    const c = {hook: 'outgoing', ampExtraMuls: [], self: {hp: self[0], maxHp: self[1]}, target: {hp: foe}, move: {ID: 1}};
+    SKILL_EFFECTS.get(hook).apply(c, args);
+    return c.ampExtraMuls.reduce((m, f) => m * f, 1);
+  };
   assert.equal(power(132, [], [100, 300], 200), 200);
   assert.equal(power(132, [], [300, 300], 200), 100);
-  assert.equal(power(645, [3, 2], [50, 300], 300), 200);
-  assert.equal(power(645, [3, 2], [150, 300], 300), 100);
+  assert.equal(outgoing(645, [3, 2], [50, 300], 300), 2);
+  assert.equal(outgoing(645, [3, 2], [150, 300], 300), 1);
   assert.ok(Math.abs(power(845, [2, 50], [200, 300], 300) - 150) < 1e-9);
   assert.equal(power(845, [2, 50], [100, 300], 300), 100);
 });

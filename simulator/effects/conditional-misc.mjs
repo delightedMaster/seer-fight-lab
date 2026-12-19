@@ -12,8 +12,10 @@
 //    "每次使用则" applies on each use. Streaks reset when another move is used (effect 9 convention).
 //  - 1086: outgoing multiplier while the user's HP is below the foe's (read at the strike, like 1360).
 import {applyOutgoingAmp} from './ops.mjs';
-import {bumpStreak, streakCount} from './conditional-heal.mjs';
+import {registerStayStatePrefixes} from '../traits/spirit-helpers.mjs';
 import {reconcileObservedHpCondition} from '../kernel/observed-reconcile.mjs';
+
+registerStayStatePrefixes(['se795:uses:']);
 
 export const MISC_SHAPES = {
   1014: 'df', 893: 'd', 1397: 'df', 1326: 'd', 1910: 'd', 760: '', 795: 'pp', 1086: 'p',
@@ -47,13 +49,20 @@ export function buildConditionalMisc(h) {
     return true;
   }});
 
-  // 795: streak counter bumped on 'onUse'; the power hook reads it (count includes this use).
-  defs.set(795, {hooks: ['onUse', 'power'], label: '连续使用攻击伤害提升', apply(c, a) {
-    if (c.hook === 'onUse') return bumpStreak(c);
-    const pct = Math.min(a[1], a[0] * streakCount(c));
+  // 795: 累计使用次数（非连续 moveStreak）在 onUse 累加；outgoing 接入 AMP_EXTRA 乘算额外增伤（不改 c.power，不触发 variablePower）。
+  defs.set(795, {hooks: ['onUse', 'outgoing'], label: '每次使用攻击伤害额外提升', apply(c, a) {
+    c.self.traitState ??= {};
+    const key = `se795:uses:${c.move?.ID ?? 0}`;
+    if (c.hook === 'onUse') {
+      const rec = c.self.traitState[key] ?? {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 0};
+      rec.n = (rec.n ?? 0) + 1;
+      c.self.traitState[key] = rec;
+      return true;
+    }
+    const uses = Math.max(1, c.self.traitState[key]?.n ?? 1);
+    const pct = Math.min(a[1], a[0] * uses);
     if (pct <= 0) return false;
-    c.power *= 1 + pct / 100;
-    return true;
+    return applyOutgoingAmp(c, pct, { extra: true });
   }});
 
   // 1086: outgoing damage up while the holder's HP is below the foe's (AMP phase).

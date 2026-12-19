@@ -90,9 +90,9 @@ export function buildMetaBatch10A(h) {
   const after = (apply, label) => (label ? {hooks: ['afterAttack'], label, apply} : {hooks: ['afterAttack'], apply});
 
   return {
-    // 1695 (浩域森罗 [4, 2, 3]): {0}回合内每回合使用技能吃月亮（未满血回1/{1}并等量百分比伤，满血附加1/{2}百分比伤；后手+1）
+    // 1695 (浩域森罗 [4, 2, 3]): {0}回合内每回合使用技能吃月亮（未满血回1/{1}并按实际回血量附百分比伤，满血附加1/{2}百分比伤）
     1695: after((c, a) => {
-      const turns = isMovedLast(c) ? a[0] + 1 : a[0];
+      const turns = a[0];
       const spec = {
         op: 'haoYuEatMoon',
         healDenom: a[1],

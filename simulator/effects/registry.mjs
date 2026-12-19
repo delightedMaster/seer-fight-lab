@@ -61,7 +61,7 @@ function checkHealBlockPunish(fighter, attemptedAmount, ctx = null) {
   };
 }
 
-function skillHeal(ctx, fighter, amount, opts) {
+export function skillHeal(ctx, fighter, amount, opts) {
   if (fighter === ctx.self) {
     if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: ctx?.state })) {
       ctx.log(`${fighter.name} 处于「四杀鬼囹」，无法恢复体力`);
@@ -1599,6 +1599,7 @@ function observedStageSnapshot(ctx, fighter) {
 }
 
 function observedStagesAlreadySettled(ctx, effect) {
+  if (!Array.isArray(effect.spec?.vec)) return false;
   const holder = effect.spec?.foe ? ctx.target : ctx.self;
   const observed = observedStageSnapshot(ctx, holder);
   if (!holder || !observed) return false;
@@ -1614,9 +1615,9 @@ export function procSkillAuras(fighter, ctx, {phase = 'preSkill'} = {}) {
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect)) continue;
     if (effect.spec?.attacksOnly && ![1, 2].includes(Number(ctx.move?.Category))) continue;
-    // 433/448 stageVec 回合类效果在实机中位于「回合类效果(伤害前)生效」（晚于当回合技能的 1. 技能效果时点如 835 反转弱化与 812 快照，
-    // 实机抓包 T142135 T16 实锤 835 速-2→+2 后再由 433 降至 +1），故在普通对战与观测回放中统一在 afterAttack 相位触发。
-    const isStageVecGate = Boolean(effect.gate === 'skill' && effect.spec?.op === 'stageVec');
+    // 433/448 stageVec 与 677 stageOps(takeFoeUp) 回合类效果在实机中位于「回合类效果(伤害前)生效」（晚于当回合技能的伤害公式），
+    // 故在普通对战与观测回放中统一在 afterAttack 相位触发（避免偷来的强化提前污染当回合攻击红伤）。
+    const isStageVecGate = Boolean(effect.gate === 'skill' && (effect.spec?.op === 'stageVec' || (effect.spec?.op === 'stageOps' && effect.spec?.kind === 'takeFoeUp')));
     if (effect.spec?.op === 'customSkillAura') {
       // `dropOrBlockAtk` (2320) & `lowHpHealAndPink` (927) resolve in afterAttack;
       // other customSkillAuras run in preSkill when already active before this action,
@@ -1668,7 +1669,7 @@ function foeActingAuras(foe, op) {
   return (foe?.effects || []).filter(effect => activeTurn(effect) && effect.spec?.op === op && effect.spec.actsOn === 'foe');
 }
 
-export function auraPriority(fighter, move, foe = null) {
+export function auraPriority(fighter, move, foe = null, basePriorBonus = 0) {
   let bonus = 0;
   for (const effect of fighter.effects || []) {
     if (!activeTurn(effect) || effect.spec?.actsOn) continue;
@@ -1676,7 +1677,7 @@ export function auraPriority(fighter, move, foe = null) {
       if (effect.spec.attacksOnly && ![1, 2].includes(move?.Category)) continue;
       bonus += effect.spec.a;
     } else if (effect.spec?.op === 'priorityConditional') {
-      const cur = (move?.Priority ?? 0) + bonus;
+      const cur = (move?.Priority ?? 0) + basePriorBonus + bonus;
       bonus += cur > effect.spec.gt ? effect.spec.boosted : effect.spec.bonus;
     }
   }
@@ -2060,13 +2061,22 @@ export function procTriggers(holder, ctx, on) {
       tryHandle1089OnFoeAttack(holder, ctx.target, ctx);
       continue;
     }
-    const matchesOn = effect.spec?.on === on || (on === 'attackMiss' && effect.spec?.triggerOnMiss === true);
+    const curRound = ctx.state?.round ?? ctx.round ?? 0;
+    const isMissFallback = on === 'attackMiss' && effect.spec?.triggerOnMiss === true;
+    const isNoHitFallback = on === 'noHitEnd' && effect.spec?.fallbackOnNoHit === true && effect._triggeredRound !== curRound && effect.born !== curRound;
+    const matchesOn = effect.spec?.on === on || isMissFallback || isNoHitFallback;
     if (!matchesOn || !effect.spec?.id) continue;
     const def = SKILL_EFFECTS.get(effect.spec.id);
     const prev = ctx.hook;
+    const prevTriggerOn = ctx.triggerOn;
     ctx.hook = 'trigger';
+    ctx.triggerOn = on;
     const fired = def.apply(ctx, effect.spec.args);
     ctx.hook = prev;
+    ctx.triggerOn = prevTriggerOn;
+    if (effect.spec?.on === 'hit' && (on === 'hit' || isMissFallback || isNoHitFallback)) {
+      effect._triggeredRound = curRound;
+    }
     if (fired && effect.spec.consume) effect.turns = 0;
   }
 }

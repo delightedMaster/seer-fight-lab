@@ -645,10 +645,9 @@ test('per-use ramp (795): the damage of each consecutive use grows by a step, ca
   [10, 20, 25, 25, 25].forEach((pct, i) => {
     assert.ok(Math.abs(ramp[i] - plain[i] * (1 + pct / 100)) <= 1, `use ${i + 1}: ${ramp[i]} vs ${plain[i]} x ${1 + pct / 100}`);
   });
-  // Another streak move in between takes the shared streak over (effect 9 convention; plain moves do not break it),
-  // so the next use of move 1 is a first use again (10%).
+  // 795 uses per-move cumulative counts (does not reset when another move is used in between).
   const mixed = run(fx(795, [10, 25]), [[1, 2], [2, 2], [1, 2]], fx(795, [10, 25], {ID: 2}));
-  assert.ok(Math.abs(mixed[2] - plain[0] * 1.1) <= 1, `after reset: ${mixed[2]} vs ${plain[0]} x 1.1`);
+  assert.ok(Math.abs(mixed[2] - plain[0] * 1.2) <= 1, `cumulative: ${mixed[2]} vs ${plain[0]} x 1.2`);
 });
 
 test('全属性+N doubling: 893 needs full HP, 1014 above 1/d, 1397 below 1/d', () => {

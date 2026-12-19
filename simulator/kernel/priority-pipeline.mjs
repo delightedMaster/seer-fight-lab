@@ -90,12 +90,6 @@ export function computeActionPriority({
   let tier = 0;
   let ignoreNegPrio = false;
   if (!m.item && m.switch == null) {
-    const bonus = auraPriority(fighter, m, foe);
-    if (bonus) {
-      value += bonus;
-      note('auraPriority', bonus);
-    }
-
     // 必先：取持有的必先光环、本技能当回合必先与魂印必先（RuleCenter.FORCED_FIRST_TIER）中的最高等级，只加一次。
     tier = forcedFirst(fighter, m);
     if (tier > 0) note('forcedFirstAura', 0, `tier=${tier}`);
@@ -152,10 +146,12 @@ export function computeActionPriority({
   }
 
   let effectiveCat = Number(m.Category);
+  let traitPriorityAdd = 0;
   if (fighter.traits?.length) {
     if (approx || !effectContext) {
       const add = traitApprox(fighter, foe, 'priority', state, { move: m, nextRound: true }).priorityAdd;
       if (add) {
+        traitPriorityAdd = add;
         value += add;
         note('traitPriorityApprox', add);
       }
@@ -165,9 +161,18 @@ export function computeActionPriority({
       emit('priority', ctx, fighter.traits);
       if (ctx.effectiveCategory != null) effectiveCat = Number(ctx.effectiveCategory);
       if (ctx.priorityAdd) {
+        traitPriorityAdd = ctx.priorityAdd;
         value += ctx.priorityAdd;
         note('traitPriority', ctx.priorityAdd);
       }
+    }
+  }
+  if (!m.item && m.switch == null) {
+    // 将魂印/特性先制作为 basePriorBonus 传入 auraPriority，使 SE#2098 (priorityConditional) 计入魂印先制 +1
+    const bonus = auraPriority(fighter, m, foe, traitPriorityAdd);
+    if (bonus) {
+      value += bonus;
+      note('auraPriority', bonus);
     }
   }
 

@@ -221,6 +221,8 @@ export function buildMetaBatch11A(h = FALLBACK_HELPERS) {
     }),
 
     // 1799 (八荒极龙赦 / 弑神协议·瞬 [chance, st, hits]): 后出手时 chance% 令对手进入 st，未触发则挂对手下 hits 次攻击技无效
+    // 实机抓包口径（match_20261212_211459_09 T22 / 221947_14 T7 / 224055_04 T25→26 / 20261214_211857_19 T7）：
+    // 先出手时不触发整句（"未触发"仅作用于后出手分支内部），对手后续攻击技能正常生效。
     1799: after((c, a) => {
       if (!isMovedLast(c)) return false;
       const sid = eng(a[1]);

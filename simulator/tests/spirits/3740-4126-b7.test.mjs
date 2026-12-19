@@ -225,17 +225,16 @@ test('3740 tears rules: BLOCKS_SHIELD_GAIN (3), BLOCKS_IMMUNE_GAIN (4), ON_FIGHT
   assert.equal(hasShiyanNoImmune(foe), true);
   assert.equal(queryRuleAny(RULE_CHANNELS.BLOCKS_IMMUNE_GAIN, { fighter: foe }), true);
 
-  // ON_FIGHTER_ENTER propagates tears from sideState when 3740 alive
+  // S4-2: 蚀砚之泪仅绑单体，不经 sideState 传给换上来的队友
   const incoming = b.teams[1][1];
   assert.equal(shiyanTearCount(incoming), 0);
   runRuleHooks(RULE_CHANNELS.ON_FIGHTER_ENTER, { state: b, side: 1, fighter: incoming });
-  assert.equal(shiyanTearCount(incoming), 4);
+  assert.equal(shiyanTearCount(incoming), 0, 'S4-2: incoming teammate must NOT inherit shiyan tears');
 
   // ON_KO_TEAM_EFFECT (postDeath) clears tears once 3740 is KO'd
   b.fighters[0].hp = 0;
   runRuleHooks(RULE_CHANNELS.ON_KO_TEAM_EFFECT, { phase: 'postDeath', state: b, fighter: b.fighters[0], koSide: 0 });
   assert.equal(shiyanTearCount(foe), 0);
-  assert.equal(b.sideState[1].canglanShiyanTears, 0);
   assert.doesNotThrow(() => clearShiyanTearsIfCanglanDead(b));
 });
 

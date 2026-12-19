@@ -15,7 +15,10 @@ import {
   cloneBattleState,
   isSwitchBlocked,
   previewTurnOrder,
+  procBarrierBreakAuras,
+  takeMustCrit,
 } from '../../engine.mjs';
+import { runAttackDamagePipeline } from '../../damage-pipeline.mjs';
 import { loadData, defaultDataRoot } from '../../data.mjs';
 import { setXieyanForm } from '../../spirits/4554-xieyan.mjs';
 import { PRIMITIVES, traitBlocks } from '../../traits/index.mjs';
@@ -1199,5 +1202,95 @@ test('Wave B+ core contracts: execute-after-afterHit, caster status-block isolat
     assert.equal(next.winner ?? null, null, 'revived attacker must not lose battle');
   } finally {
     delete PRIMITIVES[primReflectFatal];
+  }
+});
+
+test('Wave D kernel contracts: caster-bound barrier break, sideState.mustCritHits, SE#677 timing, post-AMP INCOMING_ATTACK_EXTRA_MUL', () => {
+  // 1. L251: procBarrierBreakAuras binds blockAttack on caster with actsOn: 'foe'
+  const caster = { name: 'A', hp: 500, effects: [{ id: 1351, kind: 'turn', turns: 2, spec: { op: 'onBarrierBreakBlock', hits: 1 } }] };
+  const foe = { name: 'B', hp: 500, effects: [] };
+  assert.equal(procBarrierBreakAuras(caster, foe, () => {}), true);
+  assert.equal(foe.effects.length, 0, 'must not attach blockAttack onto foe.effects');
+  const blk = caster.effects.find(e => e.id === 1351);
+  assert.equal(blk?.bind, 'self');
+  assert.equal(blk?.spec?.op, 'blockAttack');
+  assert.equal(blk?.spec?.actsOn, 'foe');
+
+  // 2. L338: sideState.mustCritHits is consumed across fighter instances (survives switch-out)
+  const mini = makeMiniData();
+  const sCrit = createBattle({
+    seed: 501,
+    fighters: [
+      makeFighter(1, { stats: { hp: 900, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 200 } }),
+      makeFighter(2, { stats: { hp: 900, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+    ],
+  }, mini);
+  sCrit.sideState[0].mustCritHits = 1;
+  assert.equal(takeMustCrit(sCrit.fighters[0], sCrit, 0), true);
+  assert.equal(sCrit.sideState[0].mustCritHits, 0);
+  assert.equal(takeMustCrit(sCrit.fighters[0], sCrit, 0), false);
+
+  // 3. L197: SE#677 (stageOps takeFoeUp) runs in afterAttack, not inflating same-turn attack damage
+  const run677 = (with677) => {
+    const s = createBattle({
+      seed: 502,
+      fighters: [
+        makeFighter(1, { stats: { hp: 900, atk: 300, def: 200, spAtk: 200, spDef: 200, spd: 200 } }),
+        makeFighter(2, { stats: { hp: 2000, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    s.fighters[1].stages.atk = 2;
+    if (with677) {
+      s.fighters[0].effects.push({ id: 677, kind: 'turn', gate: 'skill', turns: 2, born: 0, spec: { op: 'stageOps', kind: 'takeFoeUp' } });
+    }
+    const next = stepBattle(s, [1001, 1003], mini);
+    return { dmg: 2000 - next.fighters[1].hp, atkStage: next.fighters[0].stages.atk, foeAtkStage: next.fighters[1].stages.atk };
+  };
+  const rPlain = run677(false);
+  const rWith677 = run677(true);
+  assert.equal(rWith677.dmg, rPlain.dmg, 'SE#677 must not steal foe atk+2 before same-turn damage');
+  assert.equal(rWith677.atkStage, 2, 'SE#677 must still steal foe atk+2 in afterAttack');
+  assert.equal(rWith677.foeAtkStage, 0);
+
+  // 4. L232: INCOMING_ATTACK_EXTRA_MUL receives post-AMP/AMP_EXTRA amount (not pre-AMP baseAmount)
+  let sampledAmount = -1;
+  const probeId = '__test_waveD_probe';
+  registerRule(RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL, probeId, ({ amount }) => { sampledAmount = amount; return 1; }, { priority: 1 });
+  try {
+    const sPipe = createBattle({
+      seed: 503,
+      fighters: [
+        makeFighter(1, { stats: { hp: 900, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 200 } }),
+        makeFighter(2, { stats: { hp: 900, atk: 200, def: 200, spAtk: 200, spDef: 200, spd: 100 } }),
+      ],
+    }, mini);
+    runAttackDamagePipeline({
+      baseAmount: 200,
+      self: sPipe.fighters[0],
+      target: sPipe.fighters[1],
+      move: mini.moves[0],
+      effects: [],
+      data: mini,
+      state: sPipe,
+      turn: 1,
+      side: 0,
+      order: [0, 1],
+      firstSide: 0,
+      foeTurnIndex: 2,
+      foeMovedFirst: false,
+      random: () => 0.5,
+      log: () => {},
+      strike: { ampAddPct: 100, ampExtraMuls: [] },
+      effectContext: () => ({}),
+      emit: () => {},
+      applySkillHook: () => {},
+      applyBlockGuards: (_t, a) => a,
+      applyShieldGuards: (_t, a) => ({ amount: a, absorbed: 0 }),
+      applyPink: (_t, a) => a,
+      damage: () => 0,
+    });
+    assert.equal(sampledAmount, 400, 'INCOMING_ATTACK_EXTRA_MUL must sample post-AMP amount (200 * 2 = 400)');
+  } finally {
+    unregisterRule(RULE_CHANNELS.INCOMING_ATTACK_EXTRA_MUL, probeId);
   }
 });

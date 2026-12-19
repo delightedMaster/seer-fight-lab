@@ -192,6 +192,19 @@ export function buildConditional(h) {
   const shield = amount => (c, a) => { c.addShield(c.self, amount(a)); return true; };
   const critTurns = turns => (c, a) => { c.grantMustCrit(c.self, {turns: turns(a), next: true}); return true; };
   const critHits = hits => (c, a) => { c.grantMustCrit(c.self, {hits: hits(a)}); return true; };
+  const sideCritHits = hits => (c, a) => {
+    const n = hits(a);
+    if (!(n > 0)) return false;
+    const side = c.side >= 0 ? c.side : (c.state?.fighters?.indexOf(c.self) ?? -1);
+    if (c.state?.sideState && side >= 0) {
+      c.state.sideState[side] ??= {};
+      c.state.sideState[side].mustCritHits = (c.state.sideState[side].mustCritHits ?? 0) + n;
+      c.log(`${c.self.name} 使己方下 ${c.state.sideState[side].mustCritHits} 次攻击必定致命一击`);
+      return true;
+    }
+    c.grantMustCrit(c.self, {hits: n});
+    return true;
+  };
   // "下N回合": the aura starts next round (delayedAura), a foe-side aura sits on the opponent.
   // A foe-side priority aura is caster-bound: stored on the caster with actsOn 'foe' (read while the foe acts).
   const priority = (side, turns, amount, attacksOnly) => {
@@ -243,7 +256,7 @@ export function buildConditional(h) {
     501: [below(0), statOf('foe', A(1), NEG(2))],
     475: [below(0), critTurns(A(1))],
     723: [last, priority('foe', A(0), NEG(1))],
-    933: [noko, critHits(A(0))],
+    933: [noko, sideCritHits(A(0))],
     984: [noko, priority('self', ONE, A(0))],
     820: [noko, priority('self', A(0), A(1), true)], 1218: [noko, priority('self', A(0), A(1))],
     1082: [below(0), pink((c, a) => c.self.maxHp * a[1] / 100)],
