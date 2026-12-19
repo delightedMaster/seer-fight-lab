@@ -5,6 +5,7 @@ import {STATUS_DEFS, CLIENT_STATUS_NAMES, clearStatuses, engineStatusFromClient}
 import {putStatus, rollStatusChance, STATUS_LISTS} from './conditional-status.mjs';
 import {reverseFoeUp, reverseSelfDown} from './conditional-stage.mjs';
 import {grantImmuneStatusCharges} from './meta-batch1.mjs';
+import {isOffFieldTargetBlocked} from './spec-op-handlers.mjs';
 import {materializeUncertainty, registerUncertaintyKind} from '../kernel/worldline.mjs';
 import {setFighterType} from '../kernel/type-pipeline.mjs';
 
@@ -153,8 +154,14 @@ export function buildMetaBatch4A(h) {
           // 实机验证（#13 冰凌·拥天对天启帝君/满抗性精灵均造成 100% 满额汲取）：
           // SE 2532 属于直接体力汲取（direct），无视粉伤抗性与帝君之御，仍尊重锁血类致死存活。
           const dealt = applyChanneledDamage(c, c.target, amt, 'direct');
-          for (const mate of c.state.teams[side]) {
-            if (mate !== c.self && mate.hp > 0) mate.hp = Math.min(mate.maxHp, mate.hp + dealt);
+          if (!isOffFieldTargetBlocked(c.state)) {
+            for (const mate of c.state.teams[side]) {
+              if (mate && mate !== c.self && mate.hp > 0 && !mate.vanished) {
+                if (typeof h?.skillHeal === 'function') h.skillHeal(c, mate, dealt);
+                else if (typeof c.heal === 'function') c.heal(mate, dealt);
+                else mate.hp = Math.min(mate.maxHp, mate.hp + dealt);
+              }
+            }
           }
         }
       }

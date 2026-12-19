@@ -755,7 +755,7 @@ export function gelaonsiConsumeFoeStatusDebuff(actor, move, log = null) {
   if ((fx.spec.left ?? 1) <= 0 || (fx.hits ?? 1) <= 0) {
     actor.effects = (actor.effects || []).filter((e) => e !== fx);
   }
-  actor._blockAttackDebuffs = true;
+  actor._blockStatusInflict = true;
   emitLog(log, `${actor.name} 受格劳恩斯魂印影响，本次属性技能先制 -2 且无法附加异常状态`);
   return true;
 }
@@ -791,6 +791,10 @@ export function gelaonsiOnFoeSwitchIn(state, side, newActive, _data = null, log 
   const logFn = typeof log === 'function' ? log : () => {};
   const seq = [14, 5, 20]; // 束缚、麻痹、焚烬
   for (let i = 0; i < k; i += 1) {
+    if (ops?.blocksStatus?.(newActive, seq[i])) {
+      emitLog(log, `${newActive.name} 免疫异常，${seq[i]} 未生效`);
+      continue;
+    }
     applyStatusResult(newActive, seq[i], null, logFn, opp, rng);
   }
   const drainAmt = Math.floor((newActive.maxHp ?? 0) * 0.1 * k);
@@ -929,16 +933,12 @@ export function gelaonsiAfterSkill(...args) {
   return changed;
 }
 
-export function gelaonsiTurnEnd(...args) {
+export function gelaonsiBattlePhaseEnd(...args) {
   const {self, foe, ctx} = parsePrimArgs(args);
   if (!self || self.hp <= 0 || !isPvp(ctx) || isApprox(ctx)) return false;
   if (foe) syncBailianOpponentLink(self, foe, ctx?.state);
   const ts = ensureTs(self);
-  const rng = typeof ctx?.random === 'function' ? ctx.random : Math.random;
-  const logFn = typeof ctx?.log === 'function' ? ctx.log : () => {};
-  let changed = false;
-
-  // ① 战阶末低体 (self.hp < foe.hp)：100% 麻痹(5) 3 回合；成功则烧伤(3) 3 回合；未触发 +1 层百炼之炎(上限3)
+  // 战阶末低体 (self.hp < foe.hp)：100% 麻痹(5) 3 回合；成功则烧伤(3) 3 回合；未触发 +1 层百炼之炎(上限3)
   if (foe && foe.hp > 0 && self.hp < foe.hp) {
     const paralyzed = inflictStatus(foe, self, 5, ctx, 3);
     if (paralyzed) {
@@ -949,8 +949,19 @@ export function gelaonsiTurnEnd(...args) {
       ts.glBailian = next;
       emitLog(ctx.log, `${self.name} 麻痹未触发，获得 1 层「百炼之炎」（当前 ${next} 层）`);
     }
-    changed = true;
+    return true;
   }
+  return false;
+}
+
+export function gelaonsiTurnEnd(...args) {
+  const {self, foe, ctx} = parsePrimArgs(args);
+  if (!self || self.hp <= 0 || !isPvp(ctx) || isApprox(ctx)) return false;
+  if (foe) syncBailianOpponentLink(self, foe, ctx?.state);
+  const ts = ensureTs(self);
+  const rng = typeof ctx?.random === 'function' ? ctx.random : Math.random;
+  const logFn = typeof ctx?.log === 'function' ? ctx.log : () => {};
+  let changed = false;
 
   // ② 回合末并行分支：
   // 2a. 任意一方处于异常状态 -> 恢复自身最大体力 1/3
@@ -1017,11 +1028,13 @@ export function gelaonsiOnSwitchOut(...args) {
   if (foe && bailianFoeToHolder.get(foe)?.holder === self) {
     bailianFoeToHolder.delete(foe);
   }
-  if (mySide >= 0 && ctx.state) {
+  if (groups > 0 && mySide >= 0 && ctx.state) {
     const ss = ensureSideState(ctx.state, mySide);
     if (ss) ss.glInheritMarks = {turns: 1};
   }
-  emitLog(ctx.log, `${self.name} 下场保留 ${groups} 组「九劫之痕 / 百炼之炎」，并赋予己方下只出场精灵 1 回合印记`);
+  emitLog(ctx.log, groups > 0
+    ? `${self.name} 下场保留 ${groups} 组「九劫之痕 / 百炼之炎」，并赋予己方下只出场精灵 1 回合印记`
+    : `${self.name} 下场时无成组印记，不赋予继承印记`);
   return true;
 }
 
@@ -1198,12 +1211,25 @@ export function liumengBattleStart(...args) {
   const foeTeam = Array.isArray(ctx.state.teams?.[1 - mySide])
     ? ctx.state.teams[1 - mySide]
     : (foe ? [foe] : []);
+  const soulDefs = ctx?.data?.soulCatalog?.definitions ?? ctx.state?.data?.soulCatalog?.definitions ?? null;
+  const soulDescById = new Map();
+  if (Array.isArray(soulDefs)) {
+    for (const def of soulDefs) {
+      if (def?.id && def.description) soulDescById.set(def.id, def.description);
+    }
+  }
   let shunshaCount = 0;
   for (const m of foeTeam) {
     if (!m) continue;
     const ch = m.characteristic ?? m.equipment?.characteristic ?? '';
     if (ch === 'shunsha' || String(ch).includes('瞬杀') || String(ch).includes('秒杀')) {
       shunshaCount += 1;
+    }
+    // 魂印基础文本含“秒杀”（排除琉梦自身 effectIcon:1972“除此特性外”）
+    const soulId = m.soul?.id ?? null;
+    if (soulId && soulId !== 'effectIcon:1972' && m.soul?.mode !== 'off') {
+      const soulText = String(m.soul?.text ?? m.soul?.description ?? soulDescById.get(soulId) ?? '');
+      if (soulText.includes('秒杀')) shunshaCount += 1;
     }
   }
   const baseCrisis = Math.max(1, ss.liumengCrisis ?? 1);
@@ -1274,15 +1300,13 @@ export function liumengModifyIncoming(...args) {
   return false;
 }
 
-export function liumengTurnEnd(...args) {
+export function liumengBattlePhaseEnd(...args) {
   const {self, ctx} = parsePrimArgs(args);
-  if (!self || !isPvp(ctx) || isApprox(ctx)) return false;
+  if (!self || self.hp <= 0 || !isPvp(ctx) || isApprox(ctx)) return false;
   const ts = ensureTs(self);
   const round = getRound(ctx);
-  let changed = false;
-
-  // ① 登场回合战阶末若未免疫过异常 -> 恢复最大体力 1/3
-  if (self.hp > 0 && (ts.liumengEntryActive || ts.liumengEntryRound === round)) {
+  // 登场回合战阶末若未免疫过异常 -> 恢复最大体力 1/3
+  if (ts.liumengEntryActive || ts.liumengEntryRound === round) {
     const immTriggered = Boolean(ts.liumengEntryImmTriggered);
     ts.liumengEntryActive = false;
     ts.liumengEntryRound = -1;
@@ -1290,12 +1314,18 @@ export function liumengTurnEnd(...args) {
       const gained = healSafe(ctx, self, Math.floor((self.maxHp ?? 0) / 3));
       if (gained > 0) {
         emitLog(ctx.log, `${self.name} 登场回合未免疫异常，恢复 ${gained} 点体力`);
-        changed = true;
+        return true;
       }
     }
   }
+  return false;
+}
 
-  // ② 己方存在希望之花 -> 成长 + crisis * 2，达 100 转化为希望（每回合幂等）
+export function liumengTurnEnd(...args) {
+  const {self, ctx} = parsePrimArgs(args);
+  if (!self || !isPvp(ctx) || isApprox(ctx)) return false;
+  let changed = false;
+  // 己方存在希望之花 -> 成长 + crisis * 2，达 100 转化为希望（每回合幂等）
   const mySide = findSide(ctx.state, self);
   if (mySide >= 0 && tickHopeFlowerForSide(ctx.state, mySide, ctx.log)) {
     changed = true;
@@ -1321,6 +1351,7 @@ export const META_B12B_PRIMITIVES = {
   gelaonsiTurnStart: wrap(gelaonsiTurnStart),
   gelaonsiPriority: wrap(gelaonsiPriority),
   gelaonsiAfterSkill: wrap(gelaonsiAfterSkill),
+  gelaonsiBattlePhaseEnd: wrap(gelaonsiBattlePhaseEnd),
   gelaonsiTurnEnd: wrap(gelaonsiTurnEnd),
   gelaonsiOnSwitchOut: wrap(gelaonsiOnSwitchOut),
   // #4761 琉梦
@@ -1329,6 +1360,7 @@ export const META_B12B_PRIMITIVES = {
   liumengTurnStart: wrap(liumengTurnStart),
   liumengPriority: wrap(liumengPriority),
   liumengModifyIncoming: wrap(liumengModifyIncoming),
+  liumengBattlePhaseEnd: wrap(liumengBattlePhaseEnd),
   liumengTurnEnd: wrap(liumengTurnEnd),
 };
 
@@ -1370,3 +1402,19 @@ registerRule(RULE_CHANNELS.STAGE_VIEW, 'b12b:kongyuanSlot1StageView', (view) => 
   }
   return false;
 }, { priority: 60 });
+registerRule(RULE_CHANNELS.ON_KO_TEAM_EFFECT, 'b12b:gelaonsi2481AnyKo', ({ phase, state, fighter, koSide, log }) => {
+  if (phase !== 'postDeath' || !state || !fighter || fighter.hp > 0 || (koSide !== 0 && koSide !== 1)) return false;
+  if (!isPvp(null, state)) return false;
+  const killer = state.fighters?.[1 - koSide] ?? null;
+  if (!killer || killer.hp <= 0 || !killer.traitState?.gl2481Pending) return false;
+  killer.traitState.gl2481Pending = false;
+  const groups = gelaonsiGroups(killer);
+  if (groups > 0) {
+    const ss = ensureSideState(state, koSide);
+    if (ss) {
+      ss.gl2481EntryGroups = groups;
+      emitLog(log, `${killer.name} 击败对手，记录 ${groups} 组印记将于对方下只精灵出场时结算`);
+    }
+  }
+  return true;
+}, { priority: 50 });

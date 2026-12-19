@@ -113,6 +113,10 @@ export const RULE_CHANNELS = Object.freeze({
   ON_TRUE_DAMAGE_TAKEN: 'onTrueDamageTaken',
   /** Synchronous reaction fired when a fighter takes >0 attribute skill damage (`channel: 'attribute'`). */
   ON_ATTRIBUTE_DAMAGE_TAKEN: 'onAttributeDamageTaken',
+  /** Overrides effective defense stat inside `defenseStat` (e.g. 4510 Weiyue real-time min(stagedAtk, stagedSpAtk)). */
+  DEFENSE_STAT_OVERRIDE: 'defenseStatOverride',
+  /** Blocks opponent non-damage/non-heal direct HP rewrites (e.g. 4942 bench Frost Armor). */
+  BLOCKS_DIRECT_HP_REWRITE: 'blocksDirectHpRewrite',
   /** Synchronous reaction fired when a tracked defender skill-damage reduction mitigates >0 damage. */
   ON_SKILL_DAMAGE_REDUCED: 'onSkillDamageReduced',
   /** Blocks attack-skill side-effect status infliction and stat drops on the defender. */

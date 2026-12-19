@@ -868,7 +868,7 @@ export function procStarSeaOnAttackDamage(attacker, target, dealt, state, data, 
   if (!target || target.hp <= 0 || !(dealt > 0) || !hasStarSeaMark(target)) return 0;
   const types = data?.types ?? state?.data?.types ?? null;
   const isGrass = (t) => t != null && (t === 1 || typeComponents(t, types).includes(1));
-  if (isGrass(target.type) || isGrass(attacker?.type)) {
+  if (isGrass(attacker?.type)) {
     delete target.traitState['lusiwang:starSea'];
     const td = damage(target, dealt, {channel: 'trueDamage', source: attacker});
     emitLog(log, `${target.name} 的「星海之浸」爆裂消失，额外受到 ${td} 点真实伤害`);
@@ -964,3 +964,10 @@ registerRule(RULE_CHANNELS.ON_STATUS_CHANCE, 'b14:mhwtStatusChance',
   ({ state, attacker, chance, log }) => mhwtObserveFoeStatusChance(state, attacker, chance, log), { priority: 20 });
 registerRule(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, 'b14:xingliClearBlock',
   ({ victim, state }) => xingliBlocksStatUpClear(victim, state), { priority: 50 });
+registerRule(RULE_CHANNELS.DEFENSE_STAT_OVERRIDE, 'b14:weiyueDynamicDef',
+  ({ fighter, foe, state, attackStat }) => {
+    if (!fighter || (state?.boss ?? 0) !== 0 || !isWeiyue1723(fighter) || typeof attackStat !== 'function') return undefined;
+    const atk = attackStat(fighter, 'atk', foe, false, state);
+    const spAtk = attackStat(fighter, 'spAtk', foe, false, state);
+    return Math.min(atk, spAtk);
+  }, { priority: 30 });

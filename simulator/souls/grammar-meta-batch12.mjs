@@ -1,10 +1,9 @@
-// Meta Batch 12 soul compiler (Sparring +8):
+// Meta Batch 12 soul compiler:
 import {registerSoulCompiler} from './compiler-registry.mjs';
-// 对神兵器肯扎特 (4749 / effectIcon:1953), 瀚宇星皇 (3291 / effectIcon:622),
-// 极度冰凌·阿克希亚 (4942 / effectIcon:2141),
-// 空元行者 (4586 / effectIcon:1791), 格劳恩斯觉醒 (3407 / effectIcon:2093),
-// 琉梦 (4761 / effectIcon:1972).
-// (#4622 希拓 -> simulator/spirits/4622-xituo.mjs; #4732 闪光皮神 -> simulator/spirits/4732-pishen.mjs)
+// 对神兵器肯扎特 (4749 / effectIcon:1953), 空元行者 (4586 / effectIcon:1791),
+// 格劳恩斯觉醒 (3407 / effectIcon:2093), 琉梦 (4761 / effectIcon:1972).
+// (#3291 瀚宇星皇 -> simulator/spirits/3291-xinghuang.mjs; #4622 希拓 -> simulator/spirits/4622-xituo.mjs;
+//  #4732 闪光皮神 -> simulator/spirits/4732-pishen.mjs; #4942 极度冰凌·阿克希亚 -> simulator/spirits/4942-akexiya.mjs)
 
 function compileKenzhate4749(text) {
   if (!text.includes('额外除以对手对自身的克制倍数') || !text.includes('防御、速度等级-1')) return null;
@@ -19,41 +18,6 @@ function compileKenzhate4749(text) {
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhatePriority'}]},
       {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhateModifyOutgoing'}]},
       {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'kenzhateTurnEnd'}]},
-    ],
-  };
-}
-
-function compileXinghuang3291(text) {
-  if (!text.includes('星皇之怒') || !text.includes('星皇之赐') || !text.includes('星皇之佑')) return null;
-  return {
-    supported: true,
-    families: ['meta-xinghuang-3291'],
-    assumptions: [
-      '瀚宇星皇（622）：免弱化（boss有效）、PVP免固伤/百分比伤害且固粉抗视为100%；技能无效且敌体力>0时50%触发星皇之怒额外行动；背包内己方拥有星皇之赐、首发拥有星皇之佑（boss有效）',
-    ],
-    rules: [
-      {hook: 'onBattleStart', op: 'xinghuangBattleStart'},
-      {hook: 'priority', op: 'xinghuangPriority'},
-      {hook: 'modifyOutgoing', op: 'xinghuangModifyOutgoing'},
-      {hook: 'modifyIncoming', op: 'xinghuangModifyIncoming'},
-    ],
-  };
-}
-
-function compileAke4942(text) {
-  if (!text.includes('霜域血装') || !text.includes('3回合冰呪')) return null;
-  return {
-    supported: true,
-    families: ['meta-ake-4942'],
-    assumptions: [
-      '极度冰凌·阿克希亚（2141）：场下提供霜域血装支援，场上受攻伤与固伤-50%；回合初敌强化则己获3回合冰呪且当回合视敌强化为弱化，否则当回合攻伤+50%且无视自身弱化；被击败消回合令敌冰封，敌无回合则死切为下只队友附3回合冰呪（boss无效）',
-    ],
-    rules: [
-      {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'akeTurnStart'}]},
-      {hook: 'modifyOutgoing', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'akeModifyOutgoing'}]},
-      {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'akeModifyIncoming'}]},
-      {hook: 'onDefeated', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'akeOnDefeated'}]},
-      {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'akeTurnEnd'}]},
     ],
   };
 }
@@ -89,6 +53,7 @@ function compileGelaonsi3407(text) {
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gelaonsiTurnStart'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gelaonsiPriority'}]},
       {hook: 'afterSkill', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gelaonsiAfterSkill'}]},
+      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gelaonsiBattlePhaseEnd'}]},
       {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gelaonsiTurnEnd'}]},
       {hook: 'onSwitchOut', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'gelaonsiOnSwitchOut'}]},
     ],
@@ -109,6 +74,7 @@ function compileLiumeng4761(text) {
       {hook: 'turnStart', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'liumengTurnStart'}]},
       {hook: 'priority', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'liumengPriority'}]},
       {hook: 'modifyIncoming', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'liumengModifyIncoming'}]},
+      {hook: 'battlePhaseEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'liumengBattlePhaseEnd'}]},
       {hook: 'turnEnd', if: [{op: 'affectedBoss', value: 0}], then: [{op: 'liumengTurnEnd'}]},
     ],
   };
@@ -117,8 +83,6 @@ function compileLiumeng4761(text) {
 export function compileMetaBatch12Soul(text) {
   return (
     compileKenzhate4749(text)
-    ?? compileXinghuang3291(text)
-    ?? compileAke4942(text)
     ?? compileKongyuan4586(text)
     ?? compileGelaonsi3407(text)
     ?? compileLiumeng4761(text)

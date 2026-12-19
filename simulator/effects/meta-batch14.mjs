@@ -17,7 +17,7 @@ import {
   drainFrom,
 } from './ops.mjs';
 import {putStatus, rollStatusChance} from './conditional-status.mjs';
-import {engineStatusFromClient} from '../statuses.mjs';
+import {applyStatus, clearStatus, engineStatusFromClient} from '../statuses.mjs';
 import {hasLockStatUp, hasLockStatDown, isActiveEffect, consumeEffectCharge} from './spec-op-handlers.mjs';
 import {applyTypedSoulDamage, effectiveMaxHpOf} from './ops.mjs';
 import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
@@ -329,15 +329,16 @@ function createMetaBatch14Effects(h = null) {
       },
     },
 
-    // 2384: 对手拥有曝时将对手的烧伤转化为焚烬
+    // 2384: 对手拥有曝时将对手的烧伤转化为焚烬（经 clearStatus triggerEnd + {convert: true} 真转换）
     2384: after((c) => {
       if (!c.target || c.target.hp <= 0 || !mhwtHasBao(c.target)) return false;
-      const hasBurn = (c.target.statuses || []).some(s => s.id === 3);
-      if (!hasBurn) return false;
-      c.target.statuses = c.target.statuses.filter(s => s.id !== 3);
-      const ok = putStatus(c, 'foe', 20, null);
-      c.log?.(`${c.self.name} 将 ${c.target.name} 的烧伤转化为焚烬`);
-      return ok;
+      const burn = (c.target.statuses || []).find(s => s.id === 3);
+      if (!burn) return false;
+      if (c.blocksStatus?.(c.target, 20)) return false;
+      clearStatus(c.target, 3, c, { triggerEnd: true });
+      const res = applyStatus(c.target, 20, burn.turns ?? null, c.log, c.self, false, c.random, { convert: true });
+      if (res) c.log?.(`${c.self.name} 将 ${c.target.name} 的烧伤转化为焚烬`);
+      return Boolean(res);
     }, '敌有曝时烧伤转焚烬'),
 
     // 2372/2373/2374/2375: 唱词元数据标识（实际触发由魂印唱词池统一管理）

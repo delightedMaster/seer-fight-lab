@@ -729,23 +729,26 @@ function createMetaBatch12BEffects(h = null) {
       },
     },
 
-    // 2485: 对手同时拥有护盾、护罩时将其消除，消除成功则令对手{0}、{1}
-    2485: after((c, a) => {
-      if (!c.target || c.target.hp <= 0) return false;
-      const [st1, st2] = a;
-      const hasShield = (c.target.shield ?? 0) > 0
-        || (c.target.effects || []).some((e) => e && !e.delay && e.id === 49 && (e.shield ?? 0) > 0);
-      const hasBarrier = (c.target.barrier ?? 0) > 0;
-      if (!(hasShield && hasBarrier)) return false;
-      const cleared = clearFoeShieldAndBarrier(c);
-      if (!cleared) return false;
-      const s1 = eng(st1);
-      const s2 = eng(st2);
-      if (s1 != null) safePutStatus(c, 'foe', s1, null);
-      if (s2 != null) safePutStatus(c, 'foe', s2, null);
-      c.log?.(`${c.self.name} 消除了 ${c.target.name} 同时持有的护盾与护罩并附加双重异常`);
-      return true;
-    }, '双消盾罩附双异常'),
+    // 2485: 对手同时拥有护盾、护罩时将其消除，消除成功则令对手{0}、{1}（skillEffect，红伤前）
+    2485: {
+      hooks: ['skillEffect'],
+      apply(c, a) {
+        if (!c.target || c.target.hp <= 0) return false;
+        const [st1, st2] = a;
+        const hasShield = (c.target.shield ?? 0) > 0
+          || (c.target.effects || []).some((e) => e && !e.delay && e.id === 49 && (e.shield ?? 0) > 0);
+        const hasBarrier = (c.target.barrier ?? 0) > 0;
+        if (!(hasShield && hasBarrier)) return false;
+        const cleared = clearFoeShieldAndBarrier(c);
+        if (!cleared) return false;
+        const s1 = eng(st1);
+        const s2 = eng(st2);
+        if (s1 != null) safePutStatus(c, 'foe', s1, null);
+        if (s2 != null) safePutStatus(c, 'foe', s2, null);
+        c.log?.(`${c.self.name} 消除了 ${c.target.name} 同时持有的护盾与护罩并附加双重异常`);
+        return true;
+      },
+    },
 
     // 2486: 对手每处于{0}项异常状态造成的攻击伤害额外提升{1}%
     2486: {
@@ -897,7 +900,13 @@ function createMetaBatch12BEffects(h = null) {
       if (liumengHasHopeFlower(c.state, mySide)) {
         if (c.state) c.state.liumeng2305Used = true;
         else ensureTs(c.self).liumeng2305Used = true;
-        c.self.hp = 0;
+        if (c.self.hp > 0) {
+          if (typeof c.damage === 'function') {
+            c.damage(c.self, c.self.hp, { channel: 'direct', source: c.self, ignoreDamageCap: true, nonSkillDamage: true });
+          } else {
+            c.self.hp = 0;
+          }
+        }
         liumengAddCrisis(c.state, mySide, 1, c.log);
         c.log?.(`${c.self.name} 献祭全部体力，令己方「危机感」+1（本场双方共享 1 次效果已消耗）`);
         return true;
