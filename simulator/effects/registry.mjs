@@ -27,6 +27,7 @@ import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
 import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
+import {createDamageResult} from '../damage-result.mjs';
 
 export const SKILL_EFFECTS = new Map();
 
@@ -60,7 +61,7 @@ function checkHealBlockPunish(fighter, attemptedAmount, ctx = null) {
   };
 }
 
-function skillHeal(ctx, fighter, amount) {
+function skillHeal(ctx, fighter, amount, opts) {
   if (fighter === ctx.self) {
     if (queryRuleAny(RULE_CHANNELS.GLOBAL_EFFECT_SILENCE, { state: ctx?.state })) {
       ctx.log(`${fighter.name} 处于「四杀鬼囹」，无法恢复体力`);
@@ -79,19 +80,22 @@ function skillHeal(ctx, fighter, amount) {
       return 0;
     }
   }
-  return ctx.heal(fighter, amount);
+  return ctx.heal(fighter, amount, opts);
 }
 
-function healed(ctx, fighter, spec) {
-  return skillHeal(ctx, fighter, healAmount(fighter, spec, ctx.dealt));
+function healed(ctx, fighter, spec, opts) {
+  return skillHeal(ctx, fighter, healAmount(fighter, spec, ctx.dealt), opts);
 }
 
-function skillDrain(ctx, target, amount, channel = 'percent') {
+function skillDrain(ctx, target, amount, channel = 'percent', opts) {
   const effectiveChannel = channel === 'fixed' || channel === 'percent' || channel === 'direct' ? channel : 'percent';
-  const damageResult = applyChanneledDamageResult(ctx, target, amount, effectiveChannel);
+  const rawAmt = Math.max(0, Math.floor(amount));
+  const damageResult = target && target.hp > 0
+    ? applyChanneledDamageResult(ctx, target, rawAmt, effectiveChannel)
+    : createDamageResult({channel: effectiveChannel, rawDamage: rawAmt, preShieldAmount: 0, dealtDamage: 0, hpLoss: 0, reason: 'target_dead'});
   const removed = damageResult.hpLoss;
-  // 《术语一览·一》吸血：恢复量与造成粉伤单独结算，不因对手免粉、护罩、减粉或抗性而削减恢复量
-  const gained = skillHeal(ctx, ctx.self, Math.max(0, Math.floor(amount)));
+  // 《术语一览·一》吸血：恢复量与造成粉伤单独结算，不因对手免粉、护罩、减粉、抗性或对手体力为 0 而削减恢复量
+  const gained = skillHeal(ctx, ctx.self, rawAmt, opts);
   return {removed, gained, damageResult};
 }
 

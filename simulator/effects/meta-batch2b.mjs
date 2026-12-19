@@ -244,7 +244,8 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
   }
   if (s.kind === 'drainOrTrue') {
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
-    const {removed, gained, damageResult} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac));
+    // 2026.11.27 官方修复 #3：作为主动恢复，死亡结算点前任一方体力为 0 仍独立结算吸体恢复部分
+    const {removed, gained, damageResult} = h.skillDrain(ctx, ctx.target, Math.floor((ctx.target.maxHp * mult) / s.frac), 'percent', { allowZeroHp: true });
     h.logDrain(ctx, removed, gained);
     if (wasDamagePreventedOrResisted(damageResult) && damageResult.reason !== 'subjugated' && ctx.target.hp > 0) {
       const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});
@@ -253,19 +254,20 @@ export function runMetaBatch2SkillAura(fx, self, ctx, h) {
     return true;
   }
   if (s.kind === 'flatDrainOrTrue') {
-    const hpBefore = ctx.target.hp;
     const mult = self.hp * s.thresh < self.maxHp ? 2 : 1;
-    const {removed, gained} = h.skillDrain(ctx, ctx.target, s.amount * mult, 'fixed');
+    // 2026.11.13 官方修复 #1 + 11.27 #3：按伤害免疫判定结果而非 hpBefore 判追真伤（护罩吸收不触发），并支持 0 血主动恢复
+    const {removed, gained, damageResult} = h.skillDrain(ctx, ctx.target, s.amount * mult, 'fixed', { allowZeroHp: true });
     h.logDrain(ctx, removed, gained);
-    if (ctx.target.hp >= hpBefore && ctx.target.hp > 0) {
+    if (wasDamagePreventedOrResisted(damageResult) && damageResult.reason !== 'subjugated' && ctx.target.hp > 0) {
       const td = ctx.damage(ctx.target, s.trueDmg, {channel: 'trueDamage', source: self});
-      ctx.log(`${ctx.target.name} 未受固定吸取伤害，额外受到 ${td} 点真实伤害`);
+      ctx.log(`${ctx.target.name} 免疫固定伤害，额外受到 ${td} 点真实伤害`);
     }
     return true;
   }
   if (s.kind === 'lowHpHealAndPink') {
     const low = self.hp * s.thresh < self.maxHp;
-    const g = h.skillHeal(ctx, self, Math.floor(self.maxHp / s.frac));
+    // 2026.11.6 官方修复 #3：SE#927 行动结束主动恢复在死亡结算点前 0 血仍可触发救回
+    const g = h.skillHeal(ctx, self, Math.floor(self.maxHp / s.frac), { allowZeroHp: true });
     ctx.log(`${self.name} 技能结束恢复 ${g} 点体力`);
     if (low && g > 0 && ctx.target.hp > 0) h.applyPink(ctx, ctx.target, g);
     return true;

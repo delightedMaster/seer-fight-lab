@@ -2249,8 +2249,10 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
     applyPink:(_who,n)=>Math.max(0,Math.floor(n)),
     applyTrue:(who,n)=>applyTrueDamage(who,n),
     blocksStatus:(victim,id,opts)=>{
-      if (victim) victim._statusAttemptedThisRound = true;
+      // 2026.11.13 官方修复 #5：施法侧禁附异常（_blockAttackDebuffs / _blockStatusInflict）属于前置施法拦截，
+      // 独立于受击方免控判定：不写入 _statusAttemptedThisRound、不触发 ON_STATUS_ATTEMPT_RECORD、不消耗全队免控次数。
       if (victim === target && (self?._blockAttackDebuffs || self?._blockStatusInflict)) return true;
+      if (victim) victim._statusAttemptedThisRound = true;
       const selfSide = state.fighters.indexOf(self);
       const vIdx = state.fighters.indexOf(victim);
       if (!state.inBattlePhase && vIdx >= 0 && self === state.fighters[1 - vIdx]) {
@@ -2282,7 +2284,7 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
       const tracker = activeSkillHealTracker.get(state);
       if (tracker && tracker.actor === f) tracker.used = true;
     }
-    return restoreWithTraits(state, f, n, opts);
+    return restoreWithTraits(state, f, n, opts || undefined);
   };
   return ctx;
 }
@@ -3676,11 +3678,6 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
           target.lastAttackStat = strike.attackStat ?? self.stats[Number(effMove.Category) === 2 ? 'spAtk' : 'atk'];
           target.lastAttackTakenRound = state.round;
         }
-        if (dealt > 0 && target.hp > 0) {
-          runRuleHooks(RULE_CHANNELS.ON_DAMAGE_EXECUTE_CHECK, {
-            state, attacker: self, victim: target, dealtAmt: dealt, fs, log, tryImmediateRebirth,
-          });
-        }
         // 特性·回神：体力降至 <= 1/8 最大体力时概率回满
         if (dealt > 0 && target.hp > 0 && target.hp * 8 <= target.maxHp && target.characteristic === 'huishen') {
           const hsChance = effectiveCharacteristicChance(target, state, targetSide);
@@ -3773,6 +3770,12 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
       } else if (dealt > 0 && queryRuleAny(RULE_CHANNELS.ALLOW_KO_AFTER_HIT, { target, attacker: self, dealt, state })) {
         emit('afterHit', received, target.traits);
       }
+    }
+    // 2026.11.20 官方修复 #4：攻击伤害触发的玄源之㡣非致死斩杀判定晚于受击方 afterHit（如 4950 御位反真伤先结算）
+    if (attackResolved && dealt > 0 && target.hp > 0) {
+      runRuleHooks(RULE_CHANNELS.ON_DAMAGE_EXECUTE_CHECK, {
+        state, attacker: self, victim: target, dealtAmt: dealt, fs, log, tryImmediateRebirth,
+      });
     }
     if (self && self._statUpClearedCount > 0) flushSpecStatUpCleared(self, target, effectContext(state, log, damage, self, target, {turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio}));
     checkFoePpDropAndMark(self, selfPpBeforeDef, state.round);

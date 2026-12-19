@@ -58,6 +58,13 @@ const clearPicked = (c, pick) => {
 export function putStatus(c, side, id, turns = null) {
   const victim = side === 'self' ? c.self : c.target;
   const source = victim === c.self ? c.target : c.self;
+  // 2026.11.13 官方修复 #5：施法侧禁附异常前置拦截，不进入受击方 blocksStatus 免控管线，
+  // 不消耗全队异常免疫次数，亦不计入受击方受异常记录。
+  if (victim === c.target && (c.self?._blockAttackDebuffs || c.self?._blockStatusInflict)) {
+    if (c.self?._miZhouResistCap) c.self._miZhouResistCap = 0;
+    c.log(`${c.self.name} 本次技能无法附加异常状态，${statusLabel(id)}未生效`);
+    return false;
+  }
   const ignoreImmunity = Boolean(source?._shenhunIgnoreStatus);
   if (!ignoreImmunity && c.blocksStatus?.(victim, id)) {
     c.log(`${victim.name} 免疫异常，${statusLabel(id)}未生效`);

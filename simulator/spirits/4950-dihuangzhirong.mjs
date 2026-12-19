@@ -250,8 +250,11 @@ export const dihuangzhirong4950 = defineSpirit({
   families: ['meta-dihuang-2149'],
   assumptions: [DIHUANG_2149_ASSUMPTION],
 
-  // 注意：dihuang:role / subDead / entries / xhYou / starEmperorJoined / dmgAcc 及 counter:lianzhu 均为跨切换持久状态，不可入 state.stay
-  state: {},
+  // 注意：dihuang:role / subDead / entries / xhYou / starEmperorJoined 及 counter:lianzhu 均为跨切换持久状态，不可入 state.stay；
+  // dihuang:dmgAcc 依 2026.11.20 官方修复 #5 离场/阵亡清零，纳入 state.stay。
+  state: {
+    stay: ['dihuang:dmgAcc'],
+  },
 
   rules: {
     [RULE_CHANNELS.BLOCKS_STATUS]: {
