@@ -391,9 +391,13 @@ export function runMetaBatch12BSpecOp(spec, ctx, h = null) {
         let healedAllies = 0;
         for (const m of ctx.state.teams[mySide] || []) {
           if (m && m !== self && m.hp > 0 && !m.vanished) {
-            const mCap = effectiveMaxHpOf(m) ?? m.maxHp ?? m.hp;
             const before = m.hp;
-            m.hp = Math.min(mCap, m.hp + benchHeal);
+            if (typeof h?.skillHeal === 'function') h.skillHeal(ctx, m, benchHeal);
+            else if (typeof ctx.heal === 'function') ctx.heal(m, benchHeal);
+            else {
+              const mCap = effectiveMaxHpOf(m) ?? m.maxHp ?? m.hp;
+              m.hp = Math.min(mCap, m.hp + benchHeal);
+            }
             if (m.hp > before) healedAllies += 1;
           }
         }

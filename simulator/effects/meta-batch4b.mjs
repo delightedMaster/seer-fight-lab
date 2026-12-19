@@ -26,12 +26,12 @@ export function buildMetaBatch4B(h) {
     1304: after((c, a) => {
       h.delayedAura(c, 1304, a[0], {op: 'ignoreDefPct', pct: a[1]});
     }),
-    1056: after((c, a) => {
+    1056: {hooks: ['skillEffect'], apply(c, a) {
       const flipped = reverseSelfDown({...c, h});
       if (Object.keys(flipped).length > 0) {
-        h.grantTurn(c.target, 1056, a[0], {spec: {op: 'blockStatus', chance: 100}});
+        h.grantTurn(c.target, 1056, a[0], {bind: 'foe', spec: {op: 'blockStatus', chance: 100}});
       }
-    }),
+    }},
     1674: after((c, a) => {
       h.grantTurn(c.self, 1674, a[0], {
         spec: {op: 'customSkillAura', kind: 'drainOrTrue', frac: a[1], thresh: 1, trueDmg: a[2]},

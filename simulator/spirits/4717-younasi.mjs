@@ -24,8 +24,8 @@ import {
 import {
   STAT_KEYS,
   applyChanneledDamage,
-  clearStageSign,
 } from '../effects/ops.mjs';
+import { clearStagesDetailed } from '../kernel/stage-pipeline.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
 import { procStatUpClearedAuras } from '../effects/meta-batch1.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
@@ -79,23 +79,15 @@ function applyChanneledDamageSafe(c, target, amount, channel) {
   return dealt;
 }
 
-function clearBothStageSignsAndCount(fighter) {
+function clearBothStageSignsAndCount(fighter, c, { isFoe = false } = {}) {
   if (!fighter?.stages) return { totalStages: 0, upKeys: 0 };
-  const before = {};
-  for (const k of STAT_KEYS) before[k] = fighter.stages[k] ?? 0;
-  clearStageSign(fighter, 'up');
-  clearStageSign(fighter, 'down');
-  let totalStages = 0;
+  const blockUp = Boolean(isFoe && c?.blocksClearStatUp?.(fighter));
+  const res = clearStagesDetailed(fighter, blockUp ? 'down' : 'both');
   let upKeys = 0;
-  for (const k of STAT_KEYS) {
-    const afterVal = fighter.stages[k] ?? 0;
-    const diff = Math.abs(before[k] - afterVal);
-    if (diff > 0) {
-      totalStages += diff;
-      if (before[k] > 0 && afterVal === 0) upKeys += 1;
-    }
+  for (const val of Object.values(res.clearedMap || {})) {
+    if (val > 0) upKeys += 1;
   }
-  return { totalStages, upKeys };
+  return { totalStages: res.totalStages ?? 0, upKeys };
 }
 
 function clearFoeRoundEffects(c) {
@@ -187,6 +179,14 @@ export const younasi4717 = defineSpirit({
         return true;
       },
     },
+    // 属性技能伤害（channel === 'attribute'，如 SE#2253）亦属技能伤害，触发破功
+    [RULE_CHANNELS.ON_ATTRIBUTE_DAMAGE_TAKEN]: {
+      priority: 50,
+      fn: ({ fighter, amount, state, log }) => {
+        if (!fighter || !isPvpBattle(state) || !isYounasiFighter(fighter)) return false;
+        return younasiOnSkillDamaged(fighter, amount ?? 0, state, log);
+      },
+    },
   },
 
   timings: {
@@ -229,14 +229,14 @@ export const younasi4717 = defineSpirit({
   },
 
   sideEffects: {
-    // 1209: 消除双方能力上升、下降状态，消除成功则附加消除总段数乘以{0}的固定伤害
+    // 1209: 消除双方能力上升、下降状态，消除成功则附加消除总段数乘以{0}的固定伤害（skillEffect + 锁强/锁弱/免消强守卫）
     1209: {
       shape: 'n',
       label: '消双方能力按段数固伤',
-      after(c, a) {
+      skillEffect(c, a) {
         const [perStage] = a;
-        const selfRes = clearBothStageSignsAndCount(c.self);
-        const foeRes = clearBothStageSignsAndCount(c.target);
+        const selfRes = clearBothStageSignsAndCount(c.self, c, { isFoe: false });
+        const foeRes = clearBothStageSignsAndCount(c.target, c, { isFoe: true });
         if (foeRes.upKeys > 0 && c.target) {
           procStatUpClearedAuras(c.target, c.self, foeRes.upKeys, safeStatusCtx(c));
         }
