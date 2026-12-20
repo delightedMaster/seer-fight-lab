@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadReadyRoster} from '../rl/roster.mjs';
+import {defaultDataRoot} from './data.mjs';
 import {BUILD_ARCHETYPES} from '../rl/builds.mjs';
 import {CHARACTERISTICS} from './equipment/characteristics.mjs';
 import {PEAK_SKILL_STONES} from './equipment/move-stones.mjs';
@@ -20,7 +21,7 @@ import {PEAK_SKILL_STONES} from './equipment/move-stones.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const META_PATH = path.join(ROOT, 'simulator', 'meta-top20.json');
 const SOURCE_PATH = path.join(ROOT, 'simulator', 'spirit-loadouts.json');
-const GEMS_PATH = path.join(ROOT, 'data', 'client-decoded', 'gems.json');
+const GEMS_PATH = path.join(defaultDataRoot(), 'client-decoded', 'gems.json');
 const OUT_PATH = path.join(ROOT, 'docs', 'moveset-guide.md');
 const CHECK = process.argv.includes('--check');
 
