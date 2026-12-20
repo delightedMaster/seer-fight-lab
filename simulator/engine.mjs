@@ -2094,7 +2094,7 @@ function cloneFighter(f) {
   if(f.entryCount!==undefined) cloned.entryCount=f.entryCount;
   return copyUnknownFields(f, cloned);
 }
-export function cloneBattleState(state) {
+export function cloneBattleState(state, skipEvents = false) {
   let teams=null, active=null, fighters;
   if(Array.isArray(state.teams)){
     teams=[state.teams[0].map(cloneFighter), state.teams[1].map(cloneFighter)];
@@ -2103,7 +2103,7 @@ export function cloneBattleState(state) {
   } else {
     fighters=state.fighters.map(cloneFighter);
   }
-  const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,maxRounds:state.maxRounds??10,round:state.round,rng:state.rng,result:state.result,fighters,events:state.events.slice()};
+  const copy={rules:state.rules,mode:state.mode,limitations:state.limitations,maxRounds:state.maxRounds??10,round:state.round,rng:state.rng,result:state.result,fighters,events:skipEvents?[]:state.events.slice()};
   if(teams){
     copy.teams=teams;
     copy.active=active;
@@ -2332,13 +2332,25 @@ function createSkillActionContextFactory(state, log, damage, data) {
 
 // `clone` defaults to the fast copy. Pass structuredClone to reproduce the previous stepBattle byte-for-byte.
 export function stepBattle(previous,actions,data,clone=cloneBattleState,options=null) {
-  const allFighters=Array.isArray(previous.teams)?previous.teams.flat():previous.fighters;
-  if(allFighters.some(f=>!isPlayableMonsterId(f.monsterId))) throw Error('对局包含不受支持的精灵序号，请重新配置');
+  if (Array.isArray(previous.teams)) {
+    const teamsPrev = previous.teams;
+    for (let s = 0; s < teamsPrev.length; s++) {
+      const t = teamsPrev[s];
+      for (let i = 0; i < t.length; i++) {
+        if (!isPlayableMonsterId(t[i].monsterId)) throw Error('对局包含不受支持的精灵序号，请重新配置');
+      }
+    }
+  } else {
+    const fsPrev = previous.fighters;
+    for (let i = 0; i < fsPrev.length; i++) {
+      if (!isPlayableMonsterId(fsPrev[i].monsterId)) throw Error('对局包含不受支持的精灵序号，请重新配置');
+    }
+  }
   if(previous.result) throw Error('对局已经结束');
   if(previous.fighters.length!==2) throw Error('需要双方配置');
   const silent=options?.silent===true;
   const meanRoll=options?.meanRoll===true;
-  const state=clone(previous),fs=state.fighters;
+  const state=(clone===cloneBattleState)?cloneBattleState(previous,silent):clone(previous),fs=state.fighters;
   if (!state.data && data) Object.defineProperty(state, 'data', {value: data, enumerable: false, writable: true, configurable: true});
   if(!Array.isArray(actions)||actions.length!==2) throw Error('需要同时提交双方行动');
   activeStepStates.push(state);
@@ -2614,7 +2626,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     if (actual > 0 && f.hp <= 0 && state.inBattlePhase && !f.killedByXinghuangFury) {
       const fIdx = fs.indexOf(f);
       const foeActed = fIdx >= 0 && state._roundChoiceKinds?.[1 - fIdx] !== 'none';
-      if (queryRuleAny(RULE_CHANNELS.LETHAL_SURVIVE, { fighter: f, state, foeActed, log, clearRound: t => clearRoundEffects(t), data })) return actual;
+      const foeF = fIdx >= 0 ? fs[1 - fIdx] : null;
+      const surviveCtx = foeF ? effectContext(state, log, damage, f, foeF, {}) : null;
+      if (queryRuleAny(RULE_CHANNELS.LETHAL_SURVIVE, { fighter: f, state, foeActed, log, clearRound: t => clearRoundEffects(t), data, ctx: surviveCtx })) return actual;
     }
     // 反同归于尽暂缓：若对手已归零且非嵌套在 onKo（如机盖死亡弹伤）内，行动方因反伤/反弹归零时暂缓复活与死亡结算，
     // 留待死亡结算时点保留 1 点体力，避免误消耗复活或触发死亡效果。

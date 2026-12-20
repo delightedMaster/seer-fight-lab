@@ -113,8 +113,30 @@ class SeerEntityTransformer(nn.Module):
             nn.GELU(),
             nn.Linear(d_model, 1),
         )
+        self._idx_cache: dict[tuple[Any, ...], torch.Tensor] = {}
 
         self._init_weights()
+
+    def _cached_arange(self, n: int, device: torch.device) -> torch.Tensor:
+        key = ("arange", n, device.type, device.index)
+        t = self._idx_cache.get(key)
+        if t is None:
+            t = torch.arange(n, device=device, dtype=torch.long)
+            self._idx_cache[key] = t
+        return t
+
+    def _cached_slot_idx(self, half: int, f_len: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+        key_f = ("f_slot", half, f_len, self.max_slots, device.type, device.index)
+        key_s = ("s_slot", half, self.max_slots, device.type, device.index)
+        slot_idx = self._idx_cache.get(key_s)
+        f_slot_idx = self._idx_cache.get(key_f)
+        if slot_idx is None:
+            slot_idx = torch.arange(half, device=device, dtype=torch.long).clamp(0, self.max_slots - 1)
+            self._idx_cache[key_s] = slot_idx
+        if f_slot_idx is None:
+            f_slot_idx = torch.cat([slot_idx, slot_idx], dim=0)[:f_len]
+            self._idx_cache[key_f] = f_slot_idx
+        return slot_idx, f_slot_idx
 
     def _init_weights(self) -> None:
         for m in self.modules():
@@ -169,18 +191,13 @@ class SeerEntityTransformer(nn.Module):
         n_sw = min(max(0, A - 7), half)
         if self.slot_emb is not None:
             # Tag both sides' fighter tokens with their BP slot position (0..K-1)
-            slot_idx = torch.arange(half, device=device, dtype=torch.long).clamp(0, self.max_slots - 1)
-            f_slot_idx = torch.cat([slot_idx, slot_idx], dim=0)[:F]
+            slot_idx, f_slot_idx = self._cached_slot_idx(half, F, device)
             f_tok = f_tok + self.slot_emb(f_slot_idx).unsqueeze(0)
             # Explicitly bind switch candidate action 7+k to self slot k (slot_emb + candidate monster_emb)
             if n_sw > 0:
                 sw_slot_idx = slot_idx[:n_sw]
                 sw_bonus = self.slot_emb(sw_slot_idx).unsqueeze(0) + self.monster_emb(safe_fids[:, :n_sw])
-                zeros_head = torch.zeros(B, 7, a_tok.shape[-1], device=device, dtype=a_tok.dtype)
-                parts = [zeros_head, sw_bonus]
-                if A > 7 + n_sw:
-                    parts.append(torch.zeros(B, A - 7 - n_sw, a_tok.shape[-1], device=device, dtype=a_tok.dtype))
-                a_tok = a_tok + torch.cat(parts, dim=1)
+                a_tok = a_tok + nnF.pad(sw_bonus, (0, 0, 7, A - 7 - n_sw))
 
         if self.use_history and self.history_proj is not None:
             if history is None:
@@ -219,7 +236,7 @@ class SeerEntityTransformer(nn.Module):
                     dim=-1,
                 )
             )
-            h_pos_idx = torch.arange(H, device=device, dtype=torch.long).clamp(0, self.history_len - 1)
+            h_pos_idx = self._cached_arange(H, device).clamp(0, self.history_len - 1)
             h_tok = self.history_proj(history) + h_id_vec + self.hist_pos_emb(h_pos_idx).unsqueeze(0) + self.hist_type_emb
             # Zero-mask padded history turns (valid == 0 on early turns) cleanly without NaN risk
             h_valid = (history[:, :, 0:1] > 0.5).to(h_tok.dtype)
@@ -237,11 +254,7 @@ class SeerEntityTransformer(nn.Module):
         a_out = h[:, 1 + F : 1 + F + A, :]  # [B, A, d_model]
         if self.slot_emb is not None and n_sw > 0:
             # Feed contextualized self-slot fighter representation directly into switch action 7+k
-            zeros_head = torch.zeros(B, 7, a_out.shape[-1], device=device, dtype=a_out.dtype)
-            parts = [zeros_head, f_out[:, :n_sw, :]]
-            if A > 7 + n_sw:
-                parts.append(torch.zeros(B, A - 7 - n_sw, a_out.shape[-1], device=device, dtype=a_out.dtype))
-            a_out = a_out + torch.cat(parts, dim=1)
+            a_out = a_out + nnF.pad(f_out[:, :n_sw, :], (0, 0, 7, A - 7 - n_sw))
         if self.dropout > 0.0 and self.training:
             g_out = nnF.dropout(g_out, p=self.dropout, training=True)
             a_out = nnF.dropout(a_out, p=self.dropout, training=True)

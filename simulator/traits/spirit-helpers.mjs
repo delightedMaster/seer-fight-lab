@@ -248,9 +248,28 @@ export function emitBattleLog(ctxOrLog, text, detail) {
  * @param {string} op
  * @returns {boolean}
  */
+const _traitOpCache = new WeakMap();
+
 export function hasTraitOp(fighter, op) {
   if (!fighter || !Array.isArray(fighter.traits) || !op) return false;
-  for (const node of fighter.traits) {
+  const traits = fighter.traits;
+  if (Object.isFrozen(traits)) {
+    let ops = _traitOpCache.get(traits);
+    if (ops === undefined) {
+      ops = new Set();
+      for (let i = 0; i < traits.length; i++) {
+        const node = traits[i];
+        if (!node || typeof node !== 'object') continue;
+        if (node.op) ops.add(node.op);
+        if (Array.isArray(node.then)) for (let j = 0; j < node.then.length; j++) if (node.then[j]?.op) ops.add(node.then[j].op);
+        if (Array.isArray(node.else)) for (let j = 0; j < node.else.length; j++) if (node.else[j]?.op) ops.add(node.else[j].op);
+        if (Array.isArray(node.actions)) for (let j = 0; j < node.actions.length; j++) if (node.actions[j]?.op) ops.add(node.actions[j].op);
+      }
+      _traitOpCache.set(traits, ops);
+    }
+    return ops.has(op);
+  }
+  for (const node of traits) {
     if (!node || typeof node !== 'object') continue;
     if (node.op === op) return true;
     if (Array.isArray(node.then) && node.then.some(a => a?.op === op)) return true;

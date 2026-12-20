@@ -88,7 +88,7 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
     if (fx.spec?.op === 'onStatUpClearedDrain') {
       const denom = Math.max(1, fx.spec.denom ?? 3);
       const amt = Math.floor(attacker.maxHp / denom);
-      if (amt > 0) {
+      if (amt > 0 && typeof ctx?.damage === 'function') {
         const dealt = ctx.damage(attacker, ctx.applyPink ? ctx.applyPink(attacker, amt) : amt, {channel: 'percent', source: victim});
         const healed = victim.hp > 0 ? (ctx.heal?.(victim, amt) ?? 0) : 0;
         ctx.log?.(`${victim.name} 能力提升被消除，吸取 ${attacker.name} ${dealt} 点体力（恢复 ${healed} 点）`);
@@ -97,9 +97,12 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
       continue;
     }
     if (fx.spec?.op === 'onStatUpClearedPink') {
-      const dealt = ctx.damage(attacker, ctx.applyPink(attacker, Math.floor(attacker.maxHp / fx.spec.frac)), {channel: 'percent', source: victim});
-      ctx.log(`${victim.name} 能力提升被消除，附加 ${dealt} 点百分比伤害`);
-      fired = true;
+      const rawAmt = Math.floor(attacker.maxHp / fx.spec.frac);
+      if (rawAmt > 0 && typeof ctx?.damage === 'function') {
+        const dealt = ctx.damage(attacker, ctx.applyPink ? ctx.applyPink(attacker, rawAmt) : rawAmt, {channel: 'percent', source: victim});
+        ctx.log?.(`${victim.name} 能力提升被消除，附加 ${dealt} 点百分比伤害`);
+        fired = true;
+      }
       continue;
     }
     if (fx.spec?.op === 'onStatUpClearedBlockStatusSkill') {
@@ -113,9 +116,9 @@ export function procStatUpClearedAuras(victim, attacker, clearedCount, ctx) {
     }
     if (fx.spec?.op !== 'onStatUpCleared') continue;
     const total = clearedCount * fx.spec.fixedPerStat;
-    if (total > 0) {
-      const dealt = ctx.damage(attacker, ctx.applyPink(attacker, total), {channel: 'fixed', source: victim});
-      ctx.log(`${victim.name} 能力提升被消除 ${clearedCount} 项，附加 ${dealt} 点固定伤害`);
+    if (total > 0 && typeof ctx?.damage === 'function') {
+      const dealt = ctx.damage(attacker, ctx.applyPink ? ctx.applyPink(attacker, total) : total, {channel: 'fixed', source: victim});
+      ctx.log?.(`${victim.name} 能力提升被消除 ${clearedCount} 项，附加 ${dealt} 点固定伤害`);
       fired = true;
     }
   }
