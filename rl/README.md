@@ -6,9 +6,9 @@ Architecture inspired by **Pokémon Showdown (`poke-env` + `Metamon`)**, **Alpha
 
 ---
 
-## Pretrained Release Models (V7 R6)
+## Pretrained Release Models (V7 R6 800)
 
-The repository does not commit `.pt` / `.onnx` weights to Git history. Latest champion checkpoints trained via self-play flywheel + `mcts_fast` distillation are published on **[GitHub Releases (`v7-r6-champions`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-champions)**:
+The repository does not commit `.pt` / `.onnx` weights to Git history. Latest checkpoints trained via self-play flywheel + `mcts_fast` distillation (from PPO `e800` / `u800` anchors) are published on **[GitHub Releases (`v7-r6-800`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800)**:
 
 | Mode | Release Asset | Default Auto-Discovery Path | H2H vs PPO e800/u800 (1024g) | Core Score (Teacher / Teacher-d1 / Heuristic / PeakScript, 256g) |
 |---|---|---|---|---|
@@ -25,7 +25,7 @@ The repository does not commit `.pt` / `.onnx` weights to Git history. Latest ch
 Running `overlay_advisor.py` (or `启动AI悬浮窗.cmd`) requires three external inputs not bundled inside the source tree:
 
 1. **Local decoded game data (`client-decoded/*.json`)** — Configure via `SEER_DATA_DIR` (any folder name) or place under `./data/` (sibling `../seer-data-lab/` is only a local fallback). Required by `translate.mjs` → `observed-replay.mjs`.
-2. **Model checkpoint(s)** — Download V7 R6 from [Releases](https://github.com/delightedMaster/seer-fight-lab/releases) into the default paths above, or pass `--ckpt` (and optional `--wild-ckpt`).
+2. **Model checkpoint(s)** — Download `v7-r6-800` from [Releases](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800) into the default paths above, or pass `--ckpt` (and optional `--wild-ckpt`).
 3. **Live battle snapshot stream (live mode only)** — Reads NDJSON battle snapshots over TCP from `127.0.0.1:17788` (configurable via `--host` / `--port`). The capture client is not part of this public repository. For offline verification without a capture client, use `--replay battle_*.json`.
 
 ---
