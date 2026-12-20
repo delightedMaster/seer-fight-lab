@@ -340,12 +340,19 @@ def main() -> None:
     )
     p.add_argument("--val-frac", type=float, default=0.08)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-amp", action="store_true", help="Disable CUDA BF16 mixed-precision autocast")
     p.add_argument("--cpu", action="store_true")
     args = p.parse_args()
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
+    use_amp = False
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        use_amp = (not args.no_amp) and torch.cuda.is_bf16_supported()
 
     t0 = time.perf_counter()
     data, meta = load_and_merge_datasets(
@@ -390,7 +397,7 @@ def main() -> None:
 
     print(
         f"[bc] Loaded {N:,} samples from {len(args.data)} file(s) in {time.perf_counter() - t0:.1f}s | "
-        f"train={len(tr_idx):,} val={len(va_idx):,} | dims={dims} | device={device}\n"
+        f"train={len(tr_idx):,} val={len(va_idx):,} | dims={dims} | device={device} (amp_bf16={use_amp}, tf32={device.type == 'cuda'})\n"
         f"[bc] Regularization: dropout={args.dropout}, wd={args.weight_decay}, "
         f"ls={args.label_smoothing}, temp={args.target_temp}, ent_bonus={args.ent_bonus}, "
         f"obs_noise={args.obs_noise}, warmup={args.warmup_epochs} | "
@@ -457,13 +464,17 @@ def main() -> None:
         else:
             decay_params.append(param)
 
-    optimizer = torch.optim.AdamW(
-        [
-            {"params": decay_params, "weight_decay": args.weight_decay},
-            {"params": no_decay_params, "weight_decay": 0.0},
-        ],
-        lr=args.lr,
-    )
+    param_groups = [
+        {"params": decay_params, "weight_decay": args.weight_decay},
+        {"params": no_decay_params, "weight_decay": 0.0},
+    ]
+    if device.type == "cuda":
+        try:
+            optimizer = torch.optim.AdamW(param_groups, lr=args.lr, fused=True)
+        except TypeError:
+            optimizer = torch.optim.AdamW(param_groups, lr=args.lr)
+    else:
+        optimizer = torch.optim.AdamW(param_groups, lr=args.lr)
 
     def lr_lambda(ep_zero: int) -> float:
         ep = ep_zero + 1
@@ -505,35 +516,42 @@ def main() -> None:
 
     def eval_split(idx_t: torch.Tensor) -> dict[str, float]:
         model.eval()
-        tot_pol = tot_vf = tot_vw = tot_acc = tot_top2 = tot_ent = 0.0
+        tot_pol = torch.zeros((), dtype=torch.float64, device=device)
+        tot_vf = torch.zeros((), dtype=torch.float64, device=device)
+        tot_vw = torch.zeros((), dtype=torch.float64, device=device)
+        tot_acc = torch.zeros((), dtype=torch.float64, device=device)
+        tot_top2 = torch.zeros((), dtype=torch.float64, device=device)
+        tot_ent = torch.zeros((), dtype=torch.float64, device=device)
         n_tot = idx_t.numel()
         with torch.no_grad():
             for s in range(0, n_tot, args.batch_size * 2):
                 b = idx_t[s : s + args.batch_size * 2]
                 bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bvw = fetch_batch(b)
-                logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                if use_amp:
+                    with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                        logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                else:
+                    logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
                 log_p = F.log_softmax(logits, dim=-1)
                 probs = log_p.exp()
                 target_p = _scale_target_probs(btp, bm)
-                ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).sum().item()
-                pol_loss = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).sum().item()
-                vf_loss = ((val - byv).pow(2) * bvw).sum().item()
+                tot_ent += (-(probs * log_p.clamp(min=-30.0)).sum(dim=-1)).double().sum()
+                tot_pol += (-(target_p * log_p.clamp(min=-30.0)).sum(dim=-1)).double().sum()
+                tot_vf += (((val - byv).pow(2) * bvw).double()).sum()
                 pred1 = logits.argmax(dim=-1)
-                acc = (pred1 == bta).float().sum().item()
+                tot_acc += (pred1 == bta).double().sum()
                 top2 = logits.topk(min(2, logits.shape[-1]), dim=-1).indices
-                acc2 = (top2 == bta.unsqueeze(-1)).any(dim=-1).float().sum().item()
-                tot_pol += pol_loss
-                tot_vf += vf_loss
-                tot_vw += bvw.sum().item()
-                tot_acc += acc
-                tot_top2 += acc2
-                tot_ent += ent
+                tot_top2 += (top2 == bta.unsqueeze(-1)).any(dim=-1).double().sum()
+                tot_vw += bvw.double().sum()
+        pol_v, vf_v, vw_v, acc_v, acc2_v, ent_v = torch.stack(
+            [tot_pol, tot_vf, tot_vw, tot_acc, tot_top2, tot_ent]
+        ).cpu().tolist()
         return {
-            "pol_loss": tot_pol / n_tot,
-            "vf_loss": tot_vf / max(1.0, tot_vw),
-            "top1_acc": tot_acc / n_tot,
-            "top2_acc": tot_top2 / n_tot,
-            "entropy": tot_ent / n_tot,
+            "pol_loss": pol_v / n_tot,
+            "vf_loss": vf_v / max(1.0, vw_v),
+            "top1_acc": acc_v / n_tot,
+            "top2_acc": acc2_v / n_tot,
+            "entropy": ent_v / n_tot,
         }
 
     best_val_loss = float("inf")
@@ -546,7 +564,9 @@ def main() -> None:
     for epoch in range(1, args.epochs + 1):
         model.train()
         perm = tr_idx_t[torch.randperm(tr_idx_t.numel(), device=store_dev)]
-        tr_pol = tr_vf = tr_acc = 0.0
+        tr_pol_t = torch.zeros((), dtype=torch.float64, device=device)
+        tr_vf_t = torch.zeros((), dtype=torch.float64, device=device)
+        tr_acc_t = torch.zeros((), dtype=torch.float64, device=device)
         n_tr = perm.numel()
 
         for s in range(0, n_tr, args.batch_size):
@@ -566,16 +586,18 @@ def main() -> None:
                 uniform_legal = legal_f / legal_cnt
                 target_p = (1.0 - args.label_smoothing) * target_p + args.label_smoothing * uniform_legal
 
-            logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+            if use_amp:
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+            else:
+                logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
             log_p = F.log_softmax(logits, dim=-1)
             probs = log_p.exp()
             pol_loss = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
             ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
             vw_sum = bvw.sum()
-            if vw_sum.item() > 0.0:
-                vf_loss = ((val - byv).pow(2) * bvw).sum() / vw_sum
-            else:
-                vf_loss = torch.zeros((), device=device)
+            vf_raw = ((val - byv).pow(2) * bvw).sum() / vw_sum.clamp(min=1e-12)
+            vf_loss = torch.where(vw_sum > 0.0, vf_raw, torch.zeros((), device=device, dtype=vf_raw.dtype))
             loss = pol_loss + args.vf_coef * vf_loss - args.ent_bonus * ent
 
             optimizer.zero_grad(set_to_none=True)
@@ -584,9 +606,11 @@ def main() -> None:
             optimizer.step()
 
             bs = b.numel()
-            tr_pol += pol_loss.item() * bs
-            tr_vf += vf_loss.item() * bs
-            tr_acc += (logits.argmax(dim=-1) == bta).float().sum().item()
+            tr_pol_t += pol_loss.detach().double() * bs
+            tr_vf_t += vf_loss.detach().double() * bs
+            tr_acc_t += (logits.detach().argmax(dim=-1) == bta).double().sum()
+
+        tr_pol, tr_vf, tr_acc = torch.stack([tr_pol_t, tr_vf_t, tr_acc_t]).cpu().tolist()
 
         scheduler.step()
         va = eval_split(va_idx_t)
