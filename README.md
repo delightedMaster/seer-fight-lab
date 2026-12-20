@@ -6,7 +6,7 @@
 
 > **引擎规则版本**：`base-lab-0.15` · **魂印规则版本**：`soul-rules-11`  
 > **巅峰精锐池**：**76 只**（38 只核心主力 [含 3 只 ban 位保留] + 38 只分层陪练，Batch 1–15；其中 **68 个**独立精灵插件 `simulator/spirits/`）  
-> **预训练模型**：最新双模式冠军权重 **V7 R6**（`sports` + `wild`）已发布至 [GitHub Releases](https://github.com/delightedMaster/seer-fight-lab/releases)  
+> **预训练模型**：最新双模式权重 **V7 R6 800**（`sports` e800 / `wild` u800）已发布至 [GitHub Releases (`v7-r6-800`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800)  
 > **运行环境**：战斗引擎与 Web 实验室仅需 **Node.js 18+**（零 npm 外部依赖）；强化学习与实时辅助模块使用 **Python 3.11+（`uv` / PyTorch / ONNX Runtime）**。
 
 ---
@@ -39,7 +39,7 @@
   - 持续推进精灵机制插件化架构，当前 `simulator/spirits/` 已迁移 **68 个独立插件**，并同步至 **2026.11.6–12.4 官方补丁**；最新机制缺口审计 **Wave D** 已关闭 `205/243` 个记录项（P1 达 `151/154`）。
 - **RL 观测编码升级与 V7 R6 双冠军发布（`rl/`）**：
   - 观测编码器 `rl/encoder.mjs` 已扩展至 `GLOBAL_DIM = 46` / `FIGHTER_DIM = 171`（完整编码 39 类建模异常状态）/ `ACTION_DIM = 34` / `HISTORY_DIM = 20`，并对齐 49 回合上限；`capture_translator.py` 支持向后兼容旧维度权重自动切片。
-  - 新增 `sports`（竞技）与 `wild`（狂野）双模式独立模型热切换、在线树搜索预设（默认 `mcts_fast`），并通过自博弈飞轮蒸馏产生最新 **V7 R6** 冠军权重（详见 [Releases](https://github.com/delightedMaster/seer-fight-lab/releases)）。
+  - 新增 `sports`（竞技）与 `wild`（狂野）双模式独立模型热切换、在线树搜索预设（默认 `mcts_fast`），并通过自博弈飞轮蒸馏产生最新 **V7 R6 800** 权重（详见 [Releases](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800)）。
 - **模块化测试体系**：
   - 测试套件位于 `simulator/tests/{core,effects,souls,meta,spirits}/`（共 **49 个** JS 测试文件 + `rl/bridge.test.mjs`，外加 `rl/` 下 **4 个** Python 单测文件）。
 
@@ -83,7 +83,7 @@
 | 依赖项 | 是否必需 | 说明 |
 |---|---|---|
 | **本地解码数据目录** | 绝大多数功能必需 | Web 实验室、RL 训练/桥接、悬浮窗及审计脚本均需要兼容 `client-decoded/*.json` 格式的数据（见下文目录约定）；仅少数合成数据核心单测可脱离数据运行。 |
-| **预训练模型权重（`.pt` / `.onnx`）** | 悬浮窗 / 推理必需 | 仓库源码不含权重文件，但已将最新 **V7 R6** 双模式冠军模型发布到 [GitHub Releases](https://github.com/delightedMaster/seer-fight-lab/releases)，下载即用。 |
+| **预训练模型权重（`.pt` / `.onnx`）** | 悬浮窗 / 推理必需 | 仓库源码不含权重文件，但已将最新 **V7 R6 800** 双模式权重发布到 [GitHub Releases (`v7-r6-800`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800)，下载即用。 |
 | **实时战局抓包流** | 仅悬浮窗实时模式必需 | `overlay_advisor.py` 默认连接 `127.0.0.1:17788` 读取 NDJSON 战局快照流；抓包端不属于本公开仓库，需自行提供（离线回放可直接用 `--replay battle_*.json`）。 |
 
 ---
@@ -161,7 +161,7 @@ uv run python advise.py --onnx checkpoints/policy_6v6.onnx --a "..." --b "..."
 
 悬浮窗**需要同时具备**：① 本地数据目录（`./data/` 或 `SEER_DATA_DIR`）、② 模型权重（`.pt`）、③ 实时模式下的抓包快照流（`127.0.0.1:17788` NDJSON；无抓包端时可用 `--replay` 离线回放）。
 
-从 [GitHub Releases](https://github.com/delightedMaster/seer-fight-lab/releases) 下载 `v7-r6-champions` 的两个模型文件，放置到默认自动发现路径：
+从 [GitHub Releases (`v7-r6-800`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800) 下载两个模型文件，放置到默认自动发现路径：
 
 ```text
 rl/checkpoints_v6_67p/sports/champion_6v6.pt   <- flywheel_r6_sports_bc_6v6.pt
