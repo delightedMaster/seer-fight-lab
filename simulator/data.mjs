@@ -8,7 +8,7 @@ const sibling = fileURLToPath(new URL('../../seer-data-lab/', import.meta.url));
 export function defaultDataRoot() {return process.env.SEER_DATA_DIR || (fs.existsSync(local) ? local : sibling);}
 export function loadSoulData(root = defaultDataRoot()) {
   const files = ['effectIcon', 'petEffectIcon'].map(n => path.join(root, 'client-decoded', n + '.json'));
-  if (!files.every(f => fs.existsSync(f))) return {version: SOUL_RULE_VERSION, available: false, definitions: [], reason: '魂印数据缺失，请连接 seer-data-lab'};
+  if (!files.every(f => fs.existsSync(f))) return {version: SOUL_RULE_VERSION, available: false, definitions: [], reason: '魂印数据缺失，请配置 ./data/ 或 SEER_DATA_DIR'};
   return buildSoulCatalog(JSON.parse(fs.readFileSync(files[0], 'utf8')).data.root.effect,
     JSON.parse(fs.readFileSync(files[1], 'utf8')).data.data);
 }

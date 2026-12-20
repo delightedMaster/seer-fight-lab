@@ -1,11 +1,12 @@
 # Seer Fight Lab — 赛尔号战斗仿真、博弈求解与强化学习对战实验室
 
-本项目面向赛尔号对战机制研究，构建了一套涵盖 **1v1 至 6v6 团队战斗引擎**、**同时行动博弈求解器（纳什均衡 / 多回合搜索 / SM-MCTS）**、**深度强化学习训练与 BP 决策框架（Entity Transformer V4 + MaskablePPO / PFSP / R-NaD）** 以及 **实时局势辅助悬浮窗** 的全离线对战仿真实验室。
+本项目面向赛尔号对战机制研究，构建了一套涵盖 **1v1 至 6v6 团队战斗引擎**、**同时行动博弈求解器（纳什均衡 / 多回合搜索 / SM-MCTS）**、**深度强化学习训练与 BP 决策框架（Entity Transformer + MaskablePPO / PFSP / R-NaD / MCTS 飞轮蒸馏）** 以及 **实时局势辅助悬浮窗** 的全离线对战仿真实验室。
 
 项目基于静态配置解码与机制时点核对，致力于还原赛尔号真实的红/粉/真伤结算、异常状态、装备/宝石/特性与精灵魂印体系，并在此基础上研究同时行动非完全信息博弈（Simultaneous-Move Imperfect-Information Game）下的出招、切宠、BP 与配装最优策略。
 
 > **引擎规则版本**：`base-lab-0.15` · **魂印规则版本**：`soul-rules-11`  
-> **精灵图鉴范围**：#1 – #5000（含 **45 只巅峰精锐池** 深度实装：37 只核心主力 + 8 只分层陪练池，**45/45 READY**）  
+> **巅峰精锐池**：**76 只**（38 只核心主力 [含 3 只 ban 位保留] + 38 只分层陪练，Batch 1–15；其中 **68 个**独立精灵插件 `simulator/spirits/`）  
+> **预训练模型**：最新双模式冠军权重 **V7 R6**（`sports` + `wild`）已发布至 [GitHub Releases](https://github.com/delightedMaster/seer-fight-lab/releases)  
 > **运行环境**：战斗引擎与 Web 实验室仅需 **Node.js 18+**（零 npm 外部依赖）；强化学习与实时辅助模块使用 **Python 3.11+（`uv` / PyTorch / ONNX Runtime）**。
 
 ---
@@ -15,10 +16,12 @@
 - [最新进展](#最新进展)
 - [核心能力一览](#核心能力一览)
 - [界面预览](#界面预览)
+- [外部前置依赖](#外部前置依赖)
 - [快速上手](#快速上手)
-  - [1. 零外部数据运行离线单测](#1-零外部数据运行离线单测)
-  - [2. 启动本地 Web 战斗实验室](#2-启动本地-web-战斗实验室)
-  - [3. 运行强化学习训练、BP 推荐与实时悬浮窗](#3-运行强化学习训练bp-推荐与实时悬浮窗)
+  - [1. 准备本地数据目录](#1-准备本地数据目录)
+  - [2. 启动本地 Web 战斗实验室与运行测试](#2-启动本地-web-战斗实验室与运行测试)
+  - [3. 运行强化学习训练与 BP 推荐](#3-运行强化学习训练与-bp-推荐)
+  - [4. 启动实时 AI 悬浮窗](#4-启动实时-ai-悬浮窗)
 - [项目结构导览](#项目结构导览)
 - [战斗引擎与核心机制](#战斗引擎与核心机制)
 - [博弈求解与强化学习架构](#博弈求解与强化学习架构)
@@ -31,16 +34,14 @@
 
 ## 最新进展
 
-- **核心主力 + 陪练对手分层架构（45/45 READY）**：
-  - 在原有 **37 只 Core 核心主力训练池** 基础上，新增 **8 只 Sparring 分层陪练精灵池**（支持 `--pool-mode core_vs_sparring` 非对称陪练注入与独立陪练评测）：
-    - **Batch 8**：`#4947 不灭战魂·盖亚`、`#4661 无为觉者`
-    - **Batch 9**：`#4599 灵巢之主·索杰德尔`、`#3414 混沌魔君索伦森`（含专属全能刻印 `40988`）、`#3613 芳馨·茉蕊儿（觉醒）`、`#4421 赤胆游龙·赵云`、`#4354 狂沙之主·萨特（进阶）`（恒定奇数体刷法）、`#4554 圣谕邪魇`
-  - 全部 8 只陪练精灵均完成**魂印精确判定节点**、**核心 4+1 配招效果**以及**固定最强刷法 / 性格 / 刻印 / 特性 / 三伤抗与主副控抗**固化配置。
-- **迷雾观测对齐与 V5 双池训练管线（`rl/`）**：
-  - 历史特征扩展至 `HISTORY_DIM = 20`（新增己方/敌方技能失效与未命中观测通道），并在 `live` 迷雾模式中严格屏蔽实机协议不可见的回合光环（仅保留免疫异常状态），消除训练与实机部署的特征偏移。
-  - 新增双池协同训练与评测管线（`run_c70_v5_dualpool_pipeline.ps1`）、OOV 1-ply 模拟器重排与悬浮窗实时 BP 建议。
-- **实机时点校准与全量回归通过**：
-  - 校准了 `1005`（吃月亮按已损体力封顶）、`2067`（净世新生 3 回合 100% 闪避与自然到期满血满 PP 复苏）等实机细节，并将原 92 个平铺测试文件按领域归档合并为 `simulator/tests/{core,effects,souls,meta}/` 下 **33 个模块化测试套件**（+ `rl/bridge.test.mjs` 共 34 份），全量 **1,000 项 JS 用例** 与 **33 项 Python RL 单测** 100% 通过。
+- **76 只巅峰精锐池与插件化内核（Batch 1–15）**：
+  - `simulator/meta-top20.json` 与 `simulator/spirit-loadouts.json` 覆盖 **76 只巅峰精灵**（38 只核心位 + 38 只陪练池，支持 `core_vs_sparring` 非对称陪练注入及竞技限 2/限 3、ban 跳过与 3311/13311 互斥）。
+  - 持续推进精灵机制插件化架构，当前 `simulator/spirits/` 已迁移 **68 个独立插件**，并同步至 **2026.11.6–12.4 官方补丁**；最新机制缺口审计 **Wave D** 已关闭 `205/243` 个记录项（P1 达 `151/154`）。
+- **RL 观测编码升级与 V7 R6 双冠军发布（`rl/`）**：
+  - 观测编码器 `rl/encoder.mjs` 已扩展至 `GLOBAL_DIM = 46` / `FIGHTER_DIM = 171`（完整编码 39 类建模异常状态）/ `ACTION_DIM = 34` / `HISTORY_DIM = 20`，并对齐 49 回合上限；`capture_translator.py` 支持向后兼容旧维度权重自动切片。
+  - 新增 `sports`（竞技）与 `wild`（狂野）双模式独立模型热切换、在线树搜索预设（默认 `mcts_fast`），并通过自博弈飞轮蒸馏产生最新 **V7 R6** 冠军权重（详见 [Releases](https://github.com/delightedMaster/seer-fight-lab/releases)）。
+- **模块化测试体系**：
+  - 测试套件位于 `simulator/tests/{core,effects,souls,meta,spirits}/`（共 **49 个** JS 测试文件 + `rl/bridge.test.mjs`，外加 `rl/` 下 **4 个** Python 单测文件）。
 
 ---
 
@@ -49,21 +50,21 @@
 1. **高精度 1v1 – 6v6 战斗模拟引擎（`simulator/`）**
    - **同时行动回合状态机**：支持 1v1 单挑与 3v3 / 6v6 团队切宠（主动换人、阵亡强切、首发判定、先制/必先梯度、同速随机与挑战者同节点顺序）。
    - **分层伤害与防御管线**：严格分离**红伤**（攻击伤害）、**粉伤**（固伤/百分比伤害）与**真实伤害**，配备独立护盾（`shield`）、护罩（`barrier`）、免疫、减伤、暴击抗性、分步取整与多段判定。
-   - **完整养成与装备模块**：内置 3 套巅峰战甲（皇御神临战甲 / 晨曦之星战甲 / 影翼裁决）、3 种称号（神话 / 星光之旅 / 星光铸就者）、目镜（漫游者-AH）、全 **36 系技能宝石**、S 级技能石、8 种主流特性与抗性刷法体系。
-   - **可组合魂印与副作用系统**：基于 AST 原语与谓词编译魂印与条件技能效果；全图鉴 31,716 项独立技能完成审计（**25,021 项严格支持**），魂印已支持 **113+ 只精灵 / 156+ 个变体**，并对 **45 只巅峰精锐精灵**（37 只核心主力含 `#13311` 圣光灵神 SP 双形态互斥 + 8 只 Batch 8–9 陪练池）完成深度实装（`45/45 READY`）。
+   - **完整养成与装备模块**：内置巅峰战甲、称号、目镜、全 36 系技能宝石、S 级技能石、主流特性与抗性刷法体系。
+   - **插件化精灵与可组合魂印系统**：`RuleCenter` + 单文件精灵插件（`simulator/spirits/`，当前 68 个）结合 AST 原语与谓词编译魂印及条件技能效果。
 
 2. **经典博弈论求解与搜索规划（`simulator/strategy*.mjs`）**
    - **同时行动纳什均衡求解**：基于平均遗憾匹配（Average Regret Matching）求解混合策略纳什均衡，输出各技能/药品的推荐概率与抗反制下界。
-   - **多回合前向搜索规划器 & SM-MCTS**：结合闭式期望转移、剪枝搜索与同时行动蒙特卡洛树搜索（Simultaneous-Move MCTS），并支持一键自动对战、关键变招分支提取与固定种子 Monte Carlo 置信区间评估。
+   - **多回合前向搜索规划器 & SM-MCTS**：结合闭式期望转移、剪枝搜索与同时行动蒙特卡洛树搜索（Simultaneous-Move MCTS），支持一键自动对战与固定种子 Monte Carlo 置信区间评估。
 
 3. **深度强化学习、BP 优化与配置演化（`rl/`）**
-   - **Entity Transformer V4/V5 架构**：支持 `global [34]` + `fighters [2K, 122]` + `actions [7+K, 34]` + `H=6 × 20` 回合历史记忆、槽位绑定切宠、Core vs Sparring 分层陪练注入与严格对齐实机协议的迷雾视角观测（`live-memory.mjs`）。
-   - **完整训练闭环**：支持 2-ply 博弈教师（`teacher.mjs`）→ 行为克隆（BC）→ DAgger → MaskablePPO（永久 PFSP 联赛池 + R-NaD 移动 KL + 双缓冲异步评测），详见 [rl/README.md](rl/README.md)。
-   - **巅峰 12-Ban-3-Pick-6 背包与 BP 推荐**：支持竞技（限 2 ≤ 2、限 3 ≤ 3）/ 狂野模式下的 12 宠背包演化优化、Ban-3 / Pick-6 / 首发纳什求解，以及内层策略与外层套装/称号/刷法/抗性的双层协同演化（`evolve_builds.py`、`screen_gems_1v1.mjs`）。
+   - **Entity Transformer 架构**：支持 `global [46]` + `fighters [2K, 171]` + `actions [7+K, 34]` + `H=6 × 20` 回合历史记忆、槽位绑定切宠、Core vs Sparring 分层陪练注入与严格对齐实机协议的迷雾视角观测（`live-memory.mjs`）。
+   - **完整训练闭环**：支持 2-ply 博弈教师（`teacher.mjs`）→ BC → DAgger → MaskablePPO（永久 PFSP 联赛池 + R-NaD 移动 KL）→ 在线 MCTS 飞轮蒸馏，详见 [rl/README.md](rl/README.md)。
+   - **巅峰 12-Ban-3-Pick-6 背包与 BP 推荐**：支持竞技（限 2 ≤ 2、限 3 ≤ 3）/ 狂野模式下的 12 宠背包演化优化、Ban-3 / Pick-6 / 首发纳什求解，以及配置双层协同演化。
 
-4. **低延迟 ONNX 实时军师与辅助悬浮窗（`rl/advise.py`、`rl/overlay_advisor.py`）**
-   - 支持导出 ONNX 模型并在 CPU 上完成毫秒级出招/切宠推荐与胜率估计。
-   - 提供 Windows 置顶不抢焦点的实时辅助悬浮窗（`启动AI悬浮窗.cmd`），消费本地战局快照流，显示推荐招式、换人建议、敌方抗性与回合状态（默认只读展示，支持可选的本地点击辅助）。
+4. **低延迟实时军师与辅助悬浮窗（`rl/advise.py`、`rl/overlay_advisor.py`）**
+   - 支持 `.pt` / ONNX 双模式（`sports` + `wild`）推理，并可叠加 `mcts_fast` 在线树搜索与 OOV 1-ply 重排。
+   - 提供 Windows 置顶不抢焦点的实时辅助悬浮窗（`启动AI悬浮窗.cmd`），消费本地 `127.0.0.1:17788` NDJSON 战局快照流，显示推荐招式、换人建议、敌方抗性与回合状态（默认只读展示，支持可选的本地点击辅助）。
 
 ---
 
@@ -75,42 +76,71 @@
 
 ---
 
+## 外部前置依赖
+
+由于版权与职责边界，本公开仓库**不包含**以下三类外部内容：
+
+| 依赖项 | 是否必需 | 说明 |
+|---|---|---|
+| **本地解码数据目录** | 绝大多数功能必需 | Web 实验室、RL 训练/桥接、悬浮窗及审计脚本均需要兼容 `client-decoded/*.json` 格式的数据（见下文目录约定）；仅少数合成数据核心单测可脱离数据运行。 |
+| **预训练模型权重（`.pt` / `.onnx`）** | 悬浮窗 / 推理必需 | 仓库源码不含权重文件，但已将最新 **V7 R6** 双模式冠军模型发布到 [GitHub Releases](https://github.com/delightedMaster/seer-fight-lab/releases)，下载即用。 |
+| **实时战局抓包流** | 仅悬浮窗实时模式必需 | `overlay_advisor.py` 默认连接 `127.0.0.1:17788` 读取 NDJSON 战局快照流；抓包端不属于本公开仓库，需自行提供（离线回放可直接用 `--replay battle_*.json`）。 |
+
+---
+
 ## 快速上手
 
-### 1. 零外部数据运行离线单测
+### 1. 准备本地数据目录
 
-本公开仓库**不包含**任何游戏客户端解包数据文件。无需准备外部数据，克隆后即可直接运行轻量单元测试套件（32 个模块化测试套件）与 Python 单测：
+数据加载器 [simulator/data.mjs](simulator/data.mjs) 按以下优先级自动查找数据目录（**文件夹名可任意，无需改名**）：
 
-```bash
-# 运行不依赖外部完整客户端数据的核心单元测试（Node.js 18+）
-npm run test:unit
+1. 环境变量 `SEER_DATA_DIR`（推荐）
+2. 仓库根目录下的 `./data/`
+3. 同级目录 `../seer-data-lab/`（仅作本地默认回退）
 
-# 运行策略求解器性能基准
-npm run bench
+目录中需要包含以下 JSON 结构（`data` 根节点与客户端解码表保持一致）：
+
+```text
+<SEER_DATA_DIR>/
+├── client-decoded/
+│   ├── monsters.json          # 必需
+│   ├── moves.json             # 必需
+│   ├── skillTypes.json        # 必需
+│   ├── typesRelation.json     # 必需
+│   ├── skill_effect.json      # 必需
+│   ├── effectIcon.json        # 必需（魂印目录）
+│   ├── petEffectIcon.json     # 必需（魂印绑定）
+│   ├── gems.json              # 可选（宝石与配招指南）
+│   └── awakendetail.json      # 可选（觉醒详情）
+└── mw-effects/
+    └── supplemental-effects.json  # 可选（补充副作用）
 ```
 
-### 2. 启动本地 Web 战斗实验室
+> 说明：公开仓库如 `resource/` + `version.json` 形式的原始 H5 JSON 不能直接挂载，需先转换为上述 `client-decoded/*.json` 结构。
 
-完整图鉴检索（#1–#5000）与全量数据审计需要配套的本地解码数据目录（默认读取仓库根目录下 `./data/` 或同级目录 `../seer-data-lab/`，也可通过环境变量 `SEER_DATA_DIR` 指定路径）：
+### 2. 启动本地 Web 战斗实验室与运行测试
 
 ```bash
 # 启动本地零依赖 HTTP 服务（默认 http://127.0.0.1:4173）
+# 若数据不在 ./data/，可先设置 SEER_DATA_DIR
 npm start
-```
 
-Windows 用户也可直接双击根目录下的 [`启动战斗模拟器.cmd`](启动战斗模拟器.cmd)。
-
-```bash
-# 接入本地数据后，可运行全量测试与覆盖率审计
+# 运行核心与领域测试 / 全量回归 / 审计
+npm run test:unit
 npm test
+npm run bench
 npm run audit
 npm run audit:souls
 npm run audit:meta
 ```
 
-### 3. 运行强化学习训练、BP 推荐与实时悬浮窗
+Windows 用户也可直接双击根目录下的 [`启动战斗模拟器.cmd`](启动战斗模拟器.cmd)。
 
-RL 与推理模块使用 `uv` 管理 Python 3.11+ 环境（详细参数与完整训练流水线见 [rl/README.md](rl/README.md)）：
+> 若**未准备 `data/`**，仅部分使用合成数据的单测可独立运行（如 `node --test simulator/tests/core/battle-mechanics.test.mjs simulator/tests/core/strategy.test.mjs`）；`npm run test:unit` 中的部分测试（如 `builds-moves`、`kernel-rules-events`、`souls-core`、`static-audit` 等）以及 `rl/bridge.test.mjs` 均会读取 `loadData()`。
+
+### 3. 运行强化学习训练与 BP 推荐
+
+RL 与推理模块使用 `uv` 管理 Python 3.11+ 环境（详细参数与训练流水线见 [rl/README.md](rl/README.md)）：
 
 ```bash
 cd rl
@@ -127,7 +157,33 @@ uv run python recommend_bag.py --mode bp --my-bag "..." --opp-bag "..."
 uv run python advise.py --onnx checkpoints/policy_6v6.onnx --a "..." --b "..."
 ```
 
-Windows 下启动实时 AI 悬浮窗可直接运行根目录 [`启动AI悬浮窗.cmd`](启动AI悬浮窗.cmd)（默认连接本地 `127.0.0.1:17788` 快照流）。
+### 4. 启动实时 AI 悬浮窗
+
+悬浮窗**需要同时具备**：① 本地数据目录（`./data/` 或 `SEER_DATA_DIR`）、② 模型权重（`.pt`）、③ 实时模式下的抓包快照流（`127.0.0.1:17788` NDJSON；无抓包端时可用 `--replay` 离线回放）。
+
+从 [GitHub Releases](https://github.com/delightedMaster/seer-fight-lab/releases) 下载 `v7-r6-champions` 的两个模型文件，放置到默认自动发现路径：
+
+```text
+rl/checkpoints_v6_67p/sports/champion_6v6.pt   <- flywheel_r6_sports_bc_6v6.pt
+rl/checkpoints_v6_67p/wild/champion_6v6.pt     <- flywheel_r6_wild_bc_6v6.pt
+```
+
+或者通过参数显式指定任意路径：
+
+```bash
+cd rl
+# 实时模式（连接本地抓包快照流 127.0.0.1:17788）
+uv run python overlay_advisor.py \
+  --ckpt path/to/flywheel_r6_sports_bc_6v6.pt \
+  --wild-ckpt path/to/flywheel_r6_wild_bc_6v6.pt
+
+# 离线回放验证（无需抓包端）
+uv run python overlay_advisor.py \
+  --ckpt path/to/flywheel_r6_sports_bc_6v6.pt \
+  --replay path/to/battle_*.json
+```
+
+Windows 下放好默认路径后，可直接双击根目录 [`启动AI悬浮窗.cmd`](启动AI悬浮窗.cmd)。
 
 ---
 
@@ -137,38 +193,39 @@ Windows 下启动实时 AI 悬浮窗可直接运行根目录 [`启动AI悬浮窗
 seer-fight-lab/
 ├── simulator/                  # 核心战斗引擎、经典博弈求解器与 Web 界面（零 npm 依赖）
 │   ├── engine.mjs              # 1v1–6v6 同时行动回合状态机与结算主流程
+│   ├── observed-engine.mjs     # 观测态回放引擎（供实时翻译与在线搜索复用）
 │   ├── damage-pipeline.mjs     # 分层红/粉/真伤管线、护盾/护罩、暴击与取整
-│   ├── statuses.mjs            # 49 类客户端异常状态目录与核心状态机
+│   ├── statuses.mjs            # 异常状态目录与核心状态机
 │   ├── resistance.mjs          # 伤害/暴击/异常抗性计算
 │   ├── stat-presets.mjs        # 种族值、性格、刻印、特化刷法与面板生成
 │   ├── default-moves.mjs       # 智能 4+1 配招自动预选算法
-│   ├── catalog.mjs / data.mjs  # 图鉴检索与本地数据加载器（支持 SEER_DATA_DIR）
-│   ├── meta-top20.json         # 75 只巅峰精锐池（38 核心 + 37 陪练）名录、限池与互斥组定义
-│   ├── spirit-loadouts.json    # 75 只巅峰精灵默认配置单一事实来源（4+1 配招/技能石/刷法/宝石/特性/抗性/建议）
+│   ├── catalog.mjs / data.mjs  # 图鉴检索与本地数据加载器（支持 SEER_DATA_DIR / ./data/）
+│   ├── meta-top20.json         # 76 只巅峰精锐池（38 核心 + 38 陪练）名录、限池与互斥组定义
+│   ├── spirit-loadouts.json    # 76 只巅峰精灵默认配置单一事实来源
+│   ├── spirits/                # 68 个单文件精灵机制插件
 │   ├── equipment/              # 套装、称号、目镜、36 系技能宝石、技能石、特性
-│   ├── effects/                # 技能副作用注册表、条件分支与 Meta Batch 1–9 实现
+│   ├── effects/                # 技能副作用注册表、条件分支与 Meta Batch 实现
 │   ├── traits/                 # 专属特性底层原语、谓词与状态操作器
 │   ├── souls/                  # 精灵魂印语法编译器与版本目录（soul-rules-11）
-│   ├── strategy.mjs            # 单回合收益矩阵与 Regret Matching 纳什均衡求解
-│   ├── strategy-search.mjs     # 多回合期望状态搜索规划器
-│   ├── strategy-mcts.mjs       # 同时行动蒙特卡洛树搜索（SM-MCTS）
+│   ├── strategy*.mjs           # 纳什均衡求解、多回合期望搜索与 SM-MCTS
 │   ├── autoplay.mjs            # 自动对战主线推进与 Monte Carlo 变招分析
 │   ├── server.mjs / index.html / app.mjs  # 本地 Web 实验室前端与 HTTP 服务
-│   └── tests/                  # 按领域归档的 33 份自动化测试套件（core / effects / souls / meta）
+│   └── tests/                  # 49 个自动化测试文件（core / effects / souls / meta / spirits）
 ├── rl/                         # 强化学习、BP/配队推荐、配置演化与实时辅助（Python + Node 桥接）
-│   ├── README.md               # RL 架构、V4 特征维度与完整训练指南
-│   ├── bridge.mjs / encoder.mjs / live-memory.mjs  # 向量化无头桥接、V4/V5 编码与迷雾记忆
-│   ├── roster.mjs / builds.mjs / teacher.mjs       # 75 宠词表（38 核心 + 37 陪练）、读取默认配置与 2-ply 博弈教师
+│   ├── README.md               # RL 架构、特征维度、Release 模型与完整训练指南
+│   ├── bridge.mjs / encoder.mjs / live-memory.mjs  # 向量化桥接、观测编码与迷雾记忆
+│   ├── roster.mjs / builds.mjs / teacher.mjs       # 76 宠词表、默认配置与 2-ply 博弈教师
 │   ├── env.py / model.py / train.py / train_bc.py  # SeerVecEnv、Entity Transformer 与 PPO/BC 训练
-│   ├── collect_teacher_data.py / collect_dagger_data.py  # 蒸馏与 DAgger 数据采集
+│   ├── online_search.mjs / online_mcts.mjs / search_engine.py  # 在线前向搜索与 SM-MCTS
+│   ├── collect_teacher_data.py / collect_dagger_data.py / collect_alpha_flywheel.py  # 数据采集与飞轮
 │   ├── bp_engine.py / recommend_team.py / recommend_bag.py  # 6v6/3v3 选人、BP 与 12 宠背包优化
 │   ├── evolve_builds.py / screen_gems_1v1.mjs      # 套装/称号/抗性/宝石双层协同演化
-│   ├── advise.py / capture_translator.py / translate.mjs / overlay_advisor.py  # 实时推理与悬浮窗
-│   └── eval*.py / benchmark_4way.py / test_*.py    # 里程碑评测、四方循环赛与 Python 单测
-├── docs/                       # 机制参考手册、设计文档、逆向笔记与覆盖审计 JSON
+│   ├── advisor_config.py / capture_translator.py / translate.mjs / overlay_advisor.py  # 实时推理与悬浮窗
+│   └── advise.py / eval*.py / benchmark_4way.py / test_*.py  # 推理、评测与 Python 单测
+├── docs/                       # 机制参考手册、设计文档、逆向笔记与覆盖审计
 │   ├── README.md               # 文档总目录导航
-│   ├── moveset-guide.md        # 75 只巅峰精灵配招与养成速查（自动生成）
-│   ├── mechanics-reference/    # 时点一览、11 篇术语详解、套装与 75 只精灵时点文档
+│   ├── moveset-guide.md        # 76 只巅峰精灵配招与养成速查（自动生成）
+│   ├── mechanics-reference/    # 时点一览、术语详解、套装与精灵时点文档
 │   ├── design/                 # 精灵接入、测试规范与规则设计文档
 │   ├── research/               # 战斗机制核对与社区项目对比调研
 │   └── screenshots/            # 模拟器界面预览截图
@@ -185,8 +242,8 @@ seer-fight-lab/
 ### 对局模式与基本规则
 
 - **1v1 单挑模式**：双方同时提交行动（4 普通技能 + 1 第五技能 + 体力药/PP 药），按先制/必先梯度与最终速度决定先后手；默认上限 10 回合，超时存活或同归于尽判平。
-- **3v3 / 6v6 团队模式**：支持主动换人（高优先级结算）、击倒后强制切宠阶段（`switch` 阶段独立于常规战斗回合）、场下联动魂印/装备、防双死机制与竞技/狂野限用规则（如竞技模式限 2 ≤ 2、限 3 ≤ 3）。
-- **完整装备与养成**：支持 100 级个体 31、性格修正、圣战刻印与特化压防/卡血线配置、3 套巅峰战甲、3 种称号、目镜、全 36 系技能宝石、S 级技能石、精灵特性及 6 维控制抗性。
+- **3v3 / 6v6 团队模式**：支持主动换人（高优先级结算）、击倒后强制切宠阶段（`switch` 阶段独立于常规战斗回合）、场下联动魂印/装备、防双死机制与竞技/狂野限用规则（如竞技模式限 2 ≤ 2、限 3 ≤ 3，并跳过 ban 位）。
+- **完整装备与养成**：支持 100 级个体 31、性格修正、圣战刻印与特化压防/卡血线配置、巅峰战甲、称号、目镜、全 36 系技能宝石、S 级技能石、精灵特性及 6 维控制抗性。
 
 ### 分层伤害与防御结算管线
 
@@ -225,33 +282,33 @@ flowchart TD
 | **单回合矩阵纳什求解** | [simulator/strategy.mjs](simulator/strategy.mjs) | 1v1 单回合混合策略均衡与反制下界 |
 | **多回合期望搜索 / SM-MCTS** | [simulator/strategy-search.mjs](simulator/strategy-search.mjs)、[simulator/strategy-mcts.mjs](simulator/strategy-mcts.mjs) | 1v1 深度主线规划、变招分支分析 |
 | **2-ply 巅峰博弈教师** | [rl/teacher.mjs](rl/teacher.mjs) | 6v6 团队战术基准与蒸馏数据源 |
-| **Entity Transformer V4 + PPO** | [rl/model.py](rl/model.py)、[rl/train.py](rl/train.py) | 1v1–6v6 迷雾实战决策、PFSP 联赛自博弈与毫秒级 ONNX 推理 |
+| **Entity Transformer + PPO / 飞轮蒸馏** | [rl/model.py](rl/model.py)、[rl/train.py](rl/train.py)、[rl/online_mcts.mjs](rl/online_mcts.mjs) | 1v1–6v6 迷雾实战决策、PFSP 联赛自博弈与在线搜索增强 |
 | **BP 与配置协同演化** | [rl/recommend_bag.py](rl/recommend_bag.py)、[rl/evolve_builds.py](rl/evolve_builds.py) | 12-Ban-3-Pick-6 阵容优化、首发选择与套装/抗性演化 |
 
-关于神经网络特征维度、V4 历史记忆、训练脚本与评测基准，请参阅 **[rl/README.md](rl/README.md)**。
+关于神经网络特征维度、Release 模型评测指标、训练脚本与悬浮窗依赖，请参阅 **[rl/README.md](rl/README.md)**。
 
 ---
 
 ## 自动化测试与覆盖审计
 
-| 命令 | 说明 | 当前规模 / 状态 |
+| 命令 | 说明 | 当前规模 |
 |---|---|---|
-| `npm run test:unit` | 脱离外部完整数据依赖的核心单元测试（推荐开源环境直接运行） | **32 个模块化测试套件 / 968 项用例全通过**（覆盖 core / effects / souls / meta / RL 桥接） |
-| `npm test` | 依赖本地完整客户端数据的全量回归测试 | **34 个模块化测试套件 / 1,000 项用例全通过** |
-| `npm run audit` | 全图鉴技能覆盖审计（`#1–#2999` 与 `#3000–#5000`） | 31,716 独立技能审计，**25,021 项严格支持**（`1–2999` 达 92.3%） |
-| `npm run audit:souls` | 全图鉴魂印匹配与覆盖统计 | **113+ 只精灵 / 156+ 个已支持变体** |
-| `npm run audit:meta` | 巅峰精锐池（37 核心 + 8 陪练 = 45 只）技能与魂印完整性核查 | **45/45 READY**（Batch 1–9 深度覆盖） |
+| `npm run test:unit` | 核心 / 副作用 / 魂印 / Meta / RL 桥接测试集合 | **22 个测试文件**（含部分调用 `loadData()` 的测试） |
+| `npm test` | 全量回归测试（含 24 个单精灵专项套件） | **50 个测试文件**（49 个 `simulator/tests/` + `rl/bridge.test.mjs`） |
+| `npm run audit` | 全图鉴技能覆盖审计（依赖本地 `data/`） | 按当前挂载的 `client-decoded/` 版本实时统计 |
+| `npm run audit:souls` | 全图鉴魂印匹配与覆盖统计（依赖本地 `data/`） | 按当前挂载的 `effectIcon` / `petEffectIcon` 统计 |
+| `npm run audit:meta` | 巅峰精锐池（76 只）技能与魂印完整性核查（依赖本地 `data/`） | Batch 1–15 深度覆盖 |
 | `npm run bench` | 策略求解器矩阵与多回合搜索性能基准 | 正常运行 |
-| `python -m unittest discover -s rl -p "test_*.py"` | RL 编码、BP 引擎、配置演化、翻译器与 V4/V5 训练单测 | **6 个 Python 测试套件 / 33 项用例通过** |
+| `python -m unittest discover -s rl -p "test_*.py"` | RL 编码、BP 引擎、配置演化与翻译器单测 | **4 个 Python 测试文件** |
 
 ---
 
 ## 文档索引
 
 - **[文档总目录 (docs/README.md)](docs/README.md)** — 全仓库文档分类导航
-- **[强化学习与实时决策指南 (rl/README.md)](rl/README.md)** — V4 特征、训练流水线、BP 推荐与 ONNX 推理
-- **[75 只巅峰精灵配招与养成速查（自动生成）(docs/moveset-guide.md)](docs/moveset-guide.md)** — 默认配置与人工建议统一源 `simulator/spirit-loadouts.json`（4+1 配招/技能石/刷法/宝石/特性/抗性/建议）
-- **[战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md)** — 回合时点一览、11 篇术语详解、套装与 75 只精灵时点文档
+- **[强化学习与实时决策指南 (rl/README.md)](rl/README.md)** — 最新特征维度、V7 R6 Release 模型、训练流水线与悬浮窗前置依赖
+- **[巅峰精灵配招与养成速查（自动生成）(docs/moveset-guide.md)](docs/moveset-guide.md)** — 单一事实来源 `simulator/spirit-loadouts.json`
+- **[战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md)** — 回合时点一览、术语详解、套装与精灵时点文档
 - **架构与设计**：[新精灵接入指南](docs/design/adding-new-spirit.md) · [测试规范](docs/design/testing-policy.md) · [回合类绑定](docs/design/round-binding.md) · [异常状态目录](docs/design/status-catalog.md)
 - **逆向与调研**：[战斗机制核对](docs/research/battle-mechanism-findings.md) · [社区项目对比](docs/research/community-projects-survey.md)
 
