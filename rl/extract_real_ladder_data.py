@@ -455,8 +455,19 @@ def main() -> None:
 
             turns = battle.get("turns") or []
             nt = len(turns)
+            summary_mode = None
+            summary_path = bf.parent.parent / "summary.json"
+            if summary_path.exists():
+                try:
+                    summary_mode = json.loads(summary_path.read_text(encoding="utf-8")).get("mode")
+                except Exception:
+                    summary_mode = None
             has_ban = bool((set(p_raw) | set(e_raw)) & ban_ids)
-            rmode = "wild" if has_ban else "sports"
+            has_sports_illegal = (
+                (not _is_legal_sports_ids(p_raw, ready, excl))
+                or (not _is_legal_sports_ids(e_raw, ready, excl))
+            )
+            rmode = "wild" if (summary_mode == "wild" or has_ban or has_sports_illegal) else "sports"
 
             # Deduplicate identical captures
             sig = (battle.get("battle_id"), battle.get("started_at"), nt, tuple(p_raw), tuple(e_raw))

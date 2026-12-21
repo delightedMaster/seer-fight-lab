@@ -22,8 +22,9 @@ def resolve_finalists(
     top_k: int,
     exclude: set[str] | None = None,
     extra_ckpts: list[str] | None = None,
+    ppo_dir_name: str = "r5_ppo",
 ):
-    ppo = FLYWHEEL_ROOT / "r5_ppo" / rule_mode
+    ppo = FLYWHEEL_ROOT / ppo_dir_name / rule_mode
     known = {
         "R4": FLYWHEEL_ROOT / f"{rule_mode}_r4" / f"flywheel_r4_{rule_mode}_bc_6v6.pt",
         "R5": FLYWHEEL_ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
@@ -67,6 +68,7 @@ def main():
     p.add_argument("--from-milestones", type=str, default=None, help="Path to milestones JSON to pick top-k PPO finalists")
     p.add_argument("--exclude", type=str, default="R4,R5", help="Comma-separated anchors to exclude when picking from milestones")
     p.add_argument("--extra-ckpt", action="append", default=[], help="Extra candidate NAME=PATH (repeatable)")
+    p.add_argument("--ppo-dir", type=str, default="r5_ppo", help="Subdir under checkpoints_v7_flywheel for PPO checkpoints")
     p.add_argument("--tag", type=str, default="", help="Optional output filename tag (e.g. 400)")
     p.add_argument("--out", type=str, default="", help="Optional explicit output JSON path")
     p.add_argument("--top-k", type=int, default=2)
@@ -90,6 +92,7 @@ def main():
         args.top_k,
         exclude=exclude,
         extra_ckpts=args.extra_ckpt,
+        ppo_dir_name=args.ppo_dir,
     )
 
     with SeerVecEnv(

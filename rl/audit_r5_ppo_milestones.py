@@ -27,8 +27,9 @@ def candidate_paths(
     anchors: list[str] | None = None,
     include_best: bool = False,
     extra_ckpts: list[str] | None = None,
+    ppo_dir_name: str = "r5_ppo",
 ):
-    ppo = ROOT / "r5_ppo" / rule_mode
+    ppo = ROOT / ppo_dir_name / rule_mode
     known_anchors = {
         "R4": ROOT / f"{rule_mode}_r4" / f"flywheel_r4_{rule_mode}_bc_6v6.pt",
         "R5": ROOT / f"{rule_mode}_r5" / f"flywheel_r5_{rule_mode}_bc_6v6.pt",
@@ -60,6 +61,7 @@ def main():
     p.add_argument("--milestones", type=str, default="50,100,150,200", help="Comma-separated update milestones")
     p.add_argument("--anchors", type=str, default="R4,R5", help="Comma-separated anchors (R4,R5,u200,e200,champ)")
     p.add_argument("--extra-ckpt", action="append", default=[], help="Extra candidate NAME=PATH (repeatable)")
+    p.add_argument("--ppo-dir", type=str, default="r5_ppo", help="Subdir under checkpoints_v7_flywheel for PPO checkpoints")
     p.add_argument("--include-best", action="store_true")
     p.add_argument("--tag", type=str, default="", help="Optional output filename tag (e.g. 400)")
     p.add_argument("--out", type=str, default="", help="Optional explicit output JSON path")
@@ -82,6 +84,7 @@ def main():
         anchors=anchors,
         include_best=args.include_best,
         extra_ckpts=args.extra_ckpt,
+        ppo_dir_name=args.ppo_dir,
     )
     for name, path in paths.items():
         if not path.exists():
