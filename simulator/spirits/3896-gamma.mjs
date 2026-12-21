@@ -11,6 +11,7 @@
  *   - RuleCenter channels:
  *       `BLOCKS_STAT_DOWN`      -> `(battle?.boss ?? 0) === 0 && hasGammaCritGuard(fighter)`
  *       `INTERCEPT_CRIT_GUARD`  -> 拦截首次致命一击并消耗 `gamma:critGuard`
+ *       `NON_RED_SOUL_SURVIVE`  -> 超频状态受到非红伤致死（固伤/粉伤/真伤/吸体）时同样进入 `surviveLethal` 留 1 血解异常
  *       `ON_SKILL_USED_FINALLY` -> 3896 攻击技结束发射 `afterAttackAttempt`
  *   - Exclusive skill SideEffects ONLY (4): `1474, 1242, 1470, 1784`
  *     (shared SEs `1767, 1164, 852, 191, 849, 946, 532, 1322, 843, 781`
@@ -77,6 +78,16 @@ export const gamma3896 = defineSpirit({
         if (!critSuppressed) consumeGammaCritGuard(target, log, random);
         return { op: 'gammaCritGuard' };
       },
+    },
+    [RULE_CHANNELS.NON_RED_SOUL_SURVIVE]: {
+      priority: 10,
+      fn: ({ fighter, amount, hpBefore, state }) => Boolean(
+        (state?.boss ?? 0) === 0
+        && fighter?.monsterId === GAMMA_ID
+        && fighter.traits?.length > 0
+        && hasOverclock(fighter)
+        && amount >= hpBefore
+      ),
     },
     [RULE_CHANNELS.ON_SKILL_USED_FINALLY]: {
       priority: 10,

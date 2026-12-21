@@ -830,7 +830,23 @@ export function createObservedEngine(deps) {
             crit: Boolean(act.crit),
             movedFirst: foeMovedFirst,
           });
-          resolveObservedZeroDamageBlock(target, self, { state, crit: Boolean(act.crit), log: noopLog, ctx: blkCtx });
+          const ignoreAttackImmune = effects.some(e => e.id === 699)
+            || (self.effects || []).some(e => !e.delay && e.spec?.op === 'ignoreAttackImmune');
+          const endSnapStatuses = evidenceEndSnaps?.[foeIdx]?.statuses;
+          const allowCritGuard = !(
+            target.traitState?.['gamma:critGuard']?.a === 1
+            && Array.isArray(endSnapStatuses)
+            && !endSnapStatuses.some(st => Number(st.id) === 26)
+          );
+          resolveObservedZeroDamageBlock(target, self, {
+            state,
+            crit: Boolean(act.crit),
+            allowCritGuard,
+            ignoreAttackImmune,
+            log: noopLog,
+            random: OBSERVED_DET_RAND,
+            ctx: blkCtx,
+          });
         }
       }
       // (hit triggers run after afterAttack to match Seer ordering for 1322 vs 1232/2459)
