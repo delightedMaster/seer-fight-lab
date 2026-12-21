@@ -131,15 +131,15 @@ function applyWhiteScaleDisappearStrip(self, foe, ctx) {
 }
 
 /** 武心婵 (effectDes:215): 离场清除白色龙鳞时，触发消除对手回合类效果、能力提升及护盾护罩。 */
-export function clearWuxinWhiteScaleOnSwitchOut(f, foe, { clearRound, clearShieldBarrier, blocksClearStatUp, log } = {}) {
+export function clearWuxinWhiteScaleOnSwitchOut(f, foe, ctx = {}) {
   const sc = f?.traitState?.['wuxin:scales'];
   if (!sc) return false;
   const hadWhite = Boolean(sc.n & 8) && (sc.l ?? 0) > 0;
   sc.n &= ~8;
   sc.l = 0;
   if (!hadWhite) return false;
-  log?.(`${f.name} 离场，白色龙鳞消失，消除对手回合类效果、能力提升与护盾护罩`);
-  applyWhiteScaleDisappearStrip(f, foe, { clearRound, clearShieldBarrier, blocksClearStatUp, log });
+  ctx.log?.(`${f.name} 离场，白色龙鳞消失，消除对手回合类效果、能力提升与护盾护罩`);
+  applyWhiteScaleDisappearStrip(f, foe, ctx);
   return true;
 }
 

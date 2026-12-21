@@ -1347,16 +1347,10 @@ export function forceExpelFoe(state, foeSide, log) {
   const outgoing = state.fighters[foeSide];
   const opp = state.fighters[1 - foeSide];
   ensureSideState(state, foeSide).lastOutSlot = cur;
-  runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: foeSide, fighter: outgoing, reason: 'expel', log });
-  resetFighterOnSwitchOut(outgoing, {
-    state,
-    side: foeSide,
-    foe: opp,
-    reason: 'expel',
-    log,
-    clearRound: t => clearRoundEffects(t),
-    clearShieldBarrier: t => clearShieldBarrier(t, log),
-  });
+  const expelReason = 'expel';
+  runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: foeSide, fighter: outgoing, reason: expelReason, log });
+  const expelCtx = buildSwitchOutContext(state, foeSide, outgoing, opp, expelReason, log, state.data);
+  resetFighterOnSwitchOut(outgoing, expelCtx);
   const incoming = team[pick];
   state.active[foeSide] = pick;
   state.fighters[foeSide] = incoming;
@@ -1478,6 +1472,8 @@ function applySideEntryHandoffs(state, side, log) {
     clearRound: t => clearRoundEffects(t),
     damage: entryDmgSys.damage,
     heal: entryHeal,
+    addShield: (who, n) => addShield(who, n, log),
+    applyPink: (_who, n) => Math.max(0, Math.floor(n)),
   });
   applySpecEntryHandoffs(state, side, () => battleRandom(state), log);
   const entryCtx = entryOpp
@@ -1586,6 +1582,26 @@ export function syncTeamCounts(state) {
   }
   runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'sync', state });
 }
+function buildSwitchOutContext(state, side, outgoing, foe, reason, log, data = null) {
+  if (!outgoing || !foe) {
+    return {
+      state,
+      side,
+      foe,
+      reason,
+      log,
+      random: () => battleRandom(state),
+      clearRound: t => clearRoundEffects(t),
+      clearShieldBarrier: t => clearShieldBarrier(t, log),
+    };
+  }
+  const d = data ?? state?.data ?? null;
+  const dmgSys = createBattleDamageSystem(state, log, d);
+  const ctx = effectContext(state, log, dmgSys.damage, outgoing, foe, { side }, d);
+  ctx.reason = reason;
+  return ctx;
+}
+
 function resetFighterOnSwitchOut(f, switchCtx = null) {
   resetStages(f);
   resetStatuses(f);
@@ -2408,16 +2424,9 @@ export function stepBattle(previous,actions,data,clone=cloneBattleState,options=
     }
     ensureSideState(state, s).lastOutSlot = state.active[s];
     const xuanwuExpel = queryRuleAny(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL, { state });
-    runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: s, fighter: outgoing, reason: xuanwuExpel ? 'expel' : 'voluntarySwitch', log });
-    resetFighterOnSwitchOut(outgoing, {
-      state,
-      side: s,
-      foe: fs[1 - s],
-      reason: xuanwuExpel ? 'expel' : 'voluntarySwitch',
-      log,
-      clearRound: t => clearRoundEffects(t),
-      clearShieldBarrier: t => clearShieldBarrier(t, log),
-    });
+    const leaveReason = xuanwuExpel ? 'expel' : 'voluntarySwitch';
+    runRuleHooks(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD, { state, side: s, fighter: outgoing, reason: leaveReason, log });
+    resetFighterOnSwitchOut(outgoing, buildSwitchOutContext(state, s, outgoing, fs[1 - s], leaveReason, log, data));
     const incoming=state.teams[s][act.switch];
     state.active[s]=act.switch;
     fs[s]=incoming;

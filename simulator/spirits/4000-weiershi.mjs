@@ -223,7 +223,7 @@ export const weiershi4000 = defineSpirit({
     // S2: 黄金万象登场消耗 —— 消除对手回合类效果与能力提升，消除任一项成功追加 1 回合免疫异常
     [RULE_CHANNELS.ON_FIGHTER_ENTER]: {
       priority: 95,
-      fn: ({ state, side, fighter, foe, log, clearRound }) => {
+      fn: ({ state, side, fighter, foe, log, clearRound, random, damage, heal, addShield, applyPink }) => {
         if (!state || !isPvpBattle(state) || !fighter || fighter.hp <= 0) return false;
         if (fighter.traitState?.['wei:goldenWanxiang']?.a !== 1) return false;
         delete fighter.traitState['wei:goldenWanxiang'];
@@ -237,8 +237,15 @@ export const weiershi4000 = defineSpirit({
             state,
             self: fighter,
             target: foe,
+            foe,
             side,
             log: log ?? (() => {}),
+            random,
+            damage,
+            heal,
+            clearRound,
+            addShield,
+            applyPink: typeof applyPink === 'function' ? applyPink : (_who, n) => Math.max(0, Math.floor(n)),
             blocksClearStatUp: (t) => queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, {
               target: t, attacker: fighter, state,
             }),
