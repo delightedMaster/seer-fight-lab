@@ -157,7 +157,11 @@ export function foeReductionAuraMul(auraEntries) {
  * Execute the 11-phase attack red-damage pipeline against `target`.
  * Returns `{amount, preShieldAmount, blocked, canReflect, critReflected, phases}` before HP loss.
  */
-export function resolveObservedZeroDamageBlock(target, attacker, { state, crit = false, log = () => {}, ctx = null } = {}) {
+export function resolveObservedZeroDamageBlock(
+  target,
+  attacker,
+  { state, crit = false, allowCritGuard = true, ignoreAttackImmune = false, log = () => {}, random = () => 0.5, clearRound = null, ctx = null } = {},
+) {
   const blocked = queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
     target,
     attacker,
@@ -168,7 +172,21 @@ export function resolveObservedZeroDamageBlock(target, attacker, { state, crit =
     log,
     ctx,
   });
-  return { blocked };
+  let critGuard = null;
+  if (!blocked && allowCritGuard && crit && (state?.boss ?? 0) === 0) {
+    critGuard = queryRuleFirst(RULE_CHANNELS.INTERCEPT_CRIT_GUARD, {
+      target,
+      attacker,
+      incoming: 1,
+      state,
+      critSuppressed: false,
+      ignoreAttackImmune: Boolean(ignoreAttackImmune),
+      log,
+      random,
+      clearRound: clearRound ?? ctx?.clearRound ?? null,
+    });
+  }
+  return { blocked: Boolean(blocked || critGuard), critGuard };
 }
 
 export function runAttackDamagePipeline({
