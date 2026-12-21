@@ -234,7 +234,12 @@ def diagnose_plateau(
         jitter_reasons.append(f"{best_new_name}_beats_end_by={tail_drop_margin*100:.2f}%")
 
     tail_jitter = len(jitter_reasons) > 0
-    decision = "ENTER_ANNEAL" if (ent_high and tail_jitter) else "DIRECT_FLYWHEEL"
+    # Force annealing whenever entropy is still clearly un-sharpened (>= 0.55) so Flywheel
+    # never receives a flat high-entropy prior (root cause of R7 BC->BC degradation).
+    force_anneal_ent = bool(ent_mean is not None and ent_mean >= max(high_ent_thresh + 0.10, 0.55))
+    if force_anneal_ent and not tail_jitter:
+        jitter_reasons.append(f"high_ent_guard={ent_mean:.3f}>=0.55")
+    decision = "ENTER_ANNEAL" if ((ent_high and tail_jitter) or force_anneal_ent) else "DIRECT_FLYWHEEL"
     return {
         "ent_samples": ents[-6:],
         "ent_mean": ent_mean,
@@ -476,11 +481,15 @@ def snapshot_anchor(mode: str, src_ckpt: Path, tag: str) -> Path:
 
 def promote_champion(mode: str, winner_ckpt: Path, backup_tag: str) -> None:
     ppo_champ = PPO_ROOT / mode / "champion_6v6.pt"
+    live_r5_champ = FLYWHEEL_ROOT / "r5_ppo" / mode / "champion_6v6.pt"
     v6_champ = V6_ROOT / mode / "champion_6v6.pt"
     v6_backup = V6_ROOT / mode / f"champion_backup_{backup_tag}_6v6.pt"
+    ppo_champ.parent.mkdir(parents=True, exist_ok=True)
     if v6_champ.exists() and not v6_backup.exists():
         shutil.copy2(v6_champ, v6_backup)
     shutil.copy2(winner_ckpt, ppo_champ)
+    if live_r5_champ.parent.exists() and live_r5_champ.resolve() != ppo_champ.resolve():
+        shutil.copy2(winner_ckpt, live_r5_champ)
     shutil.copy2(winner_ckpt, v6_champ)
     log_msg(f"PROMOTED {mode} champion <- {winner_ckpt.name} (backup={v6_backup.name})")
 
@@ -498,11 +507,18 @@ def run_ppo_stage(
     envs_per_worker: int,
     eval_workers: int,
     log_file: Path,
+    seed_ckpt: Path | None = None,
 ) -> None:
     save_dir = PPO_ROOT / mode
+    save_dir.mkdir(parents=True, exist_ok=True)
     latest = save_dir / "latest_6v6.pt"
-    if not latest.exists():
-        raise FileNotFoundError(f"Missing latest checkpoint for resume: {latest}")
+    if latest.exists():
+        resume_args = ["--resume", str(latest)]
+    elif seed_ckpt is not None and seed_ckpt.exists():
+        resume_args = ["--resume", str(seed_ckpt), "--reset-update"]
+        log_msg(f"[{mode}] Cold-starting PPO stage from seed checkpoint: {seed_ckpt} (--reset-update)")
+    else:
+        raise FileNotFoundError(f"Missing latest checkpoint ({latest}) and no valid seed_ckpt ({seed_ckpt})")
     build_profile = V6_ROOT / mode / f"build_profile_{mode}.json"
     cmd = [
         python_exe,
@@ -516,7 +532,7 @@ def run_ppo_stage(
         "--sparring-rate", f"{sparring_rate}",
         "--sparring-max", "2",
         "--team-size", "6",
-        "--resume", str(latest),
+        *resume_args,
         "--workers", str(train_workers),
         "--envs-per-worker", str(envs_per_worker),
         "--rollout-steps", "128",
@@ -574,18 +590,25 @@ def run_r6_flywheel(
     rr_games: int,
     gate_games: int,
     anchor_teacher4: float,
+    flywheel_tag: str = "r6",
+    real_data_dir_name: str = "real_data_r5",
+    target_temp: float = 0.90,
+    h2h_min: float = 0.505,
+    t4_delta_min: float = -0.010,
+    ppo_dir_name: str = "r5_ppo",
 ) -> dict[str, Any]:
-    """Run R6 MCTS Flywheel seeded from the final PPO/annealed champion."""
-    r6_dir = FLYWHEEL_ROOT / f"{mode}_r6"
-    r6_dir.mkdir(parents=True, exist_ok=True)
+    """Run MCTS Flywheel seeded from the final PPO/annealed champion."""
+    fw_dir = FLYWHEEL_ROOT / f"{mode}_{flywheel_tag}"
+    fw_dir.mkdir(parents=True, exist_ok=True)
     build_profile = V6_ROOT / mode / f"build_profile_{mode}.json"
-    real_data_dir = FLYWHEEL_ROOT / "real_data_r5"
+    real_data_dir = FLYWHEEL_ROOT / real_data_dir_name
     real_teams_json = real_data_dir / f"real_teams_{mode}.json"
     blunder_seeds_json = real_data_dir / f"blunder_seeds_{mode}.json"
 
-    blunder_npz = r6_dir / f"blunder_replay_{mode}_mcts.npz"
-    r6_npz = r6_dir / f"flywheel_r6_{mode}_mcts_fast.npz"
-    r6_bc = r6_dir / f"flywheel_r6_{mode}_bc_6v6.pt"
+    blunder_npz = fw_dir / f"blunder_replay_{mode}_mcts.npz"
+    fw_npz = fw_dir / f"flywheel_{flywheel_tag}_{mode}_mcts_fast.npz"
+    fw_bc = fw_dir / f"flywheel_{flywheel_tag}_{mode}_bc_6v6.pt"
+    cand_name = f"{flywheel_tag}_bc"
 
     # Step 0: Blunder turning-point MCTS replay
     if blunder_seeds_json.exists() and not blunder_npz.exists():
@@ -606,11 +629,11 @@ def run_r6_flywheel(
                 "--nn-batch-size", "1024",
                 "--out", str(blunder_npz),
             ],
-            log_file=LADDER_LOG_DIR / f"r6_flywheel_{mode}_blunder.log",
+            log_file=LADDER_LOG_DIR / f"{flywheel_tag}_flywheel_{mode}_blunder.log",
         )
 
     # Step 1: Collect 100k fresh 76-pet strict-live MCTS samples
-    if not r6_npz.exists():
+    if not fw_npz.exists():
         collect_cmd = [
             python_exe, "-u", "collect_alpha_flywheel.py",
             "--ckpt", str(source_ckpt),
@@ -632,22 +655,22 @@ def run_r6_flywheel(
             "--explore-temp", "1.0",
             "--sample-prob", "0.10",
             "--nn-batch-size", "1024",
-            "--out", str(r6_npz),
+            "--out", str(fw_npz),
         ]
         if real_teams_json.exists() and real_teams_rate > 0.0:
             collect_cmd += ["--real-teams-file", str(real_teams_json), "--real-teams-rate", f"{real_teams_rate}"]
-        run_cmd(collect_cmd, log_file=LADDER_LOG_DIR / f"r6_flywheel_{mode}_collect.log")
+        run_cmd(collect_cmd, log_file=LADDER_LOG_DIR / f"{flywheel_tag}_flywheel_{mode}_collect.log")
 
-    # Step 2: Distill R6 BC initialized from PPO champion (NO weak R4/R5 replay mix!)
-    if not r6_bc.exists():
-        data_args = [str(r6_npz)]
+    # Step 2: Distill Flywheel BC initialized from PPO champion (NO weak replay mix!)
+    if not fw_bc.exists():
+        data_args = [str(fw_npz)]
         if blunder_cap > 0 and blunder_npz.exists():
             data_args.append(f"{blunder_npz}@{blunder_cap}")
         bc_cmd = [
             python_exe, "-u", "train_bc.py",
             "--data", *data_args,
             "--init-ckpt", str(source_ckpt),
-            "--out", str(r6_bc),
+            "--out", str(fw_bc),
             "--epochs", "24",
             "--warmup-epochs", "2",
             "--early-stop-patience", "6",
@@ -657,66 +680,71 @@ def run_r6_flywheel(
             "--dropout", "0.10",
             "--save-dropout", "0.0",
             "--label-smoothing", "0.0",
-            "--target-temp", "0.90",
+            "--target-temp", f"{target_temp:g}",
             "--ent-bonus", "0.0",
             "--obs-noise", "0.015",
             "--vf-coef", "0.8",
             "--value-blend", "0.80",
             "--symmetric-value-only",
         ]
-        run_cmd(bc_cmd, log_file=LADDER_LOG_DIR / f"r6_flywheel_{mode}_bc.log")
+        run_cmd(bc_cmd, log_file=LADDER_LOG_DIR / f"{flywheel_tag}_flywheel_{mode}_bc.log")
 
-    # Step 3: 1024g pure-NN H2H (r6_bc vs PPO champion) + 256g bot/sparring gate
-    rr_out = r6_dir / f"{mode}_r6_vs_ppo_{rr_games}g.json"
-    gate_out = r6_dir / f"{mode}_r6_gate_{gate_games}g.json"
+    # Step 3: pure-NN H2H (fw_bc vs PPO champion) + 256g bot/sparring gate
+    rr_out = fw_dir / f"{mode}_{flywheel_tag}_vs_ppo_{rr_games}g.json"
+    gate_out = fw_dir / f"{mode}_{flywheel_tag}_gate_{gate_games}g.json"
     run_cmd(
         [
             python_exe, "-u", "audit_r5_ppo_milestones.py",
             "--rule-mode", mode,
+            "--ppo-dir", ppo_dir_name,
             "--anchors", "",
             "--milestones", "",
             "--extra-ckpt", f"anchor={source_ckpt}",
-            "--extra-ckpt", f"r6_bc={r6_bc}",
+            "--extra-ckpt", f"{cand_name}={fw_bc}",
             "--games", str(rr_games),
             "--workers", str(workers),
             "--envs-per-worker", str(envs_per_worker),
             "--out", str(rr_out),
         ],
-        log_file=LADDER_LOG_DIR / f"r6_flywheel_{mode}_h2h.log",
+        log_file=LADDER_LOG_DIR / f"{flywheel_tag}_flywheel_{mode}_h2h.log",
     )
     run_cmd(
         [
             python_exe, "-u", "audit_r5_ppo_finalists.py",
             "--rule-mode", mode,
-            "--candidates", "r6_bc",
-            "--extra-ckpt", f"r6_bc={r6_bc}",
+            "--ppo-dir", ppo_dir_name,
+            "--candidates", cand_name,
+            "--extra-ckpt", f"{cand_name}={fw_bc}",
             "--games", str(gate_games),
             "--sparring-games", str(gate_games),
             "--workers", str(workers),
             "--envs-per-worker", str(envs_per_worker),
             "--out", str(gate_out),
         ],
-        log_file=LADDER_LOG_DIR / f"r6_flywheel_{mode}_gate.log",
+        log_file=LADDER_LOG_DIR / f"{flywheel_tag}_flywheel_{mode}_gate.log",
     )
 
     rr_data = json.loads(rr_out.read_text(encoding="utf-8"))
     gate_data = json.loads(gate_out.read_text(encoding="utf-8"))
-    h2h = float(rr_data["matrix"]["r6_bc"]["anchor"]["score"])
-    r6_t4 = compute_teacher4_avg(gate_data, "r6_bc")
-    t4_delta = r6_t4 - anchor_teacher4
-    promoted = h2h >= 0.505 and t4_delta >= -0.010
+    h2h = float(rr_data["matrix"][cand_name]["anchor"]["score"])
+    fw_t4 = compute_teacher4_avg(gate_data, cand_name)
+    t4_delta = fw_t4 - anchor_teacher4
+    promoted = h2h >= h2h_min and t4_delta >= t4_delta_min
     if promoted:
-        promote_champion(mode, r6_bc, backup_tag="pre_r6_bc")
+        promote_champion(mode, fw_bc, backup_tag=f"pre_{flywheel_tag}_bc")
     else:
         log_msg(
-            f"R6 BC saved ({r6_bc.name}) for R6 PPO start, but did not replace live champion "
-            f"(H2H={h2h*100:.2f}%, dT4={t4_delta*100:+.2f}%)"
+            f"{flywheel_tag.upper()} BC saved ({fw_bc.name}), did not replace live champion "
+            f"(H2H={h2h*100:.2f}% thr={h2h_min*100:.2f}%, dT4={t4_delta*100:+.2f}% thr={t4_delta_min*100:+.2f}%)"
         )
     return {
-        "r6_bc": str(r6_bc),
+        "flywheel_tag": flywheel_tag,
+        "real_data_dir": str(real_data_dir),
+        "bc_ckpt": str(fw_bc),
         "source_ppo_ckpt": str(source_ckpt),
+        "h2h_games": int(rr_games),
         "h2h_vs_ppo_champ": h2h,
-        "r6_teacher4_avg": r6_t4,
+        "teacher4_avg": fw_t4,
         "teacher4_delta": t4_delta,
         "promoted_as_live_champion": promoted,
     }
@@ -731,24 +759,39 @@ def save_state(state_path: Path, state: dict[str, Any]) -> None:
 def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
     sparring_rate = 0.50 if mode == "sports" else 0.55
     ppo_dir = PPO_ROOT / mode
+    ppo_dir.mkdir(parents=True, exist_ok=True)
     state_path = AUDIT_ROOT / f"ladder_state_{mode}.json"
     LADDER_LOG_DIR.mkdir(parents=True, exist_ok=True)
 
     anneal_lrs = [float(x.strip()) for x in args.anneal_lrs.split(",") if x.strip()]
     champ_path = ppo_dir / "champion_6v6.pt"
     latest_path = ppo_dir / "latest_6v6.pt"
+    if not champ_path.exists() and args.seed_ppo_dir_name:
+        seed_src = FLYWHEEL_ROOT / args.seed_ppo_dir_name / mode / "champion_6v6.pt"
+        if not seed_src.exists():
+            raise FileNotFoundError(f"Missing seed champion: {seed_src}")
+        shutil.copy2(seed_src, champ_path)
+        log_msg(f"[{mode}] Seeded baseline champion from {seed_src} -> {champ_path}")
     if not champ_path.exists():
         raise FileNotFoundError(f"Missing baseline champion: {champ_path}")
-    if not latest_path.exists():
-        raise FileNotFoundError(f"Missing latest checkpoint: {latest_path}")
 
     if state_path.exists() and not args.reset_state:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         log_msg(f"[{mode}] Resuming ladder state: phase={state['phase']} curr_u={state['curr_u']}")
     else:
-        curr_u = args.start_update if args.start_update > 0 else read_ckpt_update(latest_path)
+        if args.start_update > 0:
+            curr_u = args.start_update
+        elif latest_path.exists():
+            curr_u = read_ckpt_update(latest_path)
+        else:
+            curr_u = args.ppo_step
         prev_u = args.anchor_update
         anchor_snap = snapshot_anchor(mode, champ_path, f"u{prev_u:04d}")
+        init_log = (
+            str(LADDER_LOG_DIR / f"train_{mode}_ppo_{prev_u}_to_{curr_u}.log")
+            if not latest_path.exists()
+            else str(PPO_ROOT / args.initial_log_name)
+        )
         state = {
             "mode": mode,
             "phase": "MAIN_PPO",
@@ -758,7 +801,7 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
             "anchor_ckpt": str(anchor_snap),
             "anchor_label": f"champ_u{prev_u:04d}",
             "anchor_teacher4": None,
-            "current_log_file": str(PPO_ROOT / args.initial_log_name),
+            "current_log_file": init_log,
             "history": [],
             "flywheel_result": None,
         }
@@ -772,6 +815,7 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
                 [
                     args.python_exe, "-u", "audit_r5_ppo_finalists.py",
                     "--rule-mode", mode,
+                    "--ppo-dir", args.ppo_dir_name,
                     "--candidates", "anchor",
                     "--extra-ckpt", f"anchor={state['anchor_ckpt']}",
                     "--games", str(args.gate_games),
@@ -794,10 +838,10 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
         curr_u = int(state["curr_u"])
         stage_tag = f"{phase.lower()}_{prev_u}_to_{curr_u}"
 
-        # Crash-recovery: if target milestone upd{curr_u} doesn't exist yet, resume training to curr_u first.
+        # Crash-recovery or cold-start: if target milestone upd{curr_u} doesn't exist yet, train up to curr_u first.
         target_ckpt = ppo_dir / f"upd{curr_u:04d}_6v6.pt"
         if not target_ckpt.exists():
-            log_msg(f"[{mode}] Target milestone {target_ckpt.name} missing; resuming training up to {curr_u}...")
+            log_msg(f"[{mode}] Target milestone {target_ckpt.name} missing; running PPO up to {curr_u}...")
             if phase == "ANNEAL":
                 a_idx = int(state["anneal_stage_idx"])
                 cur_lr = anneal_lrs[min(a_idx, len(anneal_lrs) - 1)]
@@ -819,6 +863,7 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
                 envs_per_worker=args.train_envs_per_worker,
                 eval_workers=args.eval_workers,
                 log_file=Path(state["current_log_file"]),
+                seed_ckpt=Path(state["anchor_ckpt"]),
             )
 
         milestones = [u for u in range(prev_u + 50, curr_u + 1, 50) if (ppo_dir / f"upd{u:04d}_6v6.pt").exists()]
@@ -841,6 +886,7 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
             rr_cmd = [
                 args.python_exe, "-u", "audit_r5_ppo_milestones.py",
                 "--rule-mode", mode,
+                "--ppo-dir", args.ppo_dir_name,
                 "--anchors", "",
                 "--milestones", ",".join(str(u) for u in milestones),
                 "--extra-ckpt", f"anchor={state['anchor_ckpt']}",
@@ -862,6 +908,7 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
                 [
                     args.python_exe, "-u", "audit_r5_ppo_finalists.py",
                     "--rule-mode", mode,
+                    "--ppo-dir", args.ppo_dir_name,
                     "--candidates", ",".join(finalists),
                     "--games", str(args.gate_games),
                     "--sparring-games", str(args.gate_games),
@@ -985,7 +1032,7 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
         if args.no_flywheel:
             log_msg(f"[{mode}] Reached FLYWHEEL transition (--no-flywheel set; stopping cleanly).")
         else:
-            log_msg(f"[{mode}] Entering R6 Flywheel from champion: {state['anchor_ckpt']}")
+            log_msg(f"[{mode}] Entering {args.flywheel_tag.upper()} Flywheel from champion: {state['anchor_ckpt']}")
             fw_res = run_r6_flywheel(
                 args.python_exe,
                 mode,
@@ -997,22 +1044,38 @@ def run_branch(mode: str, args: argparse.Namespace) -> dict[str, Any]:
                 replays_per_seed=args.flywheel_replays_per_seed,
                 workers=args.workers,
                 envs_per_worker=args.envs_per_worker,
-                rr_games=args.rr_games,
+                rr_games=args.flywheel_rr_games if args.flywheel_rr_games > 0 else args.rr_games,
                 gate_games=args.gate_games,
                 anchor_teacher4=float(state["anchor_teacher4"]),
+                flywheel_tag=args.flywheel_tag,
+                real_data_dir_name=args.real_data_dir_name,
+                target_temp=args.flywheel_target_temp,
+                h2h_min=args.flywheel_h2h_min,
+                t4_delta_min=args.flywheel_t4_delta_min,
+                ppo_dir_name=args.ppo_dir_name,
             )
             state["flywheel_result"] = fw_res
             state["phase"] = "DONE"
             save_state(state_path, state)
-            log_msg(f"[{mode}] R6 Flywheel completed: {fw_res}")
+            log_msg(f"[{mode}] {args.flywheel_tag.upper()} Flywheel completed: {fw_res}")
 
     return state
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Auto PPO Ladder -> Plateau Diagnosis -> Anneal -> R6 Flywheel")
+    global PPO_ROOT, AUDIT_ROOT, ANCHOR_DIR, LADDER_LOG_DIR
+    p = argparse.ArgumentParser(description="Auto PPO Ladder -> Plateau Diagnosis -> Anneal -> MCTS Flywheel")
     p.add_argument("--python-exe", type=str, default=sys.executable)
     p.add_argument("--branch", choices=["all", "sports", "wild"], default="all")
+    p.add_argument("--ppo-dir-name", type=str, default="r5_ppo", help="Subdir under checkpoints_v7_flywheel for PPO checkpoints")
+    p.add_argument("--audit-dir-name", type=str, default="r5_ppo_audit", help="Subdir under checkpoints_v7_flywheel for ladder state/logs")
+    p.add_argument("--seed-ppo-dir-name", type=str, default="", help="Optional source PPO dir to seed baseline champion_6v6.pt if missing")
+    p.add_argument("--real-data-dir-name", type=str, default="real_data_r5", help="Real-ladder dataset dir under checkpoints_v7_flywheel")
+    p.add_argument("--flywheel-tag", type=str, default="r6", help="Flywheel round tag (e.g. r6, r7_ppo)")
+    p.add_argument("--flywheel-target-temp", type=float, default=0.90)
+    p.add_argument("--flywheel-rr-games", type=int, default=0, help="Override H2H games for final Flywheel gate (0=use --rr-games)")
+    p.add_argument("--flywheel-h2h-min", type=float, default=0.505)
+    p.add_argument("--flywheel-t4-delta-min", type=float, default=-0.010)
     p.add_argument("--wait-for-task", type=str, default="", help="Windows Scheduled Task name to wait for before starting")
     p.add_argument("--poll-sec", type=int, default=60)
     p.add_argument("--anchor-update", type=int, default=400, help="Update number of reigning baseline champion")
@@ -1046,7 +1109,16 @@ def main() -> None:
     p.add_argument("--reset-state", action="store_true")
     args = p.parse_args()
 
-    log_msg(f"=== AUTO PPO LADDER START | branch={args.branch} | wait_task={args.wait_for_task or 'none'} ===")
+    PPO_ROOT = FLYWHEEL_ROOT / args.ppo_dir_name
+    AUDIT_ROOT = FLYWHEEL_ROOT / args.audit_dir_name
+    ANCHOR_DIR = AUDIT_ROOT / "anchors"
+    LADDER_LOG_DIR = AUDIT_ROOT / "ladder_logs"
+
+    log_msg(
+        f"=== AUTO PPO LADDER START | branch={args.branch} | ppo_dir={args.ppo_dir_name} | "
+        f"audit_dir={args.audit_dir_name} | real_data={args.real_data_dir_name} | "
+        f"flywheel={args.flywheel_tag} | wait_task={args.wait_for_task or 'none'} ==="
+    )
     if args.wait_for_task:
         wait_for_active_training(args.wait_for_task, poll_sec=args.poll_sec)
 
