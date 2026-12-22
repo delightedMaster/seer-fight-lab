@@ -670,6 +670,8 @@ def train(args: argparse.Namespace) -> None:
             f"double_buf={use_double_buffer}, async_eval={args.async_eval}) | "
             f"dims={env0.dims} | rollout={rollout_steps} grad_accum={grad_accum} gamma={gamma} gae={gae_lambda} "
             f"pbrs={shaping_start}->0.0@{int(shaping_end_frac*100)}% | "
+            f"lr={args.lr:g}({'const' if args.const_lr else 'lin'}) "
+            f"ent_coef={args.ent_coef:g}({'const' if args.const_ent else 'lin'}) | "
             f"priv_critic={use_priv_critic}(distill={live_val_distill:.2f}) ema={ema_decay}"
         )
 
@@ -977,8 +979,8 @@ def train(args: argparse.Namespace) -> None:
         for update in range(start_update, args.updates + 1):
             progress = (update - 1) / max(1, args.updates)
             frac = 1.0 - progress
-            lr_now = args.lr * (0.2 + 0.8 * frac)
-            ent_coef = args.ent_coef * (0.3 + 0.7 * frac)
+            lr_now = float(args.lr) if args.const_lr else args.lr * (0.2 + 0.8 * frac)
+            ent_coef = float(args.ent_coef) if args.const_ent else args.ent_coef * (0.3 + 0.7 * frac)
             if shaping_end_frac > 0.0 and progress < shaping_end_frac:
                 shaping_now = shaping_start * (1.0 - progress / shaping_end_frac)
             else:
@@ -1465,11 +1467,13 @@ def main() -> None:
     p.add_argument("--nhead", type=int, default=None, help="Attention heads (default: inherit on --resume, else 8 if divisible by 8 else 4)")
     p.add_argument("--ff-mult", type=int, default=None, help="FFN hidden multiplier (default: inherit on --resume, else 4x standard Transformer)")
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--const-lr", action="store_true", help="Keep --lr constant across the stage (disable 0.2+0.8*frac linear decay)")
     p.add_argument("--gamma", type=float, default=None, help="Discount factor (default: 0.995 for team battles, 0.99 for 1v1)")
     p.add_argument("--gae-lambda", type=float, default=None, help="GAE lambda (default: 0.97 for team battles, 0.95 for 1v1)")
     p.add_argument("--clip-eps", type=float, default=0.2)
     p.add_argument("--vf-coef", type=float, default=0.5)
     p.add_argument("--ent-coef", type=float, default=0.02)
+    p.add_argument("--const-ent", action="store_true", help="Keep --ent-coef constant across the stage (disable 0.3+0.7*frac linear decay)")
     p.add_argument("--shaping", type=float, default=None, help="Initial PBRS shaping weight (default: 0.6 for team battles, 0.3 for 1v1)")
     p.add_argument("--shaping-end-frac", type=float, default=0.6, help="Fraction of updates over which PBRS weight linearly anneals to 0.0")
     p.add_argument("--snapshot-interval", type=int, default=5)
