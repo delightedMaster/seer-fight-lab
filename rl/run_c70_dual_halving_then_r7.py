@@ -119,17 +119,20 @@ def select_annealed_champion(
         cmd = [
             python_exe, "-u", "audit_r5_ppo_milestones.py",
             "--rule-mode", mode,
-            "--ppo-dir", str(halving_dir.relative_to(FLYWHEEL_ROOT)).replace("\\", "/"),
             "--anchors", "",
-            "--milestones", ",".join(str(u) for u in milestones),
+            "--milestones", "",
             "--extra-ckpt", f"r6_bc={seed_bc}",
+        ]
+        for u in milestones:
+            cmd.extend(["--extra-ckpt", f"u{u:04d}={halving_dir / f'upd{u:04d}_6v6.pt'}"])
+        if (halving_dir / "best_6v6.pt").exists():
+            cmd.extend(["--extra-ckpt", f"best={halving_dir / 'best_6v6.pt'}"])
+        cmd.extend([
             "--games", str(rr_games),
             "--workers", str(workers),
             "--envs-per-worker", str(envs_per_worker),
             "--out", str(rr_out),
-        ]
-        if (halving_dir / "best_6v6.pt").exists():
-            cmd.append("--include-best")
+        ])
         run_cmd(cmd, audit_dir / "logs" / f"{mode}_anneal_select_rr.log")
     rr_data = json.loads(rr_out.read_text(encoding="utf-8"))
     ranked_new = [r["name"] for r in rr_data["ranking"] if r["name"] != "r6_bc"]
@@ -138,21 +141,22 @@ def select_annealed_champion(
     gate_out = audit_dir / f"{mode}_anneal_select_gate_{gate_games}g.json"
     if not gate_out.exists():
         gate_cands = [*finalists, "r6_bc"]
-        run_cmd(
-            [
-                python_exe, "-u", "audit_r5_ppo_finalists.py",
-                "--rule-mode", mode,
-                "--ppo-dir", str(halving_dir.relative_to(FLYWHEEL_ROOT)).replace("\\", "/"),
-                "--candidates", ",".join(gate_cands),
-                "--extra-ckpt", f"r6_bc={seed_bc}",
-                "--games", str(gate_games),
-                "--sparring-games", str(gate_games),
-                "--workers", str(workers),
-                "--envs-per-worker", str(envs_per_worker),
-                "--out", str(gate_out),
-            ],
-            audit_dir / "logs" / f"{mode}_anneal_select_gate.log",
-        )
+        gate_cmd = [
+            python_exe, "-u", "audit_r5_ppo_finalists.py",
+            "--rule-mode", mode,
+            "--candidates", ",".join(gate_cands),
+            "--extra-ckpt", f"r6_bc={seed_bc}",
+        ]
+        for name in finalists:
+            gate_cmd.extend(["--extra-ckpt", f"{name}={rr_data['candidates'][name]}"])
+        gate_cmd.extend([
+            "--games", str(gate_games),
+            "--sparring-games", str(gate_games),
+            "--workers", str(workers),
+            "--envs-per-worker", str(envs_per_worker),
+            "--out", str(gate_out),
+        ])
+        run_cmd(gate_cmd, audit_dir / "logs" / f"{mode}_anneal_select_gate.log")
     gate_data = json.loads(gate_out.read_text(encoding="utf-8"))
     rr_score_map = {r["name"]: float(r["avg_score"]) for r in rr_data["ranking"]}
 
