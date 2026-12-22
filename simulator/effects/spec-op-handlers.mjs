@@ -618,33 +618,58 @@ export function checkFoePpDropAndMark(fighter, beforePps, round) {
   return false;
 }
 
+const _moveCarriedHookCache = new WeakMap();
+
+function getMoveCarriedHookInfo(mv, SKILL_EFFECTS) {
+  if (!mv?.SideEffect?.length) return null;
+  let rec = _moveCarriedHookCache.get(mv);
+  const regSize = SKILL_EFFECTS.size;
+  if (rec !== undefined && rec.regSize === regSize && rec.regRef === SKILL_EFFECTS) {
+    return rec.hooks;
+  }
+  let hooks = null;
+  const se = mv.SideEffect;
+  for (let i = 0; i < se.length; i++) {
+    const def = SKILL_EFFECTS.get(se[i]);
+    if (!def?.hooks?.length) continue;
+    if (!hooks) hooks = new Set();
+    for (let j = 0; j < def.hooks.length; j++) hooks.add(def.hooks[j]);
+  }
+  _moveCarriedHookCache.set(mv, {regSize, regRef: SKILL_EFFECTS, hooks});
+  return hooks;
+}
+
 /** Generic carried-skill passive hook dispatcher (onBattleStart / onEntry / onLethal / actionEnd / turnEnd). */
 export function hasCarriedSkillHook(fighter, hookName, data, getMoveById, _parseEffects, SKILL_EFFECTS) {
-  if (!fighter?.moves?.length || !data) return false;
-  for (const sl of fighter.moves) {
-    const mv = getMoveById(data, sl.id);
+  const moves = fighter?.moves;
+  if (!moves?.length || !data) return false;
+  for (let i = 0; i < moves.length; i++) {
+    const mv = getMoveById(data, moves[i].id);
     if (!mv?.SideEffect?.length) continue;
-    for (const id of mv.SideEffect) {
-      if (SKILL_EFFECTS.get(id)?.hooks?.includes(hookName)) return true;
-    }
+    const hooks = getMoveCarriedHookInfo(mv, SKILL_EFFECTS);
+    if (hooks && hooks.has(hookName)) return true;
   }
   return false;
 }
 
 export function dispatchCarriedSkillHook(hookName, owner, ctx, data, getMoveById, parseEffects, SKILL_EFFECTS) {
-  if (!owner?.moves?.length || !data) return false;
+  const moves = owner?.moves;
+  if (!moves?.length || !data) return false;
   let fired = false;
-  for (const sl of owner.moves) {
+  for (let i = 0; i < moves.length; i++) {
+    const sl = moves[i];
     const mv = getMoveById(data, sl.id);
     if (!mv?.SideEffect?.length) continue;
-    if (!mv.SideEffect.some(id => SKILL_EFFECTS.get(id)?.hooks?.includes(hookName))) continue;
+    const hooks = getMoveCarriedHookInfo(mv, SKILL_EFFECTS);
+    if (!hooks || !hooks.has(hookName)) continue;
     let parsed;
     try {
       parsed = parseEffects(mv);
     } catch {
       continue;
     }
-    for (const eff of parsed) {
+    for (let j = 0; j < parsed.length; j++) {
+      const eff = parsed[j];
       const def = SKILL_EFFECTS.get(eff.id);
       if (!def?.hooks?.includes(hookName)) continue;
       def.apply({...ctx, hook: hookName, owner, move: ctx.move ?? mv, slot: ctx.slot ?? sl}, eff.args);

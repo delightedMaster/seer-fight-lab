@@ -141,6 +141,9 @@ export function registerSpiritPlugin(pluginOrSpec, { replace = false } = {}) {
     }
 
     // 2. Cross-spirit RuleCenter rules
+    const pluginSideEffectIds = plugin.sideEffects && typeof plugin.sideEffects === 'object'
+      ? Object.keys(plugin.sideEffects).map(Number).filter(Number.isFinite)
+      : null;
     if (plugin.rules && typeof plugin.rules === 'object') {
       for (const [rawChannel, rawEntry] of Object.entries(plugin.rules)) {
         const channel = resolveRuleChannel(rawChannel);
@@ -154,7 +157,12 @@ export function registerSpiritPlugin(pluginOrSpec, { replace = false } = {}) {
             ? entry.priority
             : 100;
           const ruleId = entries.length === 1 ? `${key}:rule:${channel}` : `${key}:rule:${channel}:${idx}`;
-          registerRule(channel, ruleId, fn, { priority });
+          registerRule(channel, ruleId, fn, {
+            priority,
+            spiritId: plugin.id,
+            soulId: plugin.soulId,
+            sideEffectIds: pluginSideEffectIds?.length ? pluginSideEffectIds : null,
+          });
           teardown.push(() => unregisterRule(channel, ruleId));
         });
       }

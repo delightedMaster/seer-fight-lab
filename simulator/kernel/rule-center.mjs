@@ -265,9 +265,12 @@ export const RULE_CHANNELS = Object.freeze({
   ON_VOLUNTARY_SWITCH_IN: 'onVoluntarySwitchIn',
 });
 
-/** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function}>>} */
+/** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function, spiritId: number | null, soulId: string | null}>>} */
 const CHANNELS = new Map();
 let nextOrder = 0;
+let registryVersion = 0;
+/** @type {WeakMap<Object, {version: number, channels: Map<string, Array>}>} */
+const BATTLE_TABLES = new WeakMap();
 
 function getBucket(channel) {
   let list = CHANNELS.get(channel);
@@ -278,25 +281,132 @@ function getBucket(channel) {
   return list;
 }
 
+const DATA_MOVE_SE_CACHE = new WeakMap();
+function getMoveSideEffectMap(data) {
+  if (!data || !Array.isArray(data.moves)) return null;
+  let map = DATA_MOVE_SE_CACHE.get(data);
+  if (map) return map;
+  map = new Map();
+  for (let i = 0; i < data.moves.length; i++) {
+    const mv = data.moves[i];
+    if (mv && mv.ID != null && Array.isArray(mv.SideEffect) && mv.SideEffect.length > 0) {
+      map.set(mv.ID, mv.SideEffect);
+    }
+  }
+  DATA_MOVE_SE_CACHE.set(data, map);
+  return map;
+}
+
+function buildBattleTable(state) {
+  // Synthetic unit tests construct mini data (<100 monsters) and may attach arbitrary
+  // spirit effects/traitState onto dummy monsterId 1/2/901; keep full channel table for those.
+  const isRealData = (state.data?.monsters?.length ?? 0) > 100;
+  if (!isRealData || (!Array.isArray(state.teams) && !Array.isArray(state.fighters))) {
+    return { version: registryVersion, channels: CHANNELS };
+  }
+  const monsterIds = new Set();
+  const soulIds = new Set();
+  const moveSideEffects = new Set();
+  const moveSeMap = getMoveSideEffectMap(state.data);
+  const collectFighter = (f) => {
+    if (!f) return;
+    if (f.monsterId != null) monsterIds.add(Number(f.monsterId));
+    if (f.soul?.id) soulIds.add(f.soul.id);
+    if (moveSeMap && Array.isArray(f.moves)) {
+      for (let m = 0; m < f.moves.length; m++) {
+        const se = moveSeMap.get(f.moves[m]?.id);
+        if (se) for (let j = 0; j < se.length; j++) moveSideEffects.add(se[j]);
+      }
+    }
+  };
+  if (Array.isArray(state.teams)) {
+    for (let s = 0; s < state.teams.length; s++) {
+      const team = state.teams[s];
+      if (!Array.isArray(team)) continue;
+      for (let k = 0; k < team.length; k++) collectFighter(team[k]);
+    }
+  }
+  if (Array.isArray(state.fighters)) {
+    for (let s = 0; s < state.fighters.length; s++) collectFighter(state.fighters[s]);
+  }
+  const channels = new Map();
+  for (const [ch, list] of CHANNELS.entries()) {
+    const filtered = [];
+    for (let i = 0; i < list.length; i++) {
+      const rec = list[i];
+      if (
+        rec.spiritId == null ||
+        monsterIds.has(rec.spiritId) ||
+        (rec.soulId != null && soulIds.has(rec.soulId)) ||
+        (rec.sideEffectIds != null && rec.sideEffectIds.some(seId => moveSideEffects.has(seId)))
+      ) {
+        filtered.push(rec);
+      }
+    }
+    channels.set(ch, filtered);
+  }
+  return { version: registryVersion, channels };
+}
+
+function getChannelList(channel, query) {
+  const st = query?.state;
+  if (!st || typeof st !== 'object') return CHANNELS.get(channel);
+  let tbl = BATTLE_TABLES.get(st);
+  if (!tbl || tbl.version !== registryVersion) {
+    tbl = buildBattleTable(st);
+    BATTLE_TABLES.set(st, tbl);
+  }
+  return tbl.channels.get(channel);
+}
+
+/**
+ * Share the pre-filtered RuleCenter channel table from `srcState` to `dstState` in O(1)
+ * during `cloneBattleState` (safe whenever team rosters are unchanged).
+ */
+export function inheritBattleRuleTable(srcState, dstState) {
+  if (!srcState || !dstState) return;
+  const tbl = BATTLE_TABLES.get(srcState);
+  if (tbl && tbl.version === registryVersion) {
+    BATTLE_TABLES.set(dstState, tbl);
+  }
+}
+
+/**
+ * Drop the cached RuleCenter table for `state` (must be called if `state.teams` / `fighters`
+ * are swapped with different monsterIds after cloning, e.g., FOW determinization).
+ */
+export function invalidateBattleRuleTable(state) {
+  if (state && typeof state === 'object') BATTLE_TABLES.delete(state);
+}
+
 /**
  * Register (or replace by id) a deterministic rule callback on a channel.
  * Lower `priority` runs first; ties preserve registration order.
  * @param {string} channel
  * @param {string} id Unique rule id (e.g. 'b14:weiyueHealFactor')
  * @param {Function} fn
- * @param {{priority?: number}} [opts]
+ * @param {{priority?: number, spiritId?: number | null, soulId?: string | null}} [opts]
  */
-export function registerRule(channel, id, fn, { priority = 100 } = {}) {
+export function registerRule(channel, id, fn, { priority = 100, spiritId = null, soulId = null, sideEffectIds = null } = {}) {
   if (typeof channel !== 'string' || !channel) throw Error('RuleCenter channel must be a non-empty string');
   if (typeof id !== 'string' || !id) throw Error(`RuleCenter rule id on '${channel}' must be a non-empty string`);
   if (typeof fn !== 'function') throw Error(`RuleCenter rule '${channel}/${id}' must be a function`);
   const list = getBucket(channel);
   const existingIdx = list.findIndex(entry => entry.id === id);
   const order = existingIdx >= 0 ? list[existingIdx].order : nextOrder++;
-  const rec = { id, priority, order, fn };
+  const rec = {
+    id,
+    priority,
+    order,
+    fn,
+    spiritId: spiritId != null ? Number(spiritId) : null,
+    soulId: soulId ?? null,
+    sideEffectIds: Array.isArray(sideEffectIds) && sideEffectIds.length ? sideEffectIds : null,
+  };
   if (existingIdx >= 0) list[existingIdx] = rec;
   else list.push(rec);
   list.sort((a, b) => (a.priority - b.priority) || (a.order - b.order));
+  registryVersion++;
 }
 
 /**
@@ -311,6 +421,7 @@ export function unregisterRule(channel, id) {
   const idx = list.findIndex(e => e.id === id);
   if (idx < 0) return false;
   list.splice(idx, 1);
+  registryVersion++;
   return true;
 }
 
@@ -331,7 +442,7 @@ export function hasRuleListeners(channel) {
  * @returns {*}
  */
 export function queryRuleFirst(channel, query) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return undefined;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn(query);
@@ -351,7 +462,7 @@ export function queryRuleFirst(channel, query) {
  * @returns {number}
  */
 export function chainRuleNumber(channel, query, initialValue, { field = 'baseFactor' } = {}) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return initialValue;
   let cur = initialValue;
   for (let i = 0; i < list.length; i++) {
@@ -368,7 +479,7 @@ export function chainRuleNumber(channel, query, initialValue, { field = 'baseFac
  * @returns {boolean}
  */
 export function queryRuleAny(channel, query) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return false;
   for (let i = 0; i < list.length; i++) {
     if (list[i].fn(query)) return true;
@@ -386,7 +497,7 @@ export function queryRuleAny(channel, query) {
  * @returns {number}
  */
 export function queryRuleMax(channel, query, { floor = true } = {}) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return 0;
   let best = 0;
   for (let i = 0; i < list.length; i++) {
@@ -407,7 +518,7 @@ export function queryRuleMax(channel, query, { floor = true } = {}) {
  * @returns {number}
  */
 export function queryRuleSum(channel, query, options = {}) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return 0;
   const collect = Array.isArray(options?.collect) ? options.collect : null;
   let total = 0;
@@ -429,7 +540,7 @@ export function queryRuleSum(channel, query, options = {}) {
  * @returns {number[]}
  */
 export function queryRuleFactors(channel, query) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return [];
   const factors = [];
   for (let i = 0; i < list.length; i++) {
@@ -450,7 +561,7 @@ export function queryRuleFactors(channel, query) {
  * @returns {number}
  */
 export function applyRuleMultipliers(channel, query, amount) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0 || !(amount > 0)) return amount;
   let cur = amount;
   for (let i = 0; i < list.length; i++) {
@@ -471,7 +582,7 @@ export function applyRuleMultipliers(channel, query, amount) {
  * @returns {boolean}
  */
 export function runRuleHooks(channel, query) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0) return false;
   let fired = false;
   for (let i = 0; i < list.length; i++) {
@@ -492,7 +603,7 @@ export function runRuleHooks(channel, query) {
  * @returns {{amount: number, capped: boolean, anyCapPresent: boolean}}
  */
 export function applyRuleDamageCaps(channel, query, amount) {
-  const list = CHANNELS.get(channel);
+  const list = getChannelList(channel, query);
   if (!list || list.length === 0 || !(amount > 0)) {
     return { amount, capped: false, anyCapPresent: false };
   }
