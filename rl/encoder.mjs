@@ -135,7 +135,7 @@ function hasActiveSpec(fighter, op) {
 }
 
 function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = null) {
-  vec.fill(0, base, base + FIGHTER_DIM);
+  if (!opts?.preZeroed) vec.fill(0, base, base + FIGHTER_DIM);
   if (!f) return;
   const liveMode = opts?.obsMode === 'live';
   const revealed = isSelf || isActive || !liveMode || Boolean(opts?.revealed);
@@ -210,6 +210,11 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   let blockStatusTurns = 0;
   let blockAtkTurns = 0;
   let outMulTurns = 0;
+  let liangjieTurns = 0;
+  let hasLiangjie = false;
+  let bafangTurns = 0;
+  let hasBafang = false;
+  let hasDihuangTao = false;
 
   for (let i = 0; i < fx.length; i++) {
     const e = fx[i];
@@ -221,6 +226,9 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
       if (e.id === 48 || e.id === 191 || op === 'immuneStatus' || e.immuneStatus) {
         if (remT > immStatusTurns) immStatusTurns = remT;
       }
+      if (!hasLiangjie && op === 'liangjie') { hasLiangjie = true; liangjieTurns = e.turns ?? 0; }
+      if (!hasBafang && op === 'bafangZhenwudi') { hasBafang = true; bafangTurns = e.turns ?? 2; }
+      if (op === 'dihuangTao') hasDihuangTao = true;
     }
     // Server-visible signs: 60/100/179 (immuneStatusCharges) & 217 (没夜之月 moonNight)
     if (!e.delay) {
@@ -380,11 +388,10 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
       else if (s.id === 33) xingzheTurns = s.turns == null ? 2 : s.turns;
     }
   }
-  const liangjieFx = activeOrSelf ? fx.find(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'liangjie') : null;
   vec[p++] = clamp(xingciTurns / 4, 0, 1);                                                          // 90: 星赐(29)
   vec[p++] = clamp(diliTurns / 2, 0, 1);                                                            // 91: 砥砺(31)
   vec[p++] = clamp(xingzheTurns / 4, 0, 1);                                                         // 92: 星哲(33)
-  vec[p++] = clamp((liangjieFx?.turns ?? 0) / 3, 0, 1);                                             // 93: 亮节
+  vec[p++] = clamp(liangjieTurns / 3, 0, 1);                                                        // 93: 亮节
   vec[p++] = starDialTicks(f) / 12;                                                                 // 94: 星盘刻数(下场保留)
   vec[p++] = activeOrSelf && (f.traitState?.['star:dialGuard']?.l ?? 0) > 0 ? 1 : 0;                // 95: 星盘99%减伤
   vec[p++] = isStarDialReturning(f) ? 1 : 0;                                                        // 96: 星盘回返期
@@ -453,10 +460,9 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   vec[p++] = clamp((ts?.['counter:qionghua']?.n ?? 0) / 4, 0, 1);                                     // 137: 圣光莫妮卡 琼华之庇(下场保留)
   vec[p++] = clamp((ts?.['counter:yanjiu']?.n ?? 0) / 6, 0, 1);                                       // 138: 魂帝 咽咎尸骸(下场保留)
   vec[p++] = clamp((ts?.['counter:qitun']?.n ?? 0) / 5, 0, 1);                                        // 139: 玄武 气吞山河(下场保留)
-  const bafangFx = activeOrSelf ? fx.find(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'bafangZhenwudi') : null;
   vec[p++] = ts?.['xuanwu:bafangPerm']?.a === 1 ? 1
-    : (bafangFx ? clamp((bafangFx.turns ?? 2) / 4, 0.25, 1) : 0);                                     // 140: 玄武 八方真武帝(永久/回合)
-  vec[p++] = activeOrSelf && hasActiveSpec(f, 'dihuangTao') ? 1 : 0;                                  // 141: 帝皇之戎 「讨」标记
+    : (hasBafang ? clamp(bafangTurns / 4, 0.25, 1) : 0);                                              // 140: 玄武 八方真武帝(永久/回合)
+  vec[p++] = hasDihuangTao ? 1 : 0;                                                                   // 141: 帝皇之戎 「讨」标记
   vec[p++] = activeOrSelf && ts?.['aiou:duel']?.a === 1 ? 1 : 0;                                      // 142: 艾欧丽娅 骑士决斗
   vec[p++] = activeOrSelf && ts?.['aiou:duelDefeat']?.a === 1 ? 1 : 0;                                // 143: 艾欧丽娅 骑士决斗·落败
   vec[p++] = clamp((ts?.yingzhengSeals ?? 0) / 6, 0, 1);                                              // 144: 嬴政 永昌玺(下场保留)
@@ -506,48 +512,57 @@ function encodeFighter(f, isSelf, isActive, activeFoe = null) {
 
 /** Deterministic expected attack damage preview (AlphaDefect engine-computed consequence). */
 export function previewAttackDamage(self, target, move, data, slot = null) {
-  if (!move || ![1, 2].includes(Number(move.Category))) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
+  if (!move) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
+  const cat = Number(move.Category);
+  if (cat !== 1 && cat !== 2) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
   if (hasSubjugated(self)) return {dmg: 0, afterShield: 0, factor: 1, stab: 1};
-  const effectiveMoveType = (self.type === 223 && (move.SideEffect?.includes(2603) || move.SideEffect?.includes(2468))) ? 223 : move.Type;
+  const se = move.SideEffect;
+  const effectiveMoveType = (self.type === 223 && se && (se.includes(2603) || se.includes(2468))) ? 223 : move.Type;
   const factor = effectiveness(effectiveMoveType, target.type, data);
   const stab = stabMultiplier(self.type, effectiveMoveType, data);
   let power = move.Power ?? 0;
-  if (power === 0 && move.SideEffect?.includes(1470)) power = 160;
-  if (power === 0 && move.SideEffect?.includes(2468)) {
+  if (power === 0 && se?.includes(1470)) power = 160;
+  if (power === 0 && se?.includes(2468)) {
     const layers = shentuLayers(self);
     const powers = [90, 150, 0, 80, 150, 90, 160];
     for (let i = 0; i < Math.min(layers, powers.length); i++) power += powers[i] * 0.25;
   }
   const gemEffects = slot?.gemId ? resolveGemEffects(slot.gemId, data?.gems) : null;
   if (gemEffects?.length && power > 0) {
-    for (const ge of gemEffects) {
-      const bonus = GEM_POWER_BONUS[ge.id];
+    for (let i = 0; i < gemEffects.length; i++) {
+      const bonus = GEM_POWER_BONUS[gemEffects[i].id];
       if (bonus) power += bonus;
     }
   }
   if (power <= 0 || factor === 0) return {dmg: 0, afterShield: 0, factor, stab};
-  const atk = attackStat(self, move.Category === 1 ? 'atk' : 'spAtk', target);
-  const def = defenseStat(target, move.Category === 1 ? 'def' : 'spDef', false, self);
+  const atk = attackStat(self, cat === 1 ? 'atk' : 'spAtk', target);
+  const def = defenseStat(target, cat === 1 ? 'def' : 'spDef', false, self);
   let mult = 1;
-  if ((self.statuses || []).some(s => s.id === 29)) mult *= 1.3; // 星赐 +30%
+  const selfStatuses = self.statuses;
+  if (selfStatuses?.length) {
+    for (let i = 0; i < selfStatuses.length; i++) {
+      if (selfStatuses[i].id === 29) { mult *= 1.3; break; } // 星赐 +30%
+    }
+  }
   if (weiqieTurns(self) > 0) mult *= 0.4; // 威怯 -60%
   if (wuzhuTurns(self) > 0 && self.hp * 2 < self.maxHp) mult *= 0.5; // 武诛低半血 -50%
   if (wuzhuTurns(target) > 0 && target.hp * 2 > target.maxHp) mult *= 1.5; // 武诛高半血 +50%
-  if ((target.traitState?.['star:dialGuard']?.l ?? 0) > 0 && !move.SideEffect?.includes(2503)) mult *= 0.01; // 天启星魂99%减伤
+  if ((target.traitState?.['star:dialGuard']?.l ?? 0) > 0 && !se?.includes(2503)) mult *= 0.01; // 天启星魂99%减伤
   if (self.monsterId === 4510 && self.traitState?.['weiyue:yongjun']?.a === 1) {
     mult *= 1.5; // 卫岳 拥君之盾 +50%
-    if (move.SideEffect?.includes(1976)) mult *= 2; // 36613 潇·吾主沉浮 翻倍
+    if (se?.includes(1976)) mult *= 2; // 36613 潇·吾主沉浮 翻倍
   }
   if (self.monsterId === 4840) {
     mult *= 1.15; // 霞冠·星礼 基础+15%
-    if (move.SideEffect?.includes(2100) && (self.shield ?? 0) > 0) mult *= 2; // 38162 护盾翻倍
+    if (se?.includes(2100) && (self.shield ?? 0) > 0) mult *= 2; // 38162 护盾翻倍
   }
   if (target.monsterId === 4840) mult *= 0.85; // 霞冠·星礼 基础-15%
   if (target.monsterId === 4853 && Array.isArray(target.traitState?.mhwtLyrics) && target.traitState.mhwtLyrics.length > 0) {
     mult *= Math.max(0.25, 1 - 0.15 * Math.min(4, target.traitState.mhwtLyrics.length)); // 梅赫维特 唱词减伤
   }
   if (gemEffects?.length) {
-    for (const ge of gemEffects) {
+    for (let i = 0; i < gemEffects.length; i++) {
+      const ge = gemEffects[i];
       if (ge.id === 1707 && factor > 1) mult *= 1 + (ge.args?.[0] ?? 0) / 100; // 绝命宝石
       else if (ge.id === 2183 && self.stages && STAT_KEYS.some(k => (self.stages[k] ?? 0) > 0)) {
         mult *= 1 + (ge.args?.[0] ?? 0) / 100; // 强能宝石
@@ -568,23 +583,35 @@ export function previewAttackDamage(self, target, move, data, slot = null) {
 export function previewMatchup(cand, foe, data, moveById) {
   let bestOffFactor = 1;
   let bestCandDmg = 0;
-  for (const slot of cand.moves || []) {
-    if (slot.pp <= 0) continue;
-    const mv = moveById?.get(slot.id) ?? getMoveById(data, slot.id);
-    if (!mv || ![1, 2].includes(Number(mv.Category))) continue;
-    const prev = previewAttackDamage(cand, foe, mv, data, slot);
-    if (prev.factor > bestOffFactor) bestOffFactor = prev.factor;
-    if (prev.dmg > bestCandDmg) bestCandDmg = prev.dmg;
+  const candMoves = cand.moves;
+  if (candMoves?.length) {
+    for (let i = 0; i < candMoves.length; i++) {
+      const slot = candMoves[i];
+      if (slot.pp <= 0) continue;
+      const mv = moveById?.get(slot.id) ?? getMoveById(data, slot.id);
+      if (!mv) continue;
+      const cat = Number(mv.Category);
+      if (cat !== 1 && cat !== 2) continue;
+      const prev = previewAttackDamage(cand, foe, mv, data, slot);
+      if (prev.factor > bestOffFactor) bestOffFactor = prev.factor;
+      if (prev.dmg > bestCandDmg) bestCandDmg = prev.dmg;
+    }
   }
   let worstDefFactor = 1;
   let worstFoeDmg = 0;
-  for (const slot of foe.moves || []) {
-    if (slot.pp <= 0) continue;
-    const mv = moveById?.get(slot.id) ?? getMoveById(data, slot.id);
-    if (!mv || ![1, 2].includes(Number(mv.Category))) continue;
-    const prev = previewAttackDamage(foe, cand, mv, data, slot);
-    if (prev.factor > worstDefFactor) worstDefFactor = prev.factor;
-    if (prev.dmg > worstFoeDmg) worstFoeDmg = prev.dmg;
+  const foeMoves = foe.moves;
+  if (foeMoves?.length) {
+    for (let i = 0; i < foeMoves.length; i++) {
+      const slot = foeMoves[i];
+      if (slot.pp <= 0) continue;
+      const mv = moveById?.get(slot.id) ?? getMoveById(data, slot.id);
+      if (!mv) continue;
+      const cat = Number(mv.Category);
+      if (cat !== 1 && cat !== 2) continue;
+      const prev = previewAttackDamage(foe, cand, mv, data, slot);
+      if (prev.factor > worstDefFactor) worstDefFactor = prev.factor;
+      if (prev.dmg > worstFoeDmg) worstFoeDmg = prev.dmg;
+    }
   }
   return {bestOffFactor, bestCandDmg, worstDefFactor, worstFoeDmg};
 }
@@ -659,6 +686,25 @@ export function actionIndexToEngine(state, side, actionIdx) {
   return firstUsable ? firstUsable.id : {type: 'item', item: 'pp'};
 }
 
+const PUB_PROXY_MOVES_CACHE = new WeakMap();
+function getCachedPublicProxyMoves(pubMoveIds) {
+  let rec = PUB_PROXY_MOVES_CACHE.get(pubMoveIds);
+  if (!rec) {
+    const idSet = new Set(pubMoveIds);
+    const arr = Array.from(idSet, id => ({id, pp: 5}));
+    rec = {idSet, arr};
+    PUB_PROXY_MOVES_CACHE.set(pubMoveIds, rec);
+  }
+  return rec;
+}
+
+function countTruthyVals(obj) {
+  if (!obj || typeof obj !== 'object') return 0;
+  let c = 0;
+  for (const k in obj) if (obj[k]) c++;
+  return c;
+}
+
 export function encodeObservationInto(
   state,
   side,
@@ -703,9 +749,20 @@ export function encodeObservationInto(
     const revSet = liveView?.revealedMoves?.[foeAct];
     let proxyMoves;
     if (pubMoveIds && pubMoveIds.length) {
-      const merged = new Set(pubMoveIds);
-      if (revSet) for (const id of revSet) merged.add(id);
-      proxyMoves = Array.from(merged, id => ({id, pp: 5}));
+      const cached = getCachedPublicProxyMoves(pubMoveIds);
+      let hasExtra = false;
+      if (revSet && revSet.size > 0) {
+        for (const id of revSet) {
+          if (!cached.idSet.has(id)) { hasExtra = true; break; }
+        }
+      }
+      if (!hasExtra) {
+        proxyMoves = cached.arr;
+      } else {
+        const merged = new Set(cached.idSet);
+        for (const id of revSet) merged.add(id);
+        proxyMoves = Array.from(merged, id => ({id, pp: 5}));
+      }
     } else if (revSet && revSet.size) {
       proxyMoves = Array.from(revSet, id => ({id, pp: 5}));
     } else {
@@ -799,12 +856,6 @@ export function encodeObservationInto(
   gOut[gBase + 33] = foeWujiKnown ? 1 : 0;
 
   // Additional team-level server-visible sideState buffs [34..41] (8) -> total 42
-  const countTruthyVals = (obj) => {
-    if (!obj || typeof obj !== 'object') return 0;
-    let c = 0;
-    for (const v of Object.values(obj)) if (v) c++;
-    return c;
-  };
   gOut[gBase + 34] = clamp((selfSs?.pishenFeathers ?? 0) / 7, 0, 1);                                  // 34: 己方闪光皮神 神羽
   gOut[gBase + 35] = clamp((foeSs?.pishenFeathers ?? 0) / 7, 0, 1);                                   // 35: 敌方闪光皮神 神羽
   gOut[gBase + 36] = clamp(countTruthyVals(selfSs?.wuxing) / 4, 0, 1);                                // 36: 己方帝皇铠甲 五行印记数
@@ -815,38 +866,48 @@ export function encodeObservationInto(
   gOut[gBase + 41] = clamp((foeSs?.shenhun?.items?.length ?? 0) / 4, 0, 1);                           // 41: 敌方神魂之器数量
 
   // 2. Fighter tokens [2*K, FIGHTER_DIM] + fighter_ids [2*K]
+  const preZeroed = Boolean(views._preZeroed);
   const fOut = views.fighters;
   const fIdOut = views.fighterIds;
   const fBase = envIdx * numFighters * FIGHTER_DIM;
   const fIdBase = envIdx * numFighters;
+  const selfOpts = {
+    obsMode,
+    monsterById: monMap,
+    moveById,
+    data,
+    castCount: 0,
+    preZeroed,
+  };
   for (let k = 0; k < K; k++) {
     const f = selfTeam[k] ?? null;
-    const selfOpts = {
-      obsMode,
-      monsterById: monMap,
-      moveById,
-      data,
-      castCount: liveView?.selfCastCounts?.[k] ?? 0,
-    };
+    selfOpts.castCount = liveView?.selfCastCounts?.[k] ?? 0;
     encodeFighterInto(f, true, k === selfAct, foe, fOut, fBase + k * FIGHTER_DIM, selfOpts);
     fIdOut[fIdBase + k] = f ? (monsterVocab.get(f.monsterId) ?? 0) : 0;
   }
+  const foeOpts = {
+    obsMode,
+    monsterById: monMap,
+    moveById,
+    data,
+    revealed: false,
+    lastSeenHp: undefined,
+    lastSeenMaxHp: undefined,
+    observedSpeedRel: 0,
+    revealedMoveSet: null,
+    castCount: 0,
+    preZeroed,
+  };
   for (let k = 0; k < K; k++) {
     const f = foeTeam[k] ?? null;
     const isAct = k === foeAct;
     const isRev = !isLive || isAct || Boolean(liveView?.revealed?.[k]);
-    const foeOpts = {
-      obsMode,
-      monsterById: monMap,
-      moveById,
-      data,
-      revealed: isRev,
-      lastSeenHp: liveView?.lastSeenHp?.[k],
-      lastSeenMaxHp: liveView?.lastSeenMaxHp?.[k],
-      observedSpeedRel: isAct ? obsSpeedRel : 0,
-      revealedMoveSet: liveView?.revealedMoves?.[k] ?? null,
-      castCount: isRev ? (liveView?.foeCastCounts?.[k] ?? 0) : 0,
-    };
+    foeOpts.revealed = isRev;
+    foeOpts.lastSeenHp = liveView?.lastSeenHp?.[k];
+    foeOpts.lastSeenMaxHp = liveView?.lastSeenMaxHp?.[k];
+    foeOpts.observedSpeedRel = isAct ? obsSpeedRel : 0;
+    foeOpts.revealedMoveSet = liveView?.revealedMoves?.[k] ?? null;
+    foeOpts.castCount = isRev ? (liveView?.foeCastCounts?.[k] ?? 0) : 0;
     encodeFighterInto(f, false, isAct, self, fOut, fBase + (K + k) * FIGHTER_DIM, foeOpts);
     fIdOut[fIdBase + K + k] = (f && isRev) ? (monsterVocab.get(f.monsterId) ?? 0) : 0;
   }
@@ -882,10 +943,10 @@ export function encodeObservationInto(
 
   for (let a = 0; a < numActions; a++) {
     const aBase = aEnvBase + a * ACTION_DIM;
-    aOut.fill(0, aBase, aBase + ACTION_DIM);
+    if (!preZeroed) aOut.fill(0, aBase, aBase + ACTION_DIM);
     const isLegal = mask[a] ? 1 : 0;
     mOut[mBase + a] = isLegal;
-    mvIdOut[mvIdBase + a] = 0;
+    if (!preZeroed) mvIdOut[mvIdBase + a] = 0;
     aOut[aBase + 0] = isLegal;
 
     if (a < 5) {
@@ -1005,8 +1066,10 @@ export function encodeObservationInto(
     const hIdOut = views.historyIds;
     const hEnvBase = envIdx * HISTORY_LEN * HISTORY_DIM;
     const hIdEnvBase = envIdx * HISTORY_LEN * HISTORY_ID_DIM;
-    hOut.fill(0, hEnvBase, hEnvBase + HISTORY_LEN * HISTORY_DIM);
-    hIdOut.fill(0, hIdEnvBase, hIdEnvBase + HISTORY_LEN * HISTORY_ID_DIM);
+    if (!preZeroed) {
+      hOut.fill(0, hEnvBase, hEnvBase + HISTORY_LEN * HISTORY_DIM);
+      hIdOut.fill(0, hIdEnvBase, hIdEnvBase + HISTORY_LEN * HISTORY_ID_DIM);
+    }
     const histList = liveView?.history;
     const slotDenom = Math.max(1, K - 1);
     if (Array.isArray(histList) && histList.length > 0) {
@@ -1041,6 +1104,53 @@ export function encodeObservationInto(
   }
 
   views.needAction[envIdx] = sideNeedsAction(state, side) ? 1 : 0;
+}
+
+/**
+ * Zero-copy flat TypedArray observation encoder for binary MCTS waves (`rl/bridge.mjs --binary`).
+ * Allocates a single contiguous ArrayBuffer (no `Array.from`, no nested JS arrays) so
+ * `packObsListBinary` can copy directly with `TypedArray.prototype.set`.
+ */
+export function encodeObservationPacked(state, side, ctx, liveView = null) {
+  const hasTeams = isTeamBattle(state);
+  const K = ctx.teamSize ?? (hasTeams ? state.teams[side].length : 1);
+  const numFighters = 2 * K;
+  const numActions = numActionsForTeamSize(K);
+  const gBytes = GLOBAL_DIM * 4;
+  const fBytes = numFighters * FIGHTER_DIM * 4;
+  const fIdBytes = numFighters * 4;
+  const aBytes = numActions * ACTION_DIM * 4;
+  const mIdBytes = numActions * 4;
+  const maskBytes = (numActions + 3) & ~3;
+  const naBytes = 4;
+  const hBytes = HISTORY_LEN * HISTORY_DIM * 4;
+  const hIdBytes = HISTORY_LEN * HISTORY_ID_DIM * 4;
+  const ab = new ArrayBuffer(gBytes + fBytes + fIdBytes + aBytes + mIdBytes + maskBytes + naBytes + hBytes + hIdBytes);
+  let off = 0;
+  const global = new Float32Array(ab, off, GLOBAL_DIM); off += gBytes;
+  const fighters = new Float32Array(ab, off, numFighters * FIGHTER_DIM); off += fBytes;
+  const fighterIds = new Int32Array(ab, off, numFighters); off += fIdBytes;
+  const actions = new Float32Array(ab, off, numActions * ACTION_DIM); off += aBytes;
+  const moveIds = new Int32Array(ab, off, numActions); off += mIdBytes;
+  const mask = new Uint8Array(ab, off, numActions); off += maskBytes;
+  const needAction = new Uint8Array(ab, off, 1); off += naBytes;
+  const history = new Float32Array(ab, off, HISTORY_LEN * HISTORY_DIM); off += hBytes;
+  const historyIds = new Int32Array(ab, off, HISTORY_LEN * HISTORY_ID_DIM);
+  const views = {
+    _packed: true,
+    _preZeroed: true,
+    global,
+    fighters,
+    fighterIds,
+    actions,
+    moveIds,
+    mask,
+    needAction,
+    history,
+    historyIds,
+  };
+  encodeObservationInto(state, side, ctx, views, 0, liveView);
+  return views;
 }
 
 export function encodeObservation(state, side, ctx, liveView = null) {

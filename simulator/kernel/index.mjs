@@ -20,6 +20,8 @@ export {
   runRuleHooks,
   applyRuleMultipliers,
   applyRuleDamageCaps,
+  inheritBattleRuleTable,
+  invalidateBattleRuleTable,
   listRules,
 } from './rule-center.mjs';
 

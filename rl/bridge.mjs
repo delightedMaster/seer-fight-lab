@@ -678,6 +678,18 @@ function packObsListBinary(obsList) {
   const {views} = bindObsBlock(cachedSearchAb, 0, n);
   for (let i = 0; i < n; i++) {
     const o = obsList[i];
+    if (o._packed) {
+      views.global.set(o.global, i * GLOBAL_DIM);
+      views.fighters.set(o.fighters, i * NUM_FIGHTERS * FIGHTER_DIM);
+      views.fighterIds.set(o.fighterIds, i * NUM_FIGHTERS);
+      views.actions.set(o.actions, i * NUM_ACTIONS * ACTION_DIM);
+      views.moveIds.set(o.moveIds, i * NUM_ACTIONS);
+      views.mask.set(o.mask, i * NUM_ACTIONS);
+      views.needAction[i] = o.needAction[0];
+      views.history.set(o.history, i * HISTORY_LEN * HISTORY_DIM);
+      views.historyIds.set(o.historyIds, i * HISTORY_LEN * HISTORY_ID_DIM);
+      continue;
+    }
     const gBase = i * GLOBAL_DIM;
     const gSrc = o.global;
     for (let k = 0; k < GLOBAL_DIM; k++) views.global[gBase + k] = gSrc[k] ?? 0;
@@ -1276,6 +1288,7 @@ rl.on('line', async (line) => {
         ...(req.options || {}),
         obsMode: OBS_MODE,
         encCtx,
+        packedObs: BINARY_MODE && req.binary_obs !== false,
         stateIsHydrated: true,
         strictLiveFow: req.options?.strictLiveFow ?? (OBS_MODE === 'live'),
         rootProbsSelf: req.root_probs_self ?? null,

@@ -39,7 +39,7 @@ import {createDamageResult} from './damage-result.mjs';
 import {FORCED_FIRST_BONUS, critDamageImmune, critDamageZero, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
 import {emit, beginTraitTurn, traitBlocks, traitBlocksFoeStatUp, traitCritImmunity, traitMustCrit, traitHasPassive, traitHealMultiplier, traitHitModifiers, cloneTraitState, validateTraits, traitSpeedBonus, traitIgnoredFoeSpeed} from './traits/index.mjs';
 import {runRegisteredOnLeave, registerStayStatePrefixes, clearRegisteredSkillState, effectiveMaxHpOf} from './traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, chainRuleNumber, queryRuleMax, queryRuleSum, runRuleHooks, applyRuleMultipliers, applyRuleDamageCaps, hasRuleListeners} from './kernel/rule-center.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, chainRuleNumber, queryRuleMax, queryRuleSum, runRuleHooks, applyRuleMultipliers, applyRuleDamageCaps, hasRuleListeners, inheritBattleRuleTable} from './kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent, drainBattleEvents} from './kernel/event-center.mjs';
 import {SPEC_OP_PHASES, runRegisteredSpecOpsForPhase} from './kernel/spec-op-registry.mjs';
 import {
@@ -1726,7 +1726,7 @@ export function createBattle(config,data) {
   // 挑战方（#35）：被挑战方即房主。未指定时由种子奇偶决定，不消耗战斗随机数。
   const challenger=config.challenger ?? ((config.seed>>>0)&1);
   if(![0,1].includes(challenger)) throw Error('挑战方需为 0 或 1');
-  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[],challenger};
+  const battle={rules:RULE_VERSION,mode,limitations,maxRounds,round:0,rng:config.seed>>>0,result:null,fighters,events:[],challenger,sideState:[{},{}]};
   if(duelOnly) battle.duelOnly=true;
   Object.defineProperty(battle, 'data', {value: data, enumerable: false, writable: true, configurable: true});
   if(useTeams){
@@ -2026,17 +2026,48 @@ export function stabMultiplier(attackerType,moveType,data) {
   if (cacheable) idx.stabCache.set(key, res);
   return res;
 }
+const hasOwn = Object.prototype.hasOwnProperty;
+function fastCloneValue(value) {
+  if (value == null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const item = value[i];
+      out[i] = (item != null && typeof item === 'object') ? fastCloneValue(item) : item;
+    }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || proto === null) {
+    const out = proto === null ? Object.create(null) : {};
+    for (const key in value) {
+      if (!hasOwn.call(value, key)) continue;
+      const v = value[key];
+      out[key] = (v != null && typeof v === 'object') ? fastCloneValue(v) : v;
+    }
+    return out;
+  }
+  if (value instanceof Set) return new Set(value);
+  if (value instanceof Map) {
+    const out = new Map();
+    for (const [k, v] of value) out.set(k, (v != null && typeof v === 'object') ? fastCloneValue(v) : v);
+    return out;
+  }
+  return Object.isFrozen(value) ? value : structuredClone(value);
+}
 function cloneData(value) {
   if (value == null || typeof value !== 'object') return value;
-  if (Object.isFrozen(value)) return value;
-  return structuredClone(value);
+  return fastCloneValue(value);
 }
-// Copy fields the hand-written clone does not name yet. Frozen objects stay shared.
+// Copy fields the hand-written clone does not name yet.
 function copyUnknownFields(source, copy) {
   if (!source || typeof source !== 'object') return copy;
-  for (const key of Object.keys(source)) {
-    if (Object.prototype.hasOwnProperty.call(copy, key)) continue;
-    copy[key] = cloneData(source[key]);
+  for (const key in source) {
+    if (hasOwn.call(copy, key)) continue;
+    if (!hasOwn.call(source, key)) continue;
+    const v = source[key];
+    copy[key] = (v != null && typeof v === 'object') ? fastCloneValue(v) : v;
   }
   return copy;
 }
@@ -2045,35 +2076,21 @@ function copyUnknownFields(source, copy) {
 // Unknown fighter / effect / battle fields are copied too, so a new field cannot vanish on the next turn.
 function cloneFighter(f) {
   const stats=f.stats,stages=f.stages,srcMoves=f.moves,srcEffects=f.effects||[],srcStatuses=f.statuses||[];
-  const moves=new Array(srcMoves.length),effects=new Array(srcEffects.length),statuses=new Array(srcStatuses.length);
-  for(let m=0;m<srcMoves.length;m++){
-    const mv=srcMoves[m];
-    moves[m]=copyUnknownFields(mv, {id:mv.id,pp:mv.pp,fifth:mv.fifth});
-  }
-  for(let e=0;e<srcEffects.length;e++){
+  const mLen=srcMoves.length, eLen=srcEffects.length, sLen=srcStatuses.length;
+  const moves=new Array(mLen), effects=new Array(eLen), statuses=new Array(sLen);
+  for(let m=0;m<mLen;m++) moves[m]={...srcMoves[m]};
+  for(let e=0;e<eLen;e++){
     const fx=srcEffects[e];
-    const copied={id:fx.id,kind:fx.kind,turns:fx.turns,hits:fx.hits,shield:fx.shield};
-    if(fx.bind) copied.bind=fx.bind;
-    if(fx.countBased) copied.countBased=true;
-    if(fx.origin) copied.origin=fx.origin;
+    const copied={...fx};
     if(fx.spec) copied.spec=copyEffectSpec(fx.spec);
-    if(fx.delay) copied.delay=fx.delay;
-    if(fx.gate) copied.gate=fx.gate;
-    if(fx.born!=null) copied.born=fx.born;
-    if(fx.reflectStatus) copied.reflectStatus=true;
-    effects[e]=copyUnknownFields(fx, copied);
+    effects[e]=copied;
   }
-  for(let s=0;s<srcStatuses.length;s++){
-    const st=srcStatuses[s];
-    statuses[s]=copyUnknownFields(st, {id:st.id,turns:st.turns});
-  }
-  const statsCopy={hp:stats.hp,atk:stats.atk,def:stats.def,spAtk:stats.spAtk,spDef:stats.spDef,spd:stats.spd};
-  const stagesCopy={atk:stages.atk,def:stages.def,spAtk:stages.spAtk,spDef:stages.spDef,accuracy:stages.accuracy,spd:stages.spd};
+  for(let s=0;s<sLen;s++) statuses[s]={...srcStatuses[s]};
   const cloned={
     monsterId:f.monsterId,name:f.name,type:f.type,experimental:f.experimental,level:f.level,
-    stats:copyUnknownFields(stats, statsCopy),
+    stats:{...stats},
     hp:f.hp,maxHp:f.maxHp,
-    stages:copyUnknownFields(stages, stagesCopy),
+    stages:{...stages},
     moves,effects,statuses,
     shield:f.shield,barrier:f.barrier,
     attackImmuneHits:f.attackImmuneHits,attackImmuneTurns:f.attackImmuneTurns,
@@ -2084,6 +2101,7 @@ function cloneFighter(f) {
   if(f.soul) cloned.soul=f.soul;
   if(f.equipment) cloned.equipment=f.equipment;
   if(f.resistance) cloned.resistance={...f.resistance};
+  if(f.characteristic!==undefined) cloned.characteristic=f.characteristic;
   if(f.traitState) cloned.traitState=cloneTraitState(f.traitState);
   if(f.gender!=null) cloned.gender=f.gender;
   if(f.isAdv!=null) cloned.isAdv=f.isAdv;
@@ -2113,9 +2131,13 @@ function cloneFighter(f) {
 export function cloneBattleState(state, skipEvents = false) {
   let teams=null, active=null, fighters;
   if(Array.isArray(state.teams)){
-    teams=[state.teams[0].map(cloneFighter), state.teams[1].map(cloneFighter)];
+    const t0=state.teams[0], t1=state.teams[1];
+    const c0=new Array(t0.length), c1=new Array(t1.length);
+    for(let i=0;i<t0.length;i++) c0[i]=cloneFighter(t0[i]);
+    for(let i=0;i<t1.length;i++) c1[i]=cloneFighter(t1[i]);
+    teams=[c0, c1];
     active=[state.active[0], state.active[1]];
-    fighters=[teams[0][active[0]], teams[1][active[1]]];
+    fighters=[c0[active[0]], c1[active[1]]];
   } else {
     fighters=state.fighters.map(cloneFighter);
   }
@@ -2124,21 +2146,25 @@ export function cloneBattleState(state, skipEvents = false) {
     copy.teams=teams;
     copy.active=active;
     copy.phase=state.phase??'battle';
-    copy.pendingSwitch=state.pendingSwitch?[...state.pendingSwitch]:[false,false];
+    copy.pendingSwitch=state.pendingSwitch?[state.pendingSwitch[0],state.pendingSwitch[1]]:[false,false];
   }
   if(state.duelOnly) copy.duelOnly=true;
   if(state.boss!=null) copy.boss=state.boss;
   if(state.challenger!==undefined) copy.challenger=state.challenger;
+  if(state.sideState) copy.sideState=[fastCloneValue(state.sideState[0]), fastCloneValue(state.sideState[1])];
+  if(state.qilingBanished) copy.qilingBanished=[state.qilingBanished[0].slice(), state.qilingBanished[1].slice()];
+  if(state.uncertainEvents) copy.uncertainEvents=fastCloneValue(state.uncertainEvents);
   const out = copyUnknownFields(state, copy);
   if (state.data) Object.defineProperty(out, 'data', {value: state.data, enumerable: false, writable: true, configurable: true});
+  inheritBattleRuleTable(state, out);
   return out;
 }
 function copyEffectSpec(spec) {
-  const copy = {...spec};
-  for (const key of Object.keys(spec)) {
+  const copy = {};
+  for (const key in spec) {
+    if (!hasOwn.call(spec, key)) continue;
     const value = spec[key];
-    if (Array.isArray(value)) copy[key] = value.map((item) => (item && typeof item === 'object' ? cloneData(item) : item));
-    else if (value && typeof value === 'object') copy[key] = cloneData(value);
+    copy[key] = (value != null && typeof value === 'object') ? fastCloneValue(value) : value;
   }
   return copy;
 }
@@ -2185,85 +2211,76 @@ function canStageForFighter(state, who, delta, { self = null, target = null, ran
   }
   if (fIdx < 0) return canApplyStageChange(who, delta);
   const peer = fs[1 - fIdx];
-  const randFn = random ?? (() => battleRandom(state));
+  const randFn = random ?? getStateRandFn(state);
   return canApplyStageChange(who, delta)
     && (delta >= 0 || !traitBlocks(who, peer, state, 'statDown', undefined, randFn, turnInfoFor(state, who)))
     && (delta <= 0 || !traitBlocksFoeStatUp(peer, who, state));
 }
 
-function effectContext(state, log, damage, self, target, extra, data = null) {
+const STATE_RAND_FN = new WeakMap();
+function getStateRandFn(state) {
+  let fn = STATE_RAND_FN.get(state);
+  if (!fn) {
+    fn = () => battleRandom(state);
+    STATE_RAND_FN.set(state, fn);
+  }
+  return fn;
+}
+
+const ctxApplyPink = (_who, n) => Math.max(0, Math.floor(n));
+const ctxApplyTrue = (who, n) => applyTrueDamage(who, n);
+
+const CTX_BUNDLE_CACHE = new WeakMap();
+function getEffectCtxBundle(state, log, damage, self, target) {
+  let list = CTX_BUNDLE_CACHE.get(state);
+  if (list) {
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (b.self === self && b.target === target && b.log === log && b.damage === damage) return b;
+    }
+  } else {
+    list = [];
+    CTX_BUNDLE_CACHE.set(state, list);
+  }
+  const randFn = getStateRandFn(state);
   const peerOf = f => (f === self ? target : self);
-  const ctx = {
-    state, data, self, foe:target, target,
-    // The action the foe chose this round (null: item / wait / no plan yet). Read by 1630.
-    get foeMove() { return turnInfoFor(state, self)?.move ?? null; },
-    get foeCounters() { return data ? effectiveness(target.type, self.type, data) > 1 : false; },
-    get rawFactor() {
-      if (extra.rawFactor != null) return extra.rawFactor;
-      const m = this.move;
-      return data && m && [1, 2].includes(Number(m.Category)) ? effectiveness(m.Type, target.type, data) : 1;
-    },
-    boss:state.boss??0, round:state.round,
-    roundDmg: (self?.roundDmg && self.roundDmg.r === state.round) ? self.roundDmg.n : 0,
-    get usedHealSkill() { return extra.usedHealSkill ?? activeSkillHealTracker.get(state)?.used ?? false; },
-    side:extra.side??state.fighters.indexOf(self),
-    turnIndex:'turnIndex' in extra ? extra.turnIndex : 0,
-    move:extra.move??null, slot:extra.slot??null, ppBefore:extra.ppBefore, dealt:extra.dealt??0, strikeDamage:extra.strikeDamage??0, initialDamage:extra.initialDamage??0, hit:extra.hit??false, crit:extra.crit??false,
-    targetHpBefore:extra.targetHpBefore,
-    strike:extra.strike,
-    damageCapped: Boolean(extra.damageCapped),
-    actionPriority: extra.actionPriority,
-    movedFirst:'movedFirst' in extra ? extra.movedFirst : false,
-    hasFirstPriority:'hasFirstPriority' in extra ? extra.hasFirstPriority : (extra.movedFirst === true),
-    choseSkill: Boolean(extra.choseSkill),
-    acted: Boolean(extra.acted),
-    switched: Boolean(extra.switched),
-    power:extra.power??0,
-    variablePower:extra.variablePower??false,
-    selectedMove:extra.selectedMove??null,
-    ignoredAttackImmune:extra.ignoredAttackImmune??false,
-    ignoreAttackImmune:Boolean(extra.ignoreAttackImmune),
-    ignoreImmunity:Boolean(extra.ignoreImmunity),
-    koEffectsBlocked:Boolean(extra.koEffectsBlocked),
-    _convertedAttackResolved:Boolean(extra._convertedAttackResolved),
-    outgoingMul:1, incomingMul:1, ampAddPct:0, ampExtraMuls:[], damageSuppress:Boolean(extra.damageSuppress), ignoreDamageCap:false,
-    priorityAdd:0, mustCritChance:null, extraCritRate:null, healTotal:0,
-    lastTriggered:null, approx:false,
-    channel:extra.channel??null, source:extra.source??null, damageAmount:extra.damageAmount??0, reflected:extra.reflected??false,
-    damageResult:extra.damageResult??null,
-    random:()=>battleRandom(state), heal:restore, damage,
-    damageDetailed: typeof damage?.detailed === 'function' ? damage.detailed : undefined,
+  const bundle = {
+    self,
+    target,
     log,
-    onStatusChance:(attacker, victim, chancePct)=>{
+    damage,
+    damageDetailed: typeof damage?.detailed === 'function' ? damage.detailed : undefined,
+    random: randFn,
+    onStatusChance: (attacker, victim, chancePct) => {
       runRuleHooks(RULE_CHANNELS.ON_STATUS_CHANCE, { state, attacker, victim, chance: chancePct, log, source: 'context' });
       return { blocked: queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_CHANCE, { state, attacker, victim, chance: chancePct, log }) };
     },
-    instantKill:extra.instantKill ?? ((tgt)=>executeInstantKill(state, self, tgt, log, {syncTeamCountsFn: syncTeamCounts})),
-    canStripType:(tgt)=>!queryRuleAny(RULE_CHANNELS.BLOCKS_TYPE_STRIP, { state, target: tgt, source: self }),
-    onClearPpKeep:(tgt, sl)=>queryRuleMax(RULE_CHANNELS.ON_CLEAR_PP_KEEP, { state, target: tgt, slot: sl, log }),
-    addShield:(f,n)=>addShield(f,n,log), addBarrier:(f,n)=>addBarrier(f,n,log),
-    clearShieldBarrier:f=>{
+    instantKill: (tgt) => executeInstantKill(state, self, tgt, log, {syncTeamCountsFn: syncTeamCounts}),
+    canStripType: (tgt) => !queryRuleAny(RULE_CHANNELS.BLOCKS_TYPE_STRIP, { state, target: tgt, source: self }),
+    onClearPpKeep: (tgt, sl) => queryRuleMax(RULE_CHANNELS.ON_CLEAR_PP_KEEP, { state, target: tgt, slot: sl, log }),
+    addShield: (f, n) => addShield(f, n, log),
+    addBarrier: (f, n) => addBarrier(f, n, log),
+    clearShieldBarrier: (f) => {
       const beforeS = f.shield ?? 0;
       const beforeB = f.barrier ?? 0;
-      const res = clearShieldBarrier(f,log);
+      const res = clearShieldBarrier(f, log);
       if (beforeS > 0 && f.shield === 0) procShieldBreakAuras(f, peerOf(f), effectContext(state, log, damage, f, peerOf(f), {}));
       if (beforeB > 0 && f.barrier === 0) procBarrierBreakAuras(f, peerOf(f), log);
       return res;
     },
-    effectiveness:(a,b)=>{try{return state.data?effectiveness(a,b,state.data):1;}catch{return 1;}},
-    forceExpel:(foeSide)=>forceExpelFoe(state,foeSide,log),
-    grantAttackImmune:(f,spec)=>grantAttackImmune(f,spec,log),
-    grantAttackDamageImmune:(f,spec)=>grantAttackDamageImmune(f,spec,log),
-    grantMustCrit:(f,spec)=>grantMustCrit(f,spec,log),
-    createRound:createRoundEffect,
-    clearRound:f=>{
+    effectiveness: (a, b) => { try { return state.data ? effectiveness(a, b, state.data) : 1; } catch { return 1; } },
+    forceExpel: (foeSide) => forceExpelFoe(state, foeSide, log),
+    grantAttackImmune: (f, spec) => grantAttackImmune(f, spec, log),
+    grantAttackDamageImmune: (f, spec) => grantAttackDamageImmune(f, spec, log),
+    grantMustCrit: (f, spec) => grantMustCrit(f, spec, log),
+    clearRound: function clearRoundMethod(f) {
       if (queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_ROUND, { target: f, foe: peerOf(f), state, log })) {
         return {cleared: 0, blocked: true, removed: []};
       }
-      const res = clearRoundEffects(f,{onClear:fx=>{
-        if (fx.spec?.op==='onRoundClearedStatus' && fx.spec.statusId && peerOf(f)?.hp>0 && battleRandom(state)*100<(fx.spec.chance??100)) {
-          applyStatus(peerOf(f), fx.spec.statusId, null, log, f, false, ()=>battleRandom(state));
-        } else if (fx.spec?.op==='onRoundClearedDisableFoeAtk' && peerOf(f)?.hp>0) {
+      const res = clearRoundEffects(f, {onClear: fx => {
+        if (fx.spec?.op === 'onRoundClearedStatus' && fx.spec.statusId && peerOf(f)?.hp > 0 && battleRandom(state) * 100 < (fx.spec.chance ?? 100)) {
+          applyStatus(peerOf(f), fx.spec.statusId, null, log, f, false, randFn);
+        } else if (fx.spec?.op === 'onRoundClearedDisableFoeAtk' && peerOf(f)?.hp > 0) {
           const foeF = peerOf(f);
           if (!Array.isArray(foeF.effects)) foeF.effects = [];
           foeF.effects.push({
@@ -2274,19 +2291,16 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
         }
       }});
       if (res.cleared > 0 && peerOf(f)?.hp > 0) {
-        procOnFoeTurnClearedAuras(peerOf(f), f, ctx);
-        mhwtOnSelfRoundCleared(f, peerOf(f), state, ctx);
+        const callCtx = (this && this.state === state) ? this : effectContext(state, log, damage, self, target, {}, state.data ?? null);
+        procOnFoeTurnClearedAuras(peerOf(f), f, callCtx);
+        mhwtOnSelfRoundCleared(f, peerOf(f), state, callCtx);
         emitBattleEvent(state, BATTLE_EVENTS.ROUND_CLEARED, { target: f, foe: peerOf(f), cleared: res.cleared, removed: res.removed });
       }
       return res;
     },
-    blocksClearStatUp:victim=>queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, {victim, target: victim, attacker: peerOf(victim), state, log}),
-    describeRound:describeRoundEffect,
-    // canStage is the one place a stat drop rolls a probabilistic (chancePercent) stat immunity; blocksStatDown is deterministic-only.
-    canStage:(who,delta)=>canStageForFighter(state, who, delta, { self, target }),
-    applyPink:(_who,n)=>Math.max(0,Math.floor(n)),
-    applyTrue:(who,n)=>applyTrueDamage(who,n),
-    blocksStatus:(victim,id,opts)=>{
+    blocksClearStatUp: victim => queryRuleAny(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, {victim, target: victim, attacker: peerOf(victim), state, log}),
+    canStage: (who, delta) => canStageForFighter(state, who, delta, { self, target, random: randFn }),
+    blocksStatus: (victim, id, opts) => {
       // 2026.11.13 官方修复 #5：施法侧禁附异常（_blockAttackDebuffs / _blockStatusInflict）属于前置施法拦截，
       // 独立于受击方免控判定：不写入 _statusAttemptedThisRound、不触发 ON_STATUS_ATTEMPT_RECORD、不消耗全队免控次数。
       if (victim === target && (self?._blockAttackDebuffs || self?._blockStatusInflict)) return true;
@@ -2305,26 +2319,108 @@ function effectContext(state, log, damage, self, target, extra, data = null) {
         log(`${victim.name} 消耗己方全队异常免疫，免疫了本次异常状态`);
         return true;
       }
-      return traitBlocks(victim, peerOf(victim), state, 'status', id, ()=>battleRandom(state), turnInfoFor(state,victim), opts);
+      return traitBlocks(victim, peerOf(victim), state, 'status', id, randFn, turnInfoFor(state, victim), opts);
     },
-    blocksStatDown:victim=>{
+    blocksStatDown: victim => {
       if (victim === target && self?._blockAttackDebuffs) return true;
       const selfSide = state.fighters.indexOf(self);
       if (victim === target && selfSide >= 0 && !isOffFieldTargetBlocked(state) && queryRuleAny(RULE_CHANNELS.BENCH_BYPASS_IMMUNITY, { state, side: selfSide, channel: 'statDown' })) return false;
-      return traitBlocks(victim, peerOf(victim), state, 'statDown', undefined, null, turnInfoFor(state,victim));
+      return traitBlocks(victim, peerOf(victim), state, 'statDown', undefined, null, turnInfoFor(state, victim));
+    },
+    // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
+    heal: function healMethod(f, n, opts) {
+      if (!f || (f.hp <= 0 && !opts?.allowZeroHp)) return 0;
+      const inTrait = Boolean(this && this.inTrait);
+      if (!inTrait && isHealBlocked(f, state)) { if (n > 0) log(`${f.name} 本回合无法通过技能恢复体力`); return 0; }
+      if (!inTrait && n > 0) {
+        const tracker = activeSkillHealTracker.get(state);
+        if (tracker && tracker.actor === f) tracker.used = true;
+      }
+      return restoreWithTraits(state, f, n, opts || undefined);
     },
   };
-  // Batch 5 heal block: skill-origin healing (not soul/trait healing, potions or status ticks) fails on a blocked fighter.
-  ctx.heal=(f,n,opts)=>{
-    if (!f || (f.hp <= 0 && !opts?.allowZeroHp)) return 0;
-    if(!ctx.inTrait&&isHealBlocked(f,state)){ if(n>0)log(`${f.name} 本回合无法通过技能恢复体力`); return 0; }
-    if(!ctx.inTrait && n>0){
-      const tracker = activeSkillHealTracker.get(state);
-      if (tracker && tracker.actor === f) tracker.used = true;
-    }
-    return restoreWithTraits(state, f, n, opts || undefined);
+  if (list.length < 8) list.push(bundle);
+  return bundle;
+}
+
+function safeEffectiveness(a, b, data) {
+  if (!data || !Array.isArray(data.types) || !Array.isArray(data.relations)) return 1;
+  try {
+    return effectiveness(a, b, data);
+  } catch {
+    return 1;
+  }
+}
+
+function effectContext(state, log, damage, self, target, extra, data = null) {
+  const b = getEffectCtxBundle(state, log, damage, self, target);
+  const move = extra.move ?? null;
+  let rawFactor;
+  if (extra.rawFactor != null) {
+    rawFactor = extra.rawFactor;
+  } else if (data && move && target) {
+    const cat = Number(move.Category);
+    rawFactor = (cat === 1 || cat === 2) ? safeEffectiveness(move.Type, target.type, data) : 1;
+  } else {
+    rawFactor = 1;
+  }
+  return {
+    state, data, self, foe: target, target,
+    foeMove: turnInfoFor(state, self)?.move ?? null,
+    foeCounters: (data && target?.type != null && self?.type != null) ? safeEffectiveness(target.type, self.type, data) > 1 : false,
+    rawFactor,
+    boss: state.boss ?? 0, round: state.round,
+    roundDmg: (self?.roundDmg && self.roundDmg.r === state.round) ? self.roundDmg.n : 0,
+    usedHealSkill: extra.usedHealSkill ?? activeSkillHealTracker.get(state)?.used ?? false,
+    side: extra.side ?? state.fighters.indexOf(self),
+    turnIndex: 'turnIndex' in extra ? extra.turnIndex : 0,
+    move, slot: extra.slot ?? null, ppBefore: extra.ppBefore, dealt: extra.dealt ?? 0, strikeDamage: extra.strikeDamage ?? 0, initialDamage: extra.initialDamage ?? 0, hit: extra.hit ?? false, crit: extra.crit ?? false,
+    targetHpBefore: extra.targetHpBefore,
+    strike: extra.strike,
+    damageCapped: Boolean(extra.damageCapped),
+    actionPriority: extra.actionPriority,
+    movedFirst: 'movedFirst' in extra ? extra.movedFirst : false,
+    hasFirstPriority: 'hasFirstPriority' in extra ? extra.hasFirstPriority : (extra.movedFirst === true),
+    choseSkill: Boolean(extra.choseSkill),
+    acted: Boolean(extra.acted),
+    switched: Boolean(extra.switched),
+    power: extra.power ?? 0,
+    variablePower: extra.variablePower ?? false,
+    selectedMove: extra.selectedMove ?? null,
+    ignoredAttackImmune: extra.ignoredAttackImmune ?? false,
+    ignoreAttackImmune: Boolean(extra.ignoreAttackImmune),
+    ignoreImmunity: Boolean(extra.ignoreImmunity),
+    koEffectsBlocked: Boolean(extra.koEffectsBlocked),
+    _convertedAttackResolved: Boolean(extra._convertedAttackResolved),
+    outgoingMul: 1, incomingMul: 1, ampAddPct: 0, ampExtraMuls: [], damageSuppress: Boolean(extra.damageSuppress), ignoreDamageCap: false,
+    priorityAdd: 0, mustCritChance: null, extraCritRate: null, healTotal: 0,
+    lastTriggered: null, approx: false,
+    channel: extra.channel ?? null, source: extra.source ?? null, damageAmount: extra.damageAmount ?? 0, reflected: extra.reflected ?? false,
+    damageResult: extra.damageResult ?? null,
+    random: b.random, heal: b.heal, damage,
+    damageDetailed: b.damageDetailed,
+    log,
+    onStatusChance: b.onStatusChance,
+    instantKill: extra.instantKill ?? b.instantKill,
+    canStripType: b.canStripType,
+    onClearPpKeep: b.onClearPpKeep,
+    addShield: b.addShield, addBarrier: b.addBarrier,
+    clearShieldBarrier: b.clearShieldBarrier,
+    effectiveness: b.effectiveness,
+    forceExpel: b.forceExpel,
+    grantAttackImmune: b.grantAttackImmune,
+    grantAttackDamageImmune: b.grantAttackDamageImmune,
+    grantMustCrit: b.grantMustCrit,
+    createRound: createRoundEffect,
+    clearRound: b.clearRound,
+    blocksClearStatUp: b.blocksClearStatUp,
+    describeRound: describeRoundEffect,
+    canStage: b.canStage,
+    applyPink: ctxApplyPink,
+    applyTrue: ctxApplyTrue,
+    blocksStatus: b.blocksStatus,
+    blocksStatDown: b.blocksStatDown,
   };
-  return ctx;
 }
 function resolveSwitchOrder(state, actions, options) {
   const fallback = roundStartSides(state);

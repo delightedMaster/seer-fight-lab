@@ -109,12 +109,50 @@ function startDuration(node, ctx, path) {
   return record;
 }
 
+const _traitsMetaCache = new WeakMap();
+const PURE_NOOP_EMIT_OPS = new Set(['immuneStatus', 'immuneFoeCrit', 'permanentStat', 'permanentStatPct']);
+
+function collectTraitsMeta(nodes, hooks, ops, isRoot) {
+  let hasHooklessEmitRoot = false;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (!node || typeof node !== 'object') continue;
+    if (node.hook) {
+      hooks.add(node.hook);
+    } else if (isRoot && !PURE_NOOP_EMIT_OPS.has(node.op)) {
+      hasHooklessEmitRoot = true;
+    }
+    if (node.op) ops.add(node.op);
+    if (Array.isArray(node.then)) collectTraitsMeta(node.then, hooks, ops, false);
+    if (Array.isArray(node.else)) collectTraitsMeta(node.else, hooks, ops, false);
+    if (Array.isArray(node.actions)) collectTraitsMeta(node.actions, hooks, ops, false);
+  }
+  return hasHooklessEmitRoot;
+}
+
+function getTraitsMeta(traits) {
+  let meta = _traitsMetaCache.get(traits);
+  if (meta !== undefined) return meta;
+  if (!Object.isFrozen(traits)) return null;
+  const hooks = new Set();
+  const ops = new Set();
+  const hasHooklessEmitRoot = collectTraitsMeta(traits, hooks, ops, true);
+  meta = {
+    hooks,
+    ops,
+    hasHooklessEmitRoot,
+    hasSpeed: hooks.has('speed') || ops.has('speedStage'),
+  };
+  _traitsMetaCache.set(traits, meta);
+  return meta;
+}
+
 function hasActiveUnder(fighter, path) {
   const state = fighter.traitState;
   if (!state) return false;
   if (state[path]?.a) return true;
   const prefix = `${path}/`;
-  for (const key of Object.keys(state)) if (state[key]?.a && key.startsWith(prefix)) return true;
+  for (const key in state) if (state[key]?.a && key.startsWith(prefix)) return true;
   return false;
 }
 
@@ -228,6 +266,8 @@ function visit(node, ctx, path) {
 
 export function emit(hook, ctx, traits) {
   if (!traits?.length) return ctx;
+  const meta = getTraitsMeta(traits);
+  if (meta && !meta.hasHooklessEmitRoot && !meta.hooks.has(hook)) return ctx;
   ctx.hook = hook;
   ctx.lastTriggered = null;
   // Trait-origin healing is not "skill" healing (heal block distinguishes them).
@@ -268,24 +308,56 @@ export function endTraitTurn(fighters, round) {
   tickTimedShields(fighters, round);
 }
 
+const traitHasOwn = Object.prototype.hasOwnProperty;
+function fastCloneTraitVal(value) {
+  if (value == null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const item = value[i];
+      out[i] = (item != null && typeof item === 'object') ? fastCloneTraitVal(item) : item;
+    }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || proto === null) {
+    const out = proto === null ? Object.create(null) : {};
+    for (const k in value) {
+      if (!traitHasOwn.call(value, k)) continue;
+      const v = value[k];
+      out[k] = (v != null && typeof v === 'object') ? fastCloneTraitVal(v) : v;
+    }
+    return out;
+  }
+  if (value instanceof Set) return new Set(value);
+  if (value instanceof Map) {
+    const out = new Map();
+    for (const [k, v] of value) out.set(k, (v != null && typeof v === 'object') ? fastCloneTraitVal(v) : v);
+    return out;
+  }
+  return Object.isFrozen(value) ? value : structuredClone(value);
+}
+
 export function cloneTraitState(state) {
   if (!state) return state;
   const copy = {};
-  for (const key of Object.keys(state)) {
+  for (const key in state) {
+    if (!traitHasOwn.call(state, key)) continue;
     const record = state[key];
     if (!record || typeof record !== 'object') {
       copy[key] = record;
       continue;
     }
     if (Array.isArray(record) || record.k === undefined) {
-      copy[key] = Object.isFrozen(record) ? record : structuredClone(record);
+      copy[key] = fastCloneTraitVal(record);
       continue;
     }
     const cloned = {k: record.k, a: record.a, p: record.p, l: record.l, b: record.b, e: record.e};
-    for (const field of Object.keys(record)) {
-      if (Object.prototype.hasOwnProperty.call(cloned, field)) continue;
+    for (const field in record) {
+      if (traitHasOwn.call(cloned, field) || !traitHasOwn.call(record, field)) continue;
       const value = record[field];
-      cloned[field] = value && typeof value === 'object' && !Object.isFrozen(value) ? structuredClone(value) : value;
+      cloned[field] = (value != null && typeof value === 'object') ? fastCloneTraitVal(value) : value;
     }
     copy[key] = cloned;
   }
@@ -393,6 +465,8 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
   } else if (!fighter?.traits?.length) {
     return false;
   }
+  const meta = getTraitsMeta(fighter.traits);
+  if (meta && !meta.ops.has('immuneStatus')) return false;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;
@@ -413,6 +487,8 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
  */
 export function traitCritImmunity(fighter, foe, battle, random, turn = null) {
   if (!fighter?.traits?.length) return null;
+  const meta = getTraitsMeta(fighter.traits);
+  if (meta && !meta.ops.has('immuneFoeCrit')) return null;
   let hit = null;
   scan(fighter, foe, battle, node => {
     if (hit || node.op !== 'immuneFoeCrit') return null;
@@ -426,6 +502,8 @@ export function traitCritImmunity(fighter, foe, battle, random, turn = null) {
 
 export function traitMustCrit(fighter, foe, battle) {
   if (!fighter?.traits?.length) return null;
+  const meta = getTraitsMeta(fighter.traits);
+  if (meta && !meta.ops.has('mustCrit')) return null;
   let best = null;
   scan(fighter, foe, battle, node => {
     if (node.op !== 'mustCrit') return null;
@@ -438,6 +516,8 @@ export function traitMustCrit(fighter, foe, battle) {
 /** True when an active (unconditional or satisfied) passive node with this op exists, e.g. 'ignoreFoeUp'. */
 export function traitHasPassive(fighter, foe, battle, op) {
   if (!fighter?.traits?.length) return false;
+  const meta = getTraitsMeta(fighter.traits);
+  if (meta && !meta.ops.has(op)) return false;
   return scan(fighter, foe, battle, node => (node.op === op ? true : null)) === true;
 }
 
@@ -449,6 +529,8 @@ export function traitBlocksFoeStatUp(holder, victim, battle) {
 /** Product of active `healMul` passive multipliers on `fighter` (read before healing). */
 export function traitHealMultiplier(fighter, foe, battle) {
   if (!fighter?.traits?.length) return 1;
+  const meta = getTraitsMeta(fighter.traits);
+  if (meta && !meta.ops.has('healMul')) return 1;
   let mul = 1;
   scan(fighter, foe, battle, node => {
     if (node.op === 'healMul') mul *= 1 + node.pct / 100;
@@ -524,6 +606,8 @@ export function traitHitModifiers(attacker, defender, ctxFor) {
  */
 export function traitSpeedBonus(fighter, foe, battle) {
   if (!fighter?.traits?.length) return 0;
+  const meta = getTraitsMeta(fighter.traits);
+  if (meta && !meta.hasSpeed) return 0;
   const probe = {...fighter, traitState: cloneTraitState(fighter.traitState) ?? {}};
   beginTraitTurn([probe]);
   const ctx = {
@@ -544,6 +628,9 @@ export function traitIgnoredFoeSpeed(foe, battle) {
   const round = battle?.round ?? 0;
   const rec = foe.traitState?.['chenxi:ignoreFoeSpd'];
   if (rec && rec.a === 1 && rec.b === round && round > 0) return rec.n ?? 0;
-  if (foe.traits?.some(n => n.op === 'chenxiTurnStart') && (foe.statuses?.length ?? 0) === 0) return 10;
+  if (!foe.traits?.length) return 0;
+  const meta = getTraitsMeta(foe.traits);
+  if (meta) return (meta.ops.has('chenxiTurnStart') && (foe.statuses?.length ?? 0) === 0) ? 10 : 0;
+  if (foe.traits.some(n => n.op === 'chenxiTurnStart') && (foe.statuses?.length ?? 0) === 0) return 10;
   return 0;
 }

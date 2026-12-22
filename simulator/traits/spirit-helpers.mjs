@@ -251,25 +251,25 @@ export function emitBattleLog(ctxOrLog, text, detail) {
 const _traitOpCache = new WeakMap();
 
 export function hasTraitOp(fighter, op) {
-  if (!fighter || !Array.isArray(fighter.traits) || !op) return false;
-  const traits = fighter.traits;
+  const traits = fighter?.traits;
+  if (!traits || !traits.length || !op) return false;
+  let ops = _traitOpCache.get(traits);
+  if (ops !== undefined) return ops.has(op);
   if (Object.isFrozen(traits)) {
-    let ops = _traitOpCache.get(traits);
-    if (ops === undefined) {
-      ops = new Set();
-      for (let i = 0; i < traits.length; i++) {
-        const node = traits[i];
-        if (!node || typeof node !== 'object') continue;
-        if (node.op) ops.add(node.op);
-        if (Array.isArray(node.then)) for (let j = 0; j < node.then.length; j++) if (node.then[j]?.op) ops.add(node.then[j].op);
-        if (Array.isArray(node.else)) for (let j = 0; j < node.else.length; j++) if (node.else[j]?.op) ops.add(node.else[j].op);
-        if (Array.isArray(node.actions)) for (let j = 0; j < node.actions.length; j++) if (node.actions[j]?.op) ops.add(node.actions[j].op);
-      }
-      _traitOpCache.set(traits, ops);
+    ops = new Set();
+    for (let i = 0; i < traits.length; i++) {
+      const node = traits[i];
+      if (!node || typeof node !== 'object') continue;
+      if (node.op) ops.add(node.op);
+      if (Array.isArray(node.then)) for (let j = 0; j < node.then.length; j++) if (node.then[j]?.op) ops.add(node.then[j].op);
+      if (Array.isArray(node.else)) for (let j = 0; j < node.else.length; j++) if (node.else[j]?.op) ops.add(node.else[j].op);
+      if (Array.isArray(node.actions)) for (let j = 0; j < node.actions.length; j++) if (node.actions[j]?.op) ops.add(node.actions[j].op);
     }
+    _traitOpCache.set(traits, ops);
     return ops.has(op);
   }
-  for (const node of traits) {
+  for (let i = 0; i < traits.length; i++) {
+    const node = traits[i];
     if (!node || typeof node !== 'object') continue;
     if (node.op === op) return true;
     if (Array.isArray(node.then) && node.then.some(a => a?.op === op)) return true;
@@ -384,10 +384,25 @@ export function getRound(ctx) {
  */
 export function healSafe(ctx, target, amt) {
   if (!target || !(amt > 0)) return 0;
-  const healFn = ctx?.healSafe ?? ctx?.heal ?? ctx?.state?.heal ?? null;
-  if (typeof healFn === 'function') {
+  if (typeof ctx?.healSafe === 'function') {
     try {
-      const r = healFn(target, amt);
+      const r = ctx.healSafe(target, amt);
+      return typeof r === 'number' && Number.isFinite(r) ? r : amt;
+    } catch {
+      return 0;
+    }
+  }
+  if (typeof ctx?.heal === 'function') {
+    try {
+      const r = ctx.heal(target, amt);
+      return typeof r === 'number' && Number.isFinite(r) ? r : amt;
+    } catch {
+      return 0;
+    }
+  }
+  if (typeof ctx?.state?.heal === 'function') {
+    try {
+      const r = ctx.state.heal(target, amt);
       return typeof r === 'number' && Number.isFinite(r) ? r : amt;
     } catch {
       return 0;

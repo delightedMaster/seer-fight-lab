@@ -24,6 +24,7 @@ import {
   getMoveById,
   canUseMoveSlot,
 } from '../simulator/engine.mjs';
+import {invalidateBattleRuleTable} from '../simulator/kernel/rule-center.mjs';
 import {STATUS_DEFS} from '../simulator/statuses.mjs';
 import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
 import {leiyiAwakenedOverrides} from '../simulator/spirits/4946-leiyi.mjs';
@@ -34,6 +35,7 @@ import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {
   encodeObservation,
+  encodeObservationPacked,
   getLegalActionMask,
   actionIndexToEngine,
   numActionsForTeamSize,
@@ -587,6 +589,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
         } else {
           sim.fighters[foeIdx] = detFoeTeam[0];
         }
+        invalidateBattleRuleTable(sim);
         weiyueApplyDefOverride(sim.fighters[foeIdx]);
       }
     } else {
@@ -978,7 +981,7 @@ const inPlaceClone = s => s;
 
 function stepWorld(sim, mem, sideIdx, myActIdx, oppActIdx, data, moveById, seed, meanRoll, needFoeMem = true) {
   const foeIdx = 1 - sideIdx;
-  const nextBase = cloneBattleState(sim);
+  const nextBase = cloneBattleState(sim, true);
   nextBase.rng = (seed >>> 0) || 1;
   const myEng = myActIdx >= 0 ? actionIndexToEngine(nextBase, sideIdx, myActIdx) : null;
   const oppEng = oppActIdx >= 0 ? actionIndexToEngine(nextBase, foeIdx, oppActIdx) : null;
@@ -1130,6 +1133,7 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
   const meanRoll = options.meanRoll !== false;
   const strictLiveFow = options.strictLiveFow !== false;
   const obsMode = options.obsMode || 'live';
+  const encodeObs = options.packedObs ? encodeObservationPacked : encodeObservation;
   const priorWeight = Number(options.priorWeight ?? 0.15);
   const temp = Math.max(0.01, Number(options.temp ?? 0.06));
   const simTrust = clamp(Number(options.simTrust ?? 1.0), 0, 1);
@@ -1595,14 +1599,14 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
               node.children[i][j] = PENDING_SENTINEL;
               const lvSelf = obsMode === 'live' ? nextMem?.[sideIdx] : null;
               const obsSelfIdx = obsBatch.length;
-              obsBatch.push(encodeObservation(nextSim, sideIdx, encCtx, lvSelf));
+              obsBatch.push(encodeObs(nextSim, sideIdx, encCtx, lvSelf));
               let obsFoeIdx = -1;
               if (nextDepth < maxDepth) {
                 const needFoeP = !(nextSim.phase === 'switch' && nextSim.pendingSwitch?.[sideIdx] && !nextSim.pendingSwitch?.[foeIdx]);
                 if (needFoeP) {
                   const lvFoe = obsMode === 'live' ? nextMem?.[foeIdx] : null;
                   obsFoeIdx = obsBatch.length;
-                  obsBatch.push(encodeObservation(nextSim, foeIdx, encCtx, lvFoe));
+                  obsBatch.push(encodeObs(nextSim, foeIdx, encCtx, lvFoe));
                 }
               }
               const leafEntry = {
@@ -1696,14 +1700,14 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
       const needSelf = rootProbsSelf == null || rootVal == null;
       if (needSelf) {
         const lvSelf = obsMode === 'live' ? liveView : null;
-        obsBatch.push(encodeObservation(state, sideIdx, encCtx, lvSelf));
+        obsBatch.push(encodeObs(state, sideIdx, encCtx, lvSelf));
       }
       const needFoeEval = rootFoeForcedSwitch
         || !(state.phase === 'switch' && state.pendingSwitch?.[sideIdx] && !state.pendingSwitch?.[foeIdx]);
       if (needFoeEval) {
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
-          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+          obsBatch.push(encodeObs(worlds[w].sim, foeIdx, encCtx, lvFoe));
         }
       }
       stats.sim_ms += performance.now() - tSim0;
@@ -1749,7 +1753,7 @@ function createMctsSearchSession(state, liveView, sideIdx, ctx, options = {}) {
         const obsBatch = [];
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
-          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+          obsBatch.push(encodeObs(worlds[w].sim, foeIdx, encCtx, lvFoe));
         }
         stats.sim_ms += performance.now() - tSim0;
         stage = 'mcts_root_foe';
@@ -1835,6 +1839,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
   const meanRoll = options.meanRoll !== false;
   const strictLiveFow = options.strictLiveFow !== false;
   const obsMode = options.obsMode || 'live';
+  const encodeObs = options.packedObs ? encodeObservationPacked : encodeObservation;
   const priorWeight = Number(options.priorWeight ?? 0.50);
   const temp = Math.max(0.01, Number(options.temp ?? 0.08));
   const nashWeight = clamp(Number(options.nashWeight ?? 0.65), 0, 1);
@@ -2116,11 +2121,11 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
             stats.ply1_nodes++;
             if (termWp == null) {
               const lvSelf = obsMode === 'live' ? nextMem?.[sideIdx] : null;
-              obsBatch.push(encodeObservation(nextSim, sideIdx, encCtx, lvSelf));
+              obsBatch.push(encodeObs(nextSim, sideIdx, encCtx, lvSelf));
               ply1EvalMap.push({nodeIdx, isFoe: false});
               if (depth >= 2) {
                 const lvFoe = obsMode === 'live' ? nextMem?.[foeIdx] : null;
-                obsBatch.push(encodeObservation(nextSim, foeIdx, encCtx, lvFoe));
+                obsBatch.push(encodeObs(nextSim, foeIdx, encCtx, lvFoe));
                 ply1EvalMap.push({nodeIdx, isFoe: true});
               }
             }
@@ -2262,7 +2267,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
             ply2Records.push({nodeIdx, i2, j2, a2, b2, terminal: termWp != null, v2: termWp});
             if (termWp == null) {
               const lvSelf2 = obsMode === 'live' ? mem2?.[sideIdx] : null;
-              obsBatch.push(encodeObservation(sim2, sideIdx, encCtx, lvSelf2));
+              obsBatch.push(encodeObs(sim2, sideIdx, encCtx, lvSelf2));
               ply2EvalMap.push({recIdx});
             }
           } catch {
@@ -2387,7 +2392,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       const needSelf = rootProbsSelf == null || rootVal == null;
       if (needSelf) {
         const lvSelf = obsMode === 'live' ? liveView : null;
-        obsBatch.push(encodeObservation(state, sideIdx, encCtx, lvSelf));
+        obsBatch.push(encodeObs(state, sideIdx, encCtx, lvSelf));
       }
       // Evaluate opponent root perspective across sampled worlds
       const needFoeEval = rootFoeForcedSwitch
@@ -2395,7 +2400,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       if (needFoeEval) {
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
-          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+          obsBatch.push(encodeObs(worlds[w].sim, foeIdx, encCtx, lvFoe));
         }
       }
       stats.sim_ms += performance.now() - tSim0;
@@ -2432,7 +2437,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         const obsBatch = [];
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
-          obsBatch.push(encodeObservation(worlds[w].sim, foeIdx, encCtx, lvFoe));
+          obsBatch.push(encodeObs(worlds[w].sim, foeIdx, encCtx, lvFoe));
         }
         stats.sim_ms += performance.now() - tSim0;
         stage = 'eval_root_foe';
