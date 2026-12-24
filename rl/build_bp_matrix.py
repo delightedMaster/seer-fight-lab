@@ -1,7 +1,7 @@
 """Build calibrated 67-pet 6v6 RL BP matchup matrices (sports &/or wild).
 
 Example:
-    python rl/build_bp_matrix.py --mode both --games 2560 --workers 8
+    python rl/build_bp_matrix.py --mode both --games 40960 --workers 32
 """
 from __future__ import annotations
 
@@ -63,8 +63,8 @@ def run_mode(
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--mode", choices=("sports", "wild", "both"), default="both")
-    p.add_argument("--games", type=int, default=2560, help="Number of 6v6 self-play games per mode")
-    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--games", type=int, default=40960, help="Number of 6v6 self-play games per mode")
+    p.add_argument("--workers", type=int, default=32)
     p.add_argument("--envs-per-worker", type=int, default=16)
     p.add_argument("--prior-strength", type=float, default=4.0)
     p.add_argument("--sports-ckpt", type=Path, default=RL_DIR / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt")

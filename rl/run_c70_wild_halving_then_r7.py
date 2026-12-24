@@ -280,16 +280,17 @@ def main() -> None:
             fw_dir / "05_gate.log",
         )
 
-    # 5. Live-realistic 3-way mcts_deep Round-Robin (wild_r6 vs annealed vs wild_r7_king)
+    # 5. Live-realistic mcts_deep Gauntlet (r7_king vs annealed, r6_bc)
     if not deep_mcts_out.exists():
         run_cmd(
             [
                 args.python_exe, "-u", "bench_deep_mcts_rr.py",
                 "--rule-mode", "wild",
                 "--build-profile", str(wi_profile),
-                "--ckpt", f"r6_bc={wi_seed}",
-                "--ckpt", f"annealed={src_ckpt}",
                 "--ckpt", f"r7_king={fw_bc}",
+                "--ckpt", f"annealed={src_ckpt}",
+                "--ckpt", f"r6_bc={wi_seed}",
+                "--challenger", "r7_king",
                 "--preset", args.deep_mcts_preset,
                 "--prior-temp", f"{args.prior_temp}",
                 "--pairs", str(args.deep_mcts_pairs),
