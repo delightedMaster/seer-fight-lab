@@ -106,7 +106,11 @@ export const misitike4676 = defineSpirit({
 
     [RULE_CHANNELS.BLOCKS_STATUS_SKILL_PRE_HIT]: {
       priority: 50,
-      fn: ({ attacker, defender }) => chiyongLayers(attacker) > 0 && defender?.monsterId !== MYSTIC_ID,
+      fn: ({ attacker, defender, log }) => {
+        if (!(chiyongLayers(attacker) > 0 && defender?.monsterId !== MYSTIC_ID)) return false;
+        log?.(`${attacker.name} 受蚩庸之锁影响，属性技能无效`);
+        return true;
+      },
     },
 
     [RULE_CHANNELS.ACCURACY_STAGE_DELTA]: {

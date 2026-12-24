@@ -306,6 +306,20 @@ export const akexiya4942 = defineSpirit({
       priority: 20,
       fn: ({ fighter, channel, state, benchBypass }) => (!benchBypass && channel === 'fixed' ? akeFixedDamageScale(fighter, state) : 1),
     },
+    // SE#2569 极度·冰点：对方每有 1 个含秒杀特性，命中值 +100 / 20% 概率不消耗 PP
+    [RULE_CHANNELS.MOVE_ACCURACY_BONUS]: {
+      priority: 20,
+      fn: ({ attacker, defender, move, state }) => ake2569AccuracyBonus(attacker, defender, state, move),
+    },
+    [RULE_CHANNELS.FREE_PP_SLOT]: {
+      priority: 5,
+      fn: ({ fighter, target, slot, move, state, phase, random }) => {
+        if (phase !== 'consume' || !move || !slot) return false;
+        if (!ake2569ShouldSavePp(fighter, target, state, random ?? Math.random, move)) return false;
+        slot._pp2569Handled = true;
+        return `${fighter.name} 极度·冰点触发不消耗 PP`;
+      },
+    },
     // Gap Audit L267: 视敌强为弱 / 无视自身弱化接入 STAGE_VIEW（同步覆盖 actingSpeed）
     [RULE_CHANNELS.STAGE_VIEW]: {
       priority: 70,

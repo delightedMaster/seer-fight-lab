@@ -46,7 +46,7 @@ import {leiyiAwakenedOverrides} from '../simulator/spirits/4946-leiyi.mjs';
 import {hasBafangZhenwudi} from '../simulator/spirits/4995-xuanwu.mjs';
 import {isDuelImmobilized} from '../simulator/spirits/4911-aiouliya.mjs';
 import {isWuweiSoul} from '../simulator/spirits/4661-wuwei.mjs';
-import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';
+import {weiyueApplyDefOverride} from '../simulator/spirits/4510-weiyue.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {
   GLOBAL_DIM,

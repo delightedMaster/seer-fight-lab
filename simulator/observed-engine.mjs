@@ -34,7 +34,6 @@ import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
 import { snapshotBenchResources, syncBenchGuard } from './effects/ops.mjs';
-import { kongyuanOnBenchDeathVanish } from './traits/meta-ops-b12b.mjs';
 import {
   resolvePendingNotKoStatDrops,
   runFoeSkillPreCastHooks,
@@ -339,7 +338,7 @@ export function createObservedEngine(deps) {
       if (forced && !expelled) {
         if (outgoing) {
           outgoing.hp = 0;
-          kongyuanOnBenchDeathVanish(state, outgoing, side, noopLog);
+          runRuleHooks(RULE_CHANNELS.ON_KO_TEAM_EFFECT, { phase: 'benchDeath', state, fighter: outgoing, koSide: side, log: noopLog });
         }
       } else if (outgoing) {
         const xuanwuExpel = expelled || queryRuleAny(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL, { state });
@@ -455,7 +454,9 @@ export function createObservedEngine(deps) {
           }
         }
       }
-      runRuleHooks(RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE, { state, victim, statusId: stId, applied: obsApplied, log: noopLog });
+      runRuleHooks(RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE, {
+        state, victim, statusId: stId, applied: obsApplied, clearRound: foe => clearRoundEffects(foe), log: noopLog,
+      });
     });
     try {
     const makeObsCtx = (holder, other, extra) =>

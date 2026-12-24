@@ -10,11 +10,8 @@ import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTyp
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
 import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive, effectsHaveHook} from './effects/registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps, hasBattleRule} from './kernel/rule-center.mjs';
+import {runRegisteredSpecOp} from './kernel/spec-op-registry.mjs';
 import {canEmitTraitHook} from './traits/index.mjs';
-import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
-import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
-import {weiyueTeamAtkAmpPct} from './traits/meta-ops-b14.mjs';
-import {foeAtkTurnCap, consume2383NextAtkAmpPct} from './effects/meta-batch14.mjs';
 import {addStage, STAT_KEYS} from './effects/ops.mjs';
 import {
   collectIncomingDefenseSpecs,
@@ -293,7 +290,7 @@ export function runAttackDamagePipeline({
     }
   }
   amount = computeAmpPhase(amount, {
-    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct + critAmpAddPct + weiyueTeamAtkAmpPct(state, side) + consume2383NextAtkAmpPct(self),
+    ampAddPct: (strike.ampAddPct ?? 0) + xingciAddPct + critAmpAddPct,
     variablePower: Boolean(strike.variablePower),
     auraEntries,
     traitOutgoingMul: strike.traitOutgoingMul ?? 1,
@@ -403,8 +400,6 @@ export function runAttackDamagePipeline({
   if (!bypassReduce) {
     const b11bInMul = incomingMulFromSpecs(target);
     if (b11bInMul !== 1) foeExtraMul *= b11bInMul;
-    // 4761 琉梦 团队永久「希望」：受攻击伤害额外减少 25%
-    if (state && liumengHasHope(state, 1 - side)) foeExtraMul *= 0.75;
   }
   const reducePctSpecs = specs.length === 0
     ? specs
@@ -505,12 +500,6 @@ export function runAttackDamagePipeline({
     amount = atkCap800;
     log(`${self.name} 受伤害上限限制，本次伤害不超过 ${atkCap800} 点`);
   }
-  // 4648 星光·闪击 1897：回合型攻击伤害上限（可被无视伤害限制穿透）
-  const turnCap1897 = foeAtkTurnCap(self);
-  if (!effectiveIgnoreCap && turnCap1897 != null && amount > turnCap1897) {
-    amount = turnCap1897;
-    log(`${self.name} 受「星光·闪击」限伤，本次攻击伤害不超过 ${turnCap1897} 点`);
-  }
   const uncappedIfBypassed = traitCap != null ? Math.min(applyDefenseCap(specs, preCap, false), traitCap) : applyDefenseCap(specs, preCap, false);
   if (effectiveIgnoreCap && (capSpecsPresent || ruleCapRes.anyCapPresent) && (preCap !== uncappedIfBypassed || ruleCapRes.anyCapPresent)) {
     log(`${self.name} 无视了伤害上限限制`);
@@ -535,8 +524,11 @@ export function runAttackDamagePipeline({
   const blockDisabled = suppressed || queryRuleAny(RULE_CHANNELS.BLOCKS_IMMUNE_GAIN, { fighter: target });
   if (!blockDisabled) {
     const preBlock = amount;
-    if (strike.critHit && hasCritImmuneReflectDirect(target) && amount > 0) {
-      applyCritImmuneReflectDirect(target, self, amount, state, log);
+    const critReflectFx = strike.critHit && amount > 0 && target?.effects?.length
+      ? target.effects.find(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'critImmuneReflectDirect')
+      : null;
+    if (critReflectFx) {
+      runRegisteredSpecOp(critReflectFx.spec, { self: target, target, attacker: self, critAmount: amount, state, log });
       amount = 0;
       blocked = true;
     } else if (strike.foeCritImmune) {

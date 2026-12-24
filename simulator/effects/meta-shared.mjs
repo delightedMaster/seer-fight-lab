@@ -11,7 +11,8 @@ import { putStatus } from './conditional-status.mjs';
 import { clearStatuses, engineStatusFromClient } from '../statuses.mjs';
 import { reverseStatDowns } from '../kernel/stage-pipeline.mjs';
 import { setFighterType } from '../kernel/type-pipeline.mjs';
-import { breakShield } from './ops.mjs';
+import { SPEC_OP_PHASES, registerSpecOps } from '../kernel/spec-op-registry.mjs';
+import { applyChanneledDamage, breakShield, effectiveMaxHpOf } from './ops.mjs';
 
 export const META_SHARED_SHAPES = {
   // 55: 3847 魂帝·天循道 / 15技能共享 — {0}回合内，自身与对方反转战斗时属性
@@ -32,6 +33,8 @@ export const META_SHARED_SHAPES = {
   1215: 'd',
   // 1284: 4971 黄月英 / 4444 / 4358 — 先出手时使对手{0}回合属性技能无效
   1284: 't',
+  // 1508: 4749 对神兵器肯扎特 / 4355 终末大天使 — 先出手时无视攻击免疫效果
+  1508: '',
   // 1531: 4186 镇世·乔特鲁德 / 多精灵共享 — {0}回合内每次使用技能附加{1}(%/点)真实/固定伤害
   1531: 'tnn',
   // 1663: 4800 无极圣武 / 9技能共享 — 击败对手则对方下只出场精灵随机损失{0}点PP
@@ -40,6 +43,12 @@ export const META_SHARED_SHAPES = {
   1669: 'dc',
   // 1886: 13311 圣光灵神SP / 4732 闪光皮神 — {0}回合内若自身回合类效果被消除则对手下{1}回合造成的攻击伤害额外减少{2}%
   1886: 'ttp',
+  // 2093: 4942 极度冰凌·阿克希亚 / 4586 空元行者 / 3407 格劳恩斯 — {0}回合内用技吸取1/{1}（低1/{2}翻倍），未掉血则{3}回合降疗{4}%/封回血
+  2093: 'tfftp',
+  // 2158: 4761 琉梦 / 3886 冰魄·柯尔德 — 解除自身所处的异常状态，解除成功令对手{0}
+  2158: 'D',
+  // 2302: 4761 琉梦 / 4840 霞冠·星礼 — 对手每有1个技能PP值小于3先制+1
+  2302: '',
   // 2482: 4971 黄月英 / 3407 格劳恩斯 — 解除自身所处的异常状态，每解除{0}项恢复自身最大体力的{1}%
   2482: 'np',
 };
@@ -129,6 +138,16 @@ export function buildMetaShared(h) {
       c.log(`${c.target.name} ${a[0]} 回合内属性技能无效`);
       return true;
     }),
+    1508: {
+      hooks: ['beforeAttack'],
+      apply(c) {
+        const movedFirst = c.turnIndex != null ? c.turnIndex === 0 : c.movedFirst === true;
+        if (!movedFirst) return false;
+        c.ignoreAttackImmune = true;
+        c.log?.(`${c.self?.name ?? '自身'} 先出手，本次攻击无视攻击免疫效果`);
+        return true;
+      },
+    },
     1531: after((c, a) => {
       if (a[2] === 1) {
         h.grantTurn(c.self, 1531, a[0], {spec: {op: 'customSkillAura', kind: 'percentTrueDmg', pct: a[1]}});
@@ -162,6 +181,38 @@ export function buildMetaShared(h) {
       c.log(`${c.self.name} 获得 ${a[0]} 回合回合效果保护：若被消除则对手下 ${a[1]} 回合攻击伤害额外减少 ${a[2]}%`);
       return true;
     }),
+    2093: after((c, a) => {
+      const spec = {
+        op: 'onUseSkillDrainOrHealBlock',
+        denom: a[1],
+        lowDenom: a[2],
+        blockTurns: a[3],
+        blockPct: a[4],
+      };
+      if (typeof h.skillGate === 'function') h.skillGate(c, 2093, a[0], spec);
+      else h.grantTurn(c.self, 2093, a[0], {gate: 'skill', born: c.round, spec});
+      c.log?.(`${c.self.name} 获得 ${a[0]} 回合用技吸血光环（吸取对手 1/${a[1]} 最大体力，低 1/${a[2]} 翻倍，未掉血则 ${a[3]} 回合封回血）`);
+      return true;
+    }),
+    2158: after((c, a) => {
+      if (!c.self?.statuses?.length) return false;
+      clearStatuses(c.self, c);
+      c.log?.(`${c.self.name} 解除了自身全部异常状态`);
+      const sid = engineStatusFromClient(a[0]);
+      if (sid != null && c.target && c.target.hp > 0) {
+        putStatus(safeStatusCtx(c), 'foe', sid, null);
+      }
+      return true;
+    }),
+    2302: {
+      hooks: ['priority'],
+      apply(c) {
+        const lowPp = (c.target?.moves || []).filter((m) => m && (m.pp ?? 0) < 3).length;
+        if (lowPp <= 0) return false;
+        c.priorityAdd = (c.priorityAdd ?? 0) + lowPp;
+        return true;
+      },
+    },
     2482: after((c, a) => {
       const cnt = c.self.statuses?.length ?? 0;
       if (cnt <= 0) return false;
@@ -174,3 +225,86 @@ export function buildMetaShared(h) {
     }),
   };
 }
+
+function grantTurnFallback(fighter, id, turns, fields = {}) {
+  if (!fighter) return null;
+  const effect = {
+    id,
+    kind: 'turn',
+    turns,
+    hits: fields.hits ?? null,
+    shield: null,
+    bind: fields.bind ?? 'self',
+  };
+  if (turns == null || fields.countBased) effect.countBased = true;
+  if (fields.delay) effect.delay = fields.delay;
+  if (fields.gate) effect.gate = fields.gate;
+  if (fields.born != null) effect.born = fields.born;
+  if (fields.spec) effect.spec = fields.spec;
+  if (!Array.isArray(fighter.effects)) fighter.effects = [];
+  fighter.effects = fighter.effects.filter(
+    (e) => !(e.id === id && (!effect.spec?.op || e.spec?.op === effect.spec.op)),
+  );
+  fighter.effects.push(effect);
+  return effect;
+}
+
+function runMetaSharedSpecOp(spec, ctx, h = null) {
+  if (spec?.op !== 'onUseSkillDrainOrHealBlock' || !ctx) return false;
+  const self = ctx.self;
+  const target = ctx.target ?? ctx.foe;
+  if (!self || self.hp <= 0 || !target || target.hp <= 0) return false;
+  const log = ctx.log ?? (() => {});
+  const random = ctx.random ?? Math.random;
+  const safeCtx = { ...ctx, self, target, foe: target, log, random };
+  const round = ctx.state?.round ?? ctx.round ?? 0;
+  if (round > 0 && spec.lastFiredRound === round) return false;
+  if (round > 0) spec.lastFiredRound = round;
+  const denom = Math.max(1, spec.denom ?? 3);
+  const lowDenom = Math.max(1, spec.lowDenom ?? 2);
+  const doubled = self.hp * lowDenom < self.maxHp;
+  const amt = Math.max(0, Math.floor(((target.maxHp ?? 0) * (doubled ? 2 : 1)) / denom));
+  const foeHpBefore = target.hp;
+  let removed = 0;
+  let gained = 0;
+  if (amt > 0) {
+    if (h?.skillDrain) {
+      const res = h.skillDrain(safeCtx, target, amt, 'percent');
+      h.logDrain?.(safeCtx, res.removed, res.gained);
+      removed = res.removed;
+      gained = res.gained;
+    } else {
+      removed = typeof safeCtx.damage === 'function' && typeof safeCtx.applyPink === 'function'
+        ? applyChanneledDamage(safeCtx, target, amt, 'percent')
+        : (typeof safeCtx.damage === 'function'
+          ? safeCtx.damage(target, amt, { channel: 'percent', source: self })
+          : Math.min(target.hp, amt));
+      if (typeof safeCtx.damage !== 'function') target.hp = Math.max(0, target.hp - removed);
+      gained = h?.skillHeal
+        ? h.skillHeal(safeCtx, self, amt)
+        : (typeof safeCtx.heal === 'function'
+          ? safeCtx.heal(self, amt)
+          : (() => {
+            const cap = effectiveMaxHpOf(self);
+            const before = self.hp;
+            self.hp = Math.min(cap, self.hp + amt);
+            return self.hp - before;
+          })());
+      log(`${self.name ?? '自身'} 吸取 ${target.name} ${removed} 点体力（恢复 ${gained} 点）`);
+    }
+  }
+  if (target.hp >= foeHpBefore && target.hp > 0) {
+    const blockTurns = Math.max(1, spec.blockTurns ?? 2);
+    const blockPct = spec.blockPct ?? 100;
+    const blockSpec = { op: 'healReduce', pct: blockPct, ignoreClearFoeRound: true };
+    if (h?.grantTurn) h.grantTurn(target, 209301, blockTurns, { bind: 'foe', spec: blockSpec });
+    else grantTurnFallback(target, 209301, blockTurns, { bind: 'foe', spec: blockSpec });
+    log(`${target.name} 吸取后体力未减少，${blockTurns} 回合内${blockPct >= 100 ? '无法恢复体力' : `恢复效果降低 ${blockPct}%`}`);
+    return true;
+  }
+  return removed > 0 || gained > 0;
+}
+
+registerSpecOps([
+  ['onUseSkillDrainOrHealBlock', [SPEC_OP_PHASES.RUN_SPEC]],
+], runMetaSharedSpecOp);

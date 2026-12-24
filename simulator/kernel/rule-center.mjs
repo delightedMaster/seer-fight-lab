@@ -265,6 +265,18 @@ export const RULE_CHANNELS = Object.freeze({
   ON_VOLUNTARY_SWITCH_IN: 'onVoluntarySwitchIn',
   /** Observed-replay probe returning truthy (or `{ survived: true, preserveTargetHpAfter?: boolean }`) when a hit matches a spirit's pink-lethal survival signature. */
   OBSERVED_LETHAL_PROBE: 'observedLethalProbe',
+  /** Synchronous reaction fired when a fighter's round effects are cleared (`cleared > 0`). */
+  ON_ROUND_CLEARED: 'onRoundCleared',
+  /** Synchronous pre-hit hook running right before the accuracy roll (`self` attacking `target`). */
+  ON_BEFORE_HIT_CHECK: 'onBeforeHitCheck',
+  /** Synchronous pre-damage attack-hit hook running right after `maybeWakeFromSleep`. */
+  ON_ATTACK_HIT_PRE_DAMAGE: 'onAttackHitPreDamage',
+  /** Overrides effective attack stat inside `stepBattle` red-damage calculation (`queryRuleFirst`). */
+  ATTACK_STAT_OVERRIDE: 'attackStatOverride',
+  /** Synchronous post-red-damage hook running right after `DAMAGE_COMMITTED` on attack strikes. */
+  ON_RED_DAMAGE_COMMITTED: 'onRedDamageCommitted',
+  /** Additive flat move accuracy bonus summed before characteristic multiplier (`queryRuleSum`). */
+  MOVE_ACCURACY_BONUS: 'moveAccuracyBonus',
 });
 
 /**

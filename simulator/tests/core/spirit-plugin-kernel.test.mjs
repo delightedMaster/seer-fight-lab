@@ -57,8 +57,8 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   const surviveIds = listRules(RULE_CHANNELS.LETHAL_SURVIVE);
   assert.ok(surviveIds.includes('spirit:5000:rule:lethalSurvive'));
   assert.ok(surviveIds.includes('spirit:3577:rule:lethalSurvive'));
-  assert.ok(surviveIds.includes('b12b:kongyuanLethal'));
-  assert.ok(surviveIds.includes('b14:lusiwangRevive'));
+  assert.ok(surviveIds.includes('spirit:4586:rule:lethalSurvive'));
+  assert.ok(surviveIds.includes('spirit:4648:rule:lethalSurvive'));
 
   const nonRedIds = listRules(RULE_CHANNELS.NON_RED_SOUL_SURVIVE);
   assert.ok(nonRedIds.includes('spirit:4186:rule:nonRedSoulSurvive'));
@@ -69,7 +69,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
 
   const killIds = listRules(RULE_CHANNELS.IMMUNE_INSTANT_KILL);
   assert.ok(killIds.includes('spirit:4995:rule:immuneInstantKill'));
-  assert.ok(killIds.includes('b12b:liumengHope'));
+  assert.ok(killIds.includes('spirit:4761:rule:immuneInstantKill'));
   assert.ok(killIds.includes('spirit:4762:rule:immuneInstantKill'));
 
   assert.ok(listRules(RULE_CHANNELS.FULL_PINK_RESIST).includes('spirit:3291:rule:fullPinkResist'));
@@ -91,7 +91,7 @@ test('Phase 4 kernel channels: migrated legacy rules are registered on RuleCente
   assert.ok(listRules(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL).includes('spirit:3577:rule:blocksFoeStatusSkill'));
   assert.ok(listRules(RULE_CHANNELS.PRE_SKILL_HIT).includes('spirit:3507:rule:preSkillHit'));
   assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('spirit:4946:rule:onStatusChance'));
-  assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('b14:mhwtStatusChance'));
+  assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('spirit:4853:rule:onStatusChance'));
   assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4946:rule:onPostTurnEnd'));
   assert.ok(listRules(RULE_CHANNELS.ON_POST_TURN_END).includes('spirit:4947:rule:onPostTurnEnd'));
   assert.ok(listRules(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER).includes('spirit:3711:rule:ampExtraMultiplier'));

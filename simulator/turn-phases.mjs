@@ -36,8 +36,6 @@ import { reconcileObservedStageRoll } from './kernel/observed-reconcile.mjs';
 import { engineStatusFromClient } from './statuses.mjs';
 import { putStatus, rollStatusChance } from './effects/conditional-status.mjs';
 import { tryHandle817OnAttacked } from './effects/meta-batch10b.mjs';
-import { isKenzhateFighter, onKenzhateFoeUseSkill } from './traits/meta-ops-b12a.mjs';
-import { mhwtOnAfterSkill } from './traits/meta-ops-b14.mjs';
 
 export function resolvePendingNotKoStatDrops(state, fs, order, makeCtx, log) {
   for (const f of order) {
@@ -101,8 +99,7 @@ export function resolvePendingNotKoStatDrops(state, fs, order, makeCtx, log) {
 }
 
 /**
- * Defender side, before the skill's negation checks: 肯扎特 on-foe-use-skill trigger and
- * FOE_STATUS_PRE spec ops (status skills only, target must be alive).
+ * Defender side, before the skill's negation checks: FOE_STATUS_PRE spec ops (status skills only, target must be alive).
  */
 export function runFoeSkillPreCastHooks({
   state, data, self, target, move, i, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx,
@@ -110,9 +107,6 @@ export function runFoeSkillPreCastHooks({
   const foeExtra = () => ({
     turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio,
   });
-  if (target.hp > 0 && isKenzhateFighter(target)) {
-    onKenzhateFoeUseSkill(target, self, move, state, data, makeCtx(target, self, foeExtra(), true));
-  }
   if (Number(move.Category) === 4 && target.hp > 0) {
     runRegisteredSpecOpsForPhase(
       target,
@@ -290,11 +284,10 @@ export function runActionPostAuraPhase({ self, target, actx, attackResolved, run
   runRegisteredSpecOpsForPhase(self, SPEC_OP_PHASES.AFTER_ATTACK, actx);
 }
 
-/** Attacker-side `afterSkill` + `mhwtOnAfterSkill` + `afterAttack` soul hooks. */
+/** Attacker-side `afterSkill` + `afterAttack` soul hooks. */
 export function runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved }) {
   if (!(self.hp > 0 && self.traits?.length)) return;
   if (canEmitTraitHook(self.traits, 'afterSkill')) emit('afterSkill', actx, self.traits);
-  mhwtOnAfterSkill(self, target, move, state, actx);
   if (attackResolved && canEmitTraitHook(self.traits, 'afterAttack')) emit('afterAttack', actx, self.traits);
 }
 

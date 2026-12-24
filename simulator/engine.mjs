@@ -33,7 +33,7 @@ import {
   consumeOutgoingAuraCharges, clearPendingEffects, resolvePendingUnbeatenSkillEffects,
   gemPowerBonus, gemAccuracyModifier, skillHeal,
 } from './effects/registry.mjs';
-import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura} from './effects/conditional-defense.mjs';
+import {incomingAdjust, enduresLethal, missAvoidance, sureHitAura, onEvadeMissHeal1023} from './effects/conditional-defense.mjs';
 import {halvingMultiplier, runAttackDamagePipeline} from './damage-pipeline.mjs';
 import {createDamageResult} from './damage-result.mjs';
 import {FORCED_FIRST_BONUS, critDamageImmune, critDamageZero, forcedCritAgainst, critWithBonuses} from './effects/conditional-crit-priority.mjs';
@@ -67,32 +67,6 @@ import {procShieldBreakAuras} from './effects/meta-batch1b.mjs';
 import {procStatUpClearedAuras} from './effects/meta-batch1.mjs';
 import {setStatusChanceObserver, setStatusResistObserver, setStatusAttemptObserver, hasXingshu} from './statuses.mjs';
 import { procOnFoeTurnClearedAuras } from './effects/meta-batch10a.mjs';
-import {
-  kenzhateShouldEvade,
-} from './traits/meta-ops-b12a.mjs';
-import {
-  onEvadeMissHeal1023,
-  ake2569AccuracyBonus, ake2569ShouldSavePp,
-} from './effects/meta-batch12a.mjs';
-import {
-  kongyuanIgnoresPpForMove, kongyuanOnBenchDeathVanish,
-  gelaonsiConsumeFoeStatusDebuff,
-  gelaonsiApplyInheritedMarksOnEntry, gelaonsiOnFoeSwitchIn,
-
-  liumengHasHope, liumengOnHopeStatusInflicted, liumengMarkImmunityTriggered,
-  liumengTickHopeFlowerTeam, liumengOnInstantKillDefeat,
-} from './traits/meta-ops-b12b.mjs';
-import {
-  weiyueOnFoeBeforeSkill,
-  xingliOnBeforeAttack,
-  isMhwt2038, mhwtHasBao, mhwtOnAttackDamaged,
-  mhwtOnSelfRoundCleared, mhwtTryPoAnChuanQiong,
-  archangelTriggerJiefa, archangelTriggerKuanshu, archangelHasZeroAtk,
-  hasStarSeaMark, lusiwangAfterAttackAttempt, procStarSeaOnAttackDamage,
-} from './traits/meta-ops-b14.mjs';
-import {
-  tryHandle1975OnAttackHit, tryHandle1311OnFoeStatusMove, tryHandle1372OnFoeAttack, tryHandle1793HighSkillDmgHeal,
-} from './effects/meta-batch14.mjs';
 import {traitsForIcons} from './traits/effect-map.mjs';
 import {resolveSoul} from './souls/catalog.mjs';
 import {
@@ -1388,7 +1362,6 @@ export function canUseMoveSlot(fighter, slot) {
   if ((fighter.traitState?.['leiyi:awaken']?.l ?? 0) > 0) return true;
   if (fighter.type === 223 && slot.id === 38626) return true;
   if (queryRuleAny(RULE_CHANNELS.FREE_PP_SLOT, { fighter, slot })) return true;
-  if (kongyuanIgnoresPpForMove(fighter, slot)) return true;
   return false;
 }
 export function forceExpelFoe(state, foeSide, log) {
@@ -1437,13 +1410,6 @@ function applySideEntryHandoffs(state, side, log) {
   if (oppOnField?.traitState?.glLockFoeStatusHit && oppOnField.traitState.glLockFoeStatusHitTarget == null) {
     oppOnField.traitState.glLockFoeStatusHitTarget = f.monsterId ?? f.name;
   }
-  gelaonsiApplyInheritedMarksOnEntry(f, state, side, log);
-  const entryDamage = ACTIVE_STEP_DAMAGE.get(state) ?? createBattleDamageSystem(state, log, state.data).damageDetailed;
-  gelaonsiOnFoeSwitchIn(state, side, f, state.data, log, () => battleRandom(state), {
-    damagePink: (tgt, amt, ch, src) => entryDamage(tgt, amt, {channel: ch, source: src}).hpLoss,
-    heal: (who, amt) => restoreWithTraits(state, who, amt),
-    blocksStatus: (victim, id) => traitBlocks(victim, state.fighters?.[1 - side], state, 'status', id),
-  });
   if (ss) {
     if (ss.nextShield > 0) { addShield(f, ss.nextShield, log); ss.nextShield = 0; }
     if (ss.nextBarrier > 0) { addBarrier(f, ss.nextBarrier, log); ss.nextBarrier = 0; }
@@ -1536,6 +1502,7 @@ function applySideEntryHandoffs(state, side, log) {
     clearRound: t => clearRoundEffects(t),
     damage: entryDmgSys.damage,
     heal: entryHeal,
+    blocksStatus: (victim, id) => traitBlocks(victim, entryOpp, state, 'status', id),
     addShield: (who, n) => addShield(who, n, log),
     applyPink: (_who, n) => Math.max(0, Math.floor(n)),
   });
@@ -2395,7 +2362,9 @@ function getEffectCtxBundle(state, log, damage, self, target) {
       if (res.cleared > 0 && peerOf(f)?.hp > 0) {
         const callCtx = (this && this.state === state) ? this : effectContext(state, log, damage, self, target, null, state.data ?? null);
         procOnFoeTurnClearedAuras(peerOf(f), f, callCtx);
-        mhwtOnSelfRoundCleared(f, peerOf(f), state, callCtx);
+        if (hasBattleRule(state, RULE_CHANNELS.ON_ROUND_CLEARED)) {
+          runRuleHooks(RULE_CHANNELS.ON_ROUND_CLEARED, { target: f, foe: peerOf(f), state, ctx: callCtx, cleared: res.cleared, removed: res.removed, log });
+        }
         emitBattleEvent(state, BATTLE_EVENTS.ROUND_CLEARED, { target: f, foe: peerOf(f), cleared: res.cleared, removed: res.removed });
       }
       return res;
@@ -2653,7 +2622,7 @@ function runForcedSwitchPhase(state, actions, options, silent) {
     fs[s].turnsOnField = 0;
     ensureGuardFields(fs[s]);
     if (deadOut && deadOut.hp <= 0) {
-      kongyuanOnBenchDeathVanish(state, deadOut, s, log);
+      runRuleHooks(RULE_CHANNELS.ON_KO_TEAM_EFFECT, { phase: 'benchDeath', state, fighter: deadOut, koSide: s, log });
     }
     if (!silent) log(`${fs[s].name} 替补登场`, {side: s, switchSlot: act.slot, forced: true});
     applySideEntryHandoffs(state, s, log);
@@ -2683,7 +2652,7 @@ function rtTryImmediateRebirth(rt, f) {
   if (!f || f.hp > 0 || rtHasFainted(rt, f)) return false;
   const { state, fs, data, log } = rt;
   const koSide = fs.indexOf(f);
-  const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f, attacker: koSide >= 0 ? fs[1 - koSide] : null, state }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f);
+  const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f, attacker: koSide >= 0 ? fs[1 - koSide] : null, state }) || Boolean(f.killedByXinghuangFury);
   // 受到致死伤害时标记通道（如 3311 圣光灵神 神诏之诀别 SE#2610）
   if (!f._shentu2610NotedThisZero && f.traits?.length) {
     runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: f, data, getMoveById, log });
@@ -2721,7 +2690,7 @@ function rtFinalizeDeath(rt, f) {
   try {
     const koSide = fs.indexOf(f);
     runRuleHooks(RULE_CHANNELS.ON_KO_TEAM_EFFECT, { phase: 'preDeath', state, fighter: f, koSide, log });
-    const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f, attacker: koSide >= 0 ? fs[1 - koSide] : null, state }) || Boolean(f.killedByXinghuangFury) || mhwtHasBao(f);
+    const defeatBlocksKo = queryRuleAny(RULE_CHANNELS.BLOCKS_KO_EFFECTS, { fighter: f, attacker: koSide >= 0 ? fs[1 - koSide] : null, state }) || Boolean(f.killedByXinghuangFury);
     if (f.traits?.length) {
       if (!f._shentu2610NotedThisZero) {
         runRuleHooks(RULE_CHANNELS.ON_LETHAL_DAMAGE_MARK, { state, fighter: f, data, getMoveById, log });
@@ -2994,21 +2963,9 @@ function resolveVoluntarySwitchesAndTurnStart(rt, actions, selected, options, ev
     if (!xuanwuExpel) {
       const watchCtx = effectContext(state, log, null, fs[1 - s], incoming, {side: 1 - s}, data);
       runRuleHooks(RULE_CHANNELS.ON_VOLUNTARY_SWITCH_IN, {
-        state, side: s, incoming, foe: fs[1 - s], log, ctx: watchCtx,
+        state, side: s, incoming, foe: fs[1 - s], selected, data, silent, log, ctx: watchCtx,
         random: () => battleRandom(state),
       });
-      if ((state.boss ?? 0) === 0 && isMhwt2038(incoming) && incoming.hp > 0) {
-        const slot1 = incoming.moves?.[0];
-        const mv1 = slot1 ? getMoveById(data, slot1.id) : null;
-        if (mv1) {
-          selected[s] = mv1;
-          state._roundChoiceKinds[s] = Number(mv1.Category) === 4 ? 'status' : 'attack';
-          incoming.traitState ??= {};
-          incoming.traitState.mhwtChaoxiMoveId = mv1.ID;
-          incoming.traitState.mhwtChaoxiRound = state.round;
-          if (!silent) log(`${incoming.name} 触发「朝曦」，主动切换立即选择 1 号位技能「${mv1.Name}」`, {side: s, moveId: mv1.ID});
-        }
-      }
     }
     voluntaryEntered.push(s);
   }
@@ -3041,14 +2998,10 @@ function resolveVoluntarySwitchesAndTurnStart(rt, actions, selected, options, ev
     runRuleHooks(RULE_CHANNELS.ON_LOW_PROB_OBSERVED, { state, kind: 'resist', victim, chance: resPct, log });
   } : null);
   setStatusAttemptObserver((victim, stId, applied) => {
-    runRuleHooks(RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE, { state, victim, statusId: stId, applied, log });
+    runRuleHooks(RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE, {
+      state, victim, statusId: stId, applied, clearRound: foe => clearRoundEffects(foe), log,
+    });
     if (applied) emitBattleEvent(state, BATTLE_EVENTS.STATUS_APPLIED, { victim, statusId: stId, side: fs.indexOf(victim) });
-    const vSide = fs.indexOf(victim);
-    if (applied && vSide >= 0 && liumengHasHope(state, vSide)) {
-      liumengOnHopeStatusInflicted(state, vSide, foe => clearRoundEffects(foe), log);
-    } else if (!applied) {
-      liumengMarkImmunityTriggered(victim, state);
-    }
   });
   rt.benchSnap = snapshotBenchResources(state);
 
@@ -3292,8 +3245,7 @@ function executeSingleTurnAction(rt, turn, selected) {
     }
     const freeNingjie = (self.traitState?.['leiyi:awaken']?.l ?? 0) > 0
       || (self.type === 223 && slot.id === 38626)
-      || queryRuleAny(RULE_CHANNELS.FREE_PP_SLOT, { fighter: self, slot, state })
-      || kongyuanIgnoresPpForMove(self, slot, state);
+      || queryRuleAny(RULE_CHANNELS.FREE_PP_SLOT, { fighter: self, slot, state });
     if (slot.pp <= 0 && !freeNingjie) { if (!silent) log(`${self.name} 的所选技能 PP 已耗尽，无法出招`); return true; }
     self._usedSkillRound = state.round;
     self._lastUsedMoveId = move.ID;
@@ -3323,8 +3275,6 @@ function executeSingleTurnAction(rt, turn, selected) {
       if (gemEffects[g].id === 1703) { freePpRule = gemEffects[g]; break; }
     }
     const ppSavedByGem = freePpRule && battleRandom(state) * 100 < freePpRule.args[0];
-    const ppSavedBy2569 = ake2569ShouldSavePp(self, target, state, () => battleRandom(state), move);
-    if (ppSavedBy2569) slot._pp2569Handled = true;
     if (self.moves?.length && slot?.id) {
       let maxAtkPp = -Infinity, minAtkPp = Infinity, hasAtk = false;
       for (let m = 0; m < self.moves.length; m++) {
@@ -3346,11 +3296,12 @@ function executeSingleTurnAction(rt, turn, selected) {
       slot._wasHighestPpAtk = false;
       slot._wasLowestPpAtk = false;
     }
-    const freePpConsumeReason = queryRuleFirst(RULE_CHANNELS.FREE_PP_SLOT, { fighter: self, slot, state, phase: 'consume' });
+    const freePpConsumeReason = queryRuleFirst(RULE_CHANNELS.FREE_PP_SLOT, {
+      fighter: self, target, slot, move, state, phase: 'consume', random: () => battleRandom(state),
+    });
     let naturalPpFreeReason = null;
-    if (ppSavedBy2569) naturalPpFreeReason = silent ? '1' : `${self.name} 极度·冰点触发不消耗 PP`;
+    if (typeof freePpConsumeReason === 'string' && freePpConsumeReason) naturalPpFreeReason = silent ? '1' : freePpConsumeReason;
     else if (ppSavedByGem) naturalPpFreeReason = silent ? '1' : `${self.name} 触发活力维持宝石，本次未消耗 PP`;
-    else if (typeof freePpConsumeReason === 'string' && freePpConsumeReason) naturalPpFreeReason = freePpConsumeReason;
     else if (self.type === 223 && (self.traitState?.['counter:shentu']?.n ?? 0) > 0) naturalPpFreeReason = silent ? '1' : `${self.name} 处于神灵系，使用技能不消耗 PP`;
     if (!silent) log(`${self.name} 使用「${move.Name}」`, {side: i, moveId: move.ID});
     const plan = self.experimental ? experimentalPlan(move, data) : {effects: parseEffects(move), warnings: []};
@@ -3369,9 +3320,6 @@ function executeSingleTurnAction(rt, turn, selected) {
     }
     const tracker = {actor: self, used: false};
     activeSkillHealTracker.set(state, tracker);
-    if (moveCat === 4) {
-      gelaonsiConsumeFoeStatusDebuff(self, move, log);
-    }
     if ((moveCat === 1 || moveCat === 2) && queryRuleAny(RULE_CHANNELS.BLOCKS_ATTACK_SIDE_DEBUFF, { attacker: self, defender: target, move, state })) {
       self._blockAttackDebuffs = true;
     }
@@ -3471,17 +3419,9 @@ function executeSingleTurnAction(rt, turn, selected) {
       runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
       return true;
     }
-    if (!bafangActive && !wuweiForceExec && Number(move.Category) === 4 && hasStarSeaMark(self)) {
+    if (!bafangActive && !wuweiForceExec && Number(move.Category) === 4 && queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_SKILL_PRE_HIT, { attacker: self, defender: target, move, state, log: silent ? null : log })) {
       state.lastTurnSkillFailed[i] = true;
       self.statusFailedRound = state.round;
-      if (!silent) log(`${self.name} 受「星海之浸」影响，属性技能无效`);
-      runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
-      return true;
-    }
-    if (!bafangActive && !wuweiForceExec && Number(move.Category) === 4 && queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_SKILL_PRE_HIT, { attacker: self, defender: target, move, state, log })) {
-      state.lastTurnSkillFailed[i] = true;
-      self.statusFailedRound = state.round;
-      if (!silent) log(`${self.name} 受蚩庸之锁影响，属性技能无效`);
       runSkillVoidedHooks({effects, self, target, move, slot, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx: makeSkillActionCtx});
       return true;
     }
@@ -3516,15 +3456,11 @@ function executeSingleTurnAction(rt, turn, selected) {
         }
       }
     }
-    // Batch 14 使用技能时（技能命中前）：4510 卫岳首回合响盾罩、4355 终末大天使敌攻提前触发诫罚之刻、4840 霞冠·星礼全强攻击断回合吸强
-    if (self.hp > 0 && target.hp > 0) {
+    // 使用技能时（技能命中前）规则通道：如 4510 卫岳、4355 终末大天使、4840 霞冠·星礼
+    if (self.hp > 0 && target.hp > 0 && hasBattleRule(state, RULE_CHANNELS.ON_BEFORE_HIT_CHECK)) {
       const preDefCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
-      weiyueOnFoeBeforeSkill(target, move, state, preDefCtx);
-      if ([1, 2].includes(Number(move.Category))) {
-        archangelTriggerJiefa(target, self, state, preDefCtx);
-      }
       const preAtkCtx = effectContext(state, log, damage, self, target, {turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio, slot}, data);
-      xingliOnBeforeAttack(self, target, move, state, preAtkCtx);
+      runRuleHooks(RULE_CHANNELS.ON_BEFORE_HIT_CHECK, { state, self, target, move, slot, preDefCtx, preAtkCtx, log });
     }
     const gemAcc = gemAccuracyModifier(gemEffects, (state.boss ?? 0) !== 0);
     // 蚩庸之锁（神觉·米斯蒂克在场时，每层视为命中等级-1）+ STAGE_VIEW 命中等级反转/无视（SE#1874 等）
@@ -3536,7 +3472,10 @@ function executeSingleTurnAction(rt, turn, selected) {
     const effectiveAccStage = gemAcc.ignoreDrop > 0 && rawAccStage < 0
       ? Math.min(0, rawAccStage + gemAcc.ignoreDrop)
       : rawAccStage;
-    const accWithChar = (move.Accuracy + ake2569AccuracyBonus(self, target, state, move)) * characteristicAccuracyMul(self);
+    const moveAccBonus = hasBattleRule(state, RULE_CHANNELS.MOVE_ACCURACY_BONUS)
+      ? queryRuleSum(RULE_CHANNELS.MOVE_ACCURACY_BONUS, { attacker: self, defender: target, move, state })
+      : 0;
+    const accWithChar = (move.Accuracy + moveAccBonus) * characteristicAccuracyMul(self);
     const hitChance = modifyAccuracyForStatus(self, move, Math.min(100, accWithChar * accuracyStageMultiplier(effectiveAccStage) + gemAcc.hitPct));
     // Defender-held evasion (426 / 432 / 78 ...) and attacker-held sure hits (81, 1860 ...). Without these effects the
     // checks below consume exactly the same random draws as before.
@@ -3563,8 +3502,7 @@ function executeSingleTurnAction(rt, turn, selected) {
       mustMissByMove = accuracyCtx.mustMiss === true;
     }
     const sure = bafangActive || wuweiForceExec || beforeMustHit || Boolean(move.MustHit) || mustHitByMove || soulHit.mustHit || sureHitAura(self, move) || queryRuleAny(RULE_CHANNELS.FORCE_MUST_HIT, { fighter: self, target, move, state });
-    const auraMiss = foeAuraForcesMiss(target, actedSecond ? firstSide : -1, 1 - i)
-      || ([1, 2].includes(Number(move.Category)) && kenzhateShouldEvade(target, self, state));
+    const auraMiss = foeAuraForcesMiss(target, actedSecond ? firstSide : -1, 1 - i);
     const dodged = () => dodgeTotal >= 100 || (dodgeTotal > 0 && battleRandom(state) * 100 < dodgeTotal);
     if (!retryPower && ((!bafangActive && !wuweiForceExec && mustMissByMove) || (!sure && (auraMiss || dodged() || battleRandom(state) * 100 >= hitNeeded)))) {
       let rescuedBy2380 = false;
@@ -3618,10 +3556,9 @@ function executeSingleTurnAction(rt, turn, selected) {
     // 技能命中时（时点一览 §5.1）：攻击技能命中即解除睡眠，早于技效时与变威力判定；闪避未触发类（如 1235）在技效时断回合前结算
     if (moveCat === 1 || moveCat === 2) {
       maybeWakeFromSleep(target, move, log);
-      if (target.hp > 0 && self.hp > 0) {
+      if (target.hp > 0 && self.hp > 0 && hasBattleRule(state, RULE_CHANNELS.ON_ATTACK_HIT_PRE_DAMAGE)) {
         const onHitDefCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt: 0, crit: false, hit: true, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
-        tryHandle1975OnAttackHit(target, self, onHitDefCtx);
-        archangelTriggerKuanshu(target, state, onHitDefCtx);
+        runRuleHooks(RULE_CHANNELS.ON_ATTACK_HIT_PRE_DAMAGE, { state, self, target, move, onHitDefCtx, log });
       }
       if (target.hp > 0 && self.hp > 0 && target.effects?.length) {
         procTriggers(target, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt: 0, crit: false, hit: true, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data), 'evadeFailed');
@@ -3862,7 +3799,10 @@ function executeSingleTurnAction(rt, turn, selected) {
         }
       }
       const effAtkKey = strike.useMaxAtk && self.stats.atk > self.stats.spAtk ? 'atk' : (strike.useMaxAtk && self.stats.spAtk > self.stats.atk ? 'spAtk' : (effCat===1?'atk':'spAtk'));
-      const atk = archangelHasZeroAtk(self, state) ? 0 : (attackStat(self,effAtkKey,target,strike.ignoreSelfDown ? 'ignore' : Boolean(strike.invertSelfDown), state) + (strike.extraAtkStat ?? 0));
+      const atkOverride = hasBattleRule(state, RULE_CHANNELS.ATTACK_STAT_OVERRIDE)
+        ? queryRuleFirst(RULE_CHANNELS.ATTACK_STAT_OVERRIDE, { fighter: self, target, move, state })
+        : undefined;
+      const atk = atkOverride !== undefined ? atkOverride : (attackStat(self,effAtkKey,target,strike.ignoreSelfDown ? 'ignore' : Boolean(strike.invertSelfDown), state) + (strike.extraAtkStat ?? 0));
       strike.attackStat = atk;
       const defNow=()=>defenseStat(target,effCat===1?'def':'spDef',strike.ignoreFoeUp,self,Boolean(strike.invertFoeUp),strike.foeDefStageShift ?? 0, state)*(1-(strike.defIgnorePct??0)/100);
       const rollDraw=battleRandom(state);
@@ -4117,12 +4057,13 @@ function executeSingleTurnAction(rt, turn, selected) {
         if (effectivePipeAmt > 0 || dealt > 0) {
           target._roundRedDmgTaken = (target._roundRedDmgTaken ?? 0) + Math.max(dealt, effectivePipeAmt);
         }
-        if (effectivePipeAmt > 0) {
-          tryHandle1793HighSkillDmgHeal(target, effectivePipeAmt, (who, amt, opts) => heal(who, amt, opts), log);
-        }
-        if (dealt > 0) {
-          procStarSeaOnAttackDamage(self, target, dealt, state, data, damage, log);
-          mhwtOnAttackDamaged(target, self, dealt, state, effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data));
+        if ((effectivePipeAmt > 0 || dealt > 0) && hasBattleRule(state, RULE_CHANNELS.ON_RED_DAMAGE_COMMITTED)) {
+          runRuleHooks(RULE_CHANNELS.ON_RED_DAMAGE_COMMITTED, {
+            state, self, target, move, dealt, effectivePipeAmt, data, damage,
+            heal: (who, amt, opts) => heal(who, amt, opts),
+            makeDefCtx: () => effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data),
+            log,
+          });
         }
         if (dealt > 0) {
           state._roundAtkDmg = (state._roundAtkDmg ?? 0) + dealt;
@@ -4130,8 +4071,8 @@ function executeSingleTurnAction(rt, turn, selected) {
         }
         if (shunshaOrigHp > 0 && target.hp <= 0) {
           emitBattleEvent(state, BATTLE_EVENTS.INSTANT_KILL_RESOLVED, { attacker: self, target, origHp: shunshaOrigHp, tgtSide: targetSide, blocked: false });
-          if ((state.boss ?? 0) === 0) {
-            liumengOnInstantKillDefeat(state, targetSide, self, log);
+          if ((state.boss ?? 0) === 0 && hasBattleRule(state, RULE_CHANNELS.ON_INSTANT_KILL_DEFEAT)) {
+            runRuleHooks(RULE_CHANNELS.ON_INSTANT_KILL_DEFEAT, { state, tgtSide: targetSide, attacker: self, target, log });
           }
         }
         if (dealt > 0) {
@@ -4288,18 +4229,11 @@ function executeSingleTurnAction(rt, turn, selected) {
     runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved });
     if (target.hp > 0) {
       const hasFoeDoneRule = hasBattleRule(state, RULE_CHANNELS.ON_FOE_SKILL_COMPLETE);
-      const hasTgtFx = Boolean(target.effects?.length);
-      if (hasFoeDoneRule || hasTgtFx) {
+      if (hasFoeDoneRule) {
         const foeDoneCtx = effectContext(state, log, damage, target, self, {turnIndex: foeTurnIndex, move, side: 1 - i, dealt, strikeDamage, hit: attackResolved, crit: critHit, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio}, data);
-        if (hasFoeDoneRule) {
-          runRuleHooks(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, {
-            self: target, foe: self, move, state, ctx: foeDoneCtx, actorMovedFirst,
-          });
-        }
-        if (hasTgtFx) {
-          if (moveCat === 4) tryHandle1311OnFoeStatusMove(target, self, foeDoneCtx);
-          if (moveCat === 1 || moveCat === 2) tryHandle1372OnFoeAttack(target, self, foeDoneCtx);
-        }
+        runRuleHooks(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE, {
+          self: target, foe: self, move, state, ctx: foeDoneCtx, actorMovedFirst,
+        });
       }
     }
     // 行动结束时（时点一览 §5.1）：二代控场宝石 (756: 冰封/焚烬/感染/失明/失神) 在出手流程结束时结算，
@@ -4356,12 +4290,6 @@ function executeSingleTurnAction(rt, turn, selected) {
           makeCtx: (who, other, extra) => effectContext(state, log, damage, who, other, { move, ...extra }, data),
           emitTrait: (hook, ctx, traits) => emit(hook, ctx, traits),
         });
-      }
-      if (self.hp > 0 && target.hp > 0 && [1, 2].includes(Number(move.Category))) {
-        lusiwangAfterAttackAttempt(self, target, move, state, log);
-      }
-      if (self.hp > 0 && target.hp > 0 && isMhwt2038(self)) {
-        mhwtTryPoAnChuanQiong(self, target, state, effectContext(state, log, damage, self, target, {side: i, move}, data), getMoveById);
       }
       // 自然扣除 PP 时点（时点一览 §5.1 行动结束时）：晚于技效时与行动后回 PP，故技效回满 PP 后仍会自然扣减。
       let ppPaidNow = 0;
@@ -4597,7 +4525,6 @@ function resolvePostActionAndRoundEnd(rt, events) {
     // 4732 闪光皮神场下神羽救援：统一走团队回合末事件检查点（插件监听 TEAM_TURN_END）
     emitTeamTurnEndEvents({ state, firstOrder: [s], fs, log, damage, heal, data });
   }
-  liumengTickHopeFlowerTeam(state, log);
   if (hasRoundLifecycle) {
     runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'postRound', state, fs, firstOrder, endOrder, bag: roundLifecycleBag ?? {}, log });
   }
