@@ -340,6 +340,8 @@ function advanceObservedTurn(turnRec, ti, {
 }) {
   const activeBefore = [...state.active];
   const hpBefore = [state.fighters[0]?.hp ?? 0, state.fighters[1]?.hp ?? 0];
+  const skillUserSlot = [-1, -1];
+  const skillActType = [0, 0];
 
   for (const a of turnRec.actions || []) {
     if (a.action_type === 'switch') {
@@ -376,6 +378,10 @@ function advanceObservedTurn(turnRec, ti, {
     } else if (a.action_type === 'skill') {
       const sIdx = a.side === 'enemy' ? 1 : 0;
       const f = state.teams[sIdx][state.active[sIdx]];
+      skillUserSlot[sIdx] = state.active[sIdx];
+      if (!skillActType[sIdx] && Number(a.pet_type ?? 0) > 0) {
+        skillActType[sIdx] = Number(a.pet_type);
+      }
       const sid = Number(a.skill_id ?? 0);
       if (f && sid) {
         const mv = f.moves.find(m => m.id === sid);
@@ -427,15 +433,19 @@ function advanceObservedTurn(turnRec, ti, {
     }
   }
 
-  // Apply authoritative dynamic type changes from this turn's actions unconditionally
-  // so `_observedReplayCache` hits never revert `f.type` back to species base type.
+  // Fallback to skill action `pet_type` only when end-of-turn `snap.btl_elemtype` is absent
+  // AND no post-skill switch replaced the active pet (prevents reverting end-of-turn type shifts
+  // or bleeding an outgoing pet's `pet_type` onto an incoming switch-in).
   for (const sName of ['player', 'enemy']) {
     const sIdx = sName === 'enemy' ? 1 : 0;
     const f = state.teams[sIdx][state.active[sIdx]];
     if (!f) continue;
-    const actType = (turnRec.actions || []).find(a => a.side === sName && a.action_type === 'skill' && a.pet_type)?.pet_type;
-    if (actType && Number(actType) > 0) {
-      f.type = Number(actType);
+    const snapElemType = Number(turnRec.state?.[sName]?.btl_elemtype ?? 0);
+    if (snapElemType > 0) continue;
+    if (skillUserSlot[sIdx] !== state.active[sIdx]) continue;
+    const actType = skillActType[sIdx];
+    if (actType > 0) {
+      f.type = actType;
       f._hasAuthType = true;
     }
   }

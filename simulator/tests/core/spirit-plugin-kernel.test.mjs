@@ -749,9 +749,12 @@ test('ObservedEngine kernel contracts: ON_ROUND_LIFECYCLE, _usedSkillRound, inBa
     s.fighters[0].tag = 'obsProbeTarget';
 
     // 2. ai=0 reports post-turn attackerHpAfter=200 while ai=1 deals non-lethal 300 vs true pre-hit 1000 HP.
-    //    Deferred attackerHpAfter must prevent false LETHAL_SURVIVE on ai=1!
+    //    Deferred attackerHpAfter must prevent false LETHAL_SURVIVE on ai=1, and per-action
+    //    _blockStatusInflict / _blockAttackDebuffs flags set during pre-cast must be cleared after replayObservedTurn.
     phases.length = 0;
     s.fighters[0].hp = 1000;
+    s.fighters[0]._blockStatusInflict = true;
+    s.fighters[0]._blockAttackDebuffs = true;
     replayObservedTurn(s, {
       round: 1,
       switches: [],
@@ -767,6 +770,8 @@ test('ObservedEngine kernel contracts: ON_ROUND_LIFECYCLE, _usedSkillRound, inBa
     }
     assert.equal(s.fighters[0]._usedSkillRound, 1, 'self._usedSkillRound must be set to state.round');
     assert.equal(s.fighters[1]._usedSkillRound, 1, 'foe._usedSkillRound must be set to state.round');
+    assert.equal(s.fighters[0]._blockStatusInflict, false, '_blockStatusInflict must be cleared after observed skill');
+    assert.equal(s.fighters[0]._blockAttackDebuffs, false, '_blockAttackDebuffs must be cleared after observed skill');
     assert.equal(sawInBattlePhase, true, 'state.inBattlePhase must be true during observed skill execution');
     assert.equal(s.inBattlePhase, false, 'state.inBattlePhase must be restored after replayObservedTurn');
     assert.equal(sawLethalSurvive, false, 'deferred attackerHpAfter must prevent false LETHAL_SURVIVE on non-lethal ai=1 hit');

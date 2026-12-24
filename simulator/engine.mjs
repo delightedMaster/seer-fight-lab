@@ -1410,6 +1410,16 @@ function applySideEntryHandoffs(state, side, log) {
   if (oppOnField?.traitState?.glLockFoeStatusHit && oppOnField.traitState.glLockFoeStatusHitTarget == null) {
     oppOnField.traitState.glLockFoeStatusHitTarget = f.monsterId ?? f.name;
   }
+  if (hasBattleRule(state, RULE_CHANNELS.ON_FIGHTER_ENTER_PRE)) {
+    const preEntryDamage = ACTIVE_STEP_DAMAGE.get(state) ?? createBattleDamageSystem(state, log, state.data).damageDetailed;
+    runRuleHooks(RULE_CHANNELS.ON_FIGHTER_ENTER_PRE, {
+      state, side, fighter: f, foe: oppOnField ?? null, log,
+      random: () => battleRandom(state),
+      damagePink: (tgt, amt, ch, src) => preEntryDamage(tgt, amt, {channel: ch, source: src}).hpLoss,
+      heal: (who, amt, opts) => restoreWithTraits(state, who, amt, opts),
+      blocksStatus: (victim, id) => traitBlocks(victim, oppOnField, state, 'status', id),
+    });
+  }
   if (ss) {
     if (ss.nextShield > 0) { addShield(f, ss.nextShield, log); ss.nextShield = 0; }
     if (ss.nextBarrier > 0) { addBarrier(f, ss.nextBarrier, log); ss.nextBarrier = 0; }

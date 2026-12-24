@@ -478,14 +478,14 @@ export const gelaonsi3407 = defineSpirit({
       },
     },
 
-    // 登场承接：下只队友继承 1 回合九劫/百炼 + 对手下只精灵结算 SE 2481 组数异常与吸血
-    [RULE_CHANNELS.ON_FIGHTER_ENTER]: {
+    // 登场承接（早于 sideState 遗愿抗性/护盾，对齐实机）：下只队友继承 1 回合九劫/百炼 + 对手下只精灵结算 SE 2481 组数异常与吸血
+    [RULE_CHANNELS.ON_FIGHTER_ENTER_PRE]: {
       priority: 20,
-      fn: ({ state, side, fighter, log, random, damage, heal, blocksStatus }) => {
+      fn: ({ state, side, fighter, log, random, damagePink, damage, heal, blocksStatus }) => {
         if (!state || !fighter || (side !== 0 && side !== 1)) return false;
         const a = gelaonsiApplyInheritedMarksOnEntry(fighter, state, side, log);
         const b = gelaonsiOnFoeSwitchIn(state, side, fighter, state.data, log, random, {
-          damagePink: damage ? (tgt, amt, ch, src) => damage(tgt, amt, { channel: ch, source: src }) : null,
+          damagePink: damagePink ?? (damage ? (tgt, amt, ch, src) => damage(tgt, amt, { channel: ch, source: src }) : null),
           damage,
           heal,
           blocksStatus,

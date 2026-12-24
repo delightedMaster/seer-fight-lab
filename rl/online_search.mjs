@@ -461,13 +461,21 @@ function hydrateFoeTeam(foeCfgs, data, moveById, monsterById, rngSeed, challenge
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  // Pass a shallow scratch copy of oppFighter so onBattleStart hooks (e.g. 4648 bench 星海之浸)
+  // can never mutate the live active fighter in `sim.fighters[sideIdx]`.
+  const scratchOpp = oppFighter
+    ? { ...oppFighter, traitState: {}, effects: [], statuses: [] }
+    : null;
+  const scratchOppTeam = oppTeam
+    ? oppTeam.map(m => (m === oppFighter ? scratchOpp : m))
+    : (scratchOpp ? [scratchOpp] : []);
   const miniState = {
     round: 0,
     boss: 0,
     rng: seed,
     challenger,
-    fighters: [team[0], oppFighter],
-    teams: [team, oppTeam || [oppFighter]],
+    fighters: [team[0], scratchOpp],
+    teams: [team, scratchOppTeam],
     sideState: [{}, {}],
     events: [],
     data,
@@ -479,7 +487,7 @@ function hydrateFoeTeam(foeCfgs, data, moveById, monsterById, rngSeed, challenge
         hook: 'onBattleStart',
         state: miniState,
         self: f,
-        target: oppFighter,
+        target: scratchOpp,
         side: 0,
         data,
         log: noopLog,
@@ -491,7 +499,7 @@ function hydrateFoeTeam(foeCfgs, data, moveById, monsterById, rngSeed, challenge
       hook: 'onBattleStart',
       state: miniState,
       self: f,
-      target: oppFighter,
+      target: scratchOpp,
       side: 0,
       data,
       log: noopLog,

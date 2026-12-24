@@ -127,6 +127,8 @@ export const RULE_CHANNELS = Object.freeze({
   ON_FOE_ENTRY_REACTION: 'onFoeEntryReaction',
   /** Synchronous observer fired when a status infliction is attempted on a fighter. */
   ON_STATUS_ATTEMPT_RECORD: 'onStatusAttemptRecord',
+  /** Synchronous handoff hook fired when a fighter enters the field BEFORE sideState entry handoffs (e.g. 3407 inherited marks / SE#2481). */
+  ON_FIGHTER_ENTER_PRE: 'onFighterEnterPre',
   /** Synchronous handoff hook fired when a fighter enters the field via switch/handoff. */
   ON_FIGHTER_ENTER: 'onFighterEnter',
   /** Synchronous round-lifecycle hook (`phase`: 'sync' | 'preRound' | 'postRound' | 'postPending' | 'transferredTurnStart' | 'transferredTurnEnd'). */

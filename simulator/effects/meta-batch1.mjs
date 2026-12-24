@@ -131,7 +131,7 @@ registerStatUpClearedHandler((victim, attacker, count, ctx) => {
   return a || b;
 });
 
-// SE#1322: 若本回合未受击/对手出属性技或跳过导致未触发，在战斗阶段末执行补偿（对手全属性 -a[3]）
+// SE#1322: 若本回合已受攻击命中但未触发异常，在战斗阶段末补齐对手全属性 -a[3]（非受击回合不补偿）
 registerRule(RULE_CHANNELS.ON_ROUND_LIFECYCLE, 'batch1:se1322NoHitComp', ({ phase, state, fs, endOrder, log }) => {
   if (phase !== 'battlePhaseEnd' || !state || !fs) return false;
   const round = state.round ?? 0;
