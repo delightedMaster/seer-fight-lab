@@ -28,7 +28,8 @@ import {
 } from './effects/registry.mjs';
 import { resolveObservedZeroDamageBlock } from './damage-pipeline.mjs';
 import { emit, traitBlocks, traitCritImmunity } from './traits/index.mjs';
-import { RULE_CHANNELS, queryRuleAny, queryRuleSum, runRuleHooks } from './kernel/rule-center.mjs';
+import { RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleSum, runRuleHooks } from './kernel/rule-center.mjs';
+import { getSpiritPluginMeta } from './kernel/spirit-plugin.mjs';
 import { setFighterType, syncObservedType, tickShentuTypeDecay } from './kernel/type-pipeline.mjs';
 import { getUncertaintyHandler, materializeUncertainty, normalizeUncertaintyFact } from './kernel/worldline.mjs';
 import { isOffFieldTargetBlocked } from './effects/spec-op-handlers.mjs';
@@ -667,51 +668,38 @@ export function createObservedEngine(deps) {
       const selfHadStatUpBefore = Object.values(preSelfStages).some(v => Number(v) > 0);
       const selfClearedStatUpAfter = endSelfStages
         && Object.values(endSelfStages).every(v => Number(v ?? 0) <= 0);
-      const selfCostOneHp3586 = target.monsterId === 3586 && dealt < effTargetHpBefore && targetHpAfter === 1;
+      const skipOneHpProbe = Boolean(getSpiritPluginMeta(target.monsterId).skipOneHpLethalProbe);
+      const selfCostOneHp = skipOneHpProbe && dealt < effTargetHpBefore && targetHpAfter === 1;
       const survivedRedLethal =
         dealt > 0 &&
         effTargetHpBefore > 0 &&
-        ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= effTargetHpBefore || (!selfCostOneHp3586 && effTargetHpBefore > 1 && targetHpAfter === 1))) ||
+        ((targetHpAfter != null && targetHpAfter > 0 && (dealt >= effTargetHpBefore || (!selfCostOneHp && effTargetHpBefore > 1 && targetHpAfter === 1))) ||
           (targetHpAfter == null && dealt >= effTargetHpBefore && (endFoeHp ?? 0) > 0));
-      // 3586 战之狂热·英卡洛斯受粉伤致死触发圣战祝福（如 4766 战·归真复元 / 4633 魂印固伤吸取 0 红伤但粉伤斩杀残血 3586，
-      // 触发即时消强断回合+回半血；若后手 3586 自耗血导致回合末略低于半血，仍明显高于受击前残血）
-      const postTargetHp3586 = targetHpAfter ?? endFoeHp ?? 0;
-      const survived3586PinkLethal =
-        !survivedRedLethal &&
-        target.monsterId === 3586 &&
-        !target.traitState?.['once:shengzhanBlessing']?.a &&
-        targetHpBefore > 0 &&
-        targetHpBefore < Math.floor(target.maxHp * 0.45) &&
-        postTargetHp3586 >= targetHpBefore + Math.floor(target.maxHp * 0.35) &&
-        selfHadStatUpBefore &&
-        selfClearedStatUpAfter;
-      // 4950 帝皇之戎两命（红伤+粉伤/吸取合计致死，如 4354 枯骨遗沙镇红伤+250汲取斩杀主位，
-      // 副位即时接管主位并回满血：受高额红伤后 targetHpAfter 反而恢复至满血 maxHp）
-      const survived4950PinkLethal =
-        !survivedRedLethal &&
-        target.monsterId === 4950 &&
-        target.traitState?.['dihuang:subDead']?.a !== 1 &&
-        dealt > 0 &&
-        effTargetHpBefore > 0 &&
-        (target.shield ?? 0) < dealt &&
-        dealt >= Math.floor(effTargetHpBefore * 0.5) &&
-        targetHpAfter != null &&
-        targetHpAfter >= target.maxHp;
-      // 4586 空元行者受红伤+粉伤合计致死触发「空元之渎」（如 match_20261212_211154_07 T6 中 4354:38348
-      // 造成 933 伤后 maxHp 1100→900，须在 4586 后手行动前清空空妄诗章以免 SE#2092 误翻倍）
-      const endFoeMaxHp = evidenceEndSnaps?.[foeIdx]?.maxHp;
-      const survived4586PinkLethal =
-        !survivedRedLethal &&
-        target.monsterId === 4586 &&
-        !target.traitState?.kongyuanBlasphemy &&
-        dealt > 0 &&
-        effTargetHpBefore > 0 &&
-        dealt >= Math.floor(effTargetHpBefore * 0.5) &&
-        target.maxHp > 0 &&
-        endFoeMaxHp != null &&
-        Number(endFoeMaxHp) > 0 &&
-        target.maxHp - Number(endFoeMaxHp) >= 190;
-      const survivedLethal = survivedRedLethal || survived3586PinkLethal || survived4950PinkLethal || survived4586PinkLethal;
+      let pinkLethalProbe = null;
+      if (!survivedRedLethal) {
+        const endFoeMaxHp = evidenceEndSnaps?.[foeIdx]?.maxHp;
+        pinkLethalProbe = queryRuleFirst(RULE_CHANNELS.OBSERVED_LETHAL_PROBE, {
+          state,
+          target,
+          attacker: self,
+          move,
+          dealt,
+          targetHpBefore: effTargetHpBefore,
+          targetHpAfter,
+          endFoeHp,
+          endFoeMaxHp,
+          selfHadStatUpBefore,
+          selfClearedStatUpAfter,
+          evidenceEndSnap: evidenceEndSnaps?.[foeIdx] ?? null,
+        });
+      }
+      const survivedPinkLethal = Boolean(
+        pinkLethalProbe === true || (pinkLethalProbe && pinkLethalProbe.survived),
+      );
+      const preserveTargetHpAfter = Boolean(
+        pinkLethalProbe && typeof pinkLethalProbe === 'object' && pinkLethalProbe.preserveTargetHpAfter,
+      );
+      const survivedLethal = survivedRedLethal || survivedPinkLethal;
       if (targetHpAfter != null) {
         target.hp = Math.max(0, Math.min(target.maxHp, targetHpAfter));
       } else if (dealt >= targetHpBefore && (endFoeHp ?? 1) <= 0) {
@@ -921,7 +909,7 @@ export function createObservedEngine(deps) {
           emit('afterHit', received, target.traits);
         }
       }
-      const pureRebirthKo = target.monsterId === 3586 || target.monsterId === 3311;
+      const pureRebirthKo = Boolean(getSpiritPluginMeta(target.monsterId).onKoRebirthOnly);
       if (targetHpBefore > 0 && target.hp <= 0 && !survivedLethal && !(targetHpAfter === 0 && pureRebirthKo) && target.traits?.length) {
         emit('onKo', makeObservedContext(state, target, self, { side: foeIdx }, data), target.traits);
         if (targetHpAfter === 0) target.hp = 0;
@@ -938,7 +926,7 @@ export function createObservedEngine(deps) {
       if (survivedLethal && !lethalTriggered[foeIdx]) {
         lethalTriggered[foeIdx] = true;
         triggerObservedLethalSurvive(state, target, self, data, evidenceEndSnaps?.[foeIdx] ?? null);
-        if (survived4586PinkLethal && targetHpAfter != null && targetHpAfter > 1) {
+        if (preserveTargetHpAfter && targetHpAfter != null && targetHpAfter > 1) {
           target.hp = Math.min(target.maxHp, targetHpAfter);
         }
       }
@@ -1024,7 +1012,7 @@ export function createObservedEngine(deps) {
         shentuRebirthed ||
         shenhunConsumed;
       const maxHpDroppedKongyuan = f.monsterId === 4586 && f.maxHp > 0 && snap.maxHp > 0 && (f.maxHp - Number(snap.maxHp) >= 190) && !f.traitState?.kongyuanBlasphemy;
-      const survivedAtOne = f.monsterId !== 3586 && preTurnHp[s] > 1 && endHp === 1 && skills.some(a => a.side !== s && a.damage > 0);
+      const survivedAtOne = !getSpiritPluginMeta(f.monsterId).skipOneHpLethalProbe && preTurnHp[s] > 1 && endHp === 1 && skills.some(a => a.side !== s && a.damage > 0);
       const halfHp = Math.floor(f.maxHp / 2);
       const zhanRevived = f.monsterId === 3586 && !f.traitState?.gtBlessUsed && preTurnHp[s] > 0 && preTurnHp[s] < halfHp && endHp === halfHp
         && !skills.some(a => a.side === s && Number(a.moveId ?? a.skillId) === 26057);

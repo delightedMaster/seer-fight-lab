@@ -45,7 +45,7 @@ function restoreAllPp(fighter, data = null) {
   let restored = 0;
   for (const sl of fighter?.moves || []) {
     if (!sl || typeof sl.pp !== 'number') continue;
-    const maxPp = sl.maxPp ?? sl.maxPP ?? data?.moves?.find?.(m => m.ID === sl.id)?.MaxPP ?? null;
+    const maxPp = sl.maxPp ?? sl.maxPP ?? data?.movesById?.get?.(sl.id)?.MaxPP ?? data?.moves?.find?.(m => m.ID === sl.id)?.MaxPP ?? null;
     if (maxPp != null && sl.pp < maxPp) {
       restored += maxPp - sl.pp;
       sl.pp = maxPp;
@@ -58,7 +58,7 @@ function addAllPp(fighter, delta, data = null) {
   let changed = 0;
   for (const sl of fighter?.moves || []) {
     if (!sl || typeof sl.pp !== 'number') continue;
-    const maxPp = sl.maxPp ?? sl.maxPP ?? data?.moves?.find?.(m => m.ID === sl.id)?.MaxPP ?? null;
+    const maxPp = sl.maxPp ?? sl.maxPP ?? data?.movesById?.get?.(sl.id)?.MaxPP ?? data?.moves?.find?.(m => m.ID === sl.id)?.MaxPP ?? null;
     const next = maxPp != null ? Math.min(maxPp, sl.pp + delta) : sl.pp + delta;
     if (next !== sl.pp) {
       sl.pp = next;
@@ -953,21 +953,27 @@ export function installMetaB14Primitives(PRIMITIVES) {
 }
 
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b14:blocks',
-  ({ fighter, foe, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch14Blocks(fighter, foe, battle, 'status', id), { priority: 130 });
+  ({ fighter, foe, id, battle }) => (battle?.boss ?? 0) === 0 && metaBatch14Blocks(fighter, foe, battle, 'status', id),
+  { priority: 130, spiritIds: [4510, 4840], soulIds: ['effectIcon:1723', 'effectIcon:2033'] });
 registerRule(RULE_CHANNELS.HEAL_MULTIPLIER, 'b14:weiyue',
-  ({ fighter, state }) => weiyueHealFactor(fighter, state), { priority: 10 });
+  ({ fighter, state }) => weiyueHealFactor(fighter, state),
+  { priority: 10, spiritId: 4510, soulId: 'effectIcon:1723' });
 registerRule(RULE_CHANNELS.PINK_OUTGOING_SCALE, 'b14:weiyue',
-  ({ source, state }) => weiyuePinkDamageMul(source, state), { priority: 10 });
+  ({ source, state }) => weiyuePinkDamageMul(source, state),
+  { priority: 10, spiritId: 4510, soulId: 'effectIcon:1723' });
 registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b14:lusiwangRevive',
-  ({ fighter, state, log, clearRound, data }) => lusiwangTryLethalRevive(fighter, state, log, clearRound, data), { priority: 40 });
+  ({ fighter, state, log, clearRound, data }) => lusiwangTryLethalRevive(fighter, state, log, clearRound, data),
+  { priority: 40, spiritId: 4648, soulId: 'effectIcon:1848' });
 registerRule(RULE_CHANNELS.ON_STATUS_CHANCE, 'b14:mhwtStatusChance',
-  ({ state, attacker, chance, log }) => mhwtObserveFoeStatusChance(state, attacker, chance, log), { priority: 20 });
+  ({ state, attacker, chance, log }) => mhwtObserveFoeStatusChance(state, attacker, chance, log),
+  { priority: 20, spiritId: 4853, soulId: 'effectIcon:2038' });
 registerRule(RULE_CHANNELS.BLOCKS_CLEAR_STAT_UP, 'b14:xingliClearBlock',
-  ({ victim, state }) => xingliBlocksStatUpClear(victim, state), { priority: 50 });
+  ({ victim, state }) => xingliBlocksStatUpClear(victim, state),
+  { priority: 50, spiritId: 4840, soulId: 'effectIcon:2033' });
 registerRule(RULE_CHANNELS.DEFENSE_STAT_OVERRIDE, 'b14:weiyueDynamicDef',
   ({ fighter, foe, state, attackStat }) => {
     if (!fighter || (state?.boss ?? 0) !== 0 || !isWeiyue1723(fighter) || typeof attackStat !== 'function') return undefined;
     const atk = attackStat(fighter, 'atk', foe, false, state);
     const spAtk = attackStat(fighter, 'spAtk', foe, false, state);
     return Math.min(atk, spAtk);
-  }, { priority: 30 });
+  }, { priority: 30, spiritId: 4510, soulId: 'effectIcon:1723' });

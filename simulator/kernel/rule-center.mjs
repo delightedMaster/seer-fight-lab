@@ -263,22 +263,56 @@ export const RULE_CHANNELS = Object.freeze({
   ON_FOE_ACTION_OBSERVE: 'onFoeActionObserve',
   /** Synchronous hook fired when a fighter voluntarily switches in (not expelled). */
   ON_VOLUNTARY_SWITCH_IN: 'onVoluntarySwitchIn',
+  /** Observed-replay probe returning truthy (or `{ survived: true, preserveTargetHpAfter?: boolean }`) when a hit matches a spirit's pink-lethal survival signature. */
+  OBSERVED_LETHAL_PROBE: 'observedLethalProbe',
 });
 
-/** @type {Map<string, Array<{id: string, priority: number, order: number, fn: Function, spiritId: number | null, soulId: string | null}>>} */
-const CHANNELS = new Map();
+/**
+ * Dense numeric channel IDs + flat per-battle dispatch arrays stored on a non-enumerable
+ * Symbol property on `BattleState`, eliminating WeakMap + string-Map lookups on hot queries.
+ */
+const RC_TABLE_SYM = Symbol('ruleCenterTable');
+const CHANNEL_ID_OBJ = Object.create(null);
+/** @type {Array<Array<{id: string, priority: number, order: number, fn: Function, spiritId: number | null, spiritIds: number[] | null, soulId: string | null, soulIds: string[] | null, sideEffectIds: number[] | null}>>} */
+const GLOBAL_LISTS = [];
+/** @type {string[]} */
+const CHANNEL_NAMES = [];
+
 let nextOrder = 0;
 let registryVersion = 0;
-/** @type {WeakMap<Object, {version: number, channels: Map<string, Array>}>} */
-const BATTLE_TABLES = new WeakMap();
+let cachedGlobalNonEmptyVersion = -1;
+/** @type {Array<Array | null>} */
+let cachedGlobalNonEmptyLists = [];
+/** Fallback ONLY for non-extensible / frozen state objects in synthetic tests. */
+const FROZEN_BATTLE_TABLES = new WeakMap();
 
-function getBucket(channel) {
-  let list = CHANNELS.get(channel);
-  if (!list) {
-    list = [];
-    CHANNELS.set(channel, list);
+function getOrAllocChannelId(channel) {
+  let id = CHANNEL_ID_OBJ[channel];
+  if (id === undefined) {
+    id = GLOBAL_LISTS.length;
+    CHANNEL_ID_OBJ[channel] = id;
+    GLOBAL_LISTS.push([]);
+    CHANNEL_NAMES.push(channel);
   }
-  return list;
+  return id;
+}
+
+// Pre-assign dense numeric IDs for all canonical channels at module load
+for (const ch of Object.values(RULE_CHANNELS)) {
+  getOrAllocChannelId(ch);
+}
+
+function getGlobalNonEmptyLists() {
+  if (cachedGlobalNonEmptyVersion === registryVersion) return cachedGlobalNonEmptyLists;
+  const n = GLOBAL_LISTS.length;
+  const lists = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const list = GLOBAL_LISTS[i];
+    lists[i] = list.length > 0 ? list : null;
+  }
+  cachedGlobalNonEmptyLists = lists;
+  cachedGlobalNonEmptyVersion = registryVersion;
+  return lists;
 }
 
 const DATA_MOVE_SE_CACHE = new WeakMap();
@@ -297,12 +331,27 @@ function getMoveSideEffectMap(data) {
   return map;
 }
 
+function setBattleTable(st, tbl) {
+  if (st[RC_TABLE_SYM] !== undefined) {
+    st[RC_TABLE_SYM] = tbl;
+  } else if (Object.isExtensible(st)) {
+    Object.defineProperty(st, RC_TABLE_SYM, {
+      value: tbl,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  } else {
+    FROZEN_BATTLE_TABLES.set(st, tbl);
+  }
+}
+
 function buildBattleTable(state) {
   // Synthetic unit tests construct mini data (<100 monsters) and may attach arbitrary
   // spirit effects/traitState onto dummy monsterId 1/2/901; keep full channel table for those.
   const isRealData = (state.data?.monsters?.length ?? 0) > 100;
   if (!isRealData || (!Array.isArray(state.teams) && !Array.isArray(state.fighters))) {
-    return { version: registryVersion, channels: CHANNELS };
+    return { version: registryVersion, lists: getGlobalNonEmptyLists() };
   }
   const monsterIds = new Set();
   const soulIds = new Set();
@@ -329,34 +378,93 @@ function buildBattleTable(state) {
   if (Array.isArray(state.fighters)) {
     for (let s = 0; s < state.fighters.length; s++) collectFighter(state.fighters[s]);
   }
-  const channels = new Map();
-  for (const [ch, list] of CHANNELS.entries()) {
-    const filtered = [];
-    for (let i = 0; i < list.length; i++) {
+  const chCount = GLOBAL_LISTS.length;
+  const lists = new Array(chCount);
+  for (let c = 0; c < chCount; c++) {
+    const list = GLOBAL_LISTS[c];
+    const len = list.length;
+    if (len === 0) {
+      lists[c] = null;
+      continue;
+    }
+    let filtered = null;
+    for (let i = 0; i < len; i++) {
       const rec = list[i];
-      if (
-        rec.spiritId == null ||
-        monsterIds.has(rec.spiritId) ||
-        (rec.soulId != null && soulIds.has(rec.soulId)) ||
-        (rec.sideEffectIds != null && rec.sideEffectIds.some(seId => moveSideEffects.has(seId)))
-      ) {
-        filtered.push(rec);
+      let keep = rec.spiritId === null && rec.spiritIds === null;
+      if (!keep) {
+        if (rec.spiritId !== null && monsterIds.has(rec.spiritId)) {
+          keep = true;
+        } else if (rec.spiritIds !== null) {
+          for (let j = 0; j < rec.spiritIds.length; j++) {
+            if (monsterIds.has(rec.spiritIds[j])) { keep = true; break; }
+          }
+        }
+        if (!keep && rec.soulId !== null && soulIds.has(rec.soulId)) {
+          keep = true;
+        } else if (!keep && rec.soulIds !== null) {
+          for (let j = 0; j < rec.soulIds.length; j++) {
+            if (soulIds.has(rec.soulIds[j])) { keep = true; break; }
+          }
+        }
+        if (!keep && rec.sideEffectIds !== null) {
+          for (let j = 0; j < rec.sideEffectIds.length; j++) {
+            if (moveSideEffects.has(rec.sideEffectIds[j])) { keep = true; break; }
+          }
+        }
+      }
+      if (keep) {
+        if (filtered === null) filtered = [rec];
+        else filtered.push(rec);
       }
     }
-    channels.set(ch, filtered);
+    lists[c] = filtered;
   }
-  return { version: registryVersion, channels };
+  return { version: registryVersion, lists };
+}
+
+function resolveBattleTable(st) {
+  let tbl = st[RC_TABLE_SYM];
+  if (tbl !== undefined && tbl !== null && tbl.version === registryVersion) return tbl;
+  if (tbl === undefined && !Object.isExtensible(st)) {
+    tbl = FROZEN_BATTLE_TABLES.get(st);
+    if (tbl !== undefined && tbl.version === registryVersion) return tbl;
+  }
+  tbl = buildBattleTable(st);
+  setBattleTable(st, tbl);
+  return tbl;
 }
 
 function getChannelList(channel, query) {
-  const st = query?.state;
-  if (!st || typeof st !== 'object') return CHANNELS.get(channel);
-  let tbl = BATTLE_TABLES.get(st);
-  if (!tbl || tbl.version !== registryVersion) {
-    tbl = buildBattleTable(st);
-    BATTLE_TABLES.set(st, tbl);
+  const chId = CHANNEL_ID_OBJ[channel];
+  if (chId === undefined) return null;
+  const globalList = GLOBAL_LISTS[chId];
+  if (globalList.length === 0) return null;
+  const st = query ? (query.state || query.battle) : null;
+  if (!st || typeof st !== 'object') return globalList;
+  const tbl = st[RC_TABLE_SYM];
+  if (tbl !== undefined && tbl !== null && tbl.version === registryVersion) {
+    return tbl.lists[chId];
   }
-  return tbl.channels.get(channel);
+  return resolveBattleTable(st).lists[chId];
+}
+
+/**
+ * O(1) check whether `state` has at least one active rule listener on `channel`.
+ * Allows hot call sites to skip query-object allocations when a channel has no active rules.
+ * @param {Object | null | undefined} state
+ * @param {string} channel
+ * @returns {boolean}
+ */
+export function hasBattleRule(state, channel) {
+  const chId = CHANNEL_ID_OBJ[channel];
+  if (chId === undefined) return false;
+  if (GLOBAL_LISTS[chId].length === 0) return false;
+  if (!state || typeof state !== 'object') return true;
+  const tbl = state[RC_TABLE_SYM];
+  if (tbl !== undefined && tbl !== null && tbl.version === registryVersion) {
+    return tbl.lists[chId] !== null;
+  }
+  return resolveBattleTable(state).lists[chId] !== null;
 }
 
 /**
@@ -365,9 +473,10 @@ function getChannelList(channel, query) {
  */
 export function inheritBattleRuleTable(srcState, dstState) {
   if (!srcState || !dstState) return;
-  const tbl = BATTLE_TABLES.get(srcState);
+  let tbl = srcState[RC_TABLE_SYM];
+  if (tbl === undefined) tbl = FROZEN_BATTLE_TABLES.get(srcState);
   if (tbl && tbl.version === registryVersion) {
-    BATTLE_TABLES.set(dstState, tbl);
+    setBattleTable(dstState, tbl);
   }
 }
 
@@ -376,7 +485,9 @@ export function inheritBattleRuleTable(srcState, dstState) {
  * are swapped with different monsterIds after cloning, e.g., FOW determinization).
  */
 export function invalidateBattleRuleTable(state) {
-  if (state && typeof state === 'object') BATTLE_TABLES.delete(state);
+  if (!state || typeof state !== 'object') return;
+  if (state[RC_TABLE_SYM] !== undefined) state[RC_TABLE_SYM] = null;
+  else FROZEN_BATTLE_TABLES.delete(state);
 }
 
 /**
@@ -385,13 +496,20 @@ export function invalidateBattleRuleTable(state) {
  * @param {string} channel
  * @param {string} id Unique rule id (e.g. 'b14:weiyueHealFactor')
  * @param {Function} fn
- * @param {{priority?: number, spiritId?: number | null, soulId?: string | null}} [opts]
+ * @param {{priority?: number, spiritId?: number | null, spiritIds?: number[] | null, soulId?: string | null, soulIds?: string[] | null, sideEffectIds?: number[] | null}} [opts]
  */
-export function registerRule(channel, id, fn, { priority = 100, spiritId = null, soulId = null, sideEffectIds = null } = {}) {
+export function registerRule(channel, id, fn, opts) {
   if (typeof channel !== 'string' || !channel) throw Error('RuleCenter channel must be a non-empty string');
   if (typeof id !== 'string' || !id) throw Error(`RuleCenter rule id on '${channel}' must be a non-empty string`);
   if (typeof fn !== 'function') throw Error(`RuleCenter rule '${channel}/${id}' must be a function`);
-  const list = getBucket(channel);
+  const priority = opts?.priority ?? 100;
+  const spiritId = opts?.spiritId ?? null;
+  const spiritIds = opts?.spiritIds ?? null;
+  const soulId = opts?.soulId ?? null;
+  const soulIds = opts?.soulIds ?? null;
+  const sideEffectIds = opts?.sideEffectIds ?? null;
+  const chId = getOrAllocChannelId(channel);
+  const list = GLOBAL_LISTS[chId];
   const existingIdx = list.findIndex(entry => entry.id === id);
   const order = existingIdx >= 0 ? list[existingIdx].order : nextOrder++;
   const rec = {
@@ -400,7 +518,9 @@ export function registerRule(channel, id, fn, { priority = 100, spiritId = null,
     order,
     fn,
     spiritId: spiritId != null ? Number(spiritId) : null,
+    spiritIds: Array.isArray(spiritIds) && spiritIds.length ? spiritIds.map(Number) : null,
     soulId: soulId ?? null,
+    soulIds: Array.isArray(soulIds) && soulIds.length ? [...soulIds] : null,
     sideEffectIds: Array.isArray(sideEffectIds) && sideEffectIds.length ? sideEffectIds : null,
   };
   if (existingIdx >= 0) list[existingIdx] = rec;
@@ -416,8 +536,9 @@ export function registerRule(channel, id, fn, { priority = 100, spiritId = null,
  * @returns {boolean}
  */
 export function unregisterRule(channel, id) {
-  const list = CHANNELS.get(channel);
-  if (!list) return false;
+  const chId = CHANNEL_ID_OBJ[channel];
+  if (chId === undefined) return false;
+  const list = GLOBAL_LISTS[chId];
   const idx = list.findIndex(e => e.id === id);
   if (idx < 0) return false;
   list.splice(idx, 1);
@@ -431,8 +552,8 @@ export function unregisterRule(channel, id) {
  * @returns {boolean}
  */
 export function hasRuleListeners(channel) {
-  const list = CHANNELS.get(channel);
-  return Boolean(list && list.length > 0);
+  const chId = CHANNEL_ID_OBJ[channel];
+  return chId !== undefined && GLOBAL_LISTS[chId].length > 0;
 }
 
 /**
@@ -443,7 +564,7 @@ export function hasRuleListeners(channel) {
  */
 export function queryRuleFirst(channel, query) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return undefined;
+  if (!list) return undefined;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn(query);
     if (val !== undefined && val !== null && val !== false) return val;
@@ -461,9 +582,10 @@ export function queryRuleFirst(channel, query) {
  * @param {{field?: string}} [opts]
  * @returns {number}
  */
-export function chainRuleNumber(channel, query, initialValue, { field = 'baseFactor' } = {}) {
+export function chainRuleNumber(channel, query, initialValue, opts) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return initialValue;
+  if (!list) return initialValue;
+  const field = opts?.field ?? 'baseFactor';
   let cur = initialValue;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn({ ...query, [field]: cur });
@@ -480,7 +602,7 @@ export function chainRuleNumber(channel, query, initialValue, { field = 'baseFac
  */
 export function queryRuleAny(channel, query) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return false;
+  if (!list) return false;
   for (let i = 0; i < list.length; i++) {
     if (list[i].fn(query)) return true;
   }
@@ -496,9 +618,10 @@ export function queryRuleAny(channel, query) {
  * @param {{floor?: boolean}} [opts]
  * @returns {number}
  */
-export function queryRuleMax(channel, query, { floor = true } = {}) {
+export function queryRuleMax(channel, query, opts) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return 0;
+  if (!list) return 0;
+  const floor = opts ? opts.floor !== false : true;
   let best = 0;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn(query);
@@ -517,10 +640,10 @@ export function queryRuleMax(channel, query, { floor = true } = {}) {
  * @param {{collect?: Array<{id: string, delta: number}>}} [options]
  * @returns {number}
  */
-export function queryRuleSum(channel, query, options = {}) {
+export function queryRuleSum(channel, query, options) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return 0;
-  const collect = Array.isArray(options?.collect) ? options.collect : null;
+  if (!list) return 0;
+  const collect = options && Array.isArray(options.collect) ? options.collect : null;
   let total = 0;
   for (let i = 0; i < list.length; i++) {
     const val = list[i].fn(query);
@@ -541,7 +664,7 @@ export function queryRuleSum(channel, query, options = {}) {
  */
 export function queryRuleFactors(channel, query) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return [];
+  if (!list) return [];
   const factors = [];
   for (let i = 0; i < list.length; i++) {
     const factor = list[i].fn(query);
@@ -561,8 +684,9 @@ export function queryRuleFactors(channel, query) {
  * @returns {number}
  */
 export function applyRuleMultipliers(channel, query, amount) {
+  if (!(amount > 0)) return amount;
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0 || !(amount > 0)) return amount;
+  if (!list) return amount;
   let cur = amount;
   for (let i = 0; i < list.length; i++) {
     const factor = list[i].fn(query);
@@ -583,7 +707,7 @@ export function applyRuleMultipliers(channel, query, amount) {
  */
 export function runRuleHooks(channel, query) {
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0) return false;
+  if (!list) return false;
   let fired = false;
   for (let i = 0; i < list.length; i++) {
     if (list[i].fn(query)) fired = true;
@@ -603,8 +727,11 @@ export function runRuleHooks(channel, query) {
  * @returns {{amount: number, capped: boolean, anyCapPresent: boolean}}
  */
 export function applyRuleDamageCaps(channel, query, amount) {
+  if (!(amount > 0)) {
+    return { amount, capped: false, anyCapPresent: false };
+  }
   const list = getChannelList(channel, query);
-  if (!list || list.length === 0 || !(amount > 0)) {
+  if (!list) {
     return { amount, capped: false, anyCapPresent: false };
   }
   let cur = amount;
@@ -651,8 +778,14 @@ export function applyRuleDamageCaps(channel, query, amount) {
  * @param {string} [channel]
  */
 export function listRules(channel) {
-  if (channel) return (CHANNELS.get(channel) || []).map(e => e.id);
+  if (channel) {
+    const chId = CHANNEL_ID_OBJ[channel];
+    return chId !== undefined ? GLOBAL_LISTS[chId].map(e => e.id) : [];
+  }
   const out = {};
-  for (const [ch, list] of CHANNELS.entries()) out[ch] = list.map(e => e.id);
+  for (let i = 0; i < GLOBAL_LISTS.length; i++) {
+    const list = GLOBAL_LISTS[i];
+    if (list.length > 0) out[CHANNEL_NAMES[i]] = list.map(e => e.id);
+  }
   return out;
 }

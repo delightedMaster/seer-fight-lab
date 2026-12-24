@@ -265,8 +265,24 @@ class SeerEntityTransformer(nn.Module):
         value = self.value_head(g_out).squeeze(-1).float()  # [B]
         return masked_logits, value
 
-    def obs_to_tensors(self, obs: ObsBatch, device: torch.device) -> tuple[torch.Tensor, ...]:
+    def obs_to_tensors(
+        self,
+        obs: ObsBatch,
+        device: torch.device,
+        *,
+        pin_memory: bool = False,
+    ) -> tuple[torch.Tensor, ...]:
         nb = device.type == "cuda"
+        use_pin = bool(pin_memory and nb)
+
+        def _h2d(arr: np.ndarray, dtype: torch.dtype) -> torch.Tensor:
+            t = torch.from_numpy(arr)
+            if t.dtype != dtype:
+                t = t.to(dtype=dtype)
+            if use_pin:
+                t = t.pin_memory()
+            return t.to(device=device, non_blocking=nb)
+
         g_np = obs.global_feat
         g_exp = int(self.config["global_dim"])
         if g_np.shape[-1] != g_exp:
@@ -286,19 +302,19 @@ class SeerEntityTransformer(nn.Module):
                 pad[..., : f_np.shape[-1]] = f_np
                 f_np = pad
         base = (
-            torch.from_numpy(g_np).to(device=device, dtype=torch.float32, non_blocking=nb),
-            torch.from_numpy(f_np).to(device=device, dtype=torch.float32, non_blocking=nb),
-            torch.from_numpy(obs.fighter_ids).to(device=device, dtype=torch.long, non_blocking=nb),
-            torch.from_numpy(obs.actions).to(device=device, dtype=torch.float32, non_blocking=nb),
-            torch.from_numpy(obs.move_ids).to(device=device, dtype=torch.long, non_blocking=nb),
-            torch.from_numpy(obs.mask).to(device=device, dtype=torch.bool, non_blocking=nb),
+            _h2d(g_np, torch.float32),
+            _h2d(f_np, torch.float32),
+            _h2d(obs.fighter_ids, torch.long),
+            _h2d(obs.actions, torch.float32),
+            _h2d(obs.move_ids, torch.long),
+            _h2d(obs.mask, torch.bool),
         )
         if not self.use_history:
             return base
         B = obs.global_feat.shape[0]
         if obs.history is not None and obs.history_ids is not None:
-            h_t = torch.from_numpy(obs.history).to(device=device, dtype=torch.float32, non_blocking=nb)
-            hid_t = torch.from_numpy(obs.history_ids).to(device=device, dtype=torch.long, non_blocking=nb)
+            h_t = _h2d(obs.history, torch.float32)
+            hid_t = _h2d(obs.history_ids, torch.long)
         else:
             h_t = torch.zeros(B, self.history_len, self.history_dim, device=device, dtype=torch.float32)
             hid_t = torch.zeros(B, self.history_len, 4, device=device, dtype=torch.long)
@@ -324,6 +340,41 @@ class SeerEntityTransformer(nn.Module):
         log_prob = dist.log_prob(action)
         probs = dist.probs if return_probs else None
         return action, log_prob, value, probs
+
+    @torch.no_grad()
+    def act_only(
+        self,
+        obs: ObsBatch,
+        device: torch.device,
+        deterministic: bool = False,
+        use_amp: bool = False,
+    ) -> torch.Tensor:
+        """Fast action-only forward pass (skips log_prob & probs for opponent/eval policies)."""
+        tensors = self.obs_to_tensors(obs, device)
+        if use_amp and device.type == "cuda":
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                logits, _ = self.forward(*tensors)
+        else:
+            logits, _ = self.forward(*tensors)
+        if deterministic:
+            return logits.argmax(dim=-1)
+        return Categorical(logits=logits).sample()
+
+    @torch.no_grad()
+    def value_only(
+        self,
+        obs: ObsBatch,
+        device: torch.device,
+        use_amp: bool = False,
+    ) -> torch.Tensor:
+        """Fast value-only forward pass (skips Categorical/argmax/log_prob for Privileged Critic)."""
+        tensors = self.obs_to_tensors(obs, device)
+        if use_amp and device.type == "cuda":
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                _, value = self.forward(*tensors)
+        else:
+            _, value = self.forward(*tensors)
+        return value
 
     def evaluate_actions(
         self,

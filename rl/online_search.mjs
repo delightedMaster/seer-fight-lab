@@ -22,11 +22,26 @@ import {
   isPlayableMonsterId,
   skillPools,
   getMoveById,
+  getMonsterById,
+  defaultStats,
   canUseMoveSlot,
+  parseEffects,
 } from '../simulator/engine.mjs';
 import {invalidateBattleRuleTable} from '../simulator/kernel/rule-center.mjs';
 import {STATUS_DEFS} from '../simulator/statuses.mjs';
-import {isMoveStoneMoveId} from '../simulator/equipment/index.mjs';
+import {
+  isMoveStoneMoveId,
+  resolveEquipment,
+  characteristicById,
+} from '../simulator/equipment/index.mjs';
+import {speedBuildBonus, resolveAwakenedMonster} from '../simulator/stat-presets.mjs';
+import {normalizeResistance} from '../simulator/resistance.mjs';
+import {resolveSoul} from '../simulator/souls/catalog.mjs';
+import {applyPermanentStats} from '../simulator/souls/grammar-stat-bonus.mjs';
+import {emit, validateTraits} from '../simulator/traits/index.mjs';
+import {traitsForIcons} from '../simulator/traits/effect-map.mjs';
+import {SKILL_EFFECTS} from '../simulator/effects/registry.mjs';
+import {dispatchCarriedSkillHook} from '../simulator/effects/spec-op-handlers.mjs';
 import {leiyiAwakenedOverrides} from '../simulator/spirits/4946-leiyi.mjs';
 import {hasBafangZhenwudi} from '../simulator/spirits/4995-xuanwu.mjs';
 import {isDuelImmobilized} from '../simulator/spirits/4911-aiouliya.mjs';
@@ -34,9 +49,17 @@ import {isWuweiSoul} from '../simulator/spirits/4661-wuwei.mjs';
 import {weiyueApplyDefOverride} from '../simulator/traits/meta-ops-b14.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {
+  GLOBAL_DIM,
+  FIGHTER_DIM,
+  ACTION_DIM,
+  HISTORY_DIM,
+  HISTORY_ID_DIM,
+  numFightersForTeamSize,
   encodeObservation,
+  encodeObservationInto,
   encodeObservationPacked,
   getLegalActionMask,
+  fillLegalActionMask,
   actionIndexToEngine,
   numActionsForTeamSize,
 } from './encoder.mjs';
@@ -66,6 +89,417 @@ function mulberry32(seed) {
 
 function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
+}
+
+const align4 = (n) => (n + 3) & ~3;
+
+/** Exact byte size of a contiguous SoA binary observation block matching `bridge.mjs` & `env.py`. */
+export function obsBlockByteSize(n, K) {
+  const numFighters = numFightersForTeamSize(K);
+  const numActions = numActionsForTeamSize(K);
+  return n * GLOBAL_DIM * 4
+    + n * numFighters * FIGHTER_DIM * 4
+    + n * numFighters * 4
+    + n * numActions * ACTION_DIM * 4
+    + n * numActions * 4
+    + align4(n * numActions)
+    + align4(n)
+    + n * HISTORY_LEN * HISTORY_DIM * 4
+    + n * HISTORY_LEN * HISTORY_ID_DIM * 4;
+}
+
+const OBS_WAVE_BUFFER_POOL = new Map();
+
+/**
+ * Acquire a reusable zero-copy wave observation buffer for team size `K`.
+ * Eliminates per-obs ArrayBuffer + TypedArray churn and `packObsListBinary` copies.
+ * Call `releaseObsWaveBuffer(K, wb)` when the search session finishes.
+ */
+export function acquireObsWaveBuffer(K) {
+  const pool = OBS_WAVE_BUFFER_POOL.get(K);
+  if (pool && pool.length > 0) return pool.pop();
+  const numFighters = numFightersForTeamSize(K);
+  const numActions = numActionsForTeamSize(K);
+  let ab = null;
+  let u8 = null;
+  let lastN = -1;
+  let cachedViews = null;
+  let cachedBuf = null;
+  return {
+    prepare(n) {
+      const byteLen = obsBlockByteSize(n, K);
+      if (!ab || ab.byteLength < byteLen) {
+        const allocBytes = Math.max(byteLen, ab ? ab.byteLength * 2 : byteLen);
+        ab = new ArrayBuffer(allocBytes);
+        u8 = new Uint8Array(ab);
+        lastN = -1;
+      }
+      u8.fill(0, 0, byteLen);
+      if (lastN !== n) {
+        let off = 0;
+        const global = new Float32Array(ab, off, n * GLOBAL_DIM); off += n * GLOBAL_DIM * 4;
+        const fighters = new Float32Array(ab, off, n * numFighters * FIGHTER_DIM); off += n * numFighters * FIGHTER_DIM * 4;
+        const fighterIds = new Int32Array(ab, off, n * numFighters); off += n * numFighters * 4;
+        const actions = new Float32Array(ab, off, n * numActions * ACTION_DIM); off += n * numActions * ACTION_DIM * 4;
+        const moveIds = new Int32Array(ab, off, n * numActions); off += n * numActions * 4;
+        const mask = new Uint8Array(ab, off, n * numActions); off += align4(n * numActions);
+        const needAction = new Uint8Array(ab, off, n); off += align4(n);
+        const history = new Float32Array(ab, off, n * HISTORY_LEN * HISTORY_DIM); off += n * HISTORY_LEN * HISTORY_DIM * 4;
+        const historyIds = new Int32Array(ab, off, n * HISTORY_LEN * HISTORY_ID_DIM); off += n * HISTORY_LEN * HISTORY_ID_DIM * 4;
+        cachedViews = {
+          _preZeroed: true,
+          global,
+          fighters,
+          fighterIds,
+          actions,
+          moveIds,
+          mask,
+          needAction,
+          history,
+          historyIds,
+        };
+        cachedBuf = Buffer.from(ab, 0, byteLen);
+        lastN = n;
+      }
+      return {views: cachedViews, buf: cachedBuf, byteLen};
+    },
+  };
+}
+
+export function releaseObsWaveBuffer(K, wb) {
+  if (!wb) return;
+  let pool = OBS_WAVE_BUFFER_POOL.get(K);
+  if (!pool) {
+    pool = [];
+    OBS_WAVE_BUFFER_POOL.set(K, pool);
+  }
+  if (pool.length < 32) pool.push(wb);
+}
+
+/** Build legacy `packedObs` subarray wrappers over a zero-copy wave buffer (no per-obs ArrayBuffer alloc). */
+export function slicePackedObsFromWave(views, n, K) {
+  const numFighters = numFightersForTeamSize(K);
+  const numActions = numActionsForTeamSize(K);
+  const fStride = numFighters * FIGHTER_DIM;
+  const aStride = numActions * ACTION_DIM;
+  const hStride = HISTORY_LEN * HISTORY_DIM;
+  const hIdStride = HISTORY_LEN * HISTORY_ID_DIM;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    out[i] = {
+      _packed: true,
+      global: views.global.subarray(i * GLOBAL_DIM, (i + 1) * GLOBAL_DIM),
+      fighters: views.fighters.subarray(i * fStride, (i + 1) * fStride),
+      fighterIds: views.fighterIds.subarray(i * numFighters, (i + 1) * numFighters),
+      actions: views.actions.subarray(i * aStride, (i + 1) * aStride),
+      moveIds: views.moveIds.subarray(i * numActions, (i + 1) * numActions),
+      mask: views.mask.subarray(i * numActions, (i + 1) * numActions),
+      needAction: views.needAction.subarray(i, i + 1),
+      history: views.history.subarray(i * hStride, (i + 1) * hStride),
+      historyIds: views.historyIds.subarray(i * hIdStride, (i + 1) * hIdStride),
+    };
+  }
+  return out;
+}
+
+const SKILL_POOLS_CACHE = new WeakMap();
+function getCachedSkillPools(monster) {
+  if (!monster) return {regular: [], fifth: [], regularSet: new Set(), fifthSet: new Set()};
+  let rec = SKILL_POOLS_CACHE.get(monster);
+  if (!rec) {
+    const pools = skillPools(monster);
+    rec = {
+      regular: pools.regular,
+      fifth: pools.fifth,
+      regularSet: new Set(pools.regular),
+      fifthSet: new Set(pools.fifth),
+    };
+    SKILL_POOLS_CACHE.set(monster, rec);
+  }
+  return rec;
+}
+
+function cloneResistance(r) {
+  if (!r || typeof r !== 'object') return r;
+  return r.byStatusId ? {...r, byStatusId: {...r.byStatusId}} : {...r};
+}
+
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    const vals = Object.values(value);
+    for (let i = 0; i < vals.length; i++) deepFreeze(vals[i]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+const HYDRATED_TRAIT_CACHE = new WeakMap();
+function getHydratedTraitBundle(config, data, equipped) {
+  if ((Array.isArray(config.traits) && config.traits.length) || config.effectIconIds?.length) {
+    const soul = resolveSoul(config, data);
+    let soulMeta = null;
+    let traits = null;
+    let traitsFrozen = false;
+    if (soul) {
+      const {rules, ...metadata} = soul;
+      soulMeta = deepFreeze(metadata);
+      if (rules) {
+        traits = rules;
+        traitsFrozen = Object.isFrozen(rules);
+      }
+    }
+    if (Array.isArray(config.traits) && config.traits.length) {
+      traits = structuredClone(config.traits);
+      traitsFrozen = false;
+    } else if (config.effectIconIds?.length && data.traitEffectMap) {
+      const nodes = traitsForIcons(data.traitEffectMap, config.effectIconIds);
+      if (nodes.length) {
+        traits = nodes;
+        traitsFrozen = false;
+      }
+    }
+    if (equipped?.rules?.length) {
+      traits = [...(traits ?? []), ...equipped.rules];
+      traitsFrozen = false;
+    }
+    if (traits && !traitsFrozen) {
+      validateTraits(traits);
+      traits = deepFreeze(structuredClone(traits));
+    }
+    let highAtk = false;
+    let hasSpeedBuildToHp = false;
+    let hasPermStat = false;
+    let hasOnBattleStart = false;
+    if (traits) {
+      for (let i = 0; i < traits.length; i++) {
+        const n = traits[i];
+        if (!n) continue;
+        if (n.op === 'highAttack') highAtk = true;
+        if (n.op === 'speedBuildToHp') hasSpeedBuildToHp = true;
+        if (n.op === 'permanentStat' || n.op === 'permanentStatPct') hasPermStat = true;
+        if (n.hook === 'onBattleStart') hasOnBattleStart = true;
+      }
+    }
+    return {soulMeta, traits, highAtk, hasSpeedBuildToHp, hasPermStat, hasOnBattleStart};
+  }
+
+  let dataMap = HYDRATED_TRAIT_CACHE.get(data);
+  if (!dataMap) {
+    dataMap = new Map();
+    HYDRATED_TRAIT_CACHE.set(data, dataMap);
+  }
+  const sId = config.soul?.id ?? '';
+  const sMode = config.soul?.mode ?? '';
+  const suitId = config.equipment?.suit ?? '';
+  const gogId = config.equipment?.goggles ?? '';
+  const cacheKey = `${config.monsterId}|${sId}|${sMode}|${suitId}|${gogId}`;
+  let cached = dataMap.get(cacheKey);
+  if (cached) return cached;
+
+  const soul = resolveSoul(config, data);
+  let soulMeta = null;
+  let traits = null;
+  let traitsFrozen = false;
+  if (soul) {
+    const {rules, ...metadata} = soul;
+    soulMeta = deepFreeze(metadata);
+    if (rules) {
+      traits = rules;
+      traitsFrozen = Object.isFrozen(rules);
+    }
+  }
+  if (equipped?.rules?.length) {
+    traits = [...(traits ?? []), ...equipped.rules];
+    traitsFrozen = false;
+  }
+  if (traits && !traitsFrozen) {
+    validateTraits(traits);
+    traits = deepFreeze(structuredClone(traits));
+  }
+  let highAtk = false;
+  let hasSpeedBuildToHp = false;
+  let hasPermStat = false;
+  let hasOnBattleStart = false;
+  if (traits) {
+    for (let i = 0; i < traits.length; i++) {
+      const n = traits[i];
+      if (!n) continue;
+      if (n.op === 'highAttack') highAtk = true;
+      if (n.op === 'speedBuildToHp') hasSpeedBuildToHp = true;
+      if (n.op === 'permanentStat' || n.op === 'permanentStatPct') hasPermStat = true;
+      if (n.hook === 'onBattleStart') hasOnBattleStart = true;
+    }
+  }
+  cached = {soulMeta, traits, highAtk, hasSpeedBuildToHp, hasPermStat, hasOnBattleStart};
+  dataMap.set(cacheKey, cached);
+  return cached;
+}
+
+const noopLog = () => {};
+function noopHurt(target, amount) {
+  const n = Math.max(0, Math.floor(amount));
+  const dealt = Math.min(target.hp, n);
+  target.hp -= dealt;
+  return dealt;
+}
+
+/**
+ * Lean foe-team hydration for `sampleDeterminizedWorlds(stateIsHydrated=true, strictLiveFow=true)`.
+ * Hydrates ONLY the K foe fighters (no 12-fighter mirror `createBattle([foeCfgs, foeCfgs])`
+ * and no bogus `runEntry` / throwaway rule-table build) while preserving exact fighter state
+ * and `onBattleStart` initializations (e.g. Wuwei/Xuanwu/Qiaotelude/Xieyan/Tianxundao).
+ */
+function hydrateFoeTeam(foeCfgs, data, moveById, monsterById, rngSeed, challenger, oppFighter, oppTeam) {
+  const K = foeCfgs.length;
+  const team = new Array(K);
+  let anyOnBattleStart = false;
+  const hasStartMask = new Uint8Array(K);
+
+  for (let k = 0; k < K; k++) {
+    const config = foeCfgs[k];
+    const monster = monsterById?.get(config.monsterId) ?? getMonsterById(data, config.monsterId);
+    const equipped = resolveEquipment(config.equipment, data);
+    const statsMonster = resolveAwakenedMonster(monster, {
+      isAdv: config.isAdv,
+      soulId: config.soul?.id,
+      effectIconIds: config.effectIconIds,
+      awakenDetails: data?.awakenDetails,
+    });
+    const stats = config.stats || defaultStats(statsMonster, equipped ? {equipment: config.equipment} : {});
+    const level = config.level ?? 100;
+    const resistance = normalizeResistance(config.resistance);
+    const critResist = config.critResist ?? resistance?.critPct ?? 0;
+    const pools = getCachedSkillPools(monster);
+    const moveIds = config.moveIds;
+    const moves = new Array(moveIds.length);
+    const gems = equipped?.gems;
+    for (let i = 0; i < moveIds.length; i++) {
+      const id = moveIds[i];
+      const move = moveById?.get(id) ?? getMoveById(data, id);
+      const gem = gems?.[id];
+      moves[i] = gem
+        ? {id, pp: move.MaxPP, maxPp: move.MaxPP, _cat: Number(move.Category), fifth: pools.fifthSet.has(id), gemId: gem.id}
+        : {id, pp: move.MaxPP, maxPp: move.MaxPP, _cat: Number(move.Category), fifth: pools.fifthSet.has(id)};
+    }
+    const characteristic = characteristicById(config.characteristic ?? config.equipment?.characteristic)?.id ?? null;
+    const f = {
+      monsterId: monster.ID,
+      name: monster.DefName,
+      type: monster.Type,
+      experimental: true,
+      level,
+      stats: {hp: stats.hp, atk: stats.atk, def: stats.def, spAtk: stats.spAtk, spDef: stats.spDef, spd: stats.spd},
+      hp: stats.hp,
+      maxHp: stats.hp,
+      stages: {atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0},
+      moves,
+      effects: [],
+      statuses: [],
+      shield: 0,
+      barrier: 0,
+      attackImmuneHits: 0,
+      attackImmuneTurns: 0,
+      attackDamageImmuneHits: 0,
+      attackDamageImmuneTurns: 0,
+      mustCritHits: 0,
+      mustCritTurns: 0,
+      critResist,
+      lastAttackTakenRound: null,
+    };
+    if (resistance) f.resistance = resistance;
+    if (characteristic) f.characteristic = characteristic;
+
+    const bundle = getHydratedTraitBundle(config, data, equipped);
+    if (bundle.soulMeta) f.soul = bundle.soulMeta;
+    if (bundle.traits) {
+      f.traits = bundle.traits;
+      if (bundle.highAtk) f.highAtk = true;
+    }
+    let panelStats = stats;
+    if (bundle.hasSpeedBuildToHp) {
+      const mintmarkId = config.mintmarkId !== undefined
+        ? config.mintmarkId
+        : (config.mintmarkOverride === 'auto' || config.mintmarkOverride === undefined
+          ? undefined
+          : (config.mintmarkOverride === 'none' ? null : config.mintmarkOverride));
+      const bonus = config.speedBuildHpBonus ?? speedBuildBonus(monster, {
+        mode: config.useStatPreset === false ? 'plain' : 'pvp',
+        level,
+        mintmarkId,
+        evs: config.evs,
+        ev: config.ev,
+      });
+      if (bonus > 0) {
+        panelStats = {...panelStats, hp: panelStats.hp + bonus};
+        f.stats = {hp: panelStats.hp, atk: panelStats.atk, def: panelStats.def, spAtk: panelStats.spAtk, spDef: panelStats.spDef, spd: panelStats.spd};
+        f.hp = panelStats.hp;
+        f.maxHp = panelStats.hp;
+      }
+    }
+    if (bundle.hasPermStat) {
+      const panel = applyPermanentStats(panelStats, bundle.traits);
+      f.stats = panel;
+      f.hp = panel.hp;
+      f.maxHp = panel.hp;
+    }
+    if (equipped) f.equipment = deepFreeze(equipped.meta);
+    if (config.gender != null) f.gender = config.gender;
+    if (config.isAdv != null) f.isAdv = config.isAdv;
+    if (bundle.hasOnBattleStart) {
+      hasStartMask[k] = 1;
+      anyOnBattleStart = true;
+    }
+    team[k] = f;
+  }
+
+  // Run per-fighter onBattleStart hooks (soul + carried skills) without mirror team or runEntry overhead.
+  let seed = (rngSeed >>> 0) || 1;
+  const miniRand = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const miniState = {
+    round: 0,
+    boss: 0,
+    rng: seed,
+    challenger,
+    fighters: [team[0], oppFighter],
+    teams: [team, oppTeam || [oppFighter]],
+    sideState: [{}, {}],
+    events: [],
+    data,
+  };
+  for (let k = 0; k < K; k++) {
+    const f = team[k];
+    if (anyOnBattleStart && hasStartMask[k]) {
+      emit('onBattleStart', {
+        hook: 'onBattleStart',
+        state: miniState,
+        self: f,
+        target: oppFighter,
+        side: 0,
+        data,
+        log: noopLog,
+        damage: noopHurt,
+        random: miniRand,
+      }, f.traits);
+    }
+    dispatchCarriedSkillHook('onBattleStart', f, () => ({
+      hook: 'onBattleStart',
+      state: miniState,
+      self: f,
+      target: oppFighter,
+      side: 0,
+      data,
+      log: noopLog,
+      damage: noopHurt,
+      random: miniRand,
+    }), data, getMoveById, parseEffects, SKILL_EFFECTS);
+  }
+  return team;
 }
 
 /**
@@ -177,9 +611,7 @@ function buildFoeLiveView(sim, selfLiveView, sideIdx) {
 }
 
 function buildMoveList(monster, entry, revealedMoves, isSelf, ctx) {
-  const pools = monster ? skillPools(monster) : {regular: [], fifth: []};
-  const regularSet = new Set(pools.regular);
-  const fifthSet = new Set(pools.fifth);
+  const {regular, fifth, regularSet, fifthSet} = getCachedSkillPools(monster);
   const regIds = [];
   let fifthId = null;
   let stoneCount = 0;
@@ -212,12 +644,12 @@ function buildMoveList(monster, entry, revealedMoves, isSelf, ctx) {
     }
   }
   if (regIds.length < 4) {
-    for (let i = pools.regular.length - 1; i >= 0 && regIds.length < 4; i--) {
-      pushMoveId(pools.regular[i]);
+    for (let i = regular.length - 1; i >= 0 && regIds.length < 4; i--) {
+      pushMoveId(regular[i]);
     }
   }
-  if (fifthId == null && pools.fifth.length > 0 && !isSelf) {
-    pushMoveId(pools.fifth[pools.fifth.length - 1]);
+  if (fifthId == null && fifth.length > 0 && !isSelf) {
+    pushMoveId(fifth[fifth.length - 1]);
   }
   return fifthId != null ? [...regIds, fifthId] : regIds;
 }
@@ -280,7 +712,7 @@ function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worl
       const picked = candidates[worldIdx === 0 ? 0 : Math.floor(rng() * poolLen)];
       const cfg = picked.cfg;
       if (obsMaxHp > 0) cfg.stats.hp = obsMaxHp;
-      if (foeF?.resistance) cfg.resistance = structuredClone(foeF.resistance);
+      if (foeF?.resistance) cfg.resistance = cloneResistance(foeF.resistance);
       return cfg;
     }
     const title = TITLE_POOL[Math.floor(rng() * TITLE_POOL.length)];
@@ -293,7 +725,7 @@ function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worl
     });
     const obsMaxHp = Number(liveView?.lastSeenMaxHp?.[slotIdx] || foeF?.maxHp || 0);
     if (obsMaxHp > 0) cfg.stats.hp = obsMaxHp;
-    if (foeF?.resistance) cfg.resistance = structuredClone(foeF.resistance);
+    if (foeF?.resistance) cfg.resistance = cloneResistance(foeF.resistance);
     return cfg;
   }
 
@@ -312,7 +744,7 @@ function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worl
     },
   };
   if (suitId) cfg.equipment = {suit: suitId};
-  if (foeF?.resistance) cfg.resistance = structuredClone(foeF.resistance);
+  if (foeF?.resistance) cfg.resistance = cloneResistance(foeF.resistance);
   return cfg;
 }
 
@@ -481,7 +913,7 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
     sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
   }
   if (lf.resistance) {
-    sf.resistance = structuredClone(lf.resistance);
+    sf.resistance = cloneResistance(lf.resistance);
     if (lf.resistance.critPct != null) sf.critResist = Number(lf.resistance.critPct);
   }
 }
@@ -558,24 +990,23 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
     if (stateIsHydrated) {
       // Fast path for simulator-backed envs (`bridge.mjs`): clone full state, then replace opponent team
       // with FOW-determinized fighters so zero hidden opponent info can leak!
-      sim = cloneBattleState(state);
+      sim = cloneBattleState(state, true);
       sim.challenger = worldChallenger;
       sim.rng = ((baseSeed + w * 7919 + 17) >>> 0) || 1;
       if (strictLiveFow) {
-        const foeSeedBattle = createBattle({
-          teams: [foeCfgs, foeCfgs],
-          seed: sim.rng,
-          mode: 'experimental',
-          maxRounds: state.maxRounds || (K > 1 ? 49 : 10),
-          challenger: worldChallenger,
-          skipLimitations: true,
-        }, ctx.data);
-        const detFoeTeam = foeSeedBattle.teams[0];
+        const oppTeam = hasTeams ? sim.teams[sideIdx] : [sim.fighters[sideIdx]];
+        const detFoeTeam = hydrateFoeTeam(
+          foeCfgs,
+          ctx.data,
+          ctx.moveById,
+          ctx.monsterById,
+          sim.rng,
+          worldChallenger,
+          sim.fighters[sideIdx],
+          oppTeam,
+        );
         for (let k = 0; k < K; k++) {
           const sf = detFoeTeam[k];
-          // Clear bogus self-vs-self entry effects/statuses produced by foeSeedBattle createBattle()
-          sf.effects = [];
-          sf.statuses = [];
           const meta = foeMeta[k];
           if (meta.revealed && meta.lf) {
             syncFoeRuntimeState(sf, meta.lf, meta.isActive, true, liveView, k, keepFoeAuras);
@@ -788,10 +1219,20 @@ const LOW_HP_PASSIVE_SOUL_IDS = new Set([
 ]);
 
 function getMoveSlotForAction(fighter, actionIdx) {
-  if (!fighter?.moves?.length || actionIdx < 0 || actionIdx > 4) return null;
-  if (actionIdx === 4) return fighter.moves.find(m => m.fifth) || null;
-  const reg = fighter.moves.filter(m => !m.fifth);
-  return reg[actionIdx] || null;
+  const moves = fighter?.moves;
+  if (!moves?.length || actionIdx < 0 || actionIdx > 4) return null;
+  if (actionIdx === 4) {
+    for (let i = 0; i < moves.length; i++) if (moves[i].fifth) return moves[i];
+    return null;
+  }
+  let regIdx = 0;
+  for (let i = 0; i < moves.length; i++) {
+    if (!moves[i].fifth) {
+      if (regIdx === actionIdx) return moves[i];
+      regIdx++;
+    }
+  }
+  return null;
 }
 
 function getMoveCategoryForAction(fighter, actionIdx, moveById) {
@@ -1824,6 +2265,9 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         hasPendingRootFoeForcedSwitch,
         prepareWorldsForRootFoeSwitch,
         applyRootFoeForcedSwitches,
+        acquireObsWaveBuffer,
+        releaseObsWaveBuffer,
+        slicePackedObsFromWave,
       },
       options,
     );
@@ -1839,7 +2283,9 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
   const meanRoll = options.meanRoll !== false;
   const strictLiveFow = options.strictLiveFow !== false;
   const obsMode = options.obsMode || 'live';
-  const encodeObs = options.packedObs ? encodeObservationPacked : encodeObservation;
+  const binaryWave = Boolean(options.binaryWave);
+  const packedObs = Boolean(options.packedObs);
+  const useWaveBuf = binaryWave || packedObs;
   const priorWeight = Number(options.priorWeight ?? 0.50);
   const temp = Math.max(0.01, Number(options.temp ?? 0.08));
   const nashWeight = clamp(Number(options.nashWeight ?? 0.65), 0, 1);
@@ -1861,6 +2307,51 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
     obsMode,
   };
 
+  let waveBuf = useWaveBuf ? acquireObsWaveBuffer(K) : null;
+  function releaseWave() {
+    if (waveBuf) {
+      releaseObsWaveBuffer(K, waveBuf);
+      waveBuf = null;
+    }
+  }
+  const waveSims = [];
+  const waveSides = [];
+  const waveLvs = [];
+  function enqueueObs(s, sd, lv) {
+    const idx = waveSims.length;
+    waveSims.push(s);
+    waveSides.push(sd);
+    waveLvs.push(lv);
+    return idx;
+  }
+  function flushWaveObs(stageName) {
+    const n = waveSims.length;
+    if (n === 0) return null;
+    stats.nn_batches++;
+    stats.nn_states += n;
+    if (useWaveBuf && waveBuf) {
+      const {views, buf} = waveBuf.prepare(n);
+      for (let i = 0; i < n; i++) {
+        encodeObservationInto(waveSims[i], waveSides[i], encCtx, views, i, waveLvs[i]);
+      }
+      waveSims.length = 0;
+      waveSides.length = 0;
+      waveLvs.length = 0;
+      if (binaryWave) {
+        return {done: false, stage: stageName, obsBin: buf, obsCount: n};
+      }
+      return {done: false, stage: stageName, obs: slicePackedObsFromWave(views, n, K), obsBin: buf, obsCount: n};
+    }
+    const obsBatch = new Array(n);
+    for (let i = 0; i < n; i++) {
+      obsBatch[i] = encodeObservation(waveSims[i], waveSides[i], encCtx, waveLvs[i]);
+    }
+    waveSims.length = 0;
+    waveSides.length = 0;
+    waveLvs.length = 0;
+    return {done: false, stage: stageName, obs: obsBatch};
+  }
+
   const stats = {
     mode,
     depth,
@@ -1875,7 +2366,10 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
     sim_trust: simTrust,
   };
 
-  const rootMaskSelf = getLegalActionMask(state, sideIdx);
+  const rootMaskSelf = new Uint8Array(numActions);
+  fillLegalActionMask(state, sideIdx, K, rootMaskSelf, 0);
+  const scratchMaskA = new Uint8Array(numActions);
+  const scratchMaskB = new Uint8Array(numActions);
   const legalSelf = [];
   for (let a = 0; a < rootMaskSelf.length; a++) {
     if (rootMaskSelf[a]) legalSelf.push(a);
@@ -1899,6 +2393,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
   const baseSeed = ((options.seed ?? ((state.round ?? 0) * 977 + 20261212)) >>> 0) || 1;
 
   function makeFallbackResult(probsArr, wp, skippedReason) {
+    releaseWave();
     const legal = legalSelf.length ? legalSelf : [0];
     const order = [...legal].sort((a, b) => (probsArr[b] ?? 0) - (probsArr[a] ?? 0));
     return {
@@ -2019,6 +2514,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
     const blendedWp = clamp((1 - 0.65 * simTrust) * baseWp + (0.65 * simTrust) * bestQ, 0, 1);
 
     stage = 'done';
+    releaseWave();
     return {
       applied: true,
       action: chosenAction,
@@ -2058,11 +2554,10 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       candB = [-1];
     } else {
       singleSideSwitch = false;
-      // Union mask across worlds for opponent legal actions
-      const oppMask = new Array(numActions).fill(false);
+      const oppMask = new Uint8Array(numActions);
       for (const wd of worlds) {
-        const wm = getLegalActionMask(wd.sim, foeIdx);
-        for (let b = 0; b < wm.length; b++) if (wm[b]) oppMask[b] = true;
+        fillLegalActionMask(wd.sim, foeIdx, K, scratchMaskB, 0);
+        for (let b = 0; b < numActions; b++) if (scratchMaskB[b]) oppMask[b] = 1;
       }
       candB = selectTopActions(rootOppProbs, oppMask, topB, {
         ensureDiversity: state.phase === 'battle',
@@ -2075,11 +2570,14 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
 
     ply1Nodes = [];
     ply1EvalMap = [];
-    const obsBatch = [];
+    waveSims.length = 0;
+    waveSides.length = 0;
+    waveLvs.length = 0;
 
     for (let w = 0; w < worlds.length; w++) {
       const wd = worlds[w];
-      const oppMaskW = getLegalActionMask(wd.sim, foeIdx);
+      fillLegalActionMask(wd.sim, foeIdx, K, scratchMaskB, 0);
+      const oppMaskW = scratchMaskB;
       for (let ai = 0; ai < candA.length; ai++) {
         const a = candA[ai];
         for (let bi = 0; bi < candB.length; bi++) {
@@ -2121,11 +2619,11 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
             stats.ply1_nodes++;
             if (termWp == null) {
               const lvSelf = obsMode === 'live' ? nextMem?.[sideIdx] : null;
-              obsBatch.push(encodeObs(nextSim, sideIdx, encCtx, lvSelf));
+              enqueueObs(nextSim, sideIdx, lvSelf);
               ply1EvalMap.push({nodeIdx, isFoe: false});
               if (depth >= 2) {
                 const lvFoe = obsMode === 'live' ? nextMem?.[foeIdx] : null;
-                obsBatch.push(encodeObs(nextSim, foeIdx, encCtx, lvFoe));
+                enqueueObs(nextSim, foeIdx, lvFoe);
                 ply1EvalMap.push({nodeIdx, isFoe: true});
               }
             }
@@ -2136,14 +2634,13 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       }
     }
 
+    const waveOut = flushWaveObs('eval_ply1');
     stats.sim_ms += performance.now() - tSim0;
-    if (obsBatch.length === 0) {
+    if (!waveOut) {
       return {done: true, result: finalize()};
     }
     stage = 'eval_ply1';
-    stats.nn_batches++;
-    stats.nn_states += obsBatch.length;
-    return {done: false, stage, obs: obsBatch};
+    return waveOut;
   }
 
   function buildPly2Batch() {
@@ -2203,7 +2700,9 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
     ply2Records = [];
     ply2EvalMap = [];
     ply2Plans = new Map();
-    const obsBatch = [];
+    waveSims.length = 0;
+    waveSides.length = 0;
+    waveLvs.length = 0;
 
     for (let nodeIdx = 0; nodeIdx < ply1Nodes.length; nodeIdx++) {
       const nd = ply1Nodes[nodeIdx];
@@ -2211,8 +2710,10 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       if (!nd.p1Self || !nd.p1Opp) continue;
 
       const s1 = nd.sim;
-      const maskA2 = getLegalActionMask(s1, sideIdx);
-      const maskB2 = getLegalActionMask(s1, foeIdx);
+      fillLegalActionMask(s1, sideIdx, K, scratchMaskA, 0);
+      fillLegalActionMask(s1, foeIdx, K, scratchMaskB, 0);
+      const maskA2 = scratchMaskA;
+      const maskB2 = scratchMaskB;
 
       let candA2;
       let candB2;
@@ -2267,7 +2768,7 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
             ply2Records.push({nodeIdx, i2, j2, a2, b2, terminal: termWp != null, v2: termWp});
             if (termWp == null) {
               const lvSelf2 = obsMode === 'live' ? mem2?.[sideIdx] : null;
-              obsBatch.push(encodeObs(sim2, sideIdx, encCtx, lvSelf2));
+              enqueueObs(sim2, sideIdx, lvSelf2);
               ply2EvalMap.push({recIdx});
             }
           } catch {
@@ -2277,15 +2778,14 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       }
     }
 
+    const waveOut = flushWaveObs('eval_ply2');
     stats.sim_ms += performance.now() - tSim0;
-    if (obsBatch.length === 0) {
+    if (!waveOut) {
       backupPly2();
       return {done: true, result: finalize()};
     }
     stage = 'eval_ply2';
-    stats.nn_batches++;
-    stats.nn_states += obsBatch.length;
-    return {done: false, stage, obs: obsBatch};
+    return waveOut;
   }
 
   function backupPly2() {
@@ -2358,6 +2858,10 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
   }
 
   return {
+    cancel() {
+      releaseWave();
+    },
+
     start() {
       if (state.result || legalSelf.length <= 1) {
         const fallback = rootProbsSelf || new Array(numActions).fill(0);
@@ -2388,11 +2892,13 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         prepareWorldsForRootFoeSwitch(worlds, foeIdx);
       }
 
-      const obsBatch = [];
+      waveSims.length = 0;
+      waveSides.length = 0;
+      waveLvs.length = 0;
       const needSelf = rootProbsSelf == null || rootVal == null;
       if (needSelf) {
         const lvSelf = obsMode === 'live' ? liveView : null;
-        obsBatch.push(encodeObs(state, sideIdx, encCtx, lvSelf));
+        enqueueObs(state, sideIdx, lvSelf);
       }
       // Evaluate opponent root perspective across sampled worlds
       const needFoeEval = rootFoeForcedSwitch
@@ -2400,20 +2906,20 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
       if (needFoeEval) {
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
-          obsBatch.push(encodeObs(worlds[w].sim, foeIdx, encCtx, lvFoe));
+          enqueueObs(worlds[w].sim, foeIdx, lvFoe);
         }
       }
-      stats.sim_ms += performance.now() - tSim0;
-
-      if (obsBatch.length === 0) {
-        return buildPly1Batch();
-      }
-      stage = rootFoeForcedSwitch
+      const nextStage = rootFoeForcedSwitch
         ? (needSelf ? 'eval_root_foe_switch_both' : 'eval_root_foe_switch')
         : (needSelf ? 'eval_root_both' : 'eval_root_foe');
-      stats.nn_batches++;
-      stats.nn_states += obsBatch.length;
-      return {done: false, stage, obs: obsBatch};
+      const waveOut = flushWaveObs(nextStage);
+      stats.sim_ms += performance.now() - tSim0;
+
+      if (!waveOut) {
+        return buildPly1Batch();
+      }
+      stage = nextStage;
+      return waveOut;
     },
 
     advance(evalBatch) {
@@ -2434,16 +2940,17 @@ export function createSearchSession(state, liveView, sideIdx, ctx, options = {})
         }
         applyRootFoeForcedSwitches(worlds, foeSwitchProbs, sideIdx, ctx, baseSeed, meanRoll);
         stats.sim_steps += worlds.length;
-        const obsBatch = [];
+        waveSims.length = 0;
+        waveSides.length = 0;
+        waveLvs.length = 0;
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
-          obsBatch.push(encodeObs(worlds[w].sim, foeIdx, encCtx, lvFoe));
+          enqueueObs(worlds[w].sim, foeIdx, lvFoe);
         }
+        const waveOut = flushWaveObs('eval_root_foe');
         stats.sim_ms += performance.now() - tSim0;
         stage = 'eval_root_foe';
-        stats.nn_batches++;
-        stats.nn_states += obsBatch.length;
-        return {done: false, stage, obs: obsBatch};
+        return waveOut;
       }
 
       if (stage === 'eval_root_both' || stage === 'eval_root_foe') {

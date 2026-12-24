@@ -16,7 +16,7 @@ import {
   hasLeijie,
   clearStatuses,
 } from '../statuses.mjs';
-import {effectiveMaxHpOf} from './spirit-helpers.mjs';
+import {effectiveMaxHpOf, hasTraitOp, calcTypeEffectiveness} from './spirit-helpers.mjs';
 
 // ---------- 内部通用工具 ----------
 function ensureTs(f) {
@@ -57,20 +57,6 @@ function findSide(state, fighter) {
     }
   }
   return -1;
-}
-
-function hasTraitOp(fighter, op) {
-  const check = (n) => {
-    if (!n) return false;
-    if (Array.isArray(n)) return n.some(check);
-    if (typeof n !== 'object') return false;
-    if (n.op === op) return true;
-    if (n.then && check(n.then)) return true;
-    if (n.else && check(n.else)) return true;
-    if (n.actions && check(n.actions)) return true;
-    return false;
-  };
-  return check(fighter?.traits);
 }
 
 function emitLog(log, message) {
@@ -167,42 +153,18 @@ function isStatusSkill(move) {
   return Number(cat) === 4 || String(cat).trim().toLowerCase() === 'status';
 }
 
-function combineRelation(x, y) {
-  if (x === 2 && y === 2) return 4;
-  if (x === 0 || y === 0) return (x + y) / 4;
-  return (x + y) / 2;
-}
-
-function calcTypeEffectiveness(attackType, defendType, data = null, ctx = null) {
-  if (attackType == null || defendType == null) return 1;
-  if (typeof ctx?.effectiveness === 'function') {
-    try {
-      const v = ctx.effectiveness(attackType, defendType);
-      if (Number.isFinite(v)) return v;
-    } catch {
-      // fall through
-    }
+const _soulDescByIdCache = new WeakMap();
+function getSoulDescById(soulDefs) {
+  if (!Array.isArray(soulDefs)) return null;
+  let map = _soulDescByIdCache.get(soulDefs);
+  if (map) return map;
+  map = new Map();
+  for (let i = 0; i < soulDefs.length; i++) {
+    const def = soulDefs[i];
+    if (def?.id && def.description) map.set(def.id, def.description);
   }
-  const resolvedData = data ?? ctx?.data ?? ctx?.state?.data ?? null;
-  if (resolvedData?.types && resolvedData?.relations) {
-    try {
-      const a = resolvedData.types.find((t) => t.id === attackType);
-      const b = resolvedData.types.find((t) => t.id === defendType);
-      if (a && b && (a.en?.length === 1 || a.en?.length === 2) && (b.en?.length === 1 || b.en?.length === 2)) {
-        const rel = (x, y) => {
-          const factor = resolvedData.relations.find((r) => r.type === x)?.Opponent?.find((o) => o.type === y)?.multiple;
-          return Number.isFinite(factor) ? factor : 1;
-        };
-        if (a.en.length === 1 && b.en.length === 1) return rel(a.en[0], b.en[0]);
-        if (a.en.length === 1) return combineRelation(rel(a.en[0], b.en[0]), rel(a.en[0], b.en[1]));
-        const against = (y) => combineRelation(rel(a.en[0], y), rel(a.en[1], y));
-        return b.en.length === 1 ? against(b.en[0]) : (against(b.en[0]) + against(b.en[1])) / 2;
-      }
-    } catch {
-      return 1;
-    }
-  }
-  return 1;
+  _soulDescByIdCache.set(soulDefs, map);
+  return map;
 }
 
 function inflictStatus(victim, source, statusId, ctx, turns = null, options = {}) {
@@ -1216,12 +1178,7 @@ export function liumengBattleStart(...args) {
     ? ctx.state.teams[1 - mySide]
     : (foe ? [foe] : []);
   const soulDefs = ctx?.data?.soulCatalog?.definitions ?? ctx.state?.data?.soulCatalog?.definitions ?? null;
-  const soulDescById = new Map();
-  if (Array.isArray(soulDefs)) {
-    for (const def of soulDefs) {
-      if (def?.id && def.description) soulDescById.set(def.id, def.description);
-    }
-  }
+  const soulDescById = getSoulDescById(soulDefs);
   let shunshaCount = 0;
   for (const m of foeTeam) {
     if (!m) continue;
@@ -1232,7 +1189,7 @@ export function liumengBattleStart(...args) {
     // 魂印基础文本含“秒杀”（排除琉梦自身 effectIcon:1972“除此特性外”）
     const soulId = m.soul?.id ?? null;
     if (soulId && soulId !== 'effectIcon:1972' && m.soul?.mode !== 'off') {
-      const soulText = String(m.soul?.text ?? m.soul?.description ?? soulDescById.get(soulId) ?? '');
+      const soulText = String(m.soul?.text ?? m.soul?.description ?? soulDescById?.get(soulId) ?? '');
       if (soulText.includes('秒杀')) shunshaCount += 1;
     }
   }
@@ -1375,25 +1332,32 @@ export function installMetaB12BPrimitives(PRIMITIVES) {
 }
 
 registerRule(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, 'b12b:gelaonsiInherited',
-  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && gelaonsiImmuneStatus(fighter, id, battle), { priority: 40 });
+  ({ fighter, id, battle }) => (battle?.boss ?? 0) === 0 && gelaonsiImmuneStatus(fighter, id, battle),
+  { priority: 40, spiritId: 3407, soulId: 'effectIcon:2093' });
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b12b:kongyuan',
-  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kongyuanBlocksStatus(fighter, battle), { priority: 120 });
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kongyuanBlocksStatus(fighter, battle),
+  { priority: 120, spiritId: 4586, soulId: 'effectIcon:1791' });
 registerRule(RULE_CHANNELS.PINK_INCOMING_SCALE, 'b12b:liumengHope',
-  ({ fSide, state, benchBypass }) => (!benchBypass && fSide >= 0 && liumengHasHope(state, fSide) ? 0.75 : 1), { priority: 30 });
+  ({ fSide, state, benchBypass }) => (!benchBypass && fSide >= 0 && liumengHasHope(state, fSide) ? 0.75 : 1),
+  { priority: 30, spiritId: 4761, soulId: 'effectIcon:1972' });
 registerRule(RULE_CHANNELS.LETHAL_SURVIVE, 'b12b:kongyuanLethal',
-  ({ fighter, state, log }) => kongyuanOnLethal(fighter, state, log), { priority: 30 });
+  ({ fighter, state, log }) => kongyuanOnLethal(fighter, state, log),
+  { priority: 30, spiritId: 4586, soulId: 'effectIcon:1791' });
 registerRule(RULE_CHANNELS.IMMUNE_INSTANT_KILL, 'b12b:liumengHope',
   ({ state, target, tgtSide, log }) => {
     if ((state?.boss ?? 0) !== 0 || tgtSide < 0 || !liumengHasHope(state, tgtSide)) return false;
     log?.(`${target.name} 受己方「希望」保护，免疫秒杀！`);
     return true;
-  }, { priority: 20 });
+  }, { priority: 20, spiritId: 4761, soulId: 'effectIcon:1972' });
 registerRule(RULE_CHANNELS.PRIORITY_DELTA, 'b12b:gelaonsiFoeStatus',
-  ({ fighter, move }) => gelaonsiFoeStatusPriorityDelta(fighter, move), { priority: 20 });
+  ({ fighter, move }) => gelaonsiFoeStatusPriorityDelta(fighter, move),
+  { priority: 20, spiritId: 3407, soulId: 'effectIcon:2093' });
 registerRule(RULE_CHANNELS.STATUS_REWRITE, 'b12b:gelaonsiStatusRewrite',
-  (rw) => gelaonsiRewriteIncomingStatus(rw), { priority: 20 });
+  (rw) => gelaonsiRewriteIncomingStatus(rw),
+  { priority: 20, spiritId: 3407, soulId: 'effectIcon:2093' });
 registerRule(RULE_CHANNELS.ON_INSTANT_KILL_DEFEAT, 'b12b:liumengInstantKillDefeat',
-  ({ state, tgtSide, attacker, log }) => liumengOnInstantKillDefeat(state, tgtSide, attacker, log), { priority: 20 });
+  ({ state, tgtSide, attacker, log }) => liumengOnInstantKillDefeat(state, tgtSide, attacker, log),
+  { priority: 20, spiritId: 4761, soulId: 'effectIcon:1972' });
 registerRule(RULE_CHANNELS.STAGE_VIEW, 'b12b:kongyuanSlot1StageView', (view) => {
   const { viewer, move, state } = view;
   if (!viewer || viewer.hp <= 0 || (state?.boss ?? 0) !== 0) return false;
@@ -1405,7 +1369,7 @@ registerRule(RULE_CHANNELS.STAGE_VIEW, 'b12b:kongyuanSlot1StageView', (view) => 
     return true;
   }
   return false;
-}, { priority: 60 });
+}, { priority: 60, spiritId: 4586, soulId: 'effectIcon:1791' });
 registerRule(RULE_CHANNELS.ON_KO_TEAM_EFFECT, 'b12b:gelaonsi2481AnyKo', ({ phase, state, fighter, koSide, log }) => {
   if (phase !== 'postDeath' || !state || !fighter || fighter.hp > 0 || (koSide !== 0 && koSide !== 1)) return false;
   if (!isPvp(null, state)) return false;
@@ -1421,12 +1385,14 @@ registerRule(RULE_CHANNELS.ON_KO_TEAM_EFFECT, 'b12b:gelaonsi2481AnyKo', ({ phase
     }
   }
   return true;
-}, { priority: 50 });
+}, { priority: 50, spiritId: 3407, soulId: 'effectIcon:2093', sideEffectIds: [2481] });
 
 // 4586 S1-4 (卌): 对手攻击未命中/无效时也消耗 1 次「卌」减伤计数
 registerRule(RULE_CHANNELS.ON_FOE_ACTION_OBSERVE, 'b12b:kongyuanXiMissConsume', ({ phase, state, defender, move, log }) => {
   if (phase !== 'failed' || !state || !defender || defender.hp <= 0) return false;
-  if (!isPvp(null, state) || !move || ![1, 2].includes(Number(move.Category))) return false;
+  if (!isPvp(null, state) || !move) return false;
+  const cat = Number(move.Category);
+  if (cat !== 1 && cat !== 2) return false;
   const ts = defender.traitState;
   if (!ts || !((ts.kongyuanXiReduceHits ?? 0) > 0)) return false;
   const round = state.round ?? 0;
@@ -1435,4 +1401,16 @@ registerRule(RULE_CHANNELS.ON_FOE_ACTION_OBSERVE, 'b12b:kongyuanXiMissConsume', 
   ts.kongyuanXiConsumedRound = round;
   emitLog(log, `${defender.name} 的「卌」减伤因对手使用攻击技能（未命中/无效）消耗 1 次`);
   return true;
-}, { priority: 50 });
+}, { priority: 50, spiritId: 4586, soulId: 'effectIcon:1791' });
+
+// 4586 空元行者观测回放：红伤+粉伤合计致死触发「空元之渎」（maxHp 下降 >= 190）
+registerRule(RULE_CHANNELS.OBSERVED_LETHAL_PROBE, 'b12b:kongyuanObservedLethalProbe', ({
+  target, dealt, targetHpBefore, endFoeMaxHp,
+}) => {
+  if (!target || target.monsterId !== 4586 || target.traitState?.kongyuanBlasphemy) return false;
+  if (!(dealt > 0) || !(targetHpBefore > 0) || dealt < Math.floor(targetHpBefore * 0.5)) return false;
+  if (!(target.maxHp > 0) || endFoeMaxHp == null) return false;
+  const endMax = Number(endFoeMaxHp);
+  if (!(endMax > 0) || target.maxHp - endMax < 190) return false;
+  return { survived: true, preserveTargetHpAfter: true };
+}, { priority: 50, spiritId: 4586, soulId: 'effectIcon:1791' });

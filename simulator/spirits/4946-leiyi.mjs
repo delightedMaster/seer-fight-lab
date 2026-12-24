@@ -24,6 +24,7 @@ import {
   breakShield,
   clearFoeStatUps,
   clearStageSign,
+  fastGetMoveById,
   isBenchActive,
 } from '../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
@@ -137,18 +138,9 @@ export function gainChenlv(c, fighter, delta = 1) {
 
 // =================== 技能名检查与引擎观察钩子 ===================
 
-const moveNameCache = new WeakMap();
 function moveNameOf(state, slot) {
-  const data = state?.data;
-  if (data?.moves) {
-    let map = moveNameCache.get(data);
-    if (!map) {
-      map = new Map(data.moves.map((m) => [m.ID, m.Name]));
-      moveNameCache.set(data, map);
-    }
-    const name = map.get(slot.id);
-    if (name) return String(name);
-  }
+  const mv = fastGetMoveById(state?.data, slot?.id);
+  if (mv?.Name) return String(mv.Name);
   return String(slot?.name ?? '');
 }
 

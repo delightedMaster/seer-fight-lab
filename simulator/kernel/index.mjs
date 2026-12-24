@@ -11,6 +11,8 @@ export {
   RULE_CHANNELS,
   registerRule,
   unregisterRule,
+  hasRuleListeners,
+  hasBattleRule,
   queryRuleFirst,
   chainRuleNumber,
   queryRuleAny,
@@ -58,6 +60,7 @@ export {
   registerSpiritPlugin,
   unregisterSpiritPlugin,
   getSpiritPlugin,
+  getSpiritPluginMeta,
   listSpiritPlugins,
 } from './spirit-plugin.mjs';
 

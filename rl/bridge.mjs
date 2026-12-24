@@ -21,7 +21,8 @@ import fs from 'node:fs';
 import {
   GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM, HISTORY_LEN, HISTORY_DIM, HISTORY_ID_DIM,
   numFightersForTeamSize, numActionsForTeamSize,
-  encodeObservation, encodeObservationInto, getLegalActionMask, actionIndexToEngine,
+  encodeObservation, encodeObservationInto, encodeOracleFromLiveInto,
+  getLegalActionMask, fillLegalActionMask, actionIndexToEngine,
   previewAttackDamage, previewMatchup, sideNeedsAction,
   isLiveFx, isTurnHealAura,
 } from './encoder.mjs';
@@ -307,18 +308,55 @@ function activeTacticalPotential(self, foe) {
   if (!self || !foe || self.hp <= 0 || foe.hp <= 0) return 0;
   let score = 0;
   // Effective stat stages (bounded by tanh)
-  const offKey = (self.stats?.atk ?? 0) >= (self.stats?.spAtk ?? 0) ? 'atk' : 'spAtk';
-  const st = self.stages || {};
-  const effStage = (st[offKey] ?? 0) + 0.35 * ((st.def ?? 0) + (st.spDef ?? 0) + (st.spd ?? 0));
+  const stats = self.stats;
+  const st = self.stages;
+  let effStage = 0;
+  if (st) {
+    const offStage = ((stats?.atk ?? 0) >= (stats?.spAtk ?? 0) ? st.atk : st.spAtk) ?? 0;
+    effStage = offStage + 0.35 * ((st.def ?? 0) + (st.spDef ?? 0) + (st.spd ?? 0));
+  }
   score += 0.36 * Math.tanh(effStage / 4);
 
-  const selfFx = (self.effects || []).filter(isLiveFx);
-  const foeFx = (foe.effects || []).filter(isLiveFx);
+  // Single zero-alloc pass over self.effects & short-circuit pass over foe.effects
+  let hasReflectStatus = false;
+  let hasSustain = false;
+  let foeLocked = false;
+  let hasDmgReflect = false;
+  const sEffects = self.effects;
+  if (sEffects && sEffects.length > 0) {
+    for (let i = 0; i < sEffects.length; i++) {
+      const e = sEffects[i];
+      if (!isLiveFx(e)) continue;
+      if (!hasReflectStatus && e.reflectStatus) hasReflectStatus = true;
+      const spec = e.spec;
+      const op = spec?.op;
+      if (!hasSustain && (isTurnHealAura(e) || op === 'healDealt')) hasSustain = true;
+      if (!foeLocked && spec?.actsOn === 'foe' && (op === 'blockAttack' || op === 'blockStatus')) foeLocked = true;
+      if (!hasDmgReflect && (op === 'damageReflect' || e.id === 821)) hasDmgReflect = true;
+    }
+  }
+  if (!foeLocked) {
+    const fEffects = foe.effects;
+    if (fEffects && fEffects.length > 0) {
+      for (let i = 0; i < fEffects.length; i++) {
+        const e = fEffects[i];
+        if (!isLiveFx(e)) continue;
+        const spec = e.spec;
+        if (spec && !spec.actsOn) {
+          const op = spec.op;
+          if (op === 'healBlock' || op === 'blockAttack' || op === 'blockStatus') {
+            foeLocked = true;
+            break;
+          }
+        }
+      }
+    }
+  }
 
-  // Control & status immunity / reflection
+  // Control & status immunity / reflection (exact FP addition order preserved)
   if (isControlled(foe)) score += 0.16;
   if (hasStatusImmunity(self)) score += 0.08;
-  if (selfFx.some(e => e.reflectStatus)) score += 0.04;
+  if (hasReflectStatus) score += 0.04;
 
   // Shields & damage/hit immunity
   const buffer = (self.shield ?? 0) + 0.5 * (self.barrier ?? 0);
@@ -331,11 +369,9 @@ function activeTacticalPotential(self, foe) {
   }
 
   // Round sustain, reflect, round-protect, and lockdown auras
-  if (selfFx.some(e => isTurnHealAura(e) || e.spec?.op === 'healDealt')) score += 0.06;
-  const foeLocked = foeFx.some(e => ['healBlock', 'blockAttack', 'blockStatus'].includes(e.spec?.op) && !e.spec?.actsOn)
-    || selfFx.some(e => e.spec?.actsOn === 'foe' && ['blockAttack', 'blockStatus'].includes(e.spec?.op));
+  if (hasSustain) score += 0.06;
   if (foeLocked) score += 0.05;
-  if (selfFx.some(e => e.spec?.op === 'damageReflect' || e.id === 821)) score += 0.05;
+  if (hasDmgReflect) score += 0.05;
 
   return score;
 }
@@ -346,15 +382,33 @@ function activeTacticalPotential(self, foe) {
  */
 function computePotentialA(state) {
   if (!state || state.result) return 0;
-  const k = isTeamBattle(state) ? Math.max(1, state.teams[0].length) : 1;
-  const hpDiff = (teamHpSum(state, 0) - teamHpSum(state, 1)) / k;
   const f0 = state.fighters[0];
   const f1 = state.fighters[1];
   const tacticalDiff = Math.max(-1, Math.min(1, activeTacticalPotential(f0, f1) - activeTacticalPotential(f1, f0)));
-  if (k <= 1) {
+  if (!isTeamBattle(state)) {
+    const hpDiff = (Math.max(0, f0.hp) / Math.max(1, f0.maxHp)) - (Math.max(0, f1.hp) / Math.max(1, f1.maxHp));
     return Math.max(-1, Math.min(1, 0.60 * hpDiff + 0.40 * tacticalDiff));
   }
-  const aliveDiff = (teamAliveCount(state, 0) - teamAliveCount(state, 1)) / k;
+  const t0 = state.teams[0];
+  const t1 = state.teams[1];
+  const k = Math.max(1, t0.length);
+  let hp0 = 0, hp1 = 0, alive0 = 0, alive1 = 0;
+  for (let i = 0; i < t0.length; i++) {
+    const f = t0[i];
+    if (f.hp > 0) {
+      alive0++;
+      hp0 += f.hp / Math.max(1, f.maxHp);
+    }
+  }
+  for (let i = 0; i < t1.length; i++) {
+    const f = t1[i];
+    if (f.hp > 0) {
+      alive1++;
+      hp1 += f.hp / Math.max(1, f.maxHp);
+    }
+  }
+  const hpDiff = (hp0 - hp1) / k;
+  const aliveDiff = (alive0 - alive1) / k;
   return Math.max(-1, Math.min(1, 0.50 * aliveDiff + 0.25 * hpDiff + 0.25 * tacticalDiff));
 }
 
@@ -390,6 +444,8 @@ function pickBestSwitchAction(state, side, legal) {
   return bestAct;
 }
 
+const _botLegalMask = new Uint8Array(NUM_ACTIONS);
+
 function pickBuiltInAction(state, side, botType, envIdx = 0) {
   if (botType === 'teacher') {
     return pickTeacherAction(state, side, data, moveById, {depth2: true});
@@ -400,9 +456,9 @@ function pickBuiltInAction(state, side, botType, envIdx = 0) {
   if (botType === 'peak_script') {
     return pickPeakScriptAction(state, side, getPeakScriptCfg(), peakMemories[envIdx], data, moveById);
   }
-  const mask = getLegalActionMask(state, side, TEAM_SIZE);
+  fillLegalActionMask(state, side, TEAM_SIZE, _botLegalMask, 0);
   const legal = [];
-  for (let i = 0; i < NUM_ACTIONS; i++) if (mask[i]) legal.push(i);
+  for (let i = 0; i < NUM_ACTIONS; i++) if (_botLegalMask[i]) legal.push(i);
   if (!legal.length) return 5;
 
   if (state.phase === 'switch') {
@@ -747,13 +803,22 @@ function packObsListBinary(obsList) {
 }
 
 function sendSearchOut(sid, out, req) {
-  if (BINARY_MODE && req.binary_obs !== false && !out.done && Array.isArray(out.obs) && out.obs.length > 0) {
-    const binBuf = packObsListBinary(out.obs);
-    sendResponse(
-      {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obs.length},
-      binBuf,
-    );
-    return;
+  if (BINARY_MODE && req.binary_obs !== false && !out.done) {
+    if (out.obsBin && out.obsCount > 0) {
+      sendResponse(
+        {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obsCount},
+        out.obsBin,
+      );
+      return;
+    }
+    if (Array.isArray(out.obs) && out.obs.length > 0) {
+      const binBuf = packObsListBinary(out.obs);
+      sendResponse(
+        {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obs.length},
+        binBuf,
+      );
+      return;
+    }
   }
   sendResponse({ok: true, session_id: out.done ? null : sid, ...out});
 }
@@ -879,11 +944,18 @@ rl.on('line', async (line) => {
         for (let k = 0; k < indices.length; k++) {
           const idx = indices[k];
           const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
-          encodeObservationInto(st, 0, encCtx, bin.obs0, k, liveMemories[idx]?.[0] ?? null);
-          encodeObservationInto(st, 1, encCtx, bin.obs1, k, liveMemories[idx]?.[1] ?? null);
+          const lv0 = liveMemories[idx]?.[0] ?? null;
+          const lv1 = liveMemories[idx]?.[1] ?? null;
+          encodeObservationInto(st, 0, encCtx, bin.obs0, k, lv0);
+          encodeObservationInto(st, 1, encCtx, bin.obs1, k, lv1);
           if (PRIVILEGED_OBS) {
-            encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, liveMemories[idx]?.[0] ?? null);
-            encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, liveMemories[idx]?.[1] ?? null);
+            if (OBS_MODE === 'live') {
+              encodeOracleFromLiveInto(st, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, k, lv0);
+              encodeOracleFromLiveInto(st, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, k, lv1);
+            } else {
+              encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, lv0);
+              encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, lv1);
+            }
           }
         }
         sendResponse({ok: true, n: indices.length, has_oracle: PRIVILEGED_OBS}, bin.buf);
@@ -938,11 +1010,18 @@ rl.on('line', async (line) => {
         const bin = getResetBinBuf(n);
         for (let k = 0; k < n; k++) {
           const st = hydrateOne(k, snapshots[k], seeds[k] ?? null);
-          encodeObservationInto(st, 0, encCtx, bin.obs0, k, liveMemories[k]?.[0] ?? null);
-          encodeObservationInto(st, 1, encCtx, bin.obs1, k, liveMemories[k]?.[1] ?? null);
+          const lv0 = liveMemories[k]?.[0] ?? null;
+          const lv1 = liveMemories[k]?.[1] ?? null;
+          encodeObservationInto(st, 0, encCtx, bin.obs0, k, lv0);
+          encodeObservationInto(st, 1, encCtx, bin.obs1, k, lv1);
           if (PRIVILEGED_OBS) {
-            encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, liveMemories[k]?.[0] ?? null);
-            encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, liveMemories[k]?.[1] ?? null);
+            if (OBS_MODE === 'live') {
+              encodeOracleFromLiveInto(st, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, k, lv0);
+              encodeOracleFromLiveInto(st, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, k, lv1);
+            } else {
+              encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, lv0);
+              encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, lv1);
+            }
           }
         }
         sendResponse({ok: true, n, has_oracle: PRIVILEGED_OBS}, bin.buf);
@@ -1038,11 +1117,18 @@ rl.on('line', async (line) => {
         if (!st || (st.result && autoReset)) st = resetOne(i);
         if (st.result && !autoReset) {
           if (BINARY_MODE) {
-            encodeObservationInto(st, 0, encCtx, bin.obs0, i, liveMemories[i]?.[0] ?? null);
-            encodeObservationInto(st, 1, encCtx, bin.obs1, i, liveMemories[i]?.[1] ?? null);
+            const lv0 = liveMemories[i]?.[0] ?? null;
+            const lv1 = liveMemories[i]?.[1] ?? null;
+            encodeObservationInto(st, 0, encCtx, bin.obs0, i, lv0);
+            encodeObservationInto(st, 1, encCtx, bin.obs1, i, lv1);
             if (PRIVILEGED_OBS) {
-              encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, i, liveMemories[i]?.[0] ?? null);
-              encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, i, liveMemories[i]?.[1] ?? null);
+              if (OBS_MODE === 'live') {
+                encodeOracleFromLiveInto(st, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, i, lv0);
+                encodeOracleFromLiveInto(st, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, i, lv1);
+              } else {
+                encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, i, lv0);
+                encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, i, lv1);
+              }
             }
             bin.rewards0[i] = 0;
             bin.rewards1[i] = 0;
@@ -1143,11 +1229,18 @@ rl.on('line', async (line) => {
           if (preSnap && liveMemories[i]) commitPostStepMemory(liveMemories[i], preSnap, next);
         }
         if (BINARY_MODE) {
-          encodeObservationInto(finalState, 0, encCtx, bin.obs0, i, liveMemories[i]?.[0] ?? null);
-          encodeObservationInto(finalState, 1, encCtx, bin.obs1, i, liveMemories[i]?.[1] ?? null);
+          const lv0 = liveMemories[i]?.[0] ?? null;
+          const lv1 = liveMemories[i]?.[1] ?? null;
+          encodeObservationInto(finalState, 0, encCtx, bin.obs0, i, lv0);
+          encodeObservationInto(finalState, 1, encCtx, bin.obs1, i, lv1);
           if (PRIVILEGED_OBS) {
-            encodeObservationInto(finalState, 0, oracleEncCtx, bin.oracleObs0, i, liveMemories[i]?.[0] ?? null);
-            encodeObservationInto(finalState, 1, oracleEncCtx, bin.oracleObs1, i, liveMemories[i]?.[1] ?? null);
+            if (OBS_MODE === 'live') {
+              encodeOracleFromLiveInto(finalState, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, i, lv0);
+              encodeOracleFromLiveInto(finalState, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, i, lv1);
+            } else {
+              encodeObservationInto(finalState, 0, oracleEncCtx, bin.oracleObs0, i, lv0);
+              encodeObservationInto(finalState, 1, oracleEncCtx, bin.oracleObs1, i, lv1);
+            }
           }
           bin.rewards0[i] = r0;
           bin.rewards1[i] = r1;
@@ -1284,11 +1377,13 @@ rl.on('line', async (line) => {
       }
       const sid = nextSearchSessionId++;
       const lv = liveMemories[idx]?.[side] ?? null;
+      const useBinaryWave = BINARY_MODE && req.binary_obs !== false;
       const session = createSearchSession(st, lv, side, searchCtx, {
         ...(req.options || {}),
         obsMode: OBS_MODE,
         encCtx,
-        packedObs: BINARY_MODE && req.binary_obs !== false,
+        binaryWave: useBinaryWave,
+        packedObs: useBinaryWave,
         stateIsHydrated: true,
         strictLiveFow: req.options?.strictLiveFow ?? (OBS_MODE === 'live'),
         rootProbsSelf: req.root_probs_self ?? null,
@@ -1315,8 +1410,13 @@ rl.on('line', async (line) => {
     }
 
     if (req.cmd === 'search_cancel') {
-      if (req.session_id != null) activeSearchSessions.delete(req.session_id);
-      else activeSearchSessions.clear();
+      if (req.session_id != null) {
+        activeSearchSessions.get(req.session_id)?.cancel?.();
+        activeSearchSessions.delete(req.session_id);
+      } else {
+        for (const sess of activeSearchSessions.values()) sess?.cancel?.();
+        activeSearchSessions.clear();
+      }
       sendResponse({ok: true});
       return;
     }

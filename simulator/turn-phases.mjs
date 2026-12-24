@@ -23,11 +23,12 @@ import {
   procSpecTriggers,
   procAfterAttackSpecOps,
   procTimedSpecEffects,
+  hasCarriedSkillHook,
   dispatchCarriedSkillHook,
 } from './effects/spec-op-handlers.mjs';
-import { emit, endTraitTurn } from './traits/index.mjs';
+import { emit, endTraitTurn, canEmitTraitHook } from './traits/index.mjs';
 import { clearRegisteredTurnState } from './traits/spirit-helpers.mjs';
-import { RULE_CHANNELS, queryRuleAny, runRuleHooks, hasRuleListeners } from './kernel/rule-center.mjs';
+import { RULE_CHANNELS, queryRuleAny, runRuleHooks, hasRuleListeners, hasBattleRule } from './kernel/rule-center.mjs';
 import { BATTLE_EVENTS, emitBattleEvent, drainBattleEvents } from './kernel/event-center.mjs';
 import { SPEC_OP_PHASES, runRegisteredSpecOpsForPhase } from './kernel/spec-op-registry.mjs';
 import { applyStageDeltaAll } from './kernel/stage-pipeline.mjs';
@@ -130,34 +131,38 @@ export function runFoeSkillNegationHooks({
 }) {
   let negated = false;
   if (self._nextSkillNegated) {
-    delete self._nextSkillNegated;
+    self._nextSkillNegated = false;
     negated = true;
   }
-  const foeExtra = () => ({
+  const hasPreCast = hasBattleRule(state, RULE_CHANNELS.ON_PRE_CAST_OBSERVE);
+  const foeCtx = (withData = true) => makeCtx(target, self, {
     turnIndex: foeTurnIndex, move, side: 1 - i, movedFirst: foeMovedFirst, hasFirstPriority: !hasFirstPrio,
-  });
-  const foeCtx = (withData = true) => makeCtx(target, self, foeExtra(), withData);
-  runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
-    phase: 'preNegation', state, self, target, move, log, foeCtx,
-  });
-  if (!negated && target.traits?.length) {
+  }, withData);
+  if (hasPreCast) {
+    runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
+      phase: 'preNegation', state, self, target, move, log, foeCtx,
+    });
+  }
+  if (!negated && canEmitTraitHook(target.traits, 'beforeFoeSkill')) {
     const lock = foeCtx(false);
     emit('beforeFoeSkill', lock, target.traits);
     negated = lock.skillNegated === true;
   }
   // 统一对手技能无效判定通道（先于通用封属）
-  if (!negated && queryRuleAny(RULE_CHANNELS.NEGATE_INCOMING_SKILL, {
+  if (!negated && hasBattleRule(state, RULE_CHANNELS.NEGATE_INCOMING_SKILL) && queryRuleAny(RULE_CHANNELS.NEGATE_INCOMING_SKILL, {
     actor: self, opponent: target, move, slot, ppBefore, actedFirst, state, log, foeCtx,
   })) {
     negated = true;
   }
-  if (!negated && Number(move.Category) === 4 && queryRuleAny(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL, { actor: self, opponent: target, move, state, log })) {
+  if (!negated && Number(move.Category) === 4 && hasBattleRule(state, RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL) && queryRuleAny(RULE_CHANNELS.BLOCKS_FOE_STATUS_SKILL, { actor: self, opponent: target, move, state, log })) {
     negated = true;
     log(`${target.name} 魂印封属生效，令 ${self.name} 本次属性技能无效`);
   }
-  runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
-    phase: 'postNegation', state, self, target, move, negated, log, foeCtx,
-  });
+  if (hasPreCast) {
+    runRuleHooks(RULE_CHANNELS.ON_PRE_CAST_OBSERVE, {
+      phase: 'postNegation', state, self, target, move, negated, log, foeCtx,
+    });
+  }
   return { negated };
 }
 
@@ -167,7 +172,7 @@ export function runAttackerBeforeSkillHooks({
 }) {
   let mustHit = false;
   let ignoreAttackImmune = false;
-  if (self.traits?.length && self.hp > 0) {
+  if (self.hp > 0 && canEmitTraitHook(self.traits, 'beforeSkill')) {
     const beforeCtx = makeCtx(self, target, {
       turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst,
       hasFirstPriority: hasFirstPrio, slot, ppBefore,
@@ -179,12 +184,16 @@ export function runAttackerBeforeSkillHooks({
   return { mustHit, ignoreAttackImmune };
 }
 
+const _reusableSkillGateSet = new Set();
+
 /** Skill-aura phase: resets the per-action gate set, then runs skill-gate / custom auras. */
 export function runActionSkillAuraPhase({
-  self, target, move, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx,
+  self, target, move, i, moveTurnIndex, actorMovedFirst, hasFirstPrio, makeCtx, state = null,
 }) {
-  self._actionSkillGateIds = new Set();
-  if (hasSkillAura(self) || hasRuleListeners(RULE_CHANNELS.ON_PRE_SKILL_AURA)) {
+  _reusableSkillGateSet.clear();
+  self._actionSkillGateIds = _reusableSkillGateSet;
+  const hasPreAuraRule = state ? hasBattleRule(state, RULE_CHANNELS.ON_PRE_SKILL_AURA) : hasRuleListeners(RULE_CHANNELS.ON_PRE_SKILL_AURA);
+  if (hasSkillAura(self) || hasPreAuraRule) {
     procSkillAuras(self, makeCtx(self, target, {
       turnIndex: moveTurnIndex, move, side: i, movedFirst: actorMovedFirst, hasFirstPriority: hasFirstPrio,
     }, true));
@@ -212,12 +221,21 @@ export function runSkillVoidedHooks({
   return fired;
 }
 
+function hasDeadAllowedEffect(effects) {
+  for (let k = 0; k < effects.length; k++) {
+    const e = effects[k];
+    if (!e.delay && (e.turns == null || e.turns > 0) && e.spec?.allowDead) return true;
+  }
+  return false;
+}
+
 /** Defender-side `foeAttack` / `foeStatus` trigger dispatch. */
 export function runFoeTriggerPhase({
   target, self, move, cat, dealt, strikeDamage, hit, crit, foeIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx, withData = false,
 }) {
-  const hasDeadAllowed = (target?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.allowDead);
-  if (!(self.hp > 0 && (target.hp > 0 || hasDeadAllowed) && target.effects?.length && [1, 2, 4].includes(cat))) return;
+  const tEffects = target?.effects;
+  if (!tEffects || !tEffects.length || !(self.hp > 0) || !(cat === 1 || cat === 2 || cat === 4)) return;
+  if (target.hp <= 0 && !hasDeadAllowedEffect(tEffects)) return;
   const on = cat === 4 ? 'foeStatus' : 'foeAttack';
   const trigCtx = makeCtx(target, self, {
     turnIndex: foeTurnIndex,
@@ -239,8 +257,9 @@ export function runFoeTriggerPhase({
 export function runFoeHitReactionPhase({
   target, self, move, cat, dealt, strikeDamage, crit, foeIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio, makeCtx,
 }) {
-  const hasDeadAllowed = (target?.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.allowDead);
-  if (!([1, 2].includes(cat) && (target.hp > 0 || hasDeadAllowed) && target.effects?.length)) return;
+  const tEffects = target?.effects;
+  if (!tEffects || !tEffects.length || !(cat === 1 || cat === 2)) return;
+  if (target.hp <= 0 && !hasDeadAllowedEffect(tEffects)) return;
   const hitDefCtx = makeCtx(target, self, {
     turnIndex: foeTurnIndex,
     move,
@@ -274,16 +293,18 @@ export function runActionPostAuraPhase({ self, target, actx, attackResolved, run
 /** Attacker-side `afterSkill` + `mhwtOnAfterSkill` + `afterAttack` soul hooks. */
 export function runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved }) {
   if (!(self.hp > 0 && self.traits?.length)) return;
-  emit('afterSkill', actx, self.traits);
+  if (canEmitTraitHook(self.traits, 'afterSkill')) emit('afterSkill', actx, self.traits);
   mhwtOnAfterSkill(self, target, move, state, actx);
-  if (attackResolved) emit('afterAttack', actx, self.traits);
+  if (attackResolved && canEmitTraitHook(self.traits, 'afterAttack')) emit('afterAttack', actx, self.traits);
 }
 
 /** Attacker-side `actionEnd` carried-skill & soul hooks. */
 export function runActionEndHooksPhase({ self, actx, data, getMoveById }) {
   if (!(self.hp > 0)) return;
-  dispatchCarriedSkillHook('actionEnd', self, actx, data, getMoveById, parseEffects, SKILL_EFFECTS);
-  if (self.traits?.length) emit('actionEnd', actx, self.traits);
+  if (hasCarriedSkillHook(self, 'actionEnd', data, getMoveById, parseEffects, SKILL_EFFECTS)) {
+    dispatchCarriedSkillHook('actionEnd', self, actx, data, getMoveById, parseEffects, SKILL_EFFECTS);
+  }
+  if (canEmitTraitHook(self.traits, 'actionEnd')) emit('actionEnd', actx, self.traits);
 }
 
 /** Per-fighter turn-end effects, trait `turnEnd`, and carried-skill `turnEnd` hooks. */
@@ -297,15 +318,16 @@ export function runTurnEndEffectsPhase({
     procTimedSpecEffects(fighter, teCtx, 'turnEnd');
     runRegisteredSpecOpsForPhase(fighter, SPEC_OP_PHASES.TURN_END, teCtx);
   }
-  if (fighter.hp > 0 && fighter.traits?.length) {
+  if (fighter.hp > 0 && canEmitTraitHook(fighter.traits, 'turnEnd')) {
     emit('turnEnd', makeCtx(fighter, foe, { side }, true), fighter.traits);
   }
   afterTraits?.();
   if (fighter.hp > 0) {
     const teamMembers = Array.isArray(state.teams?.[side]) ? state.teams[side] : [fighter];
-    for (const member of teamMembers) {
+    for (let k = 0; k < teamMembers.length; k++) {
+      const member = teamMembers[k];
       if (!member) continue;
-      dispatchCarriedSkillHook('turnEnd', member, makeCtx(fighter, foe, { side }, true), data, getMoveById, parseEffects, SKILL_EFFECTS);
+      dispatchCarriedSkillHook('turnEnd', member, () => makeCtx(fighter, foe, { side }, true), data, getMoveById, parseEffects, SKILL_EFFECTS);
     }
   }
 }
@@ -332,8 +354,9 @@ export function emitTeamTurnEndEvents({ state, firstOrder, fs, log, damage, heal
 
 /** Round-end tick boundary soul hooks (`roundEndBeforeTick` / `roundEndAfterTick`). */
 export function runRoundTickTraitHooksPhase({ hook, order, fs, state, makeCtx }) {
-  for (const f of order) {
-    if (f && f.hp > 0 && f.traits?.length) {
+  for (let k = 0; k < order.length; k++) {
+    const f = order[k];
+    if (f && f.hp > 0 && canEmitTraitHook(f.traits, hook)) {
       const fSide = fs.indexOf(f);
       if (fSide < 0) continue;
       emit(hook, makeCtx(f, fs[1 - fSide], { side: fSide }, true), f.traits);

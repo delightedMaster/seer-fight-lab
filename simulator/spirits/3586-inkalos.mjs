@@ -80,6 +80,7 @@ export const inkalos3586 = defineSpirit({
   families: ['meta-inkalos-879'],
   assumptions: [INKALOS_879_ASSUMPTION],
   compilerPriority: 200,
+  meta: { onKoRebirthOnly: true, skipOneHpLethalProbe: true },
 
   // 注意：resist:extraPct / once:inkalosBlessing / inkalos:blessingUsed / inkalos:blessingRound 需跨切换保留
   state: {},
@@ -101,6 +102,23 @@ export const inkalos3586 = defineSpirit({
         if (!isPvpBattle(state) || !hasInkalosSoul(fighter)) return false;
         if (!(amount >= hpBefore)) return false;
         return isBlessingWindowActive(fighter, state?.round ?? -1);
+      },
+    },
+
+    // Observed-replay probe: 3586 受粉伤致死触发圣战祝福（如 0 红伤粉伤斩杀残血 3586，即时消强断回合+回半血）
+    [RULE_CHANNELS.OBSERVED_LETHAL_PROBE]: {
+      priority: 20,
+      fn: ({ target, targetHpBefore, targetHpAfter, endFoeHp, selfHadStatUpBefore, selfClearedStatUpAfter }) => {
+        if (target?.monsterId !== INKALOS_ID) return false;
+        if (target.traitState?.['once:shengzhanBlessing']?.a) return false;
+        const postTargetHp = targetHpAfter ?? endFoeHp ?? 0;
+        return (
+          targetHpBefore > 0
+          && targetHpBefore < Math.floor(target.maxHp * 0.45)
+          && postTargetHp >= targetHpBefore + Math.floor(target.maxHp * 0.35)
+          && selfHadStatUpBefore
+          && selfClearedStatUpAfter
+        );
       },
     },
   },

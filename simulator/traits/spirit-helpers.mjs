@@ -105,14 +105,18 @@ export function listOnLeaveHandlers() {
   return [...ON_LEAVE_HANDLERS.keys()];
 }
 
+const _hasOwn = Object.prototype.hasOwnProperty;
+
 /**
  * Clear all `scope: 'skill'` keys on `fighter.traitState`.
+ * Iterates `fighter.traitState` (typically 0-4 keys) instead of all registered keys across all spirits.
  * @param {Fighter | null | undefined} fighter
  */
 export function clearRegisteredSkillState(fighter) {
-  if (!SKILL_STATE_KEYS.size || !fighter?.traitState) return;
-  for (const key of SKILL_STATE_KEYS) {
-    if (key in fighter.traitState) delete fighter.traitState[key];
+  const ts = fighter?.traitState;
+  if (!SKILL_STATE_KEYS.size || !ts) return;
+  for (const key in ts) {
+    if (_hasOwn.call(ts, key) && SKILL_STATE_KEYS.has(key)) delete ts[key];
   }
 }
 
@@ -121,9 +125,10 @@ export function clearRegisteredSkillState(fighter) {
  * @param {Fighter | null | undefined} fighter
  */
 export function clearRegisteredTurnState(fighter) {
-  if (!TURN_STATE_KEYS.size || !fighter?.traitState) return;
-  for (const key of TURN_STATE_KEYS) {
-    if (key in fighter.traitState) delete fighter.traitState[key];
+  const ts = fighter?.traitState;
+  if (!TURN_STATE_KEYS.size || !ts) return;
+  for (const key in ts) {
+    if (_hasOwn.call(ts, key) && TURN_STATE_KEYS.has(key)) delete ts[key];
   }
 }
 
@@ -135,16 +140,23 @@ export function clearRegisteredTurnState(fighter) {
  */
 export function runRegisteredOnLeave(fighter, switchCtx = null) {
   if (!fighter || typeof fighter !== 'object') return;
-  if (fighter.traitState && typeof fighter.traitState === 'object') {
-    for (const key of STAY_STATE_KEYS) {
-      if (key in fighter.traitState) delete fighter.traitState[key];
-    }
-    if (STAY_STATE_PREFIXES.size > 0) {
-      for (const k of Object.keys(fighter.traitState)) {
-        for (const prefix of STAY_STATE_PREFIXES) {
-          if (k.startsWith(prefix)) {
-            delete fighter.traitState[k];
-            break;
+  const ts = fighter.traitState;
+  if (ts && typeof ts === 'object') {
+    const hasKeys = STAY_STATE_KEYS.size > 0;
+    const hasPrefixes = STAY_STATE_PREFIXES.size > 0;
+    if (hasKeys || hasPrefixes) {
+      for (const k in ts) {
+        if (!_hasOwn.call(ts, k)) continue;
+        if (hasKeys && STAY_STATE_KEYS.has(k)) {
+          delete ts[k];
+          continue;
+        }
+        if (hasPrefixes) {
+          for (const prefix of STAY_STATE_PREFIXES) {
+            if (k.startsWith(prefix)) {
+              delete ts[k];
+              break;
+            }
           }
         }
       }
@@ -244,39 +256,67 @@ export function emitBattleLog(ctxOrLog, text, detail) {
 
 /**
  * Check whether a fighter carries a compiled trait node with the given primitive `op`.
+ * Uses a 2-slot active-fighter reference cache + WeakMap of null-prototype op dicts
+ * for frozen `traits` arrays (recursively traversing `then`/`else`/`actions`), so
+ * repeated calls across active fighters are O(1) pointer-equality + property lookups.
  * @param {Fighter | null | undefined} fighter
  * @param {string} op
  * @returns {boolean}
  */
 const _traitOpCache = new WeakMap();
+let _lastOpsTraits0 = null;
+let _lastOpsDict0 = null;
+let _lastOpsTraits1 = null;
+let _lastOpsDict1 = null;
+
+function collectTraitOpsRec(nodes, dict) {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (!node || typeof node !== 'object') continue;
+    if (node.op) dict[node.op] = true;
+    if (Array.isArray(node.then)) collectTraitOpsRec(node.then, dict);
+    if (Array.isArray(node.else)) collectTraitOpsRec(node.else, dict);
+    if (Array.isArray(node.actions)) collectTraitOpsRec(node.actions, dict);
+  }
+}
+
+function hasTraitOpMutable(nodes, op) {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (!node || typeof node !== 'object') continue;
+    if (node.op === op) return true;
+    if (Array.isArray(node.then) && hasTraitOpMutable(node.then, op)) return true;
+    if (Array.isArray(node.else) && hasTraitOpMutable(node.else, op)) return true;
+    if (Array.isArray(node.actions) && hasTraitOpMutable(node.actions, op)) return true;
+  }
+  return false;
+}
+
+export function getFrozenTraitOps(traits) {
+  if (traits === _lastOpsTraits0) return _lastOpsDict0;
+  if (traits === _lastOpsTraits1) return _lastOpsDict1;
+  let dict = _traitOpCache.get(traits);
+  if (dict === undefined) {
+    if (!Object.isFrozen(traits)) return null;
+    dict = Object.create(null);
+    collectTraitOpsRec(traits, dict);
+    _traitOpCache.set(traits, dict);
+  }
+  _lastOpsTraits1 = _lastOpsTraits0;
+  _lastOpsDict1 = _lastOpsDict0;
+  _lastOpsTraits0 = traits;
+  _lastOpsDict0 = dict;
+  return dict;
+}
 
 export function hasTraitOp(fighter, op) {
   const traits = fighter?.traits;
   if (!traits || !traits.length || !op) return false;
-  let ops = _traitOpCache.get(traits);
-  if (ops !== undefined) return ops.has(op);
-  if (Object.isFrozen(traits)) {
-    ops = new Set();
-    for (let i = 0; i < traits.length; i++) {
-      const node = traits[i];
-      if (!node || typeof node !== 'object') continue;
-      if (node.op) ops.add(node.op);
-      if (Array.isArray(node.then)) for (let j = 0; j < node.then.length; j++) if (node.then[j]?.op) ops.add(node.then[j].op);
-      if (Array.isArray(node.else)) for (let j = 0; j < node.else.length; j++) if (node.else[j]?.op) ops.add(node.else[j].op);
-      if (Array.isArray(node.actions)) for (let j = 0; j < node.actions.length; j++) if (node.actions[j]?.op) ops.add(node.actions[j].op);
-    }
-    _traitOpCache.set(traits, ops);
-    return ops.has(op);
-  }
-  for (let i = 0; i < traits.length; i++) {
-    const node = traits[i];
-    if (!node || typeof node !== 'object') continue;
-    if (node.op === op) return true;
-    if (Array.isArray(node.then) && node.then.some(a => a?.op === op)) return true;
-    if (Array.isArray(node.else) && node.else.some(a => a?.op === op)) return true;
-    if (Array.isArray(node.actions) && node.actions.some(a => a?.op === op)) return true;
-  }
-  return false;
+  if (traits === _lastOpsTraits0) return _lastOpsDict0[op] === true;
+  if (traits === _lastOpsTraits1) return _lastOpsDict1[op] === true;
+  const dict = getFrozenTraitOps(traits);
+  if (dict !== null) return dict[op] === true;
+  return hasTraitOpMutable(traits, op);
 }
 
 /**
@@ -418,8 +458,68 @@ export function healSafe(ctx, target, amt) {
   }
 }
 
+const _typeIndexCache = new WeakMap();
+
+function combineTypeRelation(x, y) {
+  if (x === 2 && y === 2) return 4;
+  if (x === 0 || y === 0) return (x + y) / 4;
+  return (x + y) / 2;
+}
+
+function getTypeIndex(data) {
+  if (!data || !Array.isArray(data.types)) return null;
+  let idx = _typeIndexCache.get(data);
+  if (idx !== undefined) return idx;
+  const enById = new Map();
+  const enByStr = new Map();
+  for (let i = 0; i < data.types.length; i++) {
+    const t = data.types[i];
+    if (!t) continue;
+    let en = null;
+    if (Array.isArray(t.en) && t.en.length) en = t.en;
+    else if (t.en != null && !Array.isArray(t.en)) en = [t.en];
+    else if (Array.isArray(t.enNames) && t.enNames.length) en = t.enNames;
+    if (en) {
+      enById.set(t.id, en);
+      enByStr.set(String(t.id), en);
+    }
+  }
+  let relMap = null;
+  if (Array.isArray(data.relations)) {
+    relMap = new Map();
+    for (let i = 0; i < data.relations.length; i++) {
+      const r = data.relations[i];
+      if (!r || !Array.isArray(r.Opponent)) continue;
+      const oppMap = new Map();
+      for (let j = 0; j < r.Opponent.length; j++) {
+        const o = r.Opponent[j];
+        if (o && typeof o.multiple === 'number' && Number.isFinite(o.multiple)) {
+          oppMap.set(o.type, o.multiple);
+        }
+      }
+      relMap.set(r.type, oppMap);
+    }
+  }
+  idx = { enById, enByStr, relMap, pairCache: new Map() };
+  _typeIndexCache.set(data, idx);
+  return idx;
+}
+
+/**
+ * O(1) lookup for a type's elemental `en` component list (e.g. `['fire', 'dark']`).
+ * @param {any} typeId
+ * @param {Object | null | undefined} data
+ * @returns {string[] | null}
+ */
+export function getTypeEnList(typeId, data) {
+  const idx = getTypeIndex(data);
+  if (!idx) return null;
+  return idx.enById.get(typeId) ?? idx.enByStr.get(String(typeId)) ?? null;
+}
+
 /**
  * Resolve type effectiveness multiplier from `ctx.effectiveness` or `data` type tables.
+ * Uses a cached WeakMap index for Seer's `data.types`/`data.relations` tables (O(1) per pair).
  * @param {any} atkType
  * @param {any} defType
  * @param {Object | null | undefined} data
@@ -437,41 +537,50 @@ export function calcTypeEffectiveness(atkType, defType, data, ctx) {
   }
   if (atkType == null || defType == null) return 1;
 
-  // Seer unpacked data format: `types` / `relations` arrays with per-type `en` aliases.
-  if (Array.isArray(data?.types) && Array.isArray(data?.relations)) {
-    try {
-      const combineRelation = (x, y) => {
-        if (x === 2 && y === 2) return 4;
-        if (x === 0 || y === 0) return (x + y) / 4;
-        return (x + y) / 2;
-      };
-      const types = data.types;
-      const at = types.find(t => t.id === atkType) || types.find(t => String(t.id) === String(atkType));
-      const dt = types.find(t => t.id === defType) || types.find(t => String(t.id) === String(defType));
-      const toArr = (entry, fallback) => {
-        if (!entry) return [fallback];
-        if (Array.isArray(entry.en)) return entry.en.length ? entry.en : [fallback];
-        if (entry.en != null) return [entry.en];
-        if (Array.isArray(entry.enNames)) return entry.enNames.length ? entry.enNames : [fallback];
-        return [fallback];
-      };
-      const aes = toArr(at, atkType);
-      const des = toArr(dt, defType);
-      const relations = data.relations;
-      const rel = (x, y) => {
-        const factor = relations.find(r => r.type === x)?.Opponent?.find(o => o.type === y)?.multiple;
-        return typeof factor === 'number' && Number.isFinite(factor) ? factor : 1;
-      };
-      if (aes.length === 1 && des.length === 1) return rel(aes[0], des[0]);
-      if (aes.length === 1) return combineRelation(rel(aes[0], des[0]), rel(aes[0], des[1]));
-      const against = y => combineRelation(rel(aes[0], y), rel(aes[1], y));
-      return des.length === 1 ? against(des[0]) : (against(des[0]) + against(des[1])) / 2;
-    } catch {
-      return 1;
+  const resolvedData = data ?? ctx?.data ?? ctx?.state?.data ?? null;
+
+  // Fast O(1) cached path for Seer unpacked data format (`types` + `relations` arrays)
+  const typeIdx = getTypeIndex(resolvedData);
+  if (typeIdx && typeIdx.relMap) {
+    const pairKey = (typeof atkType === 'number' && typeof defType === 'number' && atkType >= 0 && atkType < 65536 && defType >= 0 && defType < 65536)
+      ? ((atkType << 16) | defType)
+      : `${atkType}:${defType}`;
+    const cached = typeIdx.pairCache.get(pairKey);
+    if (cached !== undefined) return cached;
+    const aes = typeIdx.enById.get(atkType) ?? typeIdx.enByStr.get(String(atkType)) ?? [atkType];
+    const des = typeIdx.enById.get(defType) ?? typeIdx.enByStr.get(String(defType)) ?? [defType];
+    const relMap = typeIdx.relMap;
+    const rel = (x, y) => relMap.get(x)?.get(y) ?? 1;
+    let res;
+    if (aes.length === 1 && des.length === 1) res = rel(aes[0], des[0]);
+    else if (aes.length === 1) res = combineTypeRelation(rel(aes[0], des[0]), rel(aes[0], des[1]));
+    else {
+      const a0 = combineTypeRelation(rel(aes[0], des[0]), rel(aes[1], des[0]));
+      res = des.length === 1 ? a0 : (a0 + combineTypeRelation(rel(aes[0], des[1]), rel(aes[1], des[1]))) / 2;
     }
+    typeIdx.pairCache.set(pairKey, res);
+    return res;
   }
 
-  const tables = [data?.effectiveness, data?.typeEffectiveness, data?.relations, data?.typeRelations];
+  // Object-shaped `relations` with array `types` (synthetic unit tests)
+  if (typeIdx && resolvedData?.relations && typeof resolvedData.relations === 'object' && !Array.isArray(resolvedData.relations)) {
+    const aes = typeIdx.enById.get(atkType) ?? typeIdx.enByStr.get(String(atkType)) ?? [atkType];
+    const des = typeIdx.enById.get(defType) ?? typeIdx.enByStr.get(String(defType)) ?? [defType];
+    const relations = resolvedData.relations;
+    let result = null;
+    for (let i = 0; i < aes.length; i++) {
+      for (let j = 0; j < des.length; j++) {
+        let rel = relations[aes[i]]?.[des[j]];
+        if (rel == null) rel = relations[String(aes[i])]?.[String(des[j])];
+        if (typeof rel === 'number' && Number.isFinite(rel)) {
+          result = result === null ? rel : combineTypeRelation(result, rel);
+        }
+      }
+    }
+    if (result !== null) return result;
+  }
+
+  const tables = [resolvedData?.effectiveness, resolvedData?.typeEffectiveness, resolvedData?.relations, resolvedData?.typeRelations];
   for (const table of tables) {
     if (!table || typeof table !== 'object') continue;
     const row = table[atkType] ?? table[String(atkType)];
@@ -481,8 +590,8 @@ export function calcTypeEffectiveness(atkType, defType, data, ctx) {
     if (v && typeof v === 'object' && typeof v.value === 'number') return v.value;
   }
 
-  const types = data?.types;
-  if (types && typeof types === 'object') {
+  const types = resolvedData?.types;
+  if (types && typeof types === 'object' && !Array.isArray(types)) {
     const defInfo = types[defType] ?? types[String(defType)];
     const rel = defInfo?.relations ?? defInfo?.relation ?? null;
     if (rel && typeof rel === 'object') {
@@ -506,7 +615,7 @@ export function calcTypeEffectiveness(atkType, defType, data, ctx) {
     if (typeof flat === 'number' && Number.isFinite(flat)) return flat;
   }
 
-  const relMap = data?.relations;
+  const relMap = resolvedData?.relations;
   if (relMap && typeof relMap === 'object' && !Array.isArray(relMap)) {
     const keys = [`${atkType}>${defType}`, `${atkType}:${defType}`, `${atkType}|${defType}`, `${atkType}_${defType}`];
     for (const k of keys) {

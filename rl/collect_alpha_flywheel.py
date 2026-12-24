@@ -37,53 +37,118 @@ from env import ObsBatch, SeerVecEnv
 from search_engine import SearchConfig, evaluate_obs_with_model
 
 
+def _build_striped_flywheel_mix(
+    num_workers: int,
+    envs_per_worker: int,
+    selfplay_frac: float,
+    pure_frac: float,
+) -> dict[str, Any]:
+    """Stripe self-play, pure-NN, and static-bot envs evenly across workers to eliminate barrier skew."""
+    B = num_workers * envs_per_worker
+    n_sp = max(1, min(B, int(round(B * selfplay_frac))))
+    n_pure = min(B - n_sp, int(round(B * pure_frac)))
+    n_bot = B - n_sp - n_pure
+    n_heur = (n_bot + 1) // 2
+
+    # Interleave across (e_idx, w_idx) so every worker differs by at most 1 self-play session
+    interleaved = [w * envs_per_worker + e for e in range(envs_per_worker) for w in range(num_workers)]
+    sp_mask = np.zeros(B, dtype=np.bool_)
+    pure_mask = np.zeros(B, dtype=np.bool_)
+    bot1_template: list[str] = ["heuristic"] * B
+
+    for pos, g_idx in enumerate(interleaved):
+        if pos < n_sp:
+            sp_mask[g_idx] = True
+        elif pos < n_sp + n_pure:
+            pure_mask[g_idx] = True
+        else:
+            bot_pos = pos - (n_sp + n_pure)
+            bot1_template[g_idx] = "heuristic" if bot_pos < n_heur else "peak_script"
+
+    nn1_mask = sp_mask | pure_mask
+    nn1_indices = np.flatnonzero(nn1_mask)
+    nn1_pos_map = np.full(B, -1, dtype=np.int32)
+    nn1_pos_map[nn1_indices] = np.arange(len(nn1_indices), dtype=np.int32)
+
+    return {
+        "n_sp": n_sp,
+        "n_pure": n_pure,
+        "n_bot": n_bot,
+        "sp_mask": sp_mask,
+        "pure_mask": pure_mask,
+        "nn1_mask": nn1_mask,
+        "nn1_indices": nn1_indices,
+        "nn1_pos_map": nn1_pos_map,
+        "bot1_template": bot1_template,
+    }
+
+
 def _run_dual_side_search_batch(
     env: SeerVecEnv,
     model: torch.nn.Module,
     device: torch.device,
-    requests: list[tuple[int, int, np.ndarray, float]],
-    js_opts: dict[str, Any],
+    requests: list[tuple[Any, ...]],
+    js_opts: dict[str, Any] | None = None,
     *,
     max_batch_size: int = 1024,
     use_bf16: bool = False,
 ) -> tuple[dict[tuple[int, int], dict[str, Any]], int, float]:
     """Run lockstep-batched search sessions across multiple (env_idx, side) targets.
 
-    Each item in `requests` is `(g_idx, side, root_probs_np, root_val_float)`.
-    Returns `(results_map, total_nn_states, total_nn_ms)` where `results_map[(g_idx, side)]`
-    is the finalized search result dict from Node (`action`, `probs`, `search_win_prob`, ...).
+    Each item in `requests` is either `(g_idx, side, root_probs_np, root_val_float)` (uses `js_opts`)
+    or a 5-tuple `(g_idx, side, root_probs_np, root_val_float, per_req_js_opts)` allowing heterogeneous
+    presets (e.g. Side 0 `mcts` + Side 1 `mcts_fast`) in a single unified lockstep GPU batch!
+    Returns `(results_map, total_nn_states, total_nn_ms)`.
     """
     results: dict[tuple[int, int], dict[str, Any]] = {}
     if not requests:
         return results, 0, 0.0
 
+    default_opts = js_opts or {}
     # Group initial starts by worker so each worker's stdio pipe is touched by one thread at a time
-    by_worker_start: dict[int, list[tuple[int, int, int, list[float], float]]] = {}
-    for g_idx, side, r_probs, r_val in requests:
-        w_idx = g_idx // env.envs_per_worker
-        e_idx = g_idx - w_idx * env.envs_per_worker
+    by_worker_start: dict[int, list[tuple[int, int, int, list[float], float, dict[str, Any]]]] = {}
+    for req in requests:
+        if len(req) == 5:
+            g_idx, side, r_probs, r_val, req_opts = req
+        else:
+            g_idx, side, r_probs, r_val = req
+            req_opts = default_opts
+        w_idx = int(g_idx) // env.envs_per_worker
+        e_idx = int(g_idx) - w_idx * env.envs_per_worker
+        rp_list = r_probs.tolist() if isinstance(r_probs, np.ndarray) else list(r_probs)
         by_worker_start.setdefault(w_idx, []).append(
-            (g_idx, e_idx, side, r_probs.tolist(), float(r_val))
+            (int(g_idx), e_idx, int(side), rp_list, float(r_val), req_opts)
         )
 
-    def _start_worker(w_idx: int) -> list[tuple[tuple[int, int], dict[str, Any]]]:
+    use_raw_bin = bool(env.binary)
+
+    def _start_worker(w_idx: int) -> list[tuple[tuple[int, int], dict[str, Any], bytearray | None]]:
         items = by_worker_start.get(w_idx)
         if not items:
             return []
         out = []
-        for g_idx, e_idx, side, rp, rv in items:
-            resp = env.search_start(
-                w_idx, e_idx, side,
-                options=js_opts,
-                root_probs_self=rp,
-                root_val=rv,
-            )
-            out.append(((g_idx, side), resp))
+        for g_idx, e_idx, side, rp, rv, req_opts in items:
+            if use_raw_bin:
+                hdr, bin_buf = env.search_start_raw(
+                    w_idx, e_idx, side,
+                    options=req_opts,
+                    root_probs_self=rp,
+                    root_val=rv,
+                )
+                out.append(((g_idx, side), hdr, bin_buf))
+            else:
+                resp = env.search_start(
+                    w_idx, e_idx, side,
+                    options=req_opts,
+                    root_probs_self=rp,
+                    root_val=rv,
+                )
+                out.append(((g_idx, side), resp, None))
         return out
 
     pending: dict[tuple[int, int], dict[str, Any]] = {}
     for chunk in env.pool.map(_start_worker, range(env.num_workers)):
-        for key, resp in chunk:
+        for key, resp, bin_buf in chunk:
             if resp.get("done"):
                 r = resp.get("result") or {}
                 if r.get("applied"):
@@ -94,17 +159,41 @@ def _run_dual_side_search_batch(
                     "w_idx": g_idx // env.envs_per_worker,
                     "sid": int(resp["session_id"]),
                     "obs": resp.get("obs") or [],
+                    "obs_bin": bool(resp.get("obs_bin") and bin_buf is not None),
+                    "obs_n": int(resp.get("obs_n", 0)),
+                    "bin_buf": bin_buf,
                 }
 
     total_nn_states = 0
     total_nn_ms = 0.0
+    wave_buf: ObsBatch | None = None
+    wave_cap = 0
 
     while pending:
         ordered_keys = list(pending.keys())
         slices: dict[tuple[int, int], tuple[int, int]] = {}
-        first_o = pending[ordered_keys[0]]["obs"]
+        first_entry = pending[ordered_keys[0]]
         t_nn = time.perf_counter()
-        if isinstance(first_o, ObsBatch):
+        if first_entry["obs_bin"]:
+            # Zero-copy direct unpack from raw worker binary frames into ONE reusable wave ObsBatch!
+            n_states = 0
+            for key in ordered_keys:
+                cnt = pending[key]["obs_n"]
+                slices[key] = (n_states, n_states + cnt)
+                n_states += cnt
+            if wave_buf is None or n_states > wave_cap:
+                wave_cap = max(n_states, wave_cap * 2 if wave_cap > 0 else n_states)
+                wave_buf = ObsBatch.empty(wave_cap, env.dims)
+            for key in ordered_keys:
+                st, en = slices[key]
+                cnt = en - st
+                if cnt > 0:
+                    env.unpack_obs_raw_into(pending[key]["bin_buf"], cnt, wave_buf, st)
+            packed = wave_buf if n_states == wave_cap else wave_buf.slice(0, n_states)
+            probs_all, vals_all = evaluate_obs_with_model(
+                model, packed, device, max_batch_size=max_batch_size, use_bf16=use_bf16
+            )
+        elif isinstance(first_entry["obs"], ObsBatch):
             batch_parts: list[ObsBatch] = []
             cur = 0
             for key in ordered_keys:
@@ -140,18 +229,22 @@ def _run_dual_side_search_batch(
                 (key, pending[key]["sid"], probs_all[st:en], vals_all[st:en])
             )
 
-        def _step_worker(w_idx: int) -> list[tuple[tuple[int, int], dict[str, Any]]]:
+        def _step_worker(w_idx: int) -> list[tuple[tuple[int, int], dict[str, Any], bytearray | None]]:
             items = by_worker_step.get(w_idx)
             if not items:
                 return []
             out = []
             for key, sid, pr, va in items:
-                out.append((key, env.search_step(w_idx, sid, pr, va)))
+                if use_raw_bin:
+                    hdr, bin_buf = env.search_step_raw(w_idx, sid, pr, va)
+                    out.append((key, hdr, bin_buf))
+                else:
+                    out.append((key, env.search_step(w_idx, sid, pr, va), None))
             return out
 
         next_pending: dict[tuple[int, int], dict[str, Any]] = {}
         for chunk in env.pool.map(_step_worker, range(env.num_workers)):
-            for key, resp in chunk:
+            for key, resp, bin_buf in chunk:
                 if resp.get("done"):
                     r = resp.get("result") or {}
                     if r.get("applied"):
@@ -162,6 +255,9 @@ def _run_dual_side_search_batch(
                         "w_idx": g_idx // env.envs_per_worker,
                         "sid": int(resp["session_id"]),
                         "obs": resp.get("obs") or [],
+                        "obs_bin": bool(resp.get("obs_bin") and bin_buf is not None),
+                        "obs_n": int(resp.get("obs_n", 0)),
+                        "bin_buf": bin_buf,
                     }
         pending = next_pending
 
@@ -280,11 +376,15 @@ def main() -> None:
         model = _load_compat_student(Path(args.ckpt), env.dims, device, env_info=env.info)
         B = env.num_envs
 
-        n_sp = max(1, min(B, int(round(B * args.selfplay_frac))))
-        n_pure = min(B - n_sp, int(round(B * args.pure_frac)))
-        n_pure_end = n_sp + n_pure
-        n_bot = B - n_pure_end
-        n_heur_end = n_pure_end + (n_bot + 1) // 2
+        mix = _build_striped_flywheel_mix(args.workers, args.envs_per_worker, args.selfplay_frac, args.pure_frac)
+        n_sp = int(mix["n_sp"])
+        n_pure = int(mix["n_pure"])
+        n_bot = int(mix["n_bot"])
+        sp_mask: np.ndarray = mix["sp_mask"]
+        pure_mask: np.ndarray = mix["pure_mask"]
+        nn1_indices: np.ndarray = mix["nn1_indices"]
+        nn1_pos_map: np.ndarray = mix["nn1_pos_map"]
+        bot1_template: list[str] = mix["bot1_template"]
 
         use_dual_sparring = (
             args.pool_mode == "core_vs_sparring"
@@ -292,7 +392,7 @@ def main() -> None:
             and len(env.sparring_indices) > 0
         )
         if use_dual_sparring:
-            env_rates = [0.0 if i < n_sp else float(args.sparring_rate) for i in range(B)]
+            env_rates = [0.0 if sp_mask[i] else float(args.sparring_rate) for i in range(B)]
             env.set_pool_config(
                 env_sparring_rates=env_rates,
                 pool_mode=args.pool_mode,
@@ -301,16 +401,11 @@ def main() -> None:
         else:
             env_rates = [0.0] * B
 
-        bot1_template: list[str] = [
-            "heuristic" if i < n_heur_end else "peak_script"
-            for i in range(B)
-        ]
-
         print(
             f"[flywheel] PID={os.getpid()} | ckpt={args.ckpt} on {device} (bf16={use_bf16}) | "
             f"preset={search_cfg.resolved_preset} (mode={search_cfg.mode}, W={search_cfg.num_worlds}, "
             f"sims={search_cfg.simulations}, depth={search_cfg.max_depth}, strict_live_fow=True)\n"
-            f"[flywheel] envs={B} ({args.workers}w x {args.envs_per_worker}e) | "
+            f"[flywheel] envs={B} ({args.workers}w x {args.envs_per_worker}e, striped=True) | "
             f"mix: {n_sp} MCTS-vs-MCTS (2x), {n_pure} MCTS-vs-PureNN, {n_bot} MCTS-vs-Bots | "
             f"pool={args.pool_mode} (core={len(env.core_indices)}, spar={len(env.sparring_indices)}, "
             f"spar_rate={args.sparring_rate:.2f}, real_teams={real_teams_arg or 'off'}@{args.real_teams_rate:.2f}) | target={args.target_samples:,} -> {out_path}",
@@ -318,6 +413,8 @@ def main() -> None:
         )
 
         obs0, obs1 = env.reset()
+        step_bufs = [env.alloc_step_buffers(), env.alloc_step_buffers()]
+        step_buf_slot = 0
         ep_buf0: list[list[dict]] = [[] for _ in range(B)]
         ep_buf1: list[list[dict]] = [[] for _ in range(B)]
         ep_turn = np.zeros(B, dtype=np.int32)
@@ -374,31 +471,40 @@ def main() -> None:
         nn_batch_sz = args.nn_batch_size if device.type == "cuda" else 64
 
         while len(collected) < args.target_samples:
-            # 1. Fast batched root policy/value for Side 0 (all envs) and Side 1 (self-play + pure-NN envs)
+            # 1. Single fused root policy/value forward pass for Side 0 (all envs) + Side 1 (striped SP + pure-NN envs)
             with torch.no_grad():
-                a0_t, _, v0_t, p0_t = model.act(obs0, device, deterministic=True)
-                act0 = a0_t.cpu().numpy().copy()
-                p0_np = p0_t.cpu().numpy()
-                v0_np = v0_t.cpu().numpy()
-
-                if n_pure_end > 0:
-                    obs1_nn = obs1.slice(0, n_pure_end)
-                    a1_t, _, v1_t, p1_t = model.act(obs1_nn, device, deterministic=True)
-                    act1_nn = a1_t.cpu().numpy().copy()
-                    p1_np = p1_t.cpu().numpy()
-                    v1_np = v1_t.cpu().numpy()
+                n_nn1 = len(nn1_indices)
+                if n_nn1 > 0:
+                    root_obs = ObsBatch.concat([obs0, obs1.select(nn1_indices)])
+                    a_all_t, _, v_all_t, p_all_t = model.act(root_obs, device, deterministic=True, use_amp=use_bf16)
+                    assert p_all_t is not None
+                    packed_pv = torch.cat([p_all_t.float(), v_all_t.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+                    a_all_np = a_all_t.cpu().numpy()
+                    act0 = a_all_np[:B].copy()
+                    p0_np = packed_pv[:B, :-1]
+                    v0_np = packed_pv[:B, -1]
+                    act1_nn = a_all_np[B:].copy()
+                    p1_np = packed_pv[B:, :-1]
+                    v1_np = packed_pv[B:, -1]
                 else:
+                    a0_t, _, v0_t, p0_t = model.act(obs0, device, deterministic=True, use_amp=use_bf16)
+                    assert p0_t is not None
+                    packed_pv = torch.cat([p0_t.float(), v0_t.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+                    act0 = a0_t.cpu().numpy().copy()
+                    p0_np = packed_pv[:, :-1]
+                    v0_np = packed_pv[:, -1]
                     act1_nn = np.empty(0, dtype=np.int64)
                     p1_np = np.empty((0, 0), dtype=np.float32)
                     v1_np = np.empty(0, dtype=np.float32)
 
-            # 2. Build unified non-omniscient search requests across Side 0 (all envs) & Side 1 (self-play envs)
+            # 2. Build unified non-omniscient search requests across Side 0 (all envs) & Side 1 (striped self-play envs)
             reqs: list[tuple[int, int, np.ndarray, float]] = []
             for k in range(B):
                 if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
                     reqs.append((k, 0, p0_np[k], float(v0_np[k])))
-                if k < n_sp and bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
-                    reqs.append((k, 1, p1_np[k], float(v1_np[k])))
+                if sp_mask[k] and bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
+                    p1_idx = int(nn1_pos_map[k])
+                    reqs.append((k, 1, p1_np[p1_idx], float(v1_np[p1_idx])))
 
             sr_map, n_states, nn_ms = _run_dual_side_search_batch(
                 env, model, device, reqs, js_opts, max_batch_size=nn_batch_sz, use_bf16=use_bf16
@@ -408,12 +514,13 @@ def main() -> None:
 
             # 3. Record clean MCTS soft policy & value labels + pick executed actions (with opening exploration)
             act1_mixed: list[int | None] = [
-                int(act1_nn[k]) if k < n_pure_end else None
+                int(act1_nn[nn1_pos_map[k]]) if nn1_pos_map[k] >= 0 else None
                 for k in range(B)
             ]
 
             for k in range(B):
                 in_explore = (ep_turn[k] < args.explore_turns)
+                is_sp = bool(sp_mask[k])
                 r0 = sr_map.get((k, 0))
                 if r0 is not None:
                     total_searched += 1
@@ -423,9 +530,9 @@ def main() -> None:
                     label_probs0 = np.asarray(r0.get("label_probs") or r0["probs"], dtype=np.float32)
                     wp0 = float(r0.get("nash_win_prob", r0.get("search_win_prob", r0.get("win_prob", 0.5))))
                     val0 = max(-1.0, min(1.0, 2.0 * wp0 - 1.0))
-                    # Only symmetric 2-sided MCTS self-play (k < n_sp) trains the value head;
+                    # Only symmetric 2-sided MCTS self-play (`sp_mask`) trains the value head;
                     # asymmetric games vs PureNN/Bots train policy only (value_weight=0.0) to prevent value inflation!
-                    vw0 = 1.0 if k < n_sp else 0.0
+                    vw0 = 1.0 if is_sp else 0.0
                     _append_step(
                         ep_buf0[k], obs0, k, label_probs0, val0, value_weight=vw0,
                         raw_probs=p0_np[k], root_q=_extract_root_q_array(r0, len(label_probs0)),
@@ -438,7 +545,7 @@ def main() -> None:
                     else:
                         act0[k] = int(r0["action"])
 
-                if k < n_sp:
+                if is_sp:
                     r1 = sr_map.get((k, 1))
                     if r1 is not None:
                         total_searched += 1
@@ -448,9 +555,10 @@ def main() -> None:
                         label_probs1 = np.asarray(r1.get("label_probs") or r1["probs"], dtype=np.float32)
                         wp1 = float(r1.get("nash_win_prob", r1.get("search_win_prob", r1.get("win_prob", 0.5))))
                         val1 = max(-1.0, min(1.0, 2.0 * wp1 - 1.0))
+                        p1_idx = int(nn1_pos_map[k])
                         _append_step(
                             ep_buf1[k], obs1, k, label_probs1, val1, value_weight=1.0,
-                            raw_probs=p1_np[k], root_q=_extract_root_q_array(r1, len(label_probs1)),
+                            raw_probs=p1_np[p1_idx], root_q=_extract_root_q_array(r1, len(label_probs1)),
                         )
 
                         if in_explore or (args.sample_prob > 0.0 and rng.random() < args.sample_prob):
@@ -459,18 +567,21 @@ def main() -> None:
                             )
                         else:
                             act1_mixed[k] = int(r1["action"])
-                elif k < n_pure_end:
+                elif pure_mask[k]:
                     # Light stochasticity on pure-NN opponent for broader coverage
                     if rng.random() < 0.15 and bool(obs1.need_action[k]):
-                        act1_mixed[k] = _sample_action_from_probs(p1_np[k], obs1.mask[k], rng, temp=1.0)
+                        p1_idx = int(nn1_pos_map[k])
+                        act1_mixed[k] = _sample_action_from_probs(p1_np[p1_idx], obs1.mask[k], rng, temp=1.0)
 
-            # 4. Step all envs cleanly
+            # 4. Step all envs cleanly using reusable 2-slot output buffer ring
+            step_buf_slot ^= 1
             handle = env.step_async(
                 actions0=act0,
                 actions1=act1_mixed,
                 bot1=bot1_template,
                 shaping=0.0,
                 auto_reset=True,
+                out=step_bufs[step_buf_slot],
             )
             obs0, obs1, _r0, _r1, dones, outcomes = env.step_wait(handle)
             ep_turn += 1
@@ -489,11 +600,11 @@ def main() -> None:
                         z0 = 0.0
                         draws += 1
 
-                    if k < n_sp:
+                    if sp_mask[k]:
                         games_sp += 1
                         if oc == "A":
                             wins_sp += 1
-                    elif k < n_pure_end:
+                    elif pure_mask[k]:
                         games_pure += 1
                         if oc == "A":
                             wins_pure += 1
@@ -508,7 +619,7 @@ def main() -> None:
                         collected.append(item)
                     ep_buf0[k].clear()
 
-                    if k < n_sp:
+                    if sp_mask[k]:
                         for item in ep_buf1[k]:
                             item["outcome_value"] = -z0
                             item["episode_id"] = finished_games

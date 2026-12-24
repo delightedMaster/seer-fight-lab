@@ -335,18 +335,32 @@ def evaluate_obs_with_model(
         if n == 0:
             return [], []
         adapted = adapt_obs_batch(obs_list, model.config)
+        if n <= max_batch_size:
+            tensors = model.obs_to_tensors(adapted, device)
+            if use_bf16 and device.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    logits, values = model(*tensors)
+            else:
+                logits, values = model(*tensors)
+            # Fuse D2H sync: concatenate [probs (N, A), values (N, 1)] so only ONE CUDA sync occurs!
+            probs_t = torch.softmax(logits.float(), dim=-1)
+            packed_cpu = torch.cat([probs_t, values.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+            return packed_cpu[:, :-1].tolist(), packed_cpu[:, -1].tolist()
+
         probs_out: list[list[float]] = []
         vals_out: list[float] = []
         for start in range(0, n, max_batch_size):
-            sub = adapted if (start == 0 and n <= max_batch_size) else adapted.slice(start, min(n, start + max_batch_size))
+            sub = adapted.slice(start, min(n, start + max_batch_size))
             tensors = model.obs_to_tensors(sub, device)
             if use_bf16 and device.type == "cuda":
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     logits, values = model(*tensors)
             else:
                 logits, values = model(*tensors)
-            probs_out.extend(torch.softmax(logits.float(), dim=-1).cpu().numpy().tolist())
-            vals_out.extend(float(v) for v in values.float().cpu().numpy())
+            probs_t = torch.softmax(logits.float(), dim=-1)
+            packed_cpu = torch.cat([probs_t, values.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+            probs_out.extend(packed_cpu[:, :-1].tolist())
+            vals_out.extend(packed_cpu[:, -1].tolist())
         return probs_out, vals_out
 
     if not obs_list:
@@ -360,9 +374,9 @@ def evaluate_obs_with_model(
                 logits, values = model(*tensors)
         else:
             logits, values = model(*tensors)
-        probs = torch.softmax(logits.float(), dim=-1).cpu().numpy()
-        vals = values.float().cpu().numpy()
-        return probs.tolist(), [float(v) for v in vals]
+        probs_t = torch.softmax(logits.float(), dim=-1)
+        packed_cpu = torch.cat([probs_t, values.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+        return packed_cpu[:, :-1].tolist(), packed_cpu[:, -1].tolist()
 
     probs_out = []
     vals_out = []
@@ -375,8 +389,10 @@ def evaluate_obs_with_model(
                 logits, values = model(*tensors)
         else:
             logits, values = model(*tensors)
-        probs_out.extend(torch.softmax(logits.float(), dim=-1).cpu().numpy().tolist())
-        vals_out.extend(float(v) for v in values.float().cpu().numpy())
+        probs_t = torch.softmax(logits.float(), dim=-1)
+        packed_cpu = torch.cat([probs_t, values.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+        probs_out.extend(packed_cpu[:, :-1].tolist())
+        vals_out.extend(packed_cpu[:, -1].tolist())
     return probs_out, vals_out
 
 

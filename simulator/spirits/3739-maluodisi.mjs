@@ -36,6 +36,7 @@ import {
 import {
   applyChanneledDamage,
   clearFoeStatUps,
+  fastGetMoveById,
 } from '../effects/ops.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { engineStatusFromClient } from '../statuses.mjs';
@@ -230,7 +231,7 @@ function hasTreeSeaMove(fighter, data = null) {
     if (mid === 29211) return true;
     const se = sl.move?.SideEffect
       ?? sl.SideEffect
-      ?? (data?.moves && mid != null ? data.moves.find((m) => m.ID === mid)?.SideEffect : null);
+      ?? (data && mid != null ? fastGetMoveById(data, mid)?.SideEffect : null);
     if (Array.isArray(se) && se.includes(2190)) return true;
   }
   return false;

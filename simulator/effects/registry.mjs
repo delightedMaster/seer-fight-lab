@@ -1520,9 +1520,10 @@ export function gemAccuracyModifier(effects, isBoss = false) {
 export function invokeSkillEffect(id, args, ctx) {
   const def = SKILL_EFFECTS.get(id);
   if (!def) throw Error(`未注册技能效果 ${id}`);
-  parseEffects({SideEffect:[id],SideEffectArg:args});
-  const applied=def.apply(ctx, args);
-  return typeof applied==='object' && applied!==null ? applied : {processed:true,succeeded:typeof applied==='boolean'?applied:null,reason:applied===true?'applied':applied===false?'no-effect':'unreported'};
+  const applied = def.apply(ctx, args);
+  return typeof applied === 'object' && applied !== null
+    ? applied
+    : {processed: true, succeeded: typeof applied === 'boolean' ? applied : null, reason: applied === true ? 'applied' : applied === false ? 'no-effect' : 'unreported'};
 }
 
 export function skillEffectIgnoresShield(effects) {
@@ -1549,21 +1550,28 @@ export function skillCritChance(effects) {
 }
 
 export function beginRoundAuras(fighters, round, makeCtx) {
-  for (const fighter of fighters) {
-    const due = [];
-    for (const effect of fighter.effects || []) {
+  for (let i = 0; i < fighters.length; i++) {
+    const fighter = fighters[i];
+    const effects = fighter.effects;
+    if (!effects?.length) continue;
+    let due = null;
+    for (let j = 0; j < effects.length; j++) {
+      const effect = effects[j];
       if (effect.kind !== 'turn') continue;
       if (effect.delay) {
-        delete effect.delay;
+        effect.delay = undefined;
         continue;
       }
-      if (effect.gate === 'turn' && activeTurn(effect) && effect.born !== round) due.push(effect);
+      if (effect.gate === 'turn' && activeTurn(effect) && effect.born !== round) {
+        if (!due) due = [effect];
+        else due.push(effect);
+      }
     }
-    if (!due.length || fighter.hp <= 0) continue;
+    if (!due || fighter.hp <= 0) continue;
     const ctx = makeCtx(fighter);
-    for (const effect of due) {
+    for (let j = 0; j < due.length; j++) {
       if (fighter.hp <= 0) break;
-      runSpec(effect.spec, ctx);
+      runSpec(due[j].spec, ctx);
     }
   }
 }

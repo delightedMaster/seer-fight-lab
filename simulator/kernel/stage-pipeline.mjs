@@ -62,26 +62,40 @@ function isActiveStageEffect(e) {
 }
 
 export function hasLockStatDownOn(fighter) {
-  return (fighter?.effects || []).some(
-    (e) => isActiveStageEffect(e) && (e.spec?.op === 'lockStatDown' || e.spec?.op === 'forbidClearReverseStatDown'),
-  );
+  const fx = fighter?.effects;
+  if (!fx || fx.length === 0) return false;
+  for (let i = 0; i < fx.length; i++) {
+    const e = fx[i];
+    if (isActiveStageEffect(e) && (e.spec?.op === 'lockStatDown' || e.spec?.op === 'forbidClearReverseStatDown')) {
+      return true;
+    }
+  }
+  return false;
 }
 
-export function hasLockStatUpOn(fighter, { includeClearOnly = false } = {}) {
-  return (fighter?.effects || []).some((e) => {
-    if (!e || e.delay) return false;
+export function hasLockStatUpOn(fighter, opts) {
+  const fx = fighter?.effects;
+  if (!fx || fx.length === 0) return false;
+  const includeClearOnly = Boolean(opts?.includeClearOnly);
+  for (let i = 0; i < fx.length; i++) {
+    const e = fx[i];
+    if (!e || e.delay) continue;
     if (isActiveStageEffect(e) && e.spec?.op === 'lockStatUp') return true;
     if (includeClearOnly && (e.turns == null || e.turns > 0) && e.spec?.op === 'lockStatUpClearOnly') return true;
-    return false;
-  });
+  }
+  return false;
 }
 
 export function hasStatUp(fighter) {
-  return STAT_KEYS.some((key) => (fighter?.stages?.[key] ?? 0) > 0);
+  const s = fighter?.stages;
+  if (!s) return false;
+  return s.atk > 0 || s.def > 0 || s.spAtk > 0 || s.spDef > 0 || s.accuracy > 0 || s.spd > 0;
 }
 
 export function hasStatDown(fighter) {
-  return STAT_KEYS.some((key) => (fighter?.stages?.[key] ?? 0) < 0);
+  const s = fighter?.stages;
+  if (!s) return false;
+  return s.atk < 0 || s.def < 0 || s.spAtk < 0 || s.spDef < 0 || s.accuracy < 0 || s.spd < 0;
 }
 
 export function getPositiveStages(fighter, keys = STAT_KEYS) {

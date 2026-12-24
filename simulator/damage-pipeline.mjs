@@ -8,8 +8,9 @@
 // 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
-import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive} from './effects/registry.mjs';
-import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps} from './kernel/rule-center.mjs';
+import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive, effectsHaveHook} from './effects/registry.mjs';
+import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps, hasBattleRule} from './kernel/rule-center.mjs';
+import {canEmitTraitHook} from './traits/index.mjs';
 import {hasCritImmuneReflectDirect, applyCritImmuneReflectDirect} from './effects/meta-batch12a.mjs';
 import {liumengHasHope} from './traits/meta-ops-b12b.mjs';
 import {weiyueTeamAtkAmpPct} from './traits/meta-ops-b14.mjs';
@@ -30,6 +31,8 @@ import {
   extraFlatIncomingFromSpec,
   incomingMulFromSpecs,
 } from './effects/spec-op-handlers.mjs';
+
+const EMPTY_ARR = Object.freeze([]);
 
 export const DAMAGE_PHASES = Object.freeze([
   'REDUCE_TRAIT',
@@ -88,17 +91,26 @@ export const PIPELINE_SOURCE_PHASES = Object.freeze({
 
 /** Multiplier from turn-based halving guards: 44 (special), 50 (physical), 41 (fire). */
 export function halvingMultiplier(target, moveCategory, moveType, types, log = null) {
+  const fx = target?.effects;
+  if (!fx || fx.length === 0) return 1;
   let mul = 1;
-  const fx = target?.effects || [];
-  if (moveCategory === 2 && fx.some(e => e.id === 44 && e.turns > 0)) {
+  let has44 = false, has50 = false, has41 = false;
+  for (let i = 0; i < fx.length; i++) {
+    const e = fx[i];
+    if (!(e.turns > 0)) continue;
+    if (e.id === 44) has44 = true;
+    else if (e.id === 50) has50 = true;
+    else if (e.id === 41) has41 = true;
+  }
+  if (moveCategory === 2 && has44) {
     mul *= 0.5;
     log?.(`${target.name} 的特攻减半生效`);
   }
-  if (moveCategory === 1 && fx.some(e => e.id === 50 && e.turns > 0)) {
+  if (moveCategory === 1 && has50) {
     mul *= 0.5;
     log?.(`${target.name} 的物攻减半生效`);
   }
-  if (fx.some(e => e.id === 41 && e.turns > 0) && isFireTypeId(moveType, types)) {
+  if (has41 && isFireTypeId(moveType, types)) {
     mul *= 0.5;
     log?.(`${target.name} 的火系伤害减半生效`);
   }
@@ -238,7 +250,7 @@ export function runAttackDamagePipeline({
   const firstMover = firstSide ?? order[0];
   const defTurnIndex = foeTurnIndex !== undefined ? foeTurnIndex : (firstMover === 1 - side ? 0 : 1);
   const defMovedFirst = foeMovedFirst !== undefined ? foeMovedFirst : (firstMover === 1 - side);
-  if (target.traits?.length) {
+  if (canEmitTraitHook(target.traits, 'modifyIncoming')) {
     const guardCtx = effectContext(state, log, damage, target, self, {
       turnIndex: defTurnIndex,
       move,
@@ -263,10 +275,18 @@ export function runAttackDamagePipeline({
   const offCharMul = characteristicOffenseMul(self, move.Category);
   if (offCharMul !== 1) amount = Math.max(0, Math.floor(amount * offCharMul));
   const auraEntries = auraOutgoingEntries(self, move, target);
-  const xingciAddPct = (self.statuses || []).some(s => s.id === 29) ? 30 : 0;
+  let xingciAddPct = 0;
+  const selfStatuses = self.statuses;
+  if (selfStatuses && selfStatuses.length > 0) {
+    for (let i = 0; i < selfStatuses.length; i++) {
+      if (selfStatuses[i].id === 29) { xingciAddPct = 30; break; }
+    }
+  }
   let critAmpAddPct = strike.critHit ? (strike.critAmpAddPct ?? 0) : 0;
-  if (strike.critHit) {
-    for (const fx of self.effects || []) {
+  const selfEffects = self.effects;
+  if (strike.critHit && selfEffects && selfEffects.length > 0) {
+    for (let i = 0; i < selfEffects.length; i++) {
+      const fx = selfEffects[i];
       if (!fx.delay && (fx.turns == null || fx.turns > 0) && fx.spec?.op === 'critAmpAdd' && fx.spec.pct > 0) {
         critAmpAddPct += fx.spec.pct;
       }
@@ -283,24 +303,38 @@ export function runAttackDamagePipeline({
   traces.AMP = amount;
 
   // 4. AMP_EXTRA (额外增伤：乘算连乘，含 693 / 88 / 致命诅咒 id 23 / 武诛高半血 +50%，对变威力保持有效)
-  const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side});
-  incomingCtx.incoming = amount;
-  applySkillHook('incoming', effects, incomingCtx);
+  let incomingHookMul = 1;
+  if (effects && effects.length > 0 && effectsHaveHook(effects, 'incoming')) {
+    const incomingCtx = effectContext(state, log, damage, self, target, {turnIndex: turn, move, side});
+    incomingCtx.incoming = amount;
+    applySkillHook('incoming', effects, incomingCtx);
+    incomingHookMul = incomingCtx.incomingMul;
+  }
   const statusMuls = incomingExtraStatusAmpMultipliers(target, move.Category);
-  const extraMuls = [...(strike.ampExtraMuls ?? [])];
+  let extraMuls = strike.ampExtraMuls && strike.ampExtraMuls.length > 0 ? strike.ampExtraMuls.slice() : null;
   // 武诛：自身体力高于 1/2 时受到的攻击伤害额外提升 50%（非通用乘算）
-  const targetHasWuzhu = (target.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu');
-  if (targetHasWuzhu && target.hp * 2 > target.maxHp) extraMuls.push(1.5);
+  const targetEffects = target.effects;
+  let targetHasWuzhu = false;
+  if (targetEffects && targetEffects.length > 0 && target.hp * 2 > target.maxHp) {
+    for (let i = 0; i < targetEffects.length; i++) {
+      const e = targetEffects[i];
+      if (!e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') { targetHasWuzhu = true; break; }
+    }
+  }
+  if (targetHasWuzhu) { if (!extraMuls) extraMuls = []; extraMuls.push(1.5); }
   // 狂暴 (id 36)：造成的攻击伤害翻倍
-  if (hasKuangbao(self)) extraMuls.push(2);
+  if (hasKuangbao(self)) { if (!extraMuls) extraMuls = []; extraMuls.push(2); }
   // 统一额外增伤倍率通道（如 3711 琼华之庇、4808 不语子猫 817、4717 宇宙胎动 2254）
   const ruleExtraFactors = queryRuleFactors(RULE_CHANNELS.AMP_EXTRA_MULTIPLIER, { attacker: self, defender: target, move, state });
-  for (const f of ruleExtraFactors) extraMuls.push(f);
+  if (ruleExtraFactors.length > 0) {
+    if (!extraMuls) extraMuls = [];
+    for (let i = 0; i < ruleExtraFactors.length; i++) extraMuls.push(ruleExtraFactors[i]);
+  }
   amount = computeAmpExtraPhase(amount, {
-    ampExtraMuls: extraMuls,
+    ampExtraMuls: extraMuls || EMPTY_ARR,
     auraEntries,
     statusMuls,
-    incomingHookMul: incomingCtx.incomingMul,
+    incomingHookMul,
   });
   // 2350 (虐饕伏苍斩) 减伤前保底：不吃增伤，但吃减伤/锁伤/挡伤
   if ((strike.preReduceFloor ?? 0) > 0 && amount > 0) {
@@ -336,13 +370,20 @@ export function runAttackDamagePipeline({
   const foeAuraMul = foeReductionAuraMul(auraEntries);
   // 攻击方自身的减伤惩罚（不属于对手的伤害减少效果），单独记录以便 foeReduceCapPct 与部分无视减伤只限制对手的减伤
   let selfPenaltyMul = 1;
-  // 威怯：自身造成的非真实伤害额外减少 60%（乘算）
-  if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'weiqie')) {
-    selfPenaltyMul *= 0.4;
-  }
-  // 武诛：自身体力低于 1/2 时造成的攻击伤害额外减少 50%（乘算）
-  if ((self.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'wuzhu') && self.hp * 2 < self.maxHp) {
-    selfPenaltyMul *= 0.5;
+  if (selfEffects && selfEffects.length > 0) {
+    let hasWeiqie = false, hasWuzhu = false;
+    for (let i = 0; i < selfEffects.length; i++) {
+      const e = selfEffects[i];
+      if (!e.delay && (e.turns == null || e.turns > 0)) {
+        const op = e.spec?.op;
+        if (op === 'weiqie') hasWeiqie = true;
+        else if (op === 'wuzhu') hasWuzhu = true;
+      }
+    }
+    // 威怯：自身造成的非真实伤害额外减少 60%（乘算）
+    if (hasWeiqie) selfPenaltyMul *= 0.4;
+    // 武诛：自身体力低于 1/2 时造成的攻击伤害额外减少 50%（乘算）
+    if (hasWuzhu && self.hp * 2 < self.maxHp) selfPenaltyMul *= 0.5;
   }
   // 攻击方自身非真伤惩罚倍率通道（如 4125 宙变之殢）
   const selfPenFactors = queryRuleFactors(RULE_CHANNELS.SELF_ATTACK_PENALTY_MUL, { attacker: self, defender: target, move, state });
@@ -365,11 +406,13 @@ export function runAttackDamagePipeline({
     // 4761 琉梦 团队永久「希望」：受攻击伤害额外减少 25%
     if (state && liumengHasHope(state, 1 - side)) foeExtraMul *= 0.75;
   }
-  const reducePctSpecs = bypassReduce
-    ? specs.filter(e => (e.spec.pct ?? 0) < 0)
-    : (huotuPierce50
-      ? specs.map(e => (e.spec?.pct > 0 ? {...e, spec: {...e.spec, pct: e.spec.pct * 0.5}} : e))
-      : specs);
+  const reducePctSpecs = specs.length === 0
+    ? specs
+    : (bypassReduce
+      ? specs.filter(e => (e.spec.pct ?? 0) < 0)
+      : (huotuPierce50
+        ? specs.map(e => (e.spec?.pct > 0 ? {...e, spec: {...e.spec, pct: e.spec.pct * 0.5}} : e))
+        : specs));
   const softenMul = m => (huotuPierce50 && m < 1 ? 1 - (1 - m) * 0.5 : m);
   const effTraitMul = bypassReduce && traitMul < 1 ? 1 : softenMul(traitMul);
   const effHalveMul = bypassReduce && halveMul < 1 ? 1 : softenMul(halveMul);
@@ -546,18 +589,24 @@ export function runAttackDamagePipeline({
           }
         }
       }
-      if (amount > 0) {
-        const blockCtx = effectContext(state, log, damage, target, self, {
-          turnIndex: defTurnIndex,
-          move,
-          side: 1 - side,
-          movedFirst: defMovedFirst,
-          hasFirstPriority: firstMover === 1 - side,
-        });
+      if (amount > 0 && hasBattleRule(state, RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK)) {
+        let lazyBlockCtx = null;
         if (queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
           target, attacker: self, move, amount, channel: 'attack', state, crit: Boolean(strike.critHit),
           ignoreAttackImmune: Boolean(strike.ignoreAttackImmune),
-          canReflect: !suppressed, log, ctx: blockCtx,
+          canReflect: !suppressed, log,
+          get ctx() {
+            if (!lazyBlockCtx) {
+              lazyBlockCtx = effectContext(state, log, damage, target, self, {
+                turnIndex: defTurnIndex,
+                move,
+                side: 1 - side,
+                movedFirst: defMovedFirst,
+                hasFirstPriority: firstMover === 1 - side,
+              });
+            }
+            return lazyBlockCtx;
+          },
         })) {
           amount = 0;
           blocked = true;

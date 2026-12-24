@@ -18,13 +18,60 @@ export function legalActions(state,side){
   const moves=state.fighters[side].moves.filter(m=>m.pp>0).map(m=>m.id);
   return [...(moves.length?moves:[null]),item('hp'),item('pp')];
 }
+// Reusable Float64Array workspaces for solveMatrix (zero per-call TypedArray churn, 0 ULP diff).
+let _smCap = 0;
+let _smMatCap = 0;
+let _smRa = null;
+let _smRb = null;
+let _smSa = null;
+let _smSb = null;
+let _smA = null;
+let _smB = null;
+let _smVa = null;
+let _smVb = null;
+let _smMat = null;
+
+function ensureSolveMatrixWorkspaces(n, m) {
+  const dim = n > m ? n : m;
+  if (dim > _smCap) {
+    const cap = Math.max(16, dim);
+    _smCap = cap;
+    _smRa = new Float64Array(cap);
+    _smRb = new Float64Array(cap);
+    _smSa = new Float64Array(cap);
+    _smSb = new Float64Array(cap);
+    _smA = new Float64Array(cap);
+    _smB = new Float64Array(cap);
+    _smVa = new Float64Array(cap);
+    _smVb = new Float64Array(cap);
+  }
+  const cells = n * m;
+  if (cells > _smMatCap) {
+    _smMatCap = Math.max(64, cells);
+    _smMat = new Float64Array(_smMatCap);
+  }
+}
+
 // Average regret matching solves a simultaneous zero-sum matrix game approximately.
 export function solveMatrix(matrix,iterations=2500){
   if(!Number.isInteger(iterations)||iterations<1||iterations>100000)throw Error('策略求解次数无效');
   const n=matrix.length,m=matrix[0]?.length;
-  if(!n||!m||matrix.some(row=>row.length!==m||row.some(x=>!Number.isFinite(x))))throw Error('策略收益矩阵无效');
-  const ra=new Array(n).fill(0),rb=new Array(m).fill(0),sa=new Array(n).fill(0),sb=new Array(m).fill(0);
-  const a=new Array(n),b=new Array(m),va=new Array(n),vb=new Array(m);
+  if(!n||!m)throw Error('策略收益矩阵无效');
+  ensureSolveMatrixWorkspaces(n,m);
+  const mat=_smMat;
+  for(let i=0;i<n;i++){
+    const row=matrix[i];
+    if(!row||row.length!==m)throw Error('策略收益矩阵无效');
+    const rowOff=i*m;
+    for(let j=0;j<m;j++){
+      const x=row[j];
+      if(!Number.isFinite(x))throw Error('策略收益矩阵无效');
+      mat[rowOff+j]=x;
+    }
+  }
+  const ra=_smRa,rb=_smRb,sa=_smSa,sb=_smSb,a=_smA,b=_smB,va=_smVa,vb=_smVb;
+  for(let i=0;i<n;i++){ra[i]=0;sa[i]=0;}
+  for(let j=0;j<m;j++){rb[j]=0;sb[j]=0;}
   const invN=1/n,invM=1/m;
   for(let k=0;k<iterations;k++){
     let sumA=0,sumB=0;
@@ -34,22 +81,34 @@ export function solveMatrix(matrix,iterations=2500){
     if(sumB>0){for(let j=0;j<m;j++)b[j]/=sumB;}else{for(let j=0;j<m;j++)b[j]=invM;}
     let value=0;
     for(let i=0;i<n;i++){
-      const row=matrix[i];let s=0;
-      for(let j=0;j<m;j++)s+=row[j]*b[j];
+      const rowOff=i*m;let s=0;
+      for(let j=0;j<m;j++)s+=mat[rowOff+j]*b[j];
       va[i]=s;value+=a[i]*s;
     }
     for(let j=0;j<m;j++){
       let s=0;
-      for(let i=0;i<n;i++)s+=matrix[i][j]*a[i];
+      for(let i=0;i<n;i++)s+=mat[i*m+j]*a[i];
       vb[j]=s;
     }
     for(let i=0;i<n;i++){ra[i]+=va[i]-value;sa[i]+=a[i];}
     for(let j=0;j<m;j++){rb[j]+=value-vb[j];sb[j]+=b[j];}
   }
-  const polA=sa.map(x=>x/iterations),polB=sb.map(x=>x/iterations);
-  const lower=Math.min(...Array.from({length:m},(_,j)=>matrix.reduce((s,row,i)=>s+row[j]*polA[i],0)));
-  const upper=Math.max(...matrix.map(row=>row.reduce((s,x,j)=>s+x*polB[j],0)));
-  const value=matrix.reduce((s,row,i)=>s+polA[i]*row.reduce((v,x,j)=>v+x*polB[j],0),0);
+  const polA=new Array(n),polB=new Array(m);
+  for(let i=0;i<n;i++)polA[i]=sa[i]/iterations;
+  for(let j=0;j<m;j++)polB[j]=sb[j]/iterations;
+  let lower=Infinity;
+  for(let j=0;j<m;j++){
+    let s=0;
+    for(let i=0;i<n;i++)s+=mat[i*m+j]*polA[i];
+    if(s<lower)lower=s;
+  }
+  let upper=-Infinity,value=0;
+  for(let i=0;i<n;i++){
+    const rowOff=i*m;let rowDot=0;
+    for(let j=0;j<m;j++)rowDot+=mat[rowOff+j]*polB[j];
+    if(rowDot>upper)upper=rowDot;
+    value+=polA[i]*rowDot;
+  }
   return {a:polA,b:polB,value,lower,upper,gap:upper-lower};
 }
 function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;let t=value;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}

@@ -4,7 +4,7 @@ import {gemById, GEM_PP_KEEP} from '../equipment/gems.mjs';
 import {hasSubjugated} from '../statuses.mjs';
 import {createDamageResult} from '../damage-result.mjs';
 import {fighterSide as findFighterSide, effectiveMaxHpOf} from '../traits/spirit-helpers.mjs';
-import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, hasBattleRule, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent} from '../kernel/event-center.mjs';
 export {effectiveMaxHpOf};
 import {
@@ -39,6 +39,167 @@ export {
   clearStageSign,
   addStage,
 };
+
+const _opsDataIndexCache = new WeakMap();
+
+function getOpsDataIndexes(data) {
+  let idx = _opsDataIndexCache.get(data);
+  if (idx) return idx;
+  idx = {
+    movesRef: null, movesLen: -1, moveById: null,
+    typesRef: null, typesLen: -1, typeById: null,
+    relsRef: null, relsLen: -1, rel0Len: -1, relMap: null,
+    effCache: new Map(),
+  };
+  _opsDataIndexCache.set(data, idx);
+  return idx;
+}
+
+/** O(1) WeakMap-indexed move lookup for spirit/effect modules (avoids O(40k) `data.moves.find` scans). */
+export function fastGetMoveById(data, id) {
+  if (!data || id == null) return undefined;
+  const numId = Number(id);
+  const byMap = data.movesById;
+  if (byMap && typeof byMap.get === 'function') {
+    const hit = byMap.get(numId) ?? byMap.get(id);
+    if (hit !== undefined) return hit;
+  }
+  const arr = data.moves;
+  if (!arr) return undefined;
+  if (!Array.isArray(arr)) return arr[id] ?? arr[numId];
+  if (arr.length <= 32) {
+    for (let i = 0; i < arr.length; i++) {
+      const m = arr[i];
+      if (m && Number(m.ID) === numId) return m;
+    }
+    return undefined;
+  }
+  const idx = getOpsDataIndexes(data);
+  if (idx.movesRef !== arr || idx.movesLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) {
+      const m = arr[i];
+      if (m) map.set(Number(m.ID), m);
+    }
+    idx.movesRef = arr;
+    idx.movesLen = arr.length;
+    idx.moveById = map;
+  }
+  return idx.moveById.get(numId);
+}
+
+/** O(1) WeakMap-indexed type entry lookup on `data.types`. */
+export function fastGetTypeById(data, id) {
+  const arr = data?.types;
+  if (!Array.isArray(arr) || id == null) return undefined;
+  if (arr.length <= 16) {
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] && arr[i].id === id) return arr[i];
+    }
+    return undefined;
+  }
+  const idx = getOpsDataIndexes(data);
+  if (idx.typesRef !== arr || idx.typesLen !== arr.length) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) {
+      const t = arr[i];
+      if (t) map.set(t.id, t);
+    }
+    idx.typesRef = arr;
+    idx.typesLen = arr.length;
+    idx.typeById = map;
+    idx.effCache.clear();
+  }
+  return idx.typeById.get(id);
+}
+
+function combineTypeRelation(x, y) {
+  if (x === 2 && y === 2) return 4;
+  if (x === 0 || y === 0) return (x + y) / 4;
+  return (x + y) / 2;
+}
+
+/** O(1) cached type effectiveness lookup for spirit/effect modules (matches `engine.mjs:effectiveness`). */
+export function fastEffectiveness(attackType, defendType, data, ctx = null) {
+  if (attackType == null || defendType == null) return 1;
+  const types = data?.types;
+  const relations = data?.relations;
+  if (Array.isArray(types) && Array.isArray(relations)) {
+    try {
+      const cacheable = types.length > 16 && relations.length > 10 && Number.isInteger(attackType) && Number.isInteger(defendType);
+      if (cacheable) {
+        const idx = getOpsDataIndexes(data);
+        const r0Len = relations[0]?.Opponent?.length ?? 0;
+        const typesValid = idx.typesRef === types && idx.typesLen === types.length;
+        const relsValid = idx.relsRef === relations && idx.relsLen === relations.length && idx.rel0Len === r0Len;
+        const key = (attackType << 16) | defendType;
+        if (typesValid && relsValid) {
+          const cached = idx.effCache.get(key);
+          if (cached !== undefined) return cached;
+        }
+        const a = fastGetTypeById(data, attackType);
+        const b = fastGetTypeById(data, defendType);
+        if (a && b && (a.en?.length === 1 || a.en?.length === 2) && (b.en?.length === 1 || b.en?.length === 2)) {
+          if (!relsValid || !idx.relMap) {
+            const relMap = new Map();
+            for (let i = 0; i < relations.length; i++) {
+              const r = relations[i];
+              if (!r) continue;
+              const inner = new Map();
+              const opps = r.Opponent || [];
+              for (let j = 0; j < opps.length; j++) {
+                if (opps[j]) inner.set(opps[j].type, opps[j].multiple);
+              }
+              relMap.set(r.type, inner);
+            }
+            idx.relsRef = relations;
+            idx.relsLen = relations.length;
+            idx.rel0Len = r0Len;
+            idx.relMap = relMap;
+            idx.effCache.clear();
+          }
+          const relMap = idx.relMap;
+          const rel = (x, y) => {
+            const factor = relMap.get(x)?.get(y);
+            return Number.isFinite(factor) ? factor : 1;
+          };
+          let res;
+          if (a.en.length === 1 && b.en.length === 1) res = rel(a.en[0], b.en[0]);
+          else if (a.en.length === 1) res = combineTypeRelation(rel(a.en[0], b.en[0]), rel(a.en[0], b.en[1]));
+          else {
+            const against = (y) => combineTypeRelation(rel(a.en[0], y), rel(a.en[1], y));
+            res = b.en.length === 1 ? against(b.en[0]) : (against(b.en[0]) + against(b.en[1])) / 2;
+          }
+          idx.effCache.set(key, res);
+          return res;
+        }
+      } else {
+        const a = types.find((t) => t.id === attackType);
+        const b = types.find((t) => t.id === defendType);
+        if (a && b && (a.en?.length === 1 || a.en?.length === 2) && (b.en?.length === 1 || b.en?.length === 2)) {
+          const rel = (x, y) => {
+            const factor = relations.find((r) => r.type === x)?.Opponent?.find((o) => o.type === y)?.multiple;
+            return Number.isFinite(factor) ? factor : 1;
+          };
+          if (a.en.length === 1 && b.en.length === 1) return rel(a.en[0], b.en[0]);
+          if (a.en.length === 1) return combineTypeRelation(rel(a.en[0], b.en[0]), rel(a.en[0], b.en[1]));
+          const against = (y) => combineTypeRelation(rel(a.en[0], y), rel(a.en[1], y));
+          return b.en.length === 1 ? against(b.en[0]) : (against(b.en[0]) + against(b.en[1])) / 2;
+        }
+      }
+    } catch {
+      // fall through to ctx.effectiveness
+    }
+  }
+  if (typeof ctx?.effectiveness === 'function') {
+    try {
+      return ctx.effectiveness(attackType, defendType);
+    } catch {
+      return 1;
+    }
+  }
+  return 1;
+}
 
 export function healAmount(fighter, spec, dealt = 0, roundDmg = 0) {
   if (spec.full) return fighter.maxHp - fighter.hp;
@@ -309,9 +470,62 @@ export function applyOutgoingAmp(ctx, pct, opts = {}) {
  * True when bench fighters on `side` are protected from HP and PP reductions
  * (delegated to `RULE_CHANNELS.BENCH_PROTECT_TEAM`, e.g. 4500 武心婵 / 3711 圣光莫妮卡 5 层宁界).
  */
-export function isBenchProtected(state, side, { channel = 'both', benchFighter = null } = {}) {
+const BENCH_OPTS_HP = Object.freeze({ channel: 'hp', benchFighter: null });
+const BENCH_OPTS_PP = Object.freeze({ channel: 'pp', benchFighter: null });
+const BENCH_OPTS_BOTH = Object.freeze({ channel: 'both', benchFighter: null });
+
+export function isBenchProtected(state, side, opts = BENCH_OPTS_BOTH) {
   if (!state || side < 0 || side > 1) return false;
+  if (!hasBattleRule(state, RULE_CHANNELS.BENCH_PROTECT_TEAM)) return false;
+  const channel = opts?.channel ?? 'both';
+  const benchFighter = opts?.benchFighter ?? null;
   return queryRuleAny(RULE_CHANNELS.BENCH_PROTECT_TEAM, { state, side, channel, benchFighter });
+}
+
+function populateBenchSnapshot(state, snap) {
+  const teams = state.teams;
+  const anyRule = hasBattleRule(state, RULE_CHANNELS.BENCH_PROTECT_TEAM);
+  const trackPp = anyRule && (isBenchProtected(state, 0, BENCH_OPTS_PP) || isBenchProtected(state, 1, BENCH_OPTS_PP));
+  snap.trackPp = trackPp;
+  const active = state.active;
+  for (let s = 0; s < 2; s++) {
+    const act = active ? active[s] : undefined;
+    const team = teams[s];
+    const list = snap.sides[s];
+    let w = 0;
+    if (team) {
+      for (let k = 0; k < team.length; k++) {
+        if (k === act) continue;
+        const m = team[k];
+        let entry = list[w];
+        if (entry) {
+          entry.slot = k;
+          entry.fighter = m;
+          entry.hp = m.hp;
+        } else {
+          entry = { slot: k, fighter: m, hp: m.hp, pps: null };
+          list.push(entry);
+        }
+        if (trackPp) {
+          const moves = m.moves;
+          const mLen = moves ? moves.length : 0;
+          let pps = entry.pps;
+          if (!pps) {
+            pps = new Array(mLen);
+            entry.pps = pps;
+          } else {
+            pps.length = mLen;
+          }
+          for (let j = 0; j < mLen; j++) pps[j] = moves[j].pp;
+        } else if (entry.pps !== null) {
+          entry.pps = null;
+        }
+        w++;
+      }
+    }
+    list.length = w;
+  }
+  return snap;
 }
 
 /** Snapshot bench HP (all team battles, for SE 2532 offFieldDmgTaken) & move PP (when bench protection may apply). */
@@ -319,40 +533,32 @@ export function snapshotBenchResources(state) {
   if (!Array.isArray(state?.teams)) return null;
   const hasBench = (state.teams[0]?.length ?? 0) > 1 || (state.teams[1]?.length ?? 0) > 1;
   if (!hasBench) return null;
-  const trackPp = isBenchProtected(state, 0, { channel: 'pp' }) || isBenchProtected(state, 1, { channel: 'pp' });
-  const sides = [[], []];
-  for (let s = 0; s < 2; s++) {
-    const act = state.active?.[s];
-    const team = state.teams[s] || [];
-    for (let k = 0; k < team.length; k++) {
-      if (k === act) continue;
-      const m = team[k];
-      sides[s].push({
-        slot: k,
-        fighter: m,
-        hp: m.hp,
-        pps: trackPp ? (m.moves || []).map(sl => sl.pp) : null,
-      });
-    }
-  }
-  return { sides, trackPp };
+  return populateBenchSnapshot(state, { sides: [[], []], trackPp: false });
 }
 
-/** Restore any decreased HP or PP on protected bench slots, accumulate actual off-field HP loss into sideState[s].offFieldDmgTaken (SE 2532), and return a refreshed snapshot. */
+/** Restore any decreased HP or PP on protected bench slots, accumulate actual off-field HP loss into sideState[s].offFieldDmgTaken (SE 2532), and refresh snapshot in place. */
 export function syncBenchGuard(state, snap, log) {
-  if (snap && Array.isArray(state?.teams)) {
+  const teams = state?.teams;
+  const hasTeams = Array.isArray(teams);
+  if (snap && hasTeams) {
+    const active = state.active;
+    const snapTrackPp = snap.trackPp;
+    const anyRule = hasBattleRule(state, RULE_CHANNELS.BENCH_PROTECT_TEAM);
     for (let s = 0; s < 2; s++) {
-      const hpProtected = isBenchProtected(state, s, { channel: 'hp' });
-      const ppProtected = isBenchProtected(state, s, { channel: 'pp' });
-      const curAct = state.active?.[s];
+      const list = snap.sides[s];
+      if (!list.length) continue;
+      const hpProtected = anyRule && isBenchProtected(state, s, BENCH_OPTS_HP);
+      const ppProtected = anyRule && snapTrackPp && isBenchProtected(state, s, BENCH_OPTS_PP);
+      const curAct = active ? active[s] : undefined;
       let sideOffDmg = 0;
-      for (const entry of snap.sides[s]) {
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
         if (entry.slot === curAct) continue;
         const m = entry.fighter;
         let hpBlocked = false;
         let ppBlocked = false;
         if (m.hp < entry.hp) {
-          if (hpProtected || isBenchProtected(state, s, { channel: 'hp', benchFighter: m })) {
+          if (hpProtected || (anyRule && isBenchProtected(state, s, { channel: 'hp', benchFighter: m }))) {
             m.hp = entry.hp;
             hpBlocked = true;
           } else {
@@ -360,10 +566,15 @@ export function syncBenchGuard(state, snap, log) {
           }
         }
         if (ppProtected && entry.pps) {
-          for (let j = 0; j < entry.pps.length; j++) {
-            if (m.moves?.[j] && m.moves[j].pp < entry.pps[j]) {
-              m.moves[j].pp = entry.pps[j];
-              ppBlocked = true;
+          const pps = entry.pps;
+          const moves = m.moves;
+          if (moves) {
+            for (let j = 0; j < pps.length; j++) {
+              const sl = moves[j];
+              if (sl && sl.pp < pps[j]) {
+                sl.pp = pps[j];
+                ppBlocked = true;
+              }
             }
           }
         }
@@ -378,6 +589,10 @@ export function syncBenchGuard(state, snap, log) {
         state.sideState[s].offFieldDmgTaken = (state.sideState[s].offFieldDmgTaken ?? 0) + sideOffDmg;
       }
     }
+    if ((teams[0]?.length ?? 0) > 1 || (teams[1]?.length ?? 0) > 1) {
+      return populateBenchSnapshot(state, snap);
+    }
+    return null;
   }
   return snapshotBenchResources(state);
 }

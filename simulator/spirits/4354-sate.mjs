@@ -36,7 +36,7 @@ import {
   getFoe,
   getRound,
 } from '../kernel/index.mjs';
-import { applyChanneledDamage, applyOutgoingAmp } from '../effects/ops.mjs';
+import { applyChanneledDamage, applyOutgoingAmp, fastEffectiveness, fastGetMoveById } from '../effects/ops.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
 import { hasImmunePink, hasImmuneReflectPink } from '../effects/spec-op-handlers.mjs';
 import { clearStatuses, engineStatusFromClient } from '../statuses.mjs';
@@ -55,40 +55,8 @@ const SATE_STAY_KEYS = [
 const eng = (idx) => engineStatusFromClient(idx);
 const hasAbnormal = (f) => (f?.statuses?.length ?? 0) > 0;
 
-function combineRelation(x, y) {
-  if (x === 2 && y === 2) return 4;
-  if (x === 0 || y === 0) return (x + y) / 4;
-  return (x + y) / 2;
-}
-
 function calcEffectiveness(attackType, defendType, data, ctx = null) {
-  if (attackType == null || defendType == null) return 1;
-  if (data?.types && data?.relations) {
-    try {
-      const a = data.types.find((t) => t.id === attackType);
-      const b = data.types.find((t) => t.id === defendType);
-      if (a && b && (a.en?.length === 1 || a.en?.length === 2) && (b.en?.length === 1 || b.en?.length === 2)) {
-        const rel = (x, y) => {
-          const factor = data.relations.find((r) => r.type === x)?.Opponent?.find((o) => o.type === y)?.multiple;
-          return Number.isFinite(factor) ? factor : 1;
-        };
-        if (a.en.length === 1 && b.en.length === 1) return rel(a.en[0], b.en[0]);
-        if (a.en.length === 1) return combineRelation(rel(a.en[0], b.en[0]), rel(a.en[0], b.en[1]));
-        const against = (y) => combineRelation(rel(a.en[0], y), rel(a.en[1], y));
-        return b.en.length === 1 ? against(b.en[0]) : (against(b.en[0]) + against(b.en[1])) / 2;
-      }
-    } catch {
-      // fall through to ctx.effectiveness
-    }
-  }
-  if (ctx?.effectiveness) {
-    try {
-      return ctx.effectiveness(attackType, defendType);
-    } catch {
-      return 1;
-    }
-  }
-  return 1;
+  return fastEffectiveness(attackType, defendType, data, ctx);
 }
 
 function findFifthMove(fighter, data) {
@@ -98,8 +66,8 @@ function findFifthMove(fighter, data) {
   const fifthSlot = moves.find((sl) => sl?.fifth) ?? moves[4] ?? null;
   if (!fifthSlot) return null;
   if (fifthSlot.move) return fifthSlot.move;
-  if (fifthSlot.id != null && Array.isArray(data?.moves)) {
-    return data.moves.find((m) => m.ID === fifthSlot.id) ?? null;
+  if (fifthSlot.id != null && data?.moves) {
+    return fastGetMoveById(data, fifthSlot.id) ?? null;
   }
   return null;
 }

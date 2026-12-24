@@ -331,6 +331,22 @@ export const dihuangzhirong4950 = defineSpirit({
       priority: 20,
       fn: ({ attacker, state }) => isPvpBattle(state) && hasDihuangSoul(attacker) && !isSubDead(attacker),
     },
+    // Observed-replay probe: 4950 两命（红伤+粉伤/吸取合计致死主位，副位即时接管并回满血 maxHp）
+    [RULE_CHANNELS.OBSERVED_LETHAL_PROBE]: {
+      priority: 20,
+      fn: ({ target, dealt, targetHpBefore, targetHpAfter }) => {
+        if (target?.monsterId !== DIHUANG_ID) return false;
+        if (isSubDead(target)) return false;
+        return (
+          dealt > 0
+          && targetHpBefore > 0
+          && (target.shield ?? 0) < dealt
+          && dealt >= Math.floor(targetHpBefore * 0.5)
+          && targetHpAfter != null
+          && targetHpAfter >= target.maxHp
+        );
+      },
+    },
   },
 
   events: {

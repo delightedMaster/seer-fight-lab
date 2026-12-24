@@ -119,6 +119,7 @@ export const shengguangLingshen3311 = defineSpirit({
   families: ['meta-lingshen-638'],
   assumptions: [LINGSHEN_638_ASSUMPTION],
   compilerPriority: 200,
+  meta: { onKoRebirthOnly: true },
 
   // 注意：counter:shentu / counter:shentuMax / once:lingshenRebirth 均需跨切换保留，不入 state.stay
   state: {},
