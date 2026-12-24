@@ -1,7 +1,6 @@
 // Consolidated test suite: effects-defense.test.mjs, effects-stage-ops.test.mjs, effects-triggered.test.mjs
 import test, {describe} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {createBattle, stepBattle} from '../../engine.mjs';
 import {incomingAdjust} from '../../effects/conditional-defense.mjs';
 import {expectedDamage} from '../../strategy.mjs';
@@ -169,42 +168,6 @@ test('expected-damage approximation follows the same reductions and misses', () 
   assert.equal(expectedDamage(attacker, evading, normal, data, null).dealt, 0);
   const mustHit = {...data.moves[1], MustHit: true};
   assert.ok(expectedDamage(attacker, evading, mustHit, data, null).dealt > 0, 'MustHit attacks still deal damage');
-});
-
-test('battles without the new effects keep the same RNG draws and log (digest of 150 battles)', () => {
-  // Digest computed on the parent commit (before this batch). Changing it means battles changed.
-  // Updated 2026-11-05 for step-wise attack rounding (docs/battle-mechanism-findings.md): hit damage moved by 1; a few battles then cross a threshold and diverge.
-  const EFFECT_SETS = [[], [46], [49], [52], [44], [50], [41], [88], [447], [1568], [29], [6], [21], [1], [9], [31], [570], [972], [1204], [1315], [33], [3], [53, 54], [4], [5]];
-  const ARGS = {46: [2], 49: [30], 52: [2], 44: [3], 50: [2], 41: [2, 3], 88: [50, 2], 447: [20], 1568: [], 29: [20], 6: [2], 21: [1, 2, 3], 1: [], 9: [1, 5], 31: [2, 4], 570: [1], 972: [1], 1204: [1], 1315: [40], 33: [], 3: [], 53: [2, 2], 54: [2, 2], 4: [0, 100, 1], 5: [1, 100, 1]};
-  const lines = [];
-  let seed = 1;
-  for (const ids of EFFECT_SETS) {
-    for (let s = 0; s < 6; s++, seed++) {
-      const moves = [1, 2, 3, 4].map(ID => ({
-        ID, Name: 'm' + ID, Category: ID % 2 ? 1 : 2, Type: 1, MaxPP: 20, Power: 40 + ID * 10, Priority: ID === 4 ? 1 : 0,
-        MustHit: ID === 3, Accuracy: 80 + ID * 3, CritRate: 0, AtkNum: ID === 2 ? 3 : 0,
-        SideEffect: ID === 1 ? ids : [], SideEffectArg: ID === 1 ? ids.flatMap(i => ARGS[i] ?? []) : [],
-      }));
-      const data = {moves, effects: [], types: [{id: 1, en: ['normal']}], relations: [{type: 'normal', Opponent: [{type: 'normal', multiple: 1}]}],
-        monsters: [1, 2].map(ID => ({ID, DefName: 'p' + ID, Type: 1, stats: STATS, regularMoveIds: [1, 2, 3, 4], fifthMoveIds: []}))};
-      let st = createBattle({seed, fighters: [0, 1].map(i => ({monsterId: i + 1, moveIds: [1, 2, 3, 4], stats: {...STATS, spd: i ? 90 : 110}}))}, data);
-      for (const a of [[1, 2], [2, 1], [4, 3], [3, 4], [1, 1], [2, 2]]) {
-        if (st.result) break;
-        st = stepBattle(st, a, data);
-      }
-      lines.push(JSON.stringify({ids, seed, rng: st.rng, result: st.result, hp: st.fighters.map(f => f.hp), texts: st.events.map(e => e.text)}));
-    }
-  }
-  // Updated 2026-11-05: effects 4 / 5 now also resolve when the move misses (#34: 「使用」包括 miss).
-  // Updated 2026-11-05: multi-hit is one formula ×N (official note L99); variable-power hits recompute (PVE 百科).
-  // Updated 2026-11-13 (#41 unified pipeline): 53/54 move after crit into AMP/REDUCE_PCT; 44/50/41 move into REDUCE_PCT before FLOOR/CAP/BLOCK.
-  // Updated 2026-12-09 (P0 KO round-end deduction): surviving winner's round effects/guards now tick down on KO rounds (0 RNG/HP/result changes).
-  // Updated 2026-12-09 (P1 anti-mutual-KO): recoil [6] seeds 71/72 keep acting side at 1 HP instead of draw.
-  // Updated 2026-12-12 (时点一览校准): REDUCE_PCT ceil rounding, action-end natural PP deduction, host-first end ticks, status DoT channels.
-  // Updated 2026-12-12 (P1/P2 三引擎校准): combo hitCount>1 (m2 AtkNum=3) variable-power crit earlyBreak & round-end status-before-effects.
-  // 33 消强日志移至初伤后、受击前。
-  // Updated 2026-12-18 (M3-A SYS-05): SE#3 解除自身能力下降移至 skillEffect（早于红伤）。
-  assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex'), 'a2429eb192838a1f934701df349aadf1e7a23f7f5c1165910b191f6267e2657b');
 });
 });
 

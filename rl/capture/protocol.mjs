@@ -732,7 +732,10 @@ export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAll
       }
     }
     if (validSkills(snap.skills).length) {
-      syncMovesFromServer(fighter, snap.skills, monsterById, {revealAllMoves, lockedSkills: snap.locked_skills});
+      const effectiveLocked = Array.isArray(snap.locked_skills)
+        ? snap.locked_skills
+        : (revealAllMoves ? [0, 0, 0, 0, 0] : null);
+      syncMovesFromServer(fighter, snap.skills, monsterById, {revealAllMoves, lockedSkills: effectiveLocked});
     } else if (revealAllMoves && Array.isArray(snap.locked_skills)) {
       applyServerLockedSkills(fighter, snap.locked_skills);
     }

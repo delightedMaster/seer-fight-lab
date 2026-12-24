@@ -261,6 +261,22 @@ export const wuxinchan4500 = defineSpirit({
         return mul;
       },
     },
+
+    // SE#1994 动态三色龙鳞先制修正（实机 4/4 场证实失去全部三色鳞进入白鳞后不再享 +1 先制）
+    [RULE_CHANNELS.PRIORITY_DELTA]: {
+      priority: 10,
+      fn: ({ fighter, state }) => {
+        if (!isPvpBattle(state) || fighter?.monsterId !== 4500 || !fighter.effects?.length) return 0;
+        const countTri = getScales(fighter).countTri;
+        let delta = 0;
+        for (const e of fighter.effects) {
+          if (e?.id === 1994 && !e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === 'priority' && e.spec.perTriScale != null) {
+            delta += countTri * e.spec.perTriScale - e.spec.a;
+          }
+        }
+        return delta;
+      },
+    },
   },
 
   specOps: {
@@ -410,6 +426,14 @@ export const wuxinchan4500 = defineSpirit({
         ctx.log?.(`${self.name} 三色龙鳞全部消失，获得 3 回合白色龙鳞并解封第五技能！`);
         acted = true;
       }
+      if (self.effects?.length) {
+        const curTri = getScales(self).countTri;
+        for (const e of self.effects) {
+          if (e?.id === 1994 && e.spec?.op === 'priority' && e.spec.perTriScale != null) {
+            e.spec.a = curTri * e.spec.perTriScale;
+          }
+        }
+      }
       return acted;
     },
   },
@@ -542,7 +566,7 @@ export const wuxinchan4500 = defineSpirit({
         const sc = getScales(c.self);
         let acted = false;
         if (sc.countTri > 0) {
-          h.delayedAura(c, 1994, a[0], { op: 'priority', a: sc.countTri * a[1] }, c.self);
+          h.delayedAura(c, 1994, a[0], { op: 'priority', a: sc.countTri * a[1], perTriScale: a[1] }, c.self);
           acted = true;
         }
         if (sc.white) {

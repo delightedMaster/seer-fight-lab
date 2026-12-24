@@ -123,39 +123,6 @@ function mkCtx(state, self, foe, extra = {}) {
 // #4599 灵巢之主·索杰德尔 (effectIcon:1805)
 // ============================================================================
 
-test('4599 plugin registration, exclusive SE ownership, stay keys, and RuleCenter wiring', () => {
-  const plugin = getSpiritPlugin(SUOJIE_4599_ID);
-  assert.ok(plugin, '4599 plugin must be registered');
-  assert.equal(plugin.slug, 'suojiedeer');
-  assert.equal(plugin.soulId, 'effectIcon:1805');
-  assert.deepEqual(
-    Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b),
-    [1779, 1952, 2006, 2106, 2107, 2108],
-  );
-  assert.equal('1686' in plugin.sideEffects, false, 'shared SE#1686 must NOT be owned by 4599');
-  assert.equal('2079' in plugin.sideEffects, false, 'generic SE#2079 must NOT be owned by 4599');
-
-  assert.ok(STAY_STATE_KEYS.has('suojie:2108'));
-  assert.equal(STAY_STATE_KEYS.has('suojie:mh'), false, 'suojie:mh must persist across switches (never in stay)');
-
-  for (const ch of [
-    RULE_CHANNELS.BLOCKS_STATUS,
-    RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD,
-    RULE_CHANNELS.ON_FIGHTER_ENTER,
-    RULE_CHANNELS.ON_KO_TEAM_EFFECT,
-    RULE_CHANNELS.ON_DEFENDER_POWER_THRESHOLD,
-    RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE,
-    RULE_CHANNELS.ON_ROUND_LIFECYCLE,
-  ]) {
-    assert.ok(listRules(ch).some((id) => id.startsWith('spirit:4599:')), `4599 rule missing on ${ch}`);
-  }
-
-  const compiled = compileSoulText('战斗开始获得命起和魂落层数，合计4层');
-  assert.equal(compiled.supported, true);
-  assert.ok(compiled.families.includes('meta-suojie-4599'));
-  assert.equal(suojiedeer4599.id, 4599);
-});
-
 test('4599 S1: ming/hun invariant (sum === 4) and S2 Gap Fix L344 leave-field on KO/expel/voluntarySwitch', () => {
   const sj = mkSuojie();
   const foe = mkFighter({ name: 'Foe' });

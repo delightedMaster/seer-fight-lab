@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "node simulator/server.mjs",
-    "test": "node --test \"simulator/tests/**/*.test.mjs\" rl/bridge.test.mjs",
+    "test": "node --test \"simulator/tests/**/*.test.mjs\" \"rl/*.test.mjs\"",
     "bench": "node simulator/bench-strategy.mjs",
     "audit": "node simulator/audit-coverage.mjs",
     "audit:meta": "node simulator/audit-meta.mjs",
     "audit:static": "node simulator/audit-static.mjs",
     "audit:live": "node simulator/audit-live.mjs",
-    "test:unit": "node --test \"simulator/tests/core/{battle-mechanics,builds-moves,damage-pipeline,damage-result-and-lifecycle,engine-team,equipment-cultivation,kernel-rules-events,p0-fixes,p1-teacher-audit,p1-timing-gems,spirit-plugin-kernel,strategy}.test.mjs\" \"simulator/tests/effects/*.test.mjs\" \"simulator/tests/souls/*.test.mjs\" \"simulator/tests/meta/*.test.mjs\" rl/bridge.test.mjs",
+    "test:unit": "node --test \"simulator/tests/core/{battle-mechanics,builds-moves,damage-pipeline,damage-result-and-lifecycle,engine,engine-team,equipment-cultivation,kernel-rules-events,m3a-primitives-guardrails,p0-fixes,p1-teacher-audit,p1-timing-gems,spirit-plugin-kernel,strategy,worldline}.test.mjs\" \"simulator/tests/effects/*.test.mjs\" \"simulator/tests/souls/*.test.mjs\" \"simulator/tests/meta/*.test.mjs\" \"rl/*.test.mjs\"",
     "audit:souls": "node simulator/audit-souls.mjs",
     "build:moveset-guide": "node simulator/build-moveset-guide.mjs"
   }

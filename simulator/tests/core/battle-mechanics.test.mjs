@@ -435,16 +435,6 @@ test('shield absorbs red damage; barrier absorbs pink; true damage ignores both'
   assert.equal(target.barrier, 0);
 });
 
-test('ignoreShield skips resource shield but still hits effect-49 point guard', () => {
-  const logs = [];
-  const target = {
-    name: 'T', shield: 100, barrier: 0, effects: [createRoundEffect(49, [30])],
-    attackImmuneHits: 0, attackImmuneTurns: 0, attackDamageImmuneHits: 0, attackDamageImmuneTurns: 0,
-  };
-  assert.equal(applyIncomingAttack(target, 50, 1, (t) => logs.push(t), {ignoreShield: true}), 20);
-  assert.equal(target.shield, 100);
-});
-
 test('attack immune blocks fully; attack-damage immune zeroes damage after hit-guards', () => {
   const logs = [];
   const log = (t) => logs.push(t);

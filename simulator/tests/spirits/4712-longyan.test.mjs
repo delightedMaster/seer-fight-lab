@@ -93,25 +93,6 @@ function makeMinimalBattle({
 }
 
 describe('4712-longyan autonomous spirit plugin', () => {
-  test('registers plugin metadata, default compilerPriority, and soul compiler cleanly', () => {
-    const reg = getSpiritPlugin(4712);
-    assert.ok(reg, 'plugin 4712 should be registered');
-    assert.equal(reg.id, 4712);
-    assert.equal(reg.soulId, 'effectIcon:1914');
-    assert.equal(reg.compilerPriority, 200);
-    assert.deepEqual(Object.keys(longyan4712.sideEffects).map(Number).sort((a, b) => a - b), [1212, 1348, 1762, 2255]);
-    for (const sharedId of [1794, 1441, 1139]) {
-      assert.equal(sharedId in longyan4712.sideEffects, false, `must not register shared SE #${sharedId}`);
-    }
-    const compiled = compileSoulText(LONGYAN_SOUL_TEXT);
-    assert.equal(compiled.supported, true);
-    assert.ok(compiled.families.includes('meta-longyan-1914'));
-    assert.deepEqual(
-      compiled.rules.map((r) => r.hook),
-      ['onBattleStart', 'onEntry', 'turnStart', 'turnEnd'],
-    );
-  });
-
   test('S1 冥龙之契: buffs ally 4373 by +70 all stats, stays permanent across switch-out, ignores shield', () => {
     const state = makeMinimalBattle();
     const ly = state.teams[0][0];

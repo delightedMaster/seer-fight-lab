@@ -361,6 +361,7 @@ export function createObservedEngine(deps) {
       if (options.hp != null) incoming.hp = Math.max(0, Math.min(incoming.maxHp, Number(options.hp)));
       applySideEntryHandoffs(state, side, noopLog);
       syncTeamCounts(state);
+      runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'sync', state });
       if (incoming.hp > 0) {
         runEntry(state, [side], state.round ?? 0, [], {
           observed: true,
@@ -458,10 +459,13 @@ export function createObservedEngine(deps) {
     try {
     const makeObsCtx = (holder, other, extra) =>
       makeObservedContext(state, holder, other, { ...(extra || {}), observedEndSnapshots: evidenceEndSnaps }, data);
+    const roundLifecycleBag = {};
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'preRoundSnap', state, fs, log: noopLog });
     beginRoundAuras(fs, state.round, fighter => {
       const sIdx = fs.indexOf(fighter);
       return makeObservedContext(state, fighter, fs[1 - sIdx], { side: sIdx, observedEndSnapshots: endSnaps }, data);
     });
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'preRound', state, bag: roundLifecycleBag, log: noopLog });
     const preTurnHp = [fs[0]?.hp ?? 0, fs[1]?.hp ?? 0];
     const postSkillSwitches = observedTurn.postSkillSwitches || [];
     const itemSides = new Set(observedTurn.itemSides || []);
@@ -509,7 +513,21 @@ export function createObservedEngine(deps) {
       queryRuleSum(RULE_CHANNELS.PRIORITY_DELTA, { fighter: fs[s], foe: fs[1 - s], move: mv, state, approx: false, consumeNext: true });
     }
 
+    // Apply authoritative pre-skill item HP heals (e.g. 4762 湮灭之主·咤克斯 using HP item to reach full HP before foe skill)
+    const itemHpAfter = Array.isArray(observedTurn.itemHpAfter) ? observedTurn.itemHpAfter : null;
+    if (itemHpAfter) {
+      for (let s = 0; s < 2; s++) {
+        const ihp = itemHpAfter[s];
+        if (ihp != null && Number.isFinite(Number(ihp)) && fs[s] && fs[s].hp > 0) {
+          fs[s].hp = Math.max(1, Math.min(fs[s].maxHp, Number(ihp)));
+          preRoundHp[s] = fs[s].hp;
+        }
+      }
+    }
+
     // 3) Chronological skill actions
+    const prevInBattlePhase = state.inBattlePhase;
+    state.inBattlePhase = true;
     for (let ai = 0; ai < skills.length; ai++) {
       currentActionIdx = ai;
       const act = skills[ai];
@@ -520,6 +538,10 @@ export function createObservedEngine(deps) {
       if (!self || !target || !act.moveId) continue;
       const move = getMoveById(data, Number(act.moveId));
       if (!move) continue;
+      // Record that this fighter used a skill this round (mirrors engine.mjs:3001; prevents
+      // unused-skill hooks such as 4661 无为 / 4762 战阶末护盾回血 from firing falsely).
+      self._usedSkillRound = state.round;
+      self._lastUsedMoveId = move.ID;
       const cat = Number(move.Category ?? 0);
       const movedFirst = ai === 0;
       const dealt = Number(act.damage ?? 0);
@@ -636,7 +658,7 @@ export function createObservedEngine(deps) {
       // Detect observed lethal hit survived (triggers two-life / endure / rebirth souls;
       // executed AFTER afterAttack to match Seer's "命中效果 -> 伤害结算 -> 死亡复活即时双消" timing)
       const targetHpBefore = target.hp;
-      const effTargetHpBefore = preRoundHp[foeIdx] > 0 ? Math.min(targetHpBefore, preRoundHp[foeIdx]) : targetHpBefore;
+      const effTargetHpBefore = targetHpBefore;
       const targetHpAfter = act.targetHpAfter != null ? Number(act.targetHpAfter) : null;
       const endFoeHp = evidenceEndSnaps?.[foeIdx]?.hp;
       const preSelfStages = self.stages ? { ...self.stages } : {};
@@ -675,11 +697,33 @@ export function createObservedEngine(deps) {
         dealt >= Math.floor(effTargetHpBefore * 0.5) &&
         targetHpAfter != null &&
         targetHpAfter >= target.maxHp;
-      const survivedLethal = survivedRedLethal || survived3586PinkLethal || survived4950PinkLethal;
+      // 4586 空元行者受红伤+粉伤合计致死触发「空元之渎」（如 match_20261212_211154_07 T6 中 4354:38348
+      // 造成 933 伤后 maxHp 1100→900，须在 4586 后手行动前清空空妄诗章以免 SE#2092 误翻倍）
+      const endFoeMaxHp = evidenceEndSnaps?.[foeIdx]?.maxHp;
+      const survived4586PinkLethal =
+        !survivedRedLethal &&
+        target.monsterId === 4586 &&
+        !target.traitState?.kongyuanBlasphemy &&
+        dealt > 0 &&
+        effTargetHpBefore > 0 &&
+        dealt >= Math.floor(effTargetHpBefore * 0.5) &&
+        target.maxHp > 0 &&
+        endFoeMaxHp != null &&
+        Number(endFoeMaxHp) > 0 &&
+        target.maxHp - Number(endFoeMaxHp) >= 190;
+      const survivedLethal = survivedRedLethal || survived3586PinkLethal || survived4950PinkLethal || survived4586PinkLethal;
       if (targetHpAfter != null) {
         target.hp = Math.max(0, Math.min(target.maxHp, targetHpAfter));
       } else if (dealt >= targetHpBefore && (endFoeHp ?? 1) <= 0) {
         target.hp = 0;
+      }
+
+      if (cat === 1 || cat === 2) {
+        if (target.lastAttackTakenRound !== state.round) {
+          target.previousAttackStat = target.lastAttackTakenRound === state.round - 1 ? target.lastAttackStat : null;
+        }
+        target.lastAttackStat = cat;
+        target.lastAttackTakenRound = state.round;
       }
 
       // Track 混元天尊 (3788) 辛 HP depletion (observed damage is the 40% reaching Hunyuan -> Xin absorbed 60% = 1.5x)
@@ -877,7 +921,8 @@ export function createObservedEngine(deps) {
           emit('afterHit', received, target.traits);
         }
       }
-      if (targetHpBefore > 0 && target.hp <= 0 && !survivedLethal && target.traits?.length) {
+      const pureRebirthKo = target.monsterId === 3586 || target.monsterId === 3311;
+      if (targetHpBefore > 0 && target.hp <= 0 && !survivedLethal && !(targetHpAfter === 0 && pureRebirthKo) && target.traits?.length) {
         emit('onKo', makeObservedContext(state, target, self, { side: foeIdx }, data), target.traits);
         if (targetHpAfter === 0) target.hp = 0;
       }
@@ -893,6 +938,9 @@ export function createObservedEngine(deps) {
       if (survivedLethal && !lethalTriggered[foeIdx]) {
         lethalTriggered[foeIdx] = true;
         triggerObservedLethalSurvive(state, target, self, data, evidenceEndSnaps?.[foeIdx] ?? null);
+        if (survived4586PinkLethal && targetHpAfter != null && targetHpAfter > 1) {
+          target.hp = Math.min(target.maxHp, targetHpAfter);
+        }
       }
       runAttackerAfterSkillTraitsPhase({ self, target, move, state, actx, attackResolved: cat === 1 || cat === 2 });
       runActionEndHooksPhase({ self, actx, data, getMoveById });
@@ -911,7 +959,11 @@ export function createObservedEngine(deps) {
       if (act.attackerHpAfter != null) {
         const ahp = Math.max(0, Math.min(self.maxHp, Number(act.attackerHpAfter)));
         lastObservedHp[sIdx] = ahp;
-        if (ahp > 0) self.hp = ahp;
+        // Seer 2505 `attacker_hp` on the first action often reflects end-of-turn HP (after the
+        // second actor's hit). Defer lowering `self.hp` if a later opponent skill targets `sIdx`
+        // so `survivedRedLethal` compares `dealt` against true pre-hit HP rather than post-turn HP.
+        const laterOppSkill = skills.slice(ai + 1).some(sk => sk.side !== sIdx && !sk.failed);
+        if (ahp > 0 && (!laterOppSkill || ahp >= self.hp)) self.hp = ahp;
       }
       if (targetHpAfter != null) {
         lastObservedHp[foeIdx] = Math.max(0, Math.min(target.maxHp, targetHpAfter));
@@ -951,6 +1003,7 @@ export function createObservedEngine(deps) {
     for (let s = 0; s < 2; s++) {
       if (lastObservedHp[s] === 0 && fs[s]) fs[s].hp = 0;
     }
+    state.inBattlePhase = prevInBattlePhase;
 
     currentActionIdx = -1;
     // 4) Fallback lethal-survive check for non-skill (pink/DoT) endure/rebirth observed in endSnapshots
@@ -989,6 +1042,7 @@ export function createObservedEngine(deps) {
         emit('battlePhaseEnd', makeObsCtx(f, fs[1 - s], { side: s }), f.traits);
       }
     }
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'battlePhaseEnd', state, fs, endOrder: fs, log: noopLog });
     for (let s = 0; s < 2; s++) {
       const f = fs[s];
       if (!f || f.hp <= 0) continue;
@@ -1024,6 +1078,7 @@ export function createObservedEngine(deps) {
       const ss = state.sideState?.[s];
       if (ss?.foeNoDmgStatusTurns > 0 && ss.foeNoDmgStatusTurns <= foeNoDmgPreRound[s]) ss.foeNoDmgStatusTurns -= 1;
     }
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'postRound', state, fs, firstOrder, endOrder: fs, bag: roundLifecycleBag, log: noopLog });
     runRoundTickTraitHooksPhase({ hook: 'roundEndBeforeTick', order: fs, fs, state, makeCtx: makeObsCtx });
     // Guard status duration conversion ticks against live snapshot turn-count offsets and item cures:
     // when evidence snapshots are available, only let an `onEnd` conversion (ice->frostbite, infect->poison,
@@ -1063,6 +1118,7 @@ export function createObservedEngine(deps) {
     tickRoundEffects(fs, noopLog);
     tickGuardTimers(fs, noopLog);
     runRoundTickTraitHooksPhase({ hook: 'roundEndAfterTick', order: fs, fs, state, makeCtx: makeObsCtx });
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'postTick', state, fs, endOrder: fs, log: noopLog });
     tickUncertainties(state);
     syncShenhunStatusFlags(state);
     resolvePendingNotKoStatDrops(state, fs, fs, makeObsCtx, noopLog);
@@ -1072,6 +1128,7 @@ export function createObservedEngine(deps) {
         resolvePendingUnbeatenSkillEffects(fs[s], fs[1 - s], makeObsCtx(fs[s], fs[1 - s], { side: s }));
       }
     }
+    runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'postPending', state, fs, round: state.round, log: noopLog });
     clearPendingEffects(fs);
     emitPhase?.('afterRoundTick');
     // Keep authoritative end-of-turn stages/HP if snapshots were supplied (live hydration mode).
@@ -1119,6 +1176,7 @@ export function createObservedEngine(deps) {
     turnPlans.delete(state);
     return state;
     } finally {
+      state.inBattlePhase = false;
       setStatusAttemptObserver(null);
     }
   }

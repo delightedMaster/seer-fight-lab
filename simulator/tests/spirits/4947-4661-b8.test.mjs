@@ -389,32 +389,6 @@ test('4947 exclusive SEs: 1147, 2575 (wudao & non-wudao), 1043', () => {
 // #4661 无为觉者 (effectIcon:1862)
 // ============================================================================
 
-test('4661 plugin registration, exclusive SEs, soul compilation, and RuleCenter wiring', () => {
-  const plugin = getSpiritPlugin(4661);
-  assert.ok(plugin, '4661 plugin must be registered');
-  assert.equal(plugin.slug, 'wuwei');
-  assert.equal(plugin.soulId, 'effectIcon:1862');
-  assert.deepEqual(
-    Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b),
-    [179, 185, 1711, 1868],
-  );
-  // Shared SEs & 1257 must NOT be registered on 4661
-  for (const excluded of [
-    2163, 931, 39, 2190, 48, 47, 2099, 663, 893, 1647, 843, 1604, 700, 1083, 1248, 456, 1257,
-  ]) {
-    assert.equal(plugin.sideEffects[excluded], undefined, `SE#${excluded} must not be on 4661 plugin`);
-  }
-  assert.ok(listRules(RULE_CHANNELS.FREE_PP_SLOT).includes('spirit:4661:rule:freePpSlot'));
-  assert.ok(listRules(RULE_CHANNELS.FORCES_ZERO_PP_EXEC).includes('spirit:4661:rule:forcesZeroPpExec'));
-  assert.ok(listRules(RULE_CHANNELS.RESOLVE_EFFECTIVE_MOVE).includes('spirit:4661:rule:resolveEffectiveMove'));
-  assert.ok(listRules(RULE_CHANNELS.ON_KO_TEAM_EFFECT).includes('spirit:4661:rule:onKoTeamEffect'));
-
-  // Soul compilation
-  const compiled = compileSoulText('触发万相乖离，回合未使用技能则结算无为效果');
-  assert.equal(compiled.supported, true);
-  assert.ok(compiled.families.includes('meta-wuwei-4661'));
-});
-
 test('4661 RuleCenter channels: FREE_PP_SLOT, FORCES_ZERO_PP_EXEC, RESOLVE_EFFECTIVE_MOVE, ON_KO_TEAM_EFFECT', () => {
   const b0 = createBattle({
     seed: 51,

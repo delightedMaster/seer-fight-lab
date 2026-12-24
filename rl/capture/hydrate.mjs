@@ -147,6 +147,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
   const postSkillSwitches = [];
   const skills = [];
   const itemSides = [];
+  const itemHpAfter = [null, null];
   const switchSeenSides = new Set();
   for (const a of turnRec.actions || []) {
     const sIdx = a.side === 'enemy' ? 1 : 0;
@@ -179,6 +180,9 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       }
     } else if (a.action_type === 'item') {
       if (!itemSides.includes(sIdx)) itemSides.push(sIdx);
+      if (a.hp != null && Number.isFinite(Number(a.hp))) {
+        itemHpAfter[sIdx] = Number(a.hp);
+      }
     } else if (a.action_type === 'skill' || (!a.action_type && Number(a.skill_id ?? 0) > 0)) {
       const sid = Number(a.skill_id ?? 0);
       if (sid > 0) {
@@ -274,6 +278,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
     switches,
     postSkillSwitches,
     itemSides,
+    itemHpAfter,
     skills,
     endSnapshots,
     lockedBenchSlots,
@@ -287,19 +292,11 @@ export function syncReplayStateToLiveState(replaySim, state) {
       const lf = state.teams[s][k];
       const sf = replaySim.teams?.[s]?.[k];
       if (!lf || !sf) continue;
-      const legacyTs = lf.traitState && Object.keys(lf.traitState).length ? lf.traitState : null;
       const serverTs = lf._serverTs && Object.keys(lf._serverTs).length ? lf._serverTs : null;
       const clearedKeys = lf._serverClearedTraitKeys;
       lf.traitState = sf.traitState ? structuredClone(sf.traitState) : {};
       if (clearedKeys && clearedKeys.size) {
         for (const ck of clearedKeys) delete lf.traitState[ck];
-      }
-      if (legacyTs) {
-        for (const [tk, tv] of Object.entries(legacyTs)) {
-          if (lf.traitState[tk] === undefined && !clearedKeys?.has(tk)) {
-            lf.traitState[tk] = structuredClone(tv);
-          }
-        }
       }
       if (serverTs) {
         for (const [tk, tv] of Object.entries(serverTs)) {

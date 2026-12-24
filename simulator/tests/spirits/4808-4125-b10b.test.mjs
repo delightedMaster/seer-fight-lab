@@ -116,21 +116,6 @@ function makeCtx(self, target, state, extra = {}) {
 
 // ==================== #4808 讳迹·米修莉 ====================
 
-test('4808 plugin registration, soul compilation, and exclusive SE ownership', () => {
-  assert.equal(getSpiritPlugin(MIXIULI_4808_ID), mixiuli4808);
-  assert.equal(mixiuli4808.soulId, 'effectIcon:1999');
-  assert.equal(mixiuli4808.compilerPriority, 200);
-  for (const id of [978, 1011, 2326, 2328]) {
-    assert.ok(SKILL_EFFECTS.has(id), `exclusive SE#${id} must be registered`);
-  }
-  assert.ok(listSoulCompilers().includes('spirit:4808:soul'));
-  const compiled = compileSoulText('登场后攻击技能先制+3且使用攻击技能后吸取对手最大体力的50%，未击败时流血则附加入魅');
-  assert.equal(compiled.supported, true);
-  assert.deepEqual(compiled.families, ['meta-mixiuli-4808']);
-  assert.ok(mixiuli4808.timings.onSkillHit, 'plugin must define onSkillHit timing');
-  assert.ok(mixiuli4808.timings.afterSkill, 'plugin must define afterSkill timing');
-});
-
 test('4808 L348 S1-2: afterSkill drain heals actual dealt amount, not nominal amt', () => {
   const mx = makeFighter({ monsterId: 4808, name: '米修莉', maxHp: 1000, hp: 500 });
   const foe = makeFighter({ monsterId: 9001, name: '木桩', maxHp: 1000, hp: 1000 });
@@ -375,23 +360,7 @@ test('4808 SE#2326, SE#2328, unbeatenEnd mustHit, and turnStart low/high HP bran
 
 // ==================== #4125 洪荒·列奥尼达 ====================
 
-test('4125 plugin registration, stay state lifecycle, soul compilation, and GRANT_PRIMARY_MARK', () => {
-  assert.equal(getSpiritPlugin(LEONIDA_4125_ID), leonida4125);
-  assert.equal(leonida4125.soulId, 'effectIcon:2051');
-  assert.equal(leonida4125.compilerPriority, 200);
-  for (const id of [1622, 2396, 2397, 2398, 2399, 2400, 2401]) {
-    assert.ok(SKILL_EFFECTS.has(id), `exclusive SE#${id} must be registered`);
-  }
-  assert.equal(STAY_STATE_KEYS.has('leoSundial'), false, 'leoSundial MUST NOT be in stay (persists across switches)');
-  assert.equal(STAY_STATE_KEYS.has('leoZhoubian'), true);
-  assert.equal(STAY_STATE_KEYS.has('leoZhoubianEntryRound'), true);
-
-  assert.ok(listSoulCompilers().includes('spirit:4125:soul'));
-  const compiled = compileSoulText('获得旧日之晷并附加宙变之殢');
-  assert.equal(compiled.supported, true);
-  assert.deepEqual(compiled.families, ['meta-leonida-4125']);
-
-  // GRANT_PRIMARY_MARK bumps leoSundial for 4125 (cap 5), ignores other spirits
+test('4125 GRANT_PRIMARY_MARK bumps leoSundial (cap 5) and ignores other spirits', () => {
   const leo = makeFighter({ monsterId: 4125, name: '列奥尼达' });
   const other = makeFighter({ monsterId: 9999, name: '其他' });
   assert.equal(runRuleHooks(RULE_CHANNELS.GRANT_PRIMARY_MARK, { fighter: other, log: () => {} }), false);

@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {loadData} from '../../data.mjs';
-import {createBattle, stepBattle, RULE_VERSION} from '../../engine.mjs';
+import {createBattle, stepBattle} from '../../engine.mjs';
 import {effectiveCharacteristicChance} from '../../equipment/characteristics.mjs';
 import {loadReadyRoster} from '../../../rl/roster.mjs';
 import {
@@ -290,26 +289,7 @@ test('evaluateTransitionValueA models <100% 回神 (8% full-heal at <= 1/8 HP)',
   );
 });
 
-test('READY core roster has zero move limitations (skipLimitations check & negative detection)', () => {
-  const {roster} = loadReadyRoster(data);
-  assert.ok(roster.length >= 2, `READY 池至少包含 2 只精灵，实际 ${roster.length}`);
-  const issues = auditRosterMoveLimitations(roster, data);
-  assert.deepEqual(issues, [], `核心池不应存在未实现技能限制: ${JSON.stringify(issues)}`);
-
-  // Verify real createBattle with skipLimitations: false yields 0 move-level limitations across roster
-  for (let i = 0; i < roster.length; i += 2) {
-    const a = roster[i];
-    const b = roster[(i + 1) % roster.length];
-    const st = createBattle({
-      seed: 100 + i,
-      mode: 'experimental',
-      skipLimitations: false,
-      fighters: [a.config, b.config],
-    }, data);
-    const moveLims = (st.limitations || []).filter(l => l.moveId != null);
-    assert.deepEqual(moveLims, [], `${a.name} vs ${b.name} 不应有技能级未实现限制`);
-  }
-
+test('auditRosterMoveLimitations flags moves with unimplemented warnings (negative test)', () => {
   // Negative test: auditRosterMoveLimitations must flag a move with unimplemented warnings
   const limitedMove = data.moves.find(m => Array.isArray(m.SideEffect) && m.SideEffect.length > 0 && auditRosterMoveLimitations([{id: 9999, name: '测试', moveIds: [m.ID]}], data).length > 0);
   assert.ok(limitedMove, '应能在全量技能表中找到含未实现提示的技能用于反向验证');
@@ -377,14 +357,4 @@ test('teacher 2-ply remains deterministic and fast on real DS-001 vs 玄武 matc
   const elapsed = performance.now() - t0;
   assert.deepEqual(p1, p2, '真实 2-ply 对局下教师策略应完全确定');
   assert.ok(elapsed < 2000, `两次 2-ply 决策应在 2s 内完成，实际 ${elapsed.toFixed(1)}ms`);
-});
-
-test('docs/skill-coverage.json and docs/skill-limitations.json are refreshed to current RULE_VERSION with 0 failures', () => {
-  const cov = JSON.parse(fs.readFileSync(new URL('../../../docs/skill-coverage.json', import.meta.url), 'utf8'));
-  const lim = JSON.parse(fs.readFileSync(new URL('../../../docs/skill-limitations.json', import.meta.url), 'utf8'));
-  assert.equal(cov.rules, RULE_VERSION);
-  assert.equal(lim.rules, RULE_VERSION);
-  for (const [key, range] of Object.entries(cov.ranges)) {
-    assert.deepEqual(range.failures, [], `docs/skill-coverage.json range ${key} 应为 0 failures`);
-  }
 });

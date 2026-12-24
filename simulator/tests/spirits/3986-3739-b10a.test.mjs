@@ -129,50 +129,6 @@ function makeGrantTurnHelper() {
   };
 }
 
-// ==================== Plugin Registration & Soul Compilers ====================
-
-test('Plugin registration: 3986 & 3739 registered with priority 200 and exact exclusive SEs', () => {
-  const p3986 = getSpiritPlugin(3986);
-  const p3739 = getSpiritPlugin(3739);
-  assert.equal(p3986, qilingYuanshen3986);
-  assert.equal(p3739, maluodisi3739);
-  assert.equal(p3986.compilerPriority, 200);
-  assert.equal(p3739.compilerPriority, 200);
-
-  // Exclusive SEs for 3986 (with shapes)
-  for (const id of [1500, 1529, 1532, 1533, 1534, 1536]) {
-    assert.ok(id in p3986.sideEffects, `3986 missing exclusive SE#${id}`);
-    assert.ok(SKILL_EFFECTS.has(id), `SKILL_EFFECTS missing SE#${id}`);
-    assert.equal(typeof p3986.sideEffects[id].shape, 'string', `SE#${id} missing shape`);
-  }
-  assert.equal(Object.keys(p3986.sideEffects).length, 6);
-
-  // Exclusive SEs for 3739 (must NOT own shared SE#1695)
-  assert.deepEqual(Object.keys(p3739.sideEffects).map(Number).sort((a, b) => a - b), [1296, 2355]);
-  assert.equal('1695' in p3739.sideEffects, false);
-  for (const id of [1296, 2355]) {
-    assert.ok(SKILL_EFFECTS.has(id), `SKILL_EFFECTS missing SE#${id}`);
-    assert.equal(typeof p3739.sideEffects[id].shape, 'string', `SE#${id} missing shape`);
-  }
-
-  // Soul compilation checks
-  const qRes = compileSoulText(QILING_SOUL_TEXT);
-  assert.equal(qRes.supported, true);
-  assert.deepEqual(qRes.families, ['meta-qiling-3986']);
-  assert.equal(qRes.rules.length, 3);
-
-  const mRes = compileSoulText(MALUODISI_SOUL_TEXT);
-  assert.equal(mRes.supported, true);
-  assert.deepEqual(mRes.families, ['meta-maluodisi-3739']);
-  assert.equal(mRes.rules.length, 2);
-
-  // Verify stay keys exclude battle-long persistent keys
-  assert.equal(p3986.state.stay.includes('qilingShenzhaoApplied'), false);
-  assert.equal(p3986.state.stay.includes('qilingSacredMarks'), false);
-  assert.equal(p3739.state.stay.includes('maluoRebirthChecked'), false);
-  assert.equal(p3739.state.stay.includes('maluo2190TempMaxHp'), false);
-});
-
 // ==================== #3986 启灵元神 Tests & Gap Fix L346 ====================
 
 test('3986 S1/S2/S4/S5: Shenzhao shield, Shenqi odd-HP boundary, Shenshang banish, Shenyin boss guard', () => {

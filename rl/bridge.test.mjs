@@ -1070,3 +1070,117 @@ test('rl/encoder.mjs encodes every STATUS_DEFS abnormal status (1..39) including
     assert.ok(Math.abs(obs.fighters[0][idx] - 0.5) < 1e-6, `status ${sid} (2 turns) should encode 0.5 at index ${idx}, got ${obs.fighters[0][idx]}`);
   }
 });
+
+test('observation backfill parity: cache type, _battleHasSigns, forced death-switch, legacyTs, locked_skills, potions', async () => {
+  const {createTranslatorContext, translateBattleReplay, translateLiveSnapshot} = await import('./translate.mjs');
+  const {resolveActionIndex} = await import('./capture/normalize.mjs');
+  const {syncReplayStateToLiveState} = await import('./capture/hydrate.mjs');
+
+  // 1) resolveActionIndex classifies non-体力 HP/cure potions as 5 and 振奋 PP potion as 6
+  assert.equal(resolveActionIndex([], 0, {action_type: 'item', item_name: '雷诺的急救包', change_hp: 0}, null), 5);
+  assert.equal(resolveActionIndex([], 0, {action_type: 'item', item_name: '全能恢复药剂', change_hp: 0}, null), 5);
+  assert.equal(resolveActionIndex([], 0, {action_type: 'item', item_name: '修的神奇药水', change_hp: 0}, null), 5);
+  assert.equal(resolveActionIndex([], 0, {action_type: 'item', item_name: '状态解除药剂-疲惫', change_hp: 0}, null), 5);
+  assert.equal(resolveActionIndex([], 0, {action_type: 'item', item_name: '龙的振奋药水', change_hp: 0}, null), 6);
+
+  // 2) syncReplayStateToLiveState must NOT resurrect deleted non-server traitState keys (e.g. star:dialGuard)
+  const fakeLf = {monsterId: 4677, traitState: {'star:dialGuard': {k: 'counter', a: 1, l: 1}}, _serverTs: {}, _serverClearedTraitKeys: new Set(), moves: [], effects: []};
+  const fakeSf = {monsterId: 4677, traitState: {'counter:starDial': {k: 'counter', a: 1, n: 1}}, moves: [], effects: []};
+  syncReplayStateToLiveState({teams: [[fakeSf], []]}, {teams: [[fakeLf], []], active: [0, 0]});
+  assert.equal(fakeLf.traitState['star:dialGuard'], undefined, 'deleted replaySim traitState key must not resurrect');
+  assert.equal(fakeLf.traitState['counter:starDial']?.n, 1);
+
+  // 3) translateLiveSnapshot sets _battleHasSigns (clearing absent signs), preserves cached dynamic type,
+  //    unlocks omitted all-zero locked_skills, and matches translateBattleReplay on forced death-switch turns.
+  const ctx = createTranslatorContext();
+  const base = {
+    battle_id: 'obs_parity_reg_1',
+    be_challenged: 0,
+    players: {
+      player: {
+        user_id: 1,
+        pets: [
+          {pet_id: 4500, name: '武心婵', catch_time: 101, hp: 1000, max_hp: 1000, skills: [{id: 28326, pp: 20}, {id: 36633, pp: 10}, {id: 36635, pp: 5}, {id: 28327, pp: 5}, {id: 28328, pp: 5}]},
+          {pet_id: 3673, name: '艾夏拉', catch_time: 102, hp: 1000, max_hp: 1000, skills: [{id: 32340, pp: 5}, {id: 26275, pp: 5}, {id: 26274, pp: 5}, {id: 32336, pp: 20}, {id: 32341, pp: 5}]},
+        ],
+      },
+      enemy: {
+        user_id: 2,
+        pets: [
+          {pet_id: 13311, name: '圣光灵神', catch_time: 201, hp: 1000, max_hp: 1000, skills: [{id: 38635, pp: 5}]},
+          {pet_id: 4766, name: '灭战神决·盖亚', catch_time: 202, hp: 1000, max_hp: 1000, skills: [{id: 37909, pp: 20}]},
+        ],
+      },
+    },
+    events: [{type: 'battle_start'}, {type: 'battle_begin', player_pet: 4500, enemy_pet: 13311}],
+    turns: [
+      {
+        turn: 1,
+        actions: [
+          {action_type: 'skill', side: 'player', attacker_pet_id: 4500, target_pet_id: 13311, skill_id: 28326, damage: 10, attacker_hp: 1000, target_hp: 990, pet_type: 110},
+          {action_type: 'skill', side: 'enemy', attacker_pet_id: 13311, target_pet_id: 4500, skill_id: 38635, damage: 10, attacker_hp: 990, target_hp: 1000, pet_type: 223},
+        ],
+        state: {
+          player: {
+            pet_id: 4500, hp: 1000, max_hp: 1000,
+            skills: [{id: 28326, pp: 19}, {id: 36633, pp: 10}, {id: 36635, pp: 5}, {id: 28327, pp: 5}, {id: 28328, pp: 5}],
+            locked_skills: [0, 0, 0, 0, 3],
+            signs: [{id: 160, lv: 1, rounds: 0, sp_value: 0, name: '黯穹之尘'}],
+          },
+          enemy: {pet_id: 13311, hp: 990, max_hp: 1000, signs: []},
+        },
+      },
+      {
+        turn: 2,
+        actions: [
+          {action_type: 'skill', side: 'enemy', attacker_pet_id: 13311, target_pet_id: 4500, skill_id: 38635, damage: 999, attacker_hp: 990, target_hp: 0},
+        ],
+        state: {
+          player: {
+            pet_id: 4500, hp: 0, max_hp: 1000,
+            skills: [{id: 28326, pp: 19}, {id: 36633, pp: 10}, {id: 36635, pp: 5}, {id: 28327, pp: 5}, {id: 28328, pp: 5}],
+          },
+          enemy: {pet_id: 13311, hp: 990, max_hp: 1000},
+        },
+      },
+    ],
+  };
+
+  // Turn 1 cached call: 13311 changed type to 223; 4500 has locked fifth move and sign 160
+  const l1 = translateLiveSnapshot({...base, result: null, turns: base.turns.slice(0, 1), _live: {trigger: 'turn_end', turn: 1}}, ctx, {side: 'player', obsMode: 'live'});
+  assert.equal(ctx._lastLive.state.teams[1][0].type, 223);
+  assert.equal(l1.obs.mask[4], false, 'locked fifth move must be masked');
+  assert.equal(ctx._lastLive.state._battleHasSigns, true);
+
+  // Turn 2 cached call: omitted signs clears sate:dust, omitted locked_skills unlocks fifth move,
+  // and cached replay preserves enemy 13311 dynamic type=223.
+  const t2Unlock = structuredClone(base);
+  t2Unlock.turns[1].actions = [{action_type: 'skill', side: 'player', attacker_pet_id: 4500, target_pet_id: 13311, skill_id: 28326, damage: 10, attacker_hp: 1000, target_hp: 980}];
+  t2Unlock.turns[1].state.player.hp = 1000;
+  const l2 = translateLiveSnapshot({...t2Unlock, result: null, _live: {trigger: 'turn_end', turn: 2}}, ctx, {side: 'player', obsMode: 'live'});
+  assert.equal(ctx._lastLive.state.teams[1][0].type, 223, 'cache hit must preserve dynamic type=223');
+  assert.equal(ctx._lastLive.state.teams[0][0].traitState['sate:dust'], undefined, 'omitted signs must clear sate:dust in live mode');
+  assert.equal(l2.obs.mask[4], true, 'omitted all-zero locked_skills must unlock fifth move');
+
+  // Turn 3 forced death-switch: translateLiveSnapshot history/selfCastCounts must match translateBattleReplay
+  const bSw = structuredClone(base);
+  bSw.turns.push({
+    turn: 3,
+    actions: [
+      {action_type: 'switch', side: 'player', from_pet_id: 4500, to_pet_id: 3673, to_catch_time: 102, hp: 1000, max_hp: 1000},
+      {action_type: 'skill', side: 'player', attacker_pet_id: 3673, target_pet_id: 13311, skill_id: 26275, damage: 0, attacker_hp: 1000, target_hp: 990},
+    ],
+    state: {
+      player: {pet_id: 3673, hp: 1000, max_hp: 1000},
+      enemy: {pet_id: 13311, hp: 990, max_hp: 1000},
+    },
+  });
+  const repCtx = createTranslatorContext();
+  const rep = translateBattleReplay(bSw, repCtx, {side: 'player', obsMode: 'live'});
+  const liveCtx = createTranslatorContext();
+  translateLiveSnapshot({...bSw, result: null, _live: {trigger: 'turn_end', turn: 3}}, liveCtx, {side: 'player', obsMode: 'live'});
+  assert.equal(liveCtx._lastLive.liveView.history[0].mySlot, 1, 'forced death-switch must attribute skill to incoming slot 1');
+  assert.equal(liveCtx._lastLive.liveView.history[0].selfDied, 0);
+  assert.equal(liveCtx._lastLive.liveView.selfCastCounts[1], 1);
+  assert.equal(rep.steps.length >= 3, true);
+});

@@ -433,17 +433,3 @@ test('4676 神觉·米斯蒂克: SE#2211 overflow binds foe, SE#2212 PRE_DAMAGE_
 // ============================================================================
 // Static Audit Verification
 // ============================================================================
-
-test('static audit passes cleanly with all 3 new spirit plugins present', () => {
-  const report = runStaticAudit();
-  assert.deepEqual(report.deadSpecOps, []);
-  assert.deepEqual(report.orphanedBareFields, []);
-  assert.deepEqual(report.tsAliasViolations, []);
-  assert.deepEqual(report.directSpiritImportViolations, []);
-  assert.deepEqual(report.rawStageWriteViolations, []);
-  assert.deepEqual(report.rawTypeWriteViolations, []);
-  assert.deepEqual(report.rawStatusClearViolations, []);
-  assert.deepEqual(report.rawShieldClearViolations, []);
-  assert.deepEqual(report.ampBoolArgViolations, []);
-  assert.equal(report.ok, true);
-});

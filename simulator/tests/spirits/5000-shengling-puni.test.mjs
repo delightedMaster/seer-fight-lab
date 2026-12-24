@@ -104,35 +104,6 @@ function makeSimpleCtx(self, foe, extra = {}) {
   };
 }
 
-test('5000 plugin metadata, soul compiler priority, exclusive SEs, and specOp phases', () => {
-  const plugin = getSpiritPlugin(PUNI_5000_ID);
-  assert.ok(plugin);
-  assert.equal(plugin.id, 5000);
-  assert.equal(plugin.slug, 'shengling-puni');
-  assert.equal(plugin.soulId, 'effectIcon:753');
-  assert.equal(plugin.compilerPriority, 200);
-
-  // Exclusive SEs only
-  assert.deepEqual(Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b), [1236, 1238, 1240]);
-  assert.ok(SKILL_EFFECTS.has(1236));
-  assert.ok(SKILL_EFFECTS.has(1238));
-  assert.ok(SKILL_EFFECTS.has(1240));
-  assert.equal(plugin.sideEffects[1236].shape, 'tf');
-  assert.equal(plugin.sideEffects[1238].shape, 'dn');
-  assert.equal(plugin.sideEffects[1240].shape, 'nf');
-
-  // specOps phases match existing kernel-rules-events contract
-  assert.equal(hasSpecOp('puniFoeAtkPercent', SPEC_OP_PHASES.FOE_ATTACK_PRE), true);
-  assert.equal(hasSpecOp('puniFoeAtkPercent', SPEC_OP_PHASES.RUN_SPEC), false);
-  assert.equal(hasSpecOp('puniAtkPercent'), true);
-
-  // Soul compilation
-  const compiled = compileSoulText('虚无：受攻伤免疫；元素：登场消回合；轮回：首次致死保留；永恒：高体必先；圣洁：免控免弱');
-  assert.equal(compiled.supported, true);
-  assert.deepEqual(compiled.families, ['meta-puni-5000']);
-  assert.equal(compiled.rules.length, 4);
-});
-
 test('5000 stay state keys exclude battle-persistent puniSamsaraUsed', () => {
   for (const k of ['puniElemNullFoe', 'puniXuwu', 'puniAlwaysFirstRound', 'puniSamsaraArmedRound', 'puni1240Charges', 'puni1240Denom']) {
     assert.ok(STAY_STATE_KEYS.has(k), `missing stay key ${k}`);

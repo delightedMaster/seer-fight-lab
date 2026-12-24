@@ -208,7 +208,7 @@ export function buildMetaBatch4A(h) {
     }},
     1878: {hooks: ['skillEffect'], apply(c, a) {
       const res = c.clearRound(c.target);
-      if (res.cleared === 0 && c.target.hp > 0) {
+      if (!res.blocked && res.cleared === 0 && c.target.hp > 0) {
         const {removed, gained} = h.skillDrain(c, c.target, Math.floor(c.target.maxHp / Math.max(1, a[0])));
         h.logDrain(c, removed, gained);
       }

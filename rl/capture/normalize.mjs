@@ -181,7 +181,14 @@ export function resolveActionIndex(team, activeSlot, action, moveById) {
   if (action.action_type === 'item') {
     const ch = Number(action.change_hp ?? 0);
     const name = String(action.item_name || '');
-    if (ch > 0 || name.includes('体力')) return 5;
+    if (
+      ch > 0 ||
+      name.includes('体力') ||
+      name.includes('急救包') ||
+      name.includes('神奇药水') ||
+      name.includes('全能恢复') ||
+      name.includes('状态解除')
+    ) return 5;
     return 6;
   }
   if (action.action_type === 'skill' && f) {

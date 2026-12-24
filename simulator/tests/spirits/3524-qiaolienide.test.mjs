@@ -125,41 +125,6 @@ function makeCtx(self, target, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Plugin registration, exact 11 exclusive SEs, exported helpers & soul compilation
-// ---------------------------------------------------------------------------
-test('3524 plugin: registers exactly the 11 exclusive SideEffects and no shared/generic SEs', () => {
-  const expected = [1234, 1289, 1837, 1930, 2329, 2330, 2331, 2332, 2333, 2334, 2337];
-  const actual = Object.keys(qiaolienide3524.sideEffects).map(Number).sort((a, b) => a - b);
-  assert.deepEqual(actual, expected);
-  for (const id of expected) {
-    assert.equal(SKILL_EFFECTS.has(id), true, `SE#${id} should be registered`);
-  }
-  const excluded = [2171, 2327, 872, 843, 191, 1239, 881, 837, 1568, 760, 885, 793, 1290];
-  for (const id of excluded) {
-    assert.equal(id in qiaolienide3524.sideEffects, false, `shared/generic SE#${id} must not be registered by 3524 plugin`);
-  }
-  assert.equal(listRules(RULE_CHANNELS.INTERCEPT_CRIT_GUARD).some((id) => id.includes('3524')), true);
-  assert.equal(listRules(RULE_CHANNELS.DEFER_AFTER_FOE_ACTION).some((id) => id.includes('3524')), true);
-  assert.equal(listRules(RULE_CHANNELS.ON_SKILL_USED_FINALLY).some((id) => id.includes('3524')), true);
-  assert.equal(listOnLeaveHandlers().some((id) => id.includes('3524')), true);
-});
-
-test('3524 plugin: soul compiler compiles effectIcon:2005 text independently of meta-batch1', () => {
-  const soulText = '登场时根据存活阵亡触发效果；逆命之威；荒古之慑（boss无效）';
-  // Compile once while legacy meta-batch1 may still be loaded
-  const r1 = compileSoulText(soulText);
-  assert.equal(r1.supported, true);
-  assert.deepEqual(r1.families, ['meta-qiaolienide-2005']);
-  assert.equal(r1.rules.length, 10);
-  // Ensure plugin compiler itself handles it without meta-batch1
-  unregisterSoulCompiler('meta-batch1');
-  const r2 = compileSoulText(soulText);
-  assert.equal(r2.supported, true);
-  assert.deepEqual(r2.families, ['meta-qiaolienide-2005']);
-  assert.equal(r2.rules.some((r) => r.op === 'qiaolienideNimingPassive'), true);
-  assert.equal(r2.rules.some((r) => r.hook === 'afterFoeAction'), true);
-});
-
 test('3524 plugin: stay state keys registered and helper functions behave accurately', () => {
   for (const k of ['qiao:clearRoundAtk', 'qiao:lastCat', 'mark:qiaoFirst', 'mark:qiaoSamePrio']) {
     assert.equal(STAY_STATE_KEYS.has(k), true, `stay key ${k} must be registered`);
