@@ -10,9 +10,12 @@
 import { putStatus } from './conditional-status.mjs';
 import { clearStatuses, engineStatusFromClient } from '../statuses.mjs';
 import { reverseStatDowns } from '../kernel/stage-pipeline.mjs';
+import { setFighterType } from '../kernel/type-pipeline.mjs';
 import { breakShield } from './ops.mjs';
 
 export const META_SHARED_SHAPES = {
+  // 55: 3847 魂帝·天循道 / 15技能共享 — {0}回合内，自身与对方反转战斗时属性
+  55: 't',
   // 547: 4358 杰特洛 / 4633 腐坏幽魔·克劳里菲 — 使敌我双方同时{0}{1}回合
   547: 'Dt',
   // 613: 多精灵共享 — {0}回合内自身令对手使用的{1}系攻击技能无效
@@ -60,6 +63,19 @@ function safeStatusCtx(c) {
 
 export function buildMetaShared(h) {
   return {
+    // 55: {0}回合内，自身与对方反转战斗时属性（Boss有效，如 33206 魂之秘法：实机 4/4 场令对手变为自身系别 90，自身系别不变）
+    55: after((c, _a) => {
+      if (!c.self || !c.target || !c.state) return false;
+      const selfType = Number(c.self.type ?? 0);
+      const targetType = Number(c.target.type ?? 0);
+      if (!(selfType > 0) || !(targetType > 0) || selfType === targetType) return false;
+      const r1 = setFighterType(c.state, c.target, selfType, { source: c.self, temp: true, log: c.log });
+      if (!r1.blocked) {
+        c.log?.(`${c.target.name} 的战斗属性被 ${c.self.name} 改为系别 ${selfType}`);
+        return true;
+      }
+      return false;
+    }),
     547: after((c, a) => {
       if (!c.self || !c.target) return false;
       const sid = engineStatusFromClient(a[0]);

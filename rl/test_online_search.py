@@ -572,8 +572,8 @@ condBattle.turns.push({
   },
 });
 translateLiveSnapshot(condBattle, ctx, {side: 'player', obsMode: 'live'});
-const p1087 = (ctx._lastLive.state.fighters[0].effects || []).filter(e => e.id === 1087);
-assert.equal(p1087.length, 2, '1087 must apply both blockAttack and blockStatus when caster had stat-down');
+const p1087 = (ctx._lastLive.state.fighters[1].effects || []).filter(e => e.id === 1087 && e.spec?.actsOn === 'foe');
+assert.equal(p1087.length, 2, '1087 must apply both blockAttack and blockStatus (actsOn: foe) on caster when caster had stat-down');
 assert.equal(p1087[0].turns, 1);
 
 // Case E: Hit-based 1115 (requires stat-down) is consumed even when blocked attack fails (atk_times: 0)

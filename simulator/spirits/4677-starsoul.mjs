@@ -27,6 +27,7 @@ import {
 import { applyOutgoingAmp, drainFrom } from '../effects/ops.mjs';
 import { STATUS_DEFS, applyStatus, engineStatusFromClient,
   clearStatuses,
+  reduceStatusTurns,
 } from '../statuses.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { takeFoeUp } from '../effects/conditional-stage.mjs';
@@ -315,16 +316,12 @@ export const starsoul4677 = defineSpirit({
       },
     },
 
-    // 2207: 使自身所处异常状态剩余回合数 -{0}（最多减少至 1）
+    // 2207: 使自身所处异常状态剩余回合数 -{0}（可降至 0 并触发异常结束回调）
     2207: {
       shape: 'n',
       after(c, a) {
-        if (!c.self.statuses?.length) return;
-        for (const s of c.self.statuses) {
-          if (s.turns != null && s.turns > 1) {
-            s.turns = Math.max(1, s.turns - a[0]);
-          }
-        }
+        if (!c.self.statuses?.length) return false;
+        return reduceStatusTurns(c.self, a[0], c);
       },
     },
 

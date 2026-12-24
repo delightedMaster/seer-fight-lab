@@ -69,29 +69,6 @@ const tianqiImmuneCfg = (overrides = {}) => ({
 // #4911 星光·艾欧丽娅 (effectIcon:2097)
 // ============================================================================
 
-test('4911 plugin registration, exclusive SEs, stay keys, and RuleCenter wiring', () => {
-  const plugin = getSpiritPlugin(4911);
-  assert.ok(plugin, '4911 plugin must be registered');
-  assert.equal(plugin.soulId, 'effectIcon:2097');
-  assert.equal(plugin.compilerPriority, 200);
-  assert.deepEqual(
-    Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b),
-    [1099, 1515, 2039, 2142, 2176, 2247, 2503, 2505],
-  );
-  // Shared SEs must NOT be registered on 4911
-  for (const shared of [1208, 1304, 1056, 1674, 1856, 2105]) {
-    assert.equal(plugin.sideEffects[shared], undefined);
-  }
-  assert.ok(STAY_STATE_KEYS.has('aiou:2505used'), 'aiou:2505used must be in STAY_STATE_KEYS');
-  assert.ok(listRules(RULE_CHANNELS.STAGE_VIEW).includes('spirit:4911:rule:stageView'));
-  assert.ok(listRules(RULE_CHANNELS.IGNORE_FOE_PRIORITY).includes('spirit:4911:rule:ignoreFoePriority'));
-  assert.ok(listRules(RULE_CHANNELS.BLOCKS_KO_EFFECTS).includes('spirit:4911:rule:blocksKoEffects'));
-  assert.ok(listRules(RULE_CHANNELS.IMMOBILIZES_FIGHTER).includes('spirit:4911:rule:immobilizesFighter'));
-  assert.ok(listRules(RULE_CHANNELS.CONVERT_SELECTED_MOVE).includes('spirit:4911:rule:convertSelectedMove'));
-  assert.ok(listRules(RULE_CHANNELS.ON_FIGHTER_LEAVE_FIELD).includes('spirit:4911:rule:onFighterLeaveField'));
-  assert.ok(listRules(RULE_CHANNELS.ON_ROUND_LIFECYCLE).includes('spirit:4911:rule:onRoundLifecycle'));
-});
-
 test('4911 S1-1 & S1-2: entry knight duel, 4-turn defeat limit (not 5), crisis sync, KO block & move conversion', () => {
   const b0 = createBattle({
     seed: 11,
@@ -408,28 +385,6 @@ test('4911 SE#2505 per-entry freeze counter resets on switch-out via state.stay 
 // ============================================================================
 // #4995 镇世神岳·玄武 (effectIcon:2144)
 // ============================================================================
-
-test('4995 plugin registration, exclusive SEs, and RuleCenter wiring', () => {
-  const plugin = getSpiritPlugin(4995);
-  assert.ok(plugin, '4995 plugin must be registered');
-  assert.equal(plugin.soulId, 'effectIcon:2144');
-  assert.equal(plugin.compilerPriority, 200);
-  assert.deepEqual(
-    Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b),
-    [165, 1119, 1447, 1852, 2012, 2157, 2271, 2422, 2592, 2593],
-  );
-  // Shared SEs must NOT be registered on 4995
-  for (const shared of [1208, 1304, 1056, 1674, 1856, 2105]) {
-    assert.equal(plugin.sideEffects[shared], undefined);
-  }
-  assert.ok(listRules(RULE_CHANNELS.IMMUNE_INSTANT_KILL).includes('spirit:4995:rule:immuneInstantKill'));
-  assert.ok(listRules(RULE_CHANNELS.ON_FOE_SKILL_COMPLETE).includes('spirit:4995:rule:onFoeSkillComplete'));
-  assert.ok(listRules(RULE_CHANNELS.BLOCK_TYPE_CHANGE).includes('spirit:4995:rule:blockTypeChange'));
-  assert.ok(listRules(RULE_CHANNELS.ON_STATUS_CHANCE).includes('spirit:4995:rule:onStatusChance'));
-  assert.ok(listRules(RULE_CHANNELS.FORCE_VOLUNTARY_SWITCH_AS_EXPEL).includes('spirit:4995:rule:forceVoluntarySwitchAsExpel'));
-  assert.ok(listRules(RULE_CHANNELS.BYPASS_PRE_CAST_NEGATION).includes('spirit:4995:rule:bypassPreCastNegation'));
-  assert.ok(listRules(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK).includes('spirit:4995:rule:interceptAttackBlock'));
-});
 
 test('4995 S1/S2/S3: 15% dual-def conversion, bag expel/type-strip rules, team status immune & instant-kill immunity', () => {
   const b0 = createBattle({

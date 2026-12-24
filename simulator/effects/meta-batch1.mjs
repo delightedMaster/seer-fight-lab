@@ -145,10 +145,10 @@ registerRule(RULE_CHANNELS.ON_ROUND_LIFECYCLE, 'batch1:se1322NoHitComp', ({ phas
     for (const fx of holder.effects || []) {
       if (fx.id !== 1322 || fx.spec?.op !== 'trigger' || fx.delay || (fx.turns != null && fx.turns <= 0)) continue;
       if (fx.spec.lastFiredRound === round) continue;
-      // 刚在本回合施放 1322（先手/后手）且对手未出手攻击时也仅在未触发时补偿；跳过施放当回合自身刚挂上的效果若尚未轮到对手行动
-      if (fx.born != null && fx.born === round && (holder.lastAttackTakenRound ?? -1) !== round && state._roundChoiceKinds?.[1 - hSide] == null) {
-        continue;
-      }
+      // 实机 5/5 场证实：SE#1322「未触发则对手全属性下降」仅在受攻击命中（trigger 时点）未控中时生效，
+      // 对手出属性技/切换/用药/跳过时不会在 battlePhaseEnd 补偿降弱。
+      if (fx.born != null && fx.born === round) continue;
+      if ((holder.lastAttackTakenRound ?? -1) !== round) continue;
       fx.spec.lastFiredRound = round;
       const delta = -(fx.spec.args?.[3] ?? 1);
       if (queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN, { fighter: foe, battle: state })) {
@@ -199,7 +199,7 @@ export function buildMetaBatch1(h, {clearedRound}) {
 
   def(1322, '受击概率异常，未触发则对手全属性下降', ['afterAttack', 'trigger'], (c, a) => {
     if (c.hook !== 'trigger') {
-      h.grantTurn(c.self, 1322, a[0], {spec: {op: 'trigger', on: 'hit', triggerOnMiss: true, id: 1322, args: a.slice(), lastFiredRound: null}});
+      h.grantTurn(c.self, 1322, a[0], {born: c.state?.round ?? null, spec: {op: 'trigger', on: 'hit', triggerOnMiss: true, id: 1322, args: a.slice(), lastFiredRound: null}});
       h.announceTurn(c, c.self, 1322, a[0]);
       return true;
     }

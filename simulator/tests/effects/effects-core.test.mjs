@@ -736,6 +736,17 @@ test('clearRoundEffects skips count-based and trait-origin entries', () => {
   assert.deepEqual(fighter.effects.map(e => e.id), [46, 60, 855]);
 });
 
+test('魂印 lockRound 生效时阻止断回合，强制清除仍可执行', () => {
+  const f = {effects: [
+    {id: 849, kind: 'turn', turns: 1, origin: 'soul', spec: {op: 'lockRound'}},
+    {id: 47, kind: 'round', turns: 3},
+  ]};
+  assert.equal(clearRoundEffects(f).blocked, true);
+  assert.ok(f.effects.some(e => e.id === 47));
+  assert.ok(clearRoundEffects(f, {force: true}).cleared > 0);
+  assert.ok(!f.effects.some(e => e.id === 47));
+});
+
 test('1179 clears foe round effects and grants count-based extra outgoing boost immune to round clear', () => {
   const {data} = lab();
   const m1179 = {ID: 7, Name: '消强增伤', Category: 1, Type: 1, MaxPP: 10, Power: 50, Priority: 0, MustHit: true, Accuracy: 100, CritRate: 0, SideEffect: [1179], SideEffectArg: [2, 100]};

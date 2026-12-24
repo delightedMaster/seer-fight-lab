@@ -172,6 +172,7 @@ export const guangtang3577 = defineSpirit({
         if ((state?.boss ?? 0) !== 0 || !self || !hasGuangtangSoul(self)) return false;
         if (![1, 2].includes(Number(move?.Category))) return false;
         if ((self.traitState?.gtBlessAtkHits ?? 0) <= 0) return false;
+        if (!strike) return false;
         const ampFn = applyAmp ?? applyOutgoingAmp;
         ampFn(strike, 150);
         if (!strike?.approx) log?.(`${self.name} 圣光庇佑生效，本次攻击伤害提升 150%`);

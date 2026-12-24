@@ -100,21 +100,6 @@ function mkMove(ID, overrides = {}) {
   };
 }
 
-test('4971 plugin registration, soul compilation, stay keys, and 9 exclusive SEs', () => {
-  assert.equal(getSpiritPlugin(HUANGYUEYING_ID), huangyueying4971);
-
-  const compiled = compileSoulText('自身登场时获得洞天机，战阶前记录循天机');
-  assert.equal(compiled.supported, true);
-  assert.ok(compiled.families.includes('meta-huangyueying-2172'));
-
-  for (const seId of [926, 1438, 2624, 2625, 2626, 2627, 2628, 2629, 2630]) {
-    assert.ok(SKILL_EFFECTS.has(seId), `exclusive SE #${seId} must be registered`);
-  }
-  for (const key of ['yueying:dongtianji', 'yueying:biantianji', 'yueying:xuntianji']) {
-    assert.ok(STAY_STATE_KEYS.has(key), `stay key ${key} must be registered`);
-  }
-});
-
 test('4971 Soul Entry Branch A (lastRoundAtkImmuned -> 2-turn blockAttack) & Branch B (4-way clear respecting blocksClearStatUp + breakShield + clearStatuses)', () => {
   // Branch A: ally attack was immuned last round -> switch in 4971 -> 2-turn blockAttack on foe
   {

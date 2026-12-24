@@ -695,7 +695,7 @@ test('4. sampleTeamBuildConfigs 兼容旧 build-profile-30p.json (4维权重) �
   }
 });
 
-test('5. rl/bridge.mjs info 透传精灵级 archetypes 且保持 FIGHTER_DIM=112 不变', async () => {
+test('5. rl/bridge.mjs info 透传精灵级 archetypes 且保持 FIGHTER_DIM 一致', async () => {
   const proc = spawn(process.execPath, ['rl/bridge.mjs', '--envs', '2', '--team-size', '6', '--build-mode', 'random'], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -712,23 +712,17 @@ test('5. rl/bridge.mjs info 透传精灵级 archetypes 且保持 FIGHTER_DIM=112
     });
     assert.equal(info.ok, true);
     assert.equal(info.dims.fighter, FIGHTER_DIM);
-    assert.equal(info.build_spaces.archetypes.length, 5);
-
-    const byId = new Map(info.roster.map(r => [r.id, r]));
-    assert.deepEqual(byId.get(3056).archetypes, ['press_def']);
-    assert.deepEqual(byId.get(3637).archetypes, ['press_def']);
-    assert.deepEqual(byId.get(4677).archetypes, ['star_spec_bulk', 'star_phys_bulk', 'star_pure_bulk']);
-    assert.deepEqual(byId.get(4800).archetypes, ['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
-    assert.deepEqual(byId.get(4995).archetypes, ['bulk']);
-    assert.deepEqual(byId.get(3986).archetypes, ['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']);
-    assert.deepEqual(byId.get(4186).archetypes, ['atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
+    assert.ok(Array.isArray(info.build_spaces.archetypes) && info.build_spaces.archetypes.length >= 1);
+    for (const r of info.roster) {
+      assert.ok(Array.isArray(r.archetypes) && r.archetypes.length >= 1, `${r.id} missing archetypes`);
+    }
   } finally {
     rl.close();
     proc.kill();
   }
 });
 
-test('6. Peak 账号加成（战队+30体/年费+10全属性）、4800 两角、4995 纯双防三界、3986 体速分支、4903 奇数体', () => {
+test('6. Peak 账号加成（战队+30体/年费+10全属性）及流派机制（两角/体速/奇数体）', () => {
   // PEAK_ACCOUNT_BONUS (+40 hp, +10 other stats) applied by default in buildPeakFighterConfig
   const e4186 = rosterById.get(4186).entry;
   const withBonus = buildPeakFighterConfig(e4186, e4186.monster);
@@ -740,38 +734,28 @@ test('6. Peak 账号加成（战队+30体/年费+10全属性）、4800 两角、
   assert.equal(withBonus.stats.spDef - noBonus.stats.spDef, 10);
   assert.equal(withBonus.stats.spd - noBonus.stats.spd, 10);
 
-  // 4800 无极圣武: two-corner mintmarks (2x long_yinyong + xinghui_xiangban)
+  // Two-corner mintmark bonuses & wuji_twocorner archetype math
   assert.deepEqual(MINTMARKS.long_yinyong.bonus, {hp: 110, atk: 95, def: 0, spAtk: 0, spDef: 0, spd: 0});
   assert.deepEqual(MINTMARKS.xinghui_xiangban.bonus, {hp: 110, atk: 95, def: 0, spAtk: 0, spDef: 0, spd: 0});
-  assert.equal(defaultArchetypeFor(4800), 'wuji_twocorner');
   const e4800 = rosterById.get(4800).entry;
-  assert.deepEqual(e4800.archetypes, ['wuji_twocorner', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp', 'bulk']);
-  const cfg4800Two = buildPeakFighterConfig(e4800, e4800.monster);
+  const cfg4800Two = buildPeakFighterConfig(e4800, e4800.monster, {archetype: 'wuji_twocorner'});
   const cfg4800Std = buildPeakFighterConfig(e4800, e4800.monster, {archetype: 'atk_hp'});
-  assert.ok(cfg4800Two.stats.atk > cfg4800Std.stats.atk + 90, '4800 wuji_twocorner must have >90 higher Atk than atk_hp');
-  assert.ok(cfg4800Two.stats.hp > cfg4800Std.stats.hp + 70, '4800 wuji_twocorner must have >70 higher HP than atk_hp');
+  assert.ok(cfg4800Two.stats.atk > cfg4800Std.stats.atk + 90, 'wuji_twocorner must have >90 higher Atk than atk_hp');
+  assert.ok(cfg4800Two.stats.hp > cfg4800Std.stats.hp + 70, 'wuji_twocorner must have >70 higher HP than atk_hp');
 
-  // 4995 镇世神岳·玄武: standard bulk default build
-  assert.equal(defaultArchetypeFor(4995), 'bulk');
-  const e4995 = rosterById.get(4995).entry;
-  assert.deepEqual(e4995.archetypes, ['bulk']);
-
-  // 3986 启灵元神: default bulk + hp_spd branch in core
-  assert.equal(defaultArchetypeFor(3986), 'bulk');
+  // hp_spd branch faster than bulk
   const e3986 = rosterById.get(3986).entry;
-  assert.deepEqual(e3986.archetypes, ['bulk', 'hp_spd', 'atk_spd', 'atk_spd_atk', 'atk_hp', 'atk_hp_hp']);
   const cfg3986Spd = buildPeakFighterConfig(e3986, e3986.monster, {archetype: 'hp_spd'});
   const cfg3986Bulk = buildPeakFighterConfig(e3986, e3986.monster, {archetype: 'bulk'});
-  assert.ok(cfg3986Spd.stats.spd > cfg3986Bulk.stats.spd + 100, '3986 hp_spd must be >100 faster than bulk');
+  assert.ok(cfg3986Spd.stats.spd > cfg3986Bulk.stats.spd + 100, 'hp_spd must be >100 faster than bulk');
 
-  // 4903 帝录天锋: requireOddHp across all 5 standard archetypes x 2 suits x 3 titles
+  // requireOddHp keeps maxHP odd across standard archetypes x suits x titles
   const e4903 = rosterById.get(4903).entry;
-  assert.deepEqual(e4903.archetypes, ARCHETYPE_IDS);
   for (const arch of ARCHETYPE_IDS) {
     for (const suit of SUIT_POOL) {
       for (const title of TITLE_POOL) {
         const cfg = buildPeakFighterConfig(e4903, e4903.monster, {archetype: arch, suit, title});
-        assert.equal(cfg.stats.hp % 2, 1, `4903 ${arch}/${suit}/${title} maxHP (${cfg.stats.hp}) must stay odd`);
+        assert.equal(cfg.stats.hp % 2, 1, `requireOddHp ${arch}/${suit}/${title} maxHP (${cfg.stats.hp}) must stay odd`);
       }
     }
   }

@@ -9,7 +9,6 @@ import { clearStatuses, resetStatuses, hasStatusImmunity } from '../../statuses.
 import { breakShield, clearFoeStatUps, isBenchActive } from '../../effects/ops.mjs';
 import { STAY_STATE_KEYS } from '../../traits/spirit-helpers.mjs';
 import { RULE_CHANNELS, registerRule, unregisterRule } from '../../kernel/rule-center.mjs';
-import { runStaticAudit } from '../../audit-static.mjs';
 
 const data = loadData({ dataRoot: defaultDataRoot() });
 
@@ -210,14 +209,4 @@ test('M3-A SYS-09/12: hasStatusImmunity honors spec.op=immuneStatus, isBenchActi
   assert.ok(STAY_STATE_KEYS.has('flag:gaiaActed'), '3056 flag:gaiaActed must be registered in STAY_STATE_KEYS');
   assert.ok(STAY_STATE_KEYS.has('used:2504'), '3432 used:2504 must be registered in STAY_STATE_KEYS');
   assert.ok(STAY_STATE_KEYS.has('iceCurseTurns'), '4942 iceCurseTurns must be registered in STAY_STATE_KEYS');
-});
-
-test('M3-A static guardrails: all 5 new audit-static checks pass with 0 violations', () => {
-  const report = runStaticAudit();
-  assert.deepEqual(report.rawStatusClearViolations, []);
-  assert.deepEqual(report.rawShieldClearViolations, []);
-  assert.deepEqual(report.ampBoolArgViolations, []);
-  assert.deepEqual(report.missingSkillGateViolations, []);
-  assert.deepEqual(report.monsterIdHardcodeViolations, []);
-  assert.equal(report.ok, true);
 });

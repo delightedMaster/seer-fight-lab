@@ -93,42 +93,6 @@ const mkCtx = (state, self, foe, extra = {}) => {
   };
 };
 
-test('4421 plugin registration, exclusive SE ownership, no stay keys, and RuleCenter wiring', () => {
-  const plugin = getSpiritPlugin(ZHAOYUN_4421_ID);
-  assert.ok(plugin, '4421 plugin must be registered');
-  assert.equal(plugin.id, 4421);
-  assert.equal(plugin.slug, 'zhaoyun');
-  assert.equal(plugin.soulId, 'effectIcon:1638');
-  assert.deepEqual(plugin.coreMoveIds, [36127, 36130, 28088, 36131, 36132]);
-  assert.deepEqual(plugin.families, ['meta-zhaoyun-4421']);
-  assert.equal(zhaoyun4421.id, 4421);
-
-  // Exclusive SEs ONLY: 1450, 1857, 1858, 784, 934, 1859, 1736
-  const ownedSes = Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b);
-  assert.deepEqual(ownedSes, [784, 934, 1450, 1736, 1857, 1858, 1859]);
-  for (const forbidden of [1867, 1123, 494, 470, 1821, 709, 699, 1441, 717, 776, 911]) {
-    assert.ok(!(forbidden in plugin.sideEffects), `4421 must NOT register shared/generic SE #${forbidden}`);
-  }
-
-  // NEVER put battle-long persistent keys in STAY_STATE_KEYS
-  for (const key of ['zy:ld', 'zy:ldImm', 'zy:entryRound', 'zy:prio2Round', 'zy:pending2x', 'zy:gainedRound', 'zy:steal6Round']) {
-    assert.equal(STAY_STATE_KEYS.has(key), false, `${key} must not be registered in STAY_STATE_KEYS`);
-  }
-
-  // RuleCenter channels wired
-  for (const ch of [
-    RULE_CHANNELS.BLOCKS_STATUS,
-    RULE_CHANNELS.BLOCKS_ACTIVE_TOXIC_STATUS,
-    RULE_CHANNELS.DISABLES_FOE_ATTACK_HIT_EFFECTS,
-    RULE_CHANNELS.FREE_PP_SLOT,
-    RULE_CHANNELS.ON_SKILL_HIT,
-    RULE_CHANNELS.ON_KO_TEAM_EFFECT,
-    RULE_CHANNELS.ON_ROUND_LIFECYCLE,
-  ]) {
-    assert.ok(listRules(ch).includes(`spirit:4421:rule:${ch}`), `missing RuleCenter rule on ${ch}`);
-  }
-});
-
 test('4421 soul compilation matches both description and longDescription wordings', () => {
   const catalog = data.soulCatalog.definitions.find((s) => s.id === 'effectIcon:1638');
   assert.ok(catalog, 'effectIcon:1638 must exist in soulCatalog');

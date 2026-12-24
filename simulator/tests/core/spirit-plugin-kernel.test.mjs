@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadData, defaultDataRoot } from '../../data.mjs';
-import { createBattle, stepBattle, cloneBattleState, replayObservedTurn } from '../../engine.mjs';
+import { createBattle, stepBattle, cloneBattleState, replayObservedTurn, replayObservedSwitch } from '../../engine.mjs';
 import { compileSoulText } from '../../souls/compile.mjs';
 import { parseEffects } from '../../effects/validation.mjs';
 import { SKILL_EFFECTS } from '../../effects/registry.mjs';
@@ -696,4 +696,83 @@ test('TypePipeline & PriorityPipeline kernels: guarded type shifts, RuleCenter p
   assert.equal(resolveMoveStoneMove(200025)?.Priority, 0);
   assert.equal(resolveMoveStoneMove(106025)?.stoneEffectId, 6);
   assert.equal(resolveMoveStoneMove(100070)?.stoneId, 70);
+});
+
+test('ObservedEngine kernel contracts: ON_ROUND_LIFECYCLE, _usedSkillRound, inBattlePhase, and deferred attackerHpAfter', () => {
+  const realData = loadData(defaultDataRoot());
+  const phases = [];
+  let sawInBattlePhase = false;
+  let sawLethalSurvive = false;
+  const lcRuleId = 'test:obs:lifecycle';
+  const surviveRuleId = 'test:obs:lethalSurvive';
+
+  registerRule(RULE_CHANNELS.ON_ROUND_LIFECYCLE, lcRuleId, (p) => {
+    if (p?.phase) phases.push(p.phase);
+  });
+  registerRule(RULE_CHANNELS.LETHAL_SURVIVE, surviveRuleId, ({ target, state }) => {
+    if (target?.tag === 'obsProbeTarget') {
+      sawInBattlePhase = Boolean(state?.inBattlePhase);
+      sawLethalSurvive = true;
+    }
+    return false;
+  });
+
+  try {
+    const mk = (id, moveIds) => ({
+      monsterId: id,
+      moveIds,
+      soul: { mode: 'off' },
+      stats: { hp: 1000, atk: 300, def: 300, spAtk: 200, spDef: 300, spd: 300 },
+    });
+    const s = createBattle({
+      seed: 303,
+      mode: 'experimental',
+      teams: [
+        [mk(3577, [31844, 26032, 31845, 31846, 31847]), mk(3056, [19366, 24779, 24780, 19368, 19369])],
+        [mk(3788, [26542, 32910, 26543, 32911, 32912])],
+      ],
+    }, realData);
+    s.fighters[0].tag = 'obsProbeTarget';
+    s.fighters[0].traits = [{
+      hook: 'afterSkill',
+      op: (() => {
+        const name = '__test_obs_inBattlePhase';
+        PRIMITIVES[name] = (_n, ctx) => { sawInBattlePhase = Boolean(ctx.state?.inBattlePhase); };
+        return name;
+      })(),
+    }];
+
+    // 1. replayObservedSwitch dispatches ON_ROUND_LIFECYCLE phase 'sync'
+    replayObservedSwitch(s, 0, 1, { forced: false }, realData);
+    assert.ok(phases.includes('sync'), `expected sync phase, got ${JSON.stringify(phases)}`);
+    replayObservedSwitch(s, 0, 0, { forced: false }, realData);
+    s.fighters[0].tag = 'obsProbeTarget';
+
+    // 2. ai=0 reports post-turn attackerHpAfter=200 while ai=1 deals non-lethal 300 vs true pre-hit 1000 HP.
+    //    Deferred attackerHpAfter must prevent false LETHAL_SURVIVE on ai=1!
+    phases.length = 0;
+    s.fighters[0].hp = 1000;
+    replayObservedTurn(s, {
+      round: 1,
+      switches: [],
+      skills: [
+        { side: 0, moveId: 31844, damage: 100, attackerHpAfter: 200, targetHpAfter: 900, failed: false, voided: false, crit: false },
+        { side: 1, moveId: 26542, damage: 300, attackerHpAfter: 900, targetHpAfter: 200, failed: false, voided: false, crit: false },
+      ],
+      endSnapshots: null,
+    }, realData);
+
+    for (const p of ['preRoundSnap', 'preRound', 'battlePhaseEnd', 'postRound', 'postTick', 'postPending']) {
+      assert.ok(phases.includes(p), `expected ON_ROUND_LIFECYCLE phase '${p}', got ${JSON.stringify(phases)}`);
+    }
+    assert.equal(s.fighters[0]._usedSkillRound, 1, 'self._usedSkillRound must be set to state.round');
+    assert.equal(s.fighters[1]._usedSkillRound, 1, 'foe._usedSkillRound must be set to state.round');
+    assert.equal(sawInBattlePhase, true, 'state.inBattlePhase must be true during observed skill execution');
+    assert.equal(s.inBattlePhase, false, 'state.inBattlePhase must be restored after replayObservedTurn');
+    assert.equal(sawLethalSurvive, false, 'deferred attackerHpAfter must prevent false LETHAL_SURVIVE on non-lethal ai=1 hit');
+  } finally {
+    unregisterRule(RULE_CHANNELS.ON_ROUND_LIFECYCLE, lcRuleId);
+    unregisterRule(RULE_CHANNELS.LETHAL_SURVIVE, surviveRuleId);
+    delete PRIMITIVES.__test_obs_inBattlePhase;
+  }
 });

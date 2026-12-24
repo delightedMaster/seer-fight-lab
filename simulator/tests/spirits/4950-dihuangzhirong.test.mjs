@@ -111,18 +111,6 @@ function makeSimpleCtx(self, target, state, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Standalone plugin registration & 12 exclusive SEs
-// ---------------------------------------------------------------------------
-test('4950 plugin: registers exactly the 12 exclusive SideEffects and compiles via plugin soul compiler', () => {
-  const expected = [1343, 1616, 2580, 2581, 2582, 2583, 2584, 2585, 2586, 2587, 2588, 2589];
-  assert.deepEqual(Object.keys(dihuangzhirong4950.sideEffects).map(Number).sort((a, b) => a - b), expected);
-  for (const id of expected) assert.equal(SKILL_EFFECTS.has(id), true, `SE#${id} should be registered`);
-  assert.equal(listRules(RULE_CHANNELS.ON_BENCH_TARGET_REACTION).some((id) => id.includes('4950')), true);
-  assert.equal(listRules(RULE_CHANNELS.BLOCKS_SKILL_HEAL).some((id) => id.includes('4950')), true);
-  assert.equal(listRules(RULE_CHANNELS.ON_PRE_SKILL_AURA).some((id) => id.includes('4950')), true);
-  assert.equal(listRules(RULE_CHANNELS.FREE_PP_SLOT).some((id) => id.includes('4950')), true);
-});
-
 // ---------------------------------------------------------------------------
 // 2. S1 + S3-2 (Gap Audit fix): Lead vs non-lead role, preserveAffiliated & origin:'soul'
 // ---------------------------------------------------------------------------

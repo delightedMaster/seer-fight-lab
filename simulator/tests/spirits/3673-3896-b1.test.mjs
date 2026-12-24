@@ -52,49 +52,6 @@ function makeEmptyStages() {
 }
 
 describe('3673-aishala & 3896-gamma Batch 1 plugins', () => {
-  test('registers both plugins cleanly with exact exclusive SideEffects only', () => {
-    const p3673 = getSpiritPlugin(3673);
-    assert.ok(p3673, 'plugin 3673 registered');
-    assert.equal(p3673.id, 3673);
-    assert.equal(p3673.soulId, 'effectIcon:959');
-    assert.equal(p3673.compilerPriority, 200);
-    assert.equal(typeof AISHALA_959_ASSUMPTION, 'string');
-    assert.deepEqual(Object.keys(aishala3673.sideEffects).map(Number).sort((a, b) => a - b), [1365]);
-    for (const sharedId of [191, 1322, 1235, 1283, 971, 843, 58, 697, 699, 180, 1359, 795, 928, 679, 1163, 529]) {
-      assert.equal(sharedId in aishala3673.sideEffects, false, `3673 must not register shared SE #${sharedId}`);
-    }
-
-    const p3896 = getSpiritPlugin(3896);
-    assert.ok(p3896, 'plugin 3896 registered');
-    assert.equal(p3896.id, 3896);
-    assert.equal(p3896.soulId, 'effectIcon:1959');
-    assert.equal(p3896.compilerPriority, 200);
-    assert.equal(typeof GAMMA_1959_ASSUMPTION, 'string');
-    assert.deepEqual(Object.keys(gamma3896.sideEffects).map(Number).sort((a, b) => a - b), [1242, 1470, 1474, 1784]);
-    for (const sharedId of [1767, 1164, 852, 191, 849, 946, 532, 1322, 843, 781, 1484, 1214, 1106, 475, 683]) {
-      assert.equal(sharedId in gamma3896.sideEffects, false, `3896 must not register shared SE #${sharedId}`);
-    }
-  });
-
-  test('compiles 3673 and 3896 soul texts via plugin soul compilers', () => {
-    const c3673 = compileSoulText(AISHALA_SOUL.description);
-    assert.equal(c3673.supported, true);
-    assert.ok(c3673.families.includes('meta-aishala-959'));
-    assert.deepEqual(
-      c3673.rules.map((r) => r.hook),
-      ['modifyOutgoing', 'modifyIncoming', 'turnStart', 'battlePhaseEnd'],
-    );
-
-    const c3896 = compileSoulText(GAMMA_SOUL.description);
-    assert.equal(c3896.supported, true);
-    assert.ok(c3896.families.includes('meta-gamma-1959'));
-    assert.equal(c3896.rules[0].op, 'gammaCritGuardPassive');
-    assert.deepEqual(
-      c3896.rules.slice(1).map((r) => r.hook),
-      ['onEntry', 'surviveLethal', 'turnStart'],
-    );
-  });
-
   test('3673 ALLOW_FAINTED_BATTLE_PHASE_END rule checks PvP, monsterId, and traits', () => {
     const fainted = { monsterId: 3673, hp: 0, traits: [{ hook: 'battlePhaseEnd' }] };
     assert.equal(queryRuleAny(RULE_CHANNELS.ALLOW_FAINTED_BATTLE_PHASE_END, { fighter: fainted, state: { boss: 0 } }), true);

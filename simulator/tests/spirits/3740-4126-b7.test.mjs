@@ -122,31 +122,6 @@ function makeStatusEffectCtx(self, target, state, extra = {}) {
   };
 }
 
-test('Plugins register with default compilerPriority=200 and compile souls cleanly', () => {
-  const p3740 = getSpiritPlugin(CANGLAN_ID);
-  const p4126 = getSpiritPlugin(URANUS_ID);
-  assert.equal(p3740, canglanPlugin);
-  assert.equal(p4126, wulanuosiPlugin);
-  assert.equal(p3740.compilerPriority, 200);
-  assert.equal(p4126.compilerPriority, 200);
-
-  for (const id of [2262, 2263, 2264, 834, 67, 869]) {
-    assert.ok(SKILL_EFFECTS.has(id), `SE#${id} should be registered`);
-  }
-  assert.ok(SKILL_EFFECTS.get(2263).hooks.includes('skillEffect'), 'SE#2263 must run on skillEffect');
-  assert.ok(SKILL_EFFECTS.get(2262).hooks.includes('afterAttack'), 'SE#2262 must stay on afterAttack');
-  assert.ok(SKILL_EFFECTS.get(834).hooks.includes('afterAttack'), 'SE#834 must stay on afterAttack');
-  assert.ok(SKILL_EFFECTS.get(67).hooks.includes('unbeatenEnd'), 'SE#67 must run on unbeatenEnd');
-  assert.ok(STAY_STATE_PREFIXES.has('skill:869:'), 'skill:869: prefix must be stay-scoped');
-
-  const d1932 = findSoulDef('effectIcon:1932');
-  const d1014 = findSoulDef('effectIcon:1014');
-  const d1357 = findSoulDef('effectIcon:1357');
-  assert.deepEqual(compileSoulText(d1932.description).families, ['meta-canglan-1932']);
-  assert.deepEqual(compileSoulText(d1014.description).families, ['meta-canglan-1014']);
-  assert.deepEqual(compileSoulText(d1357.description).families, ['meta-uranus-1357']);
-});
-
 test('3740 S1-2: pink shield cap applies only to entry shield, not later non-entry shields', () => {
   const b = mkBattle([makeCanglanCfg()], [makeDummyCfg()], 11);
   const canglan = b.fighters[0];

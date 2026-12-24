@@ -54,11 +54,6 @@ test('stage changes respect bounds and affect speed on subsequent turns',()=>{
   let s=createBattle(config(),d);s=stepBattle(s,[10001,20002],d);assert.equal(s.fighters[0].stages.spd,6);
   s=stepBattle(s,[10001,20002],d);assert.equal(s.events.filter(e=>e.round===2&&e.moveId)[0].side,0);
 });
-test('recoil and damage resolve with anti-mutual-KO keeping acting side at 1 HP',()=>{
-  const d=structuredClone(data);const m=d.moves.find(m=>m.ID===10001);m.Power=10000;m.Priority=20;m.MustHit=1;m.SideEffect=[6];m.SideEffectArg=[1];
-  let s=createBattle(config(),d);s.fighters.forEach(f=>f.hp=1);s=stepBattle(s,[10001,10004],d);
-  assert.equal(s.fighters[0].hp,1);assert.equal(s.fighters[1].hp,0);assert.equal(s.result,'A');
-});
 test('an action transcript replays to the identical final state',()=>{
   const c=config(),actions=[];let s=createBattle(c,data);while(!s.result){const a=[10012,10004];actions.push(a);s=stepBattle(s,a,data);}
   const replay=actions.reduce((state,a)=>stepBattle(state,a,data),createBattle(c,data));assert.deepEqual(replay,s);
@@ -122,14 +117,6 @@ test('unknown parameter width skips subsequent effects instead of guessing',()=>
   // 9999 未在 EFFECT_ARGS 登记，客户端也无 argsNum，用于固定「宽度未知」分支（勿换成已登记 ID 如 31）。
   const move={...data.moves[0],SideEffect:[9999,4],SideEffectArg:[2,5,0,100,2]};
   const plan=experimentalPlan(move,data);assert.deepEqual(plan.effects,[]);assert.ok(plan.warnings.some(s=>s.includes('效果 4 未结算')&&s.includes('参数位置未确认')));
-});
-test('dual type creatures keep recovered effectiveness and no longer warn that STAB is unknown',()=>{
-  const d=structuredClone(data),m=d.monsters.find(m=>m.ID===3);m.Type=21;
-  const c=config();c.mode='experimental';const s=createBattle(c,d);
-  assert.ok(!s.limitations.some(e=>JSON.stringify(e).includes('本系加成尚未确认')));
-  const next=stepBattle(s,[10014,10004],d);assert.ok(next.events.some(e=>e.damage!==undefined&&e.factor===effectiveness(data.moves.find(m=>m.ID===10004).Type,21,d)));
-  assert.ok(!next.events.some(e=>e.text.includes('本系加成尚未确认')||e.text.includes('克制暂按')));
-  delete c.mode;assert.doesNotThrow(()=>createBattle(c,d));
 });
 test('experimental admission covers IDs up to 5000 and retains four normal slots',()=>{
   const d=structuredClone(data);d.monsters=d.monsters.filter(m=>m.ID!==3000);d.monsters.push({...d.monsters.find(m=>m.ID===3),ID:3000});

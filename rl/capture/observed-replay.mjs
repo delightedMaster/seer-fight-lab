@@ -358,7 +358,6 @@ function advanceObservedTurn(turnRec, ti, {
         }
         if (a.hp != null) state.teams[sIdx][slot].hp = Number(a.hp);
         if (a.max_hp) state.teams[sIdx][slot].maxHp = Number(a.max_hp);
-        hpBefore[sIdx] = state.teams[sIdx][slot].hp;
         const rawPetList = sIdx === 0 ? pPets : ePets;
         if (validSkills(a.skills).length) {
           syncMovesFromServer(state.teams[sIdx][slot], a.skills, ctx.monsterById, {
@@ -428,6 +427,19 @@ function advanceObservedTurn(turnRec, ti, {
     }
   }
 
+  // Apply authoritative dynamic type changes from this turn's actions unconditionally
+  // so `_observedReplayCache` hits never revert `f.type` back to species base type.
+  for (const sName of ['player', 'enemy']) {
+    const sIdx = sName === 'enemy' ? 1 : 0;
+    const f = state.teams[sIdx][state.active[sIdx]];
+    if (!f) continue;
+    const actType = (turnRec.actions || []).find(a => a.side === sName && a.action_type === 'skill' && a.pet_type)?.pet_type;
+    if (actType && Number(actType) > 0) {
+      f.type = Number(actType);
+      f._hasAuthType = true;
+    }
+  }
+
   state.round = Number(turnRec.turn ?? ti + 1);
   if (replaySim && shouldReplaySim) {
     const obsInput = buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx);
@@ -440,6 +452,56 @@ function advanceObservedTurn(turnRec, ti, {
     }
   }
   updateTurnMemory(liveView, turnRec, state.teams, activeBefore, ctx, side);
+}
+
+function applyPreTurnForcedSwitch(turnRec, ti, {
+  state,
+  pPets,
+  ePets,
+  sideIdx,
+  side,
+  replaySim,
+  shouldReplaySim = true,
+  syncAfterSwitch = true,
+  ctx,
+  onBeforeSwitch = null,
+}) {
+  const selfTeam = state.teams[sideIdx];
+  const selfActive = selfTeam[state.active[sideIdx]];
+  const sideActs = (turnRec.actions || []).filter(a => a.side === side);
+  const switchAct = sideActs.find(a => a.action_type === 'switch');
+  const postSwitchAct = sideActs.find(a => a.action_type === 'skill' || a.action_type === 'item');
+  const isForcedSwitch = Boolean(switchAct && ((selfActive && selfActive.hp <= 0) || postSwitchAct));
+
+  if (isForcedSwitch) {
+    if (selfActive) selfActive.hp = 0;
+    state.phase = 'switch';
+    state.pendingSwitch[sideIdx] = true;
+    if (onBeforeSwitch) onBeforeSwitch({selfTeam, switchAct});
+    const toSlot = findPetSlot(selfTeam, {
+      catchTime: Number(switchAct.to_catch_time ?? 0),
+      petId: Number(switchAct.to_pet_id ?? 0),
+    });
+    if (toSlot >= 0) {
+      clearSwitchedOutState(selfTeam[state.active[sideIdx]]);
+      state.active[sideIdx] = toSlot;
+      state.fighters[sideIdx] = selfTeam[toSlot];
+      if (switchAct.hp != null) selfTeam[toSlot].hp = Number(switchAct.hp);
+      if (switchAct.max_hp) selfTeam[toSlot].maxHp = Number(switchAct.max_hp);
+      const rawSelfList = sideIdx === 0 ? pPets : ePets;
+      if (validSkills(switchAct.skills).length) {
+        syncMovesFromServer(selfTeam[toSlot], switchAct.skills, ctx.monsterById, {revealAllMoves: true});
+      }
+      applyPetSnapshot(selfTeam[toSlot], null, rawSelfList[toSlot], ctx.monsterById, {revealAllMoves: true});
+      if (replaySim && shouldReplaySim) {
+        replayObservedSwitch(replaySim, sideIdx, toSlot, {forced: true, hp: selfTeam[toSlot].hp, maxHp: selfTeam[toSlot].maxHp});
+        if (syncAfterSwitch) syncReplayStateToLiveState(replaySim, state);
+      }
+    }
+    state.phase = 'battle';
+    state.pendingSwitch[sideIdx] = false;
+  }
+  return {isForcedSwitch, switchAct, postSwitchAct, sideActs, selfTeam};
 }
 
 /**
@@ -481,20 +543,19 @@ export function translateBattleReplay(rawBattle, ctx, {side = 'player', obsMode 
     const turnRec = turns[ti];
     state.round = Math.max(0, Number(turnRec.turn ?? ti + 1) - 1);
 
-    const selfTeam = state.teams[sideIdx];
-    const selfActive = selfTeam[state.active[sideIdx]];
-    const sideActs = (turnRec.actions || []).filter(a => a.side === side);
-    const switchAct = sideActs.find(a => a.action_type === 'switch');
-    const postSwitchAct = sideActs.find(a => a.action_type === 'skill' || a.action_type === 'item');
-    const isForcedSwitch = Boolean(switchAct && ((selfActive && selfActive.hp <= 0) || postSwitchAct));
-
-    if (isForcedSwitch) {
-      if (selfActive) selfActive.hp = 0;
-      state.phase = 'switch';
-      state.pendingSwitch[sideIdx] = true;
-      if (!skipEncode) {
+    const {isForcedSwitch, switchAct, postSwitchAct, sideActs, selfTeam} = applyPreTurnForcedSwitch(turnRec, ti, {
+      state,
+      pPets,
+      ePets,
+      sideIdx,
+      side,
+      replaySim,
+      shouldReplaySim: true,
+      syncAfterSwitch: true,
+      ctx,
+      onBeforeSwitch: skipEncode ? null : ({selfTeam: st, switchAct: swAct}) => {
         const obsSwitch = encodeObservation(state, sideIdx, encCtx, obsMode === 'live' ? liveView : null);
-        const swIdx = resolveActionIndex(selfTeam, state.active[sideIdx], switchAct, ctx.moveById);
+        const swIdx = resolveActionIndex(st, state.active[sideIdx], swAct, ctx.moveById);
         const labelsSw = buildLabels();
         steps.push({
           round: Number(turnRec.turn ?? ti + 1),
@@ -506,30 +567,8 @@ export function translateBattleReplay(rawBattle, ctx, {side = 'player', obsMode 
           revealed_slots: [...liveView.revealed],
           active_pets: [state.teams[0][state.active[0]]?.monsterId ?? 0, state.teams[1][state.active[1]]?.monsterId ?? 0],
         });
-      }
-      const toSlot = findPetSlot(selfTeam, {
-        catchTime: Number(switchAct.to_catch_time ?? 0),
-        petId: Number(switchAct.to_pet_id ?? 0),
-      });
-      if (toSlot >= 0) {
-        clearSwitchedOutState(selfTeam[state.active[sideIdx]]);
-        state.active[sideIdx] = toSlot;
-        state.fighters[sideIdx] = selfTeam[toSlot];
-        if (switchAct.hp != null) selfTeam[toSlot].hp = Number(switchAct.hp);
-        if (switchAct.max_hp) selfTeam[toSlot].maxHp = Number(switchAct.max_hp);
-        const rawSelfList = sideIdx === 0 ? pPets : ePets;
-        if (validSkills(switchAct.skills).length) {
-          syncMovesFromServer(selfTeam[toSlot], switchAct.skills, ctx.monsterById, {revealAllMoves: true});
-        }
-        applyPetSnapshot(selfTeam[toSlot], null, rawSelfList[toSlot], ctx.monsterById, {revealAllMoves: true});
-        if (replaySim) {
-          replayObservedSwitch(replaySim, sideIdx, toSlot, {forced: true, hp: selfTeam[toSlot].hp, maxHp: selfTeam[toSlot].maxHp});
-          syncReplayStateToLiveState(replaySim, state);
-        }
-      }
-      state.phase = 'battle';
-      state.pendingSwitch[sideIdx] = false;
-    }
+      },
+    });
 
     const nonForcedAct = postSwitchAct || (!isForcedSwitch ? switchAct : null);
     if (nonForcedAct || (selfTeam[state.active[sideIdx]]?.hp > 0 && sideActs.length === 0)) {
@@ -590,6 +629,9 @@ export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode 
   } = initBattleTranslation(battle, ctx, {side, obsMode, requireStartedForStarterMeta: true});
 
   const turns = battle.turns;
+  state._battleHasSigns = turns.some(
+    t => Array.isArray(t?.state?.player?.signs) || Array.isArray(t?.state?.enemy?.signs),
+  );
   let replaySim = null;
   let replayStartTi = 0;
   let replayCacheKey = null;
@@ -619,6 +661,18 @@ export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode 
   }
 
   for (let ti = 0; ti < turns.length; ti++) {
+    const shouldReplay = ti >= replayStartTi;
+    applyPreTurnForcedSwitch(turns[ti], ti, {
+      state,
+      pPets,
+      ePets,
+      sideIdx,
+      side,
+      replaySim,
+      shouldReplaySim: shouldReplay,
+      syncAfterSwitch: false,
+      ctx,
+    });
     advanceObservedTurn(turns[ti], ti, {
       state,
       liveView,
@@ -630,7 +684,7 @@ export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode 
       obsMode,
       ctx,
       replaySim,
-      shouldReplaySim: ti >= replayStartTi,
+      shouldReplaySim: shouldReplay,
       syncAfterTurn: false,
     });
   }
@@ -752,7 +806,7 @@ export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode 
   const sideName = sideIdx === 0 ? 'player' : 'enemy';
   const selfTeamForReq = state.teams[sideIdx];
   let selfReqSwitchCt = Number(liveMeta.pending_req_switch?.[sideName] ?? 0);
-  if (!selfReqSwitchCt && trigger === 'turn_end' && !switchedSideInPending.has(sideIdx) && turns.length > 0) {
+  if (!selfReqSwitchCt && (trigger === 'turn_end' || trigger === 'decision') && !switchedSideInPending.has(sideIdx) && turns.length > 0) {
     const lastActs = turns[turns.length - 1]?.actions || [];
     for (const a of lastActs) {
       const rct = Number(a?.req_switch_pet ?? 0);

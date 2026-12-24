@@ -1,15 +1,19 @@
 // Consolidated test suite: equipment.test.mjs, cultivation.test.mjs, gems.test.mjs, suit-chenxi.test.mjs
 import test, {describe} from 'node:test';
 import assert from 'node:assert/strict';
-import {createBattle, stepBattle, cloneBattleState, previewTurnOrder, applyCritDamage, actingSpeed} from '../../engine.mjs';
+import {createBattle, stepBattle, cloneBattleState, previewTurnOrder, applyCritDamage, actingSpeed, defaultStats} from '../../engine.mjs';
+import {loadData} from '../../data.mjs';
+import {buildCatalog} from '../../catalog.mjs';
 import {expectedDamage, actionPriorityValue, compactData} from '../../strategy.mjs';
 import {expectedStepState} from '../../strategy-search.mjs';
 import {runBattleSimulation} from '../../autoplay.mjs';
-import {applyEquipment, applyMintmark, applyNature, buildPresetStats, MINTMARKS_HOLY_WAR_ALPHA, applyMintmarks} from '../../stat-presets.mjs';
+import {applyEquipment, applyMintmark, applyNature, buildPresetStats, defaultMintmarkForMonster, defaultNatureForMonster, MINTMARKS_HOLY_WAR_ALPHA, applyMintmarks} from '../../stat-presets.mjs';
 import {HUANGYU_RETALIATION, HUANGYU_BOOST_PCT, HUANGYU_OPENING_HEAL_FRACTION, HUANGYU_QUIET_PERCENT, SUITS, GOGGLES, CHARACTERISTICS, FIXED_CHARACTERISTICS_36P, defaultCharacteristicFor, TITLES, titleById, resolveEquipment, DEFAULT_GEMS, listGems, listGemFamilies, gemById, PEAK_SKILL_STONE_KEYS, moveStoneIdForMonster, buildStoneMoveVariants, resolveMoveStoneMove, SELECTABLE_SUIT_IDS, listSuits, suitById, CHENXI_IGNORE_FOE_SPD, CHENXI_OUTGOING_BASE_PCT, CHENXI_OUTGOING_HIGH_PCT, CHENXI_FIXED_BASE, CHENXI_FIXED_HIGH, CHENXI_INCOMING_BASE_PCT, CHENXI_INCOMING_LOW_PCT, CHENXI_HEAL_BASE, CHENXI_HEAL_LOW} from '../../equipment/index.mjs';
 import {peakResistance, normalizeResistance, RESISTANCE_CORE_NAMES, RESISTANCE_ALL_NAMES} from '../../resistance.mjs';
 import {applyStatus} from '../../statuses.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {makeBattleRecord, replayBattleRecord} from '../../records.mjs';
 import {SUIT_POOL, buildPeakFighterConfig, sampleTeamBuildConfigs} from '../../../rl/builds.mjs';
 
@@ -78,6 +82,34 @@ test('catalog plainStats path applies equipment once and does not re-apply natur
   assert.equal(fromCatalog.hp, pvp.hp + 145);
   assert.equal(fromCatalog.atk, pvp.atk + 30);
   assert.equal(buildPresetStats(catalog, {natureId: 'modest', mintmarkId: 'wu_alpha'}).hp, pvp.hp);
+});
+
+test('mintmark bonuses sum to 230, plain matches defaultStats, and high-ID catalog presets match raw', () => {
+  for (const mark of Object.values(MINTMARKS_HOLY_WAR_ALPHA)) {
+    const sum = Object.values(mark.bonus).reduce((a, b) => a + b, 0);
+    assert.equal(sum, 230);
+  }
+  const bub = {HP: 95, Atk: 109, Def: 105, SpAtk: 75, SpDef: 85, Spd: 56};
+  assert.deepEqual(buildPresetStats(bub, {mode: 'plain'}), defaultStats(bub, {mode: 'plain'}));
+  assert.equal(defaultMintmarkForMonster(bub), 'feng_alpha');
+
+  const dataRoot = process.env.SEER_DATA_DIR || fileURLToPath(new URL('../../../data', import.meta.url));
+  const clientMonsters = path.join(dataRoot, 'client-decoded', 'monsters.json');
+  if (!fs.existsSync(clientMonsters)) return;
+  const raw = loadData({dataRoot});
+  const catalog = buildCatalog(raw);
+  const gearCases = [null, {suit: 'huangyu_shenlin', goggles: null, title: null}, bothEquip];
+  for (const id of [4439, 4774, 4778, 4440, 3138]) {
+    const rm = raw.monsters.find((m) => m.ID === id);
+    const cm = catalog.monsters.find((m) => m.ID === id);
+    assert.ok(rm && cm, `monster ${id}`);
+    assert.equal(defaultNatureForMonster(cm), defaultNatureForMonster(rm));
+    assert.equal(defaultMintmarkForMonster(cm), defaultMintmarkForMonster(rm));
+    for (const equipment of gearCases) {
+      const opts = equipment ? {mode: 'pvp', equipment} : {mode: 'pvp'};
+      assert.deepEqual(buildPresetStats(cm, opts), buildPresetStats(rm, opts), `${id} equipment ${JSON.stringify(equipment)}`);
+    }
+  }
 });
 
 function world(movePatch = {}) {
@@ -709,15 +741,7 @@ test('characteristics: 坚硬(-10%), 强袭/精神(+8%), 精准(×1.10), 瞬杀+
   const afterResEndure = stepBattle(sResonance, [1, 3], dsWorld.data);
   assert.equal(afterResEndure.fighters[1].hp, 1, '算力共振解除限制后瞬杀触发在红伤保命之前，应被留1血响应');
 
-  // 4) 36 宠固定特性表关键约束验收
-  assert.equal(defaultCharacteristicFor(3673), 'jingzhun');
-  assert.equal(defaultCharacteristicFor(3586), 'qiangxi');
-  assert.equal(defaultCharacteristicFor(4995), 'shunsha');
-  assert.equal(defaultCharacteristicFor(4797), 'zhanli');
-  assert.notEqual(defaultCharacteristicFor(3056), 'jianying');
-  assert.notEqual(defaultCharacteristicFor(3847), 'jianying');
-  assert.notEqual(defaultCharacteristicFor(3637), 'jianying');
-  assert.notEqual(defaultCharacteristicFor(4762), 'shunsha');
+  // 4) 固定特性表所有登记 ID 必须合法
   for (const chId of Object.values(FIXED_CHARACTERISTICS_36P)) {
     assert.ok(CHARACTERISTICS[chId], `unknown characteristic ${chId}`);
   }

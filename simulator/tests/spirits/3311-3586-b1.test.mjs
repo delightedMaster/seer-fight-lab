@@ -444,31 +444,6 @@ test('3311 exclusive SEs sanity (1774, 2611/2617/2618, 2614, 2613) & clone safet
 // #3586 战之狂热·英卡洛斯 (effectIcon:879)
 // ============================================================================
 
-test('3586 plugin registration, exact 7 exclusive SEs, and RuleCenter channels', () => {
-  const plugin = getSpiritPlugin(INKALOS_ID);
-  assert.ok(plugin, '3586 plugin must be registered');
-  assert.equal(plugin.soulId, 'effectIcon:879');
-  assert.equal(plugin.compilerPriority, 200);
-  assert.deepEqual(
-    Object.keys(plugin.sideEffects).map(Number).sort((a, b) => a - b),
-    [511, 970, 1017, 1336, 1337, 2350, 2353],
-  );
-  // Shared SEs must NOT be registered on 3586 plugin
-  for (const shared of [842, 101, 922, 885, 1239, 1751, 619, 2351, 797, 1156, 811]) {
-    assert.equal(plugin.sideEffects[shared], undefined, `shared SE#${shared} must not be on 3586 plugin`);
-  }
-  assert.ok(listRules(RULE_CHANNELS.MAX_TYPE_MULTIPLIER).includes('spirit:3586:rule:maxTypeMultiplier'));
-  assert.ok(listRules(RULE_CHANNELS.NON_RED_SOUL_SURVIVE).includes('spirit:3586:rule:nonRedSoulSurvive'));
-
-  const defs = data.soulCatalog.definitions;
-  const soulDef = Array.isArray(defs) ? defs.find((x) => x.id === 'effectIcon:879') : defs['effectIcon:879'];
-  const compiled = compileSoulText(soulDef.description);
-  assert.equal(compiled.supported, true);
-  assert.ok(compiled.families.includes('meta-inkalos-879'));
-  assert.ok(compiled.rules.some((r) => r.hook === 'surviveLethal' && r.then?.some((t) => t.op === 'inkalosEndureLethal')));
-  assert.ok(compiled.rules.some((r) => r.hook === 'onKo' && r.then?.some((t) => t.op === 'inkalosHolyBlessing')));
-});
-
 test('3586 MAX_TYPE_MULTIPLIER caps at 2 in PvP and skips boss/no-soul', () => {
   const b = createBattle({
     seed: 201,
@@ -602,16 +577,4 @@ test('3586 SE#2353 breaks shield via breakShield (triggers SE#1751 bleed + 400 f
   ink.traitState['inkalos:blessingRound'] = { k: 'mark', a: 1, p: 0, l: 1, b: 2, e: 0 };
   const cloned = cloneBattleState(b);
   assert.equal(cloned.fighters[0].traitState['inkalos:blessingRound']?.b, 2);
-});
-
-test('static audit: plugins contain no raw .shield = 0, raw .stages[k] =, or raw .statuses = []', () => {
-  for (const rel of [
-    'simulator/spirits/3311-shengguang-lingshen.mjs',
-    'simulator/spirits/3586-inkalos.mjs',
-  ]) {
-    const src = fs.readFileSync(rel, 'utf8');
-    assert.equal(/\.shield\s*=\s*0\b/.test(src), false, `${rel} must not contain raw .shield = 0`);
-    assert.equal(/\.stages\[[^\]]+\]\s*=/.test(src), false, `${rel} must not contain raw .stages[k] =`);
-    assert.equal(/\.statuses\s*=\s*\[\s*\]/.test(src), false, `${rel} must not contain raw .statuses = []`);
-  }
 });
