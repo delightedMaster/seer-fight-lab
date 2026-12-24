@@ -385,7 +385,7 @@ export const liumeng4761 = defineSpirit({
 
     // 希望效果 ③（每回合首次进入异常消除对手回合类效果）+ 登场免疫异常记录（取消战阶末 1/3 回血）
     [RULE_CHANNELS.ON_STATUS_APPLIED_OBSERVE]: {
-      priority: 30,
+      priority: 90,
       fn: ({ state, victim, applied, clearRound, log }) => {
         if (!state || !victim) return false;
         const vSide = fighterSide(state, victim);

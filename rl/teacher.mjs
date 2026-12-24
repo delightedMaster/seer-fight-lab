@@ -940,7 +940,8 @@ function fastSecondPlyValue(childState, side, data, moveById, options = {}) {
       const foeEng = foeEngs[j];
       const pair = side === 0 ? [myEng, foeEng] : [foeEng, myEng];
       const isLast = i === nMy - 1 && j === nFoe - 1;
-      const next2 = stepBattle(childState, pair, data, (isLast && canInPlaceLast) ? inPlaceClone : undefined, stepOpts);
+      const hasSwitch = typeof pair[0] === 'object' || typeof pair[1] === 'object';
+      const next2 = stepBattle(childState, pair, data, (isLast && canInPlaceLast && !hasSwitch) ? inPlaceClone : undefined, stepOpts);
       const va = evaluateTransitionValueA(childState, pair, next2, data, moveById, options);
       const v = side === 0 ? va : 1 - va;
       if (v < worst) worst = v;

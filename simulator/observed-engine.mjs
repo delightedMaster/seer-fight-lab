@@ -572,6 +572,7 @@ export function createObservedEngine(deps) {
         log: noopLog,
       });
       if (self.hp <= 0 || target.hp <= 0) continue;
+      try {
       runFoeSkillPreCastHooks({
         state, data, self, target, move, i: sIdx, foeTurnIndex, foeMovedFirst, hasFirstPrio: movedFirst,
         makeCtx: makeObsCtx,
@@ -614,6 +615,8 @@ export function createObservedEngine(deps) {
             actorMovedFirst: movedFirst, hasFirstPrio: movedFirst, makeCtx: makeObsCtx,
           });
         }
+        if (self._blockStatusInflict) self._blockStatusInflict = false;
+        if (self._blockAttackDebuffs) self._blockAttackDebuffs = false;
         delete self._actionSkillGateIds;
         emitPhase?.('afterSkill', {
           skillIndex: ai,
@@ -988,6 +991,10 @@ export function createObservedEngine(deps) {
         roundDealtTo[sw.side] = 0;
       }
       if (ranPostSwitch) emitPhase?.('afterPostSwitch', { skillIndex: ai });
+      } finally {
+        if (self._blockStatusInflict) self._blockStatusInflict = false;
+        if (self._blockAttackDebuffs) self._blockAttackDebuffs = false;
+      }
     }
     for (let s = 0; s < 2; s++) {
       if (lastObservedHp[s] === 0 && fs[s]) fs[s].hp = 0;

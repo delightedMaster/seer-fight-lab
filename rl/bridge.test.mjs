@@ -1183,4 +1183,14 @@ test('observation backfill parity: cache type, _battleHasSigns, forced death-swi
   assert.equal(liveCtx._lastLive.liveView.history[0].selfDied, 0);
   assert.equal(liveCtx._lastLive.liveView.selfCastCounts[1], 1);
   assert.equal(rep.steps.length >= 3, true);
+
+  // End-of-turn snap.btl_elemtype must take precedence over an earlier skill action's stale a.pet_type
+  const bElem = structuredClone(base);
+  bElem.turns[1].actions = [
+    {action_type: 'skill', side: 'player', attacker_pet_id: 4500, target_pet_id: 13311, skill_id: 28326, damage: 10, pet_type: 222, attacker_hp: 1000, target_hp: 980},
+  ];
+  bElem.turns[1].state.player = {pet_id: 4500, hp: 1000, max_hp: 1000, btl_elemtype: 90};
+  const elemCtx = createTranslatorContext();
+  translateLiveSnapshot({...bElem, result: null, _live: {trigger: 'turn_end', turn: 2}}, elemCtx, {side: 'player', obsMode: 'live'});
+  assert.equal(elemCtx._lastLive.state.teams[0][0].type, 90, 'end-of-turn btl_elemtype must not be overwritten by earlier skill a.pet_type');
 });

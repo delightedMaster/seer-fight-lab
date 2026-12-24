@@ -245,9 +245,13 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       lockedBenchSlots[sIdx] = locked;
     }
     if (!f) continue;
-    const actType = (turnRec.actions || []).find(a => a.side === sName && a.action_type === 'skill' && a.pet_type)?.pet_type;
-    const hasAuthType = Boolean((actType && Number(actType) > 0) || f._hasAuthType);
-    if (actType && Number(actType) > 0) f.type = Number(actType);
+    const snapElemType = Number(turnRec.state?.[sName]?.btl_elemtype ?? 0);
+    const hadPostSkillSwitch = postSkillSwitches.some(sw => sw.side === sIdx);
+    const actType = (!hadPostSkillSwitch && !(snapElemType > 0))
+      ? Number((turnRec.actions || []).find(a => a.side === sName && a.action_type === 'skill' && a.pet_type)?.pet_type ?? 0)
+      : 0;
+    const hasAuthType = Boolean(snapElemType > 0 || actType > 0 || f._hasAuthType);
+    if (actType > 0) f.type = actType;
     const authEffects = (f.effects || []).filter(e => e && !e.inferredFromHistory);
     endSnapshots[sIdx] = {
       hp: f.hp,
