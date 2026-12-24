@@ -41,6 +41,9 @@ class SearchConfig:
     strict_live_fow: bool = True
     keep_foe_auras: bool = False
     prior_weight: float = 0.30
+    prior_temp: float = 1.0
+    label_temp: float = 0.0
+    label_prior_weight: float = 0.0
     temp: float = 0.08
     nash_weight: float = 0.65
     risk_weight: float = 0.15
@@ -169,6 +172,9 @@ class SearchConfig:
             "strictLiveFow": bool(self.strict_live_fow),
             "keepFoeAuras": bool(self.keep_foe_auras),
             "priorWeight": float(self.prior_weight),
+            "priorTemp": float(self.prior_temp),
+            "labelTemp": float(self.label_temp),
+            "labelPriorWeight": float(self.label_prior_weight),
             "temp": float(self.temp),
             "nashWeight": float(self.nash_weight),
             "riskWeight": float(self.risk_weight),

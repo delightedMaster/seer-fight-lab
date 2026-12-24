@@ -33,7 +33,7 @@ if str(RL_DIR) not in sys.path:
     sys.path.insert(0, str(RL_DIR))
 
 from collect_alpha_flywheel import _run_dual_side_search_batch, _sample_action_from_probs
-from collect_dagger_data import _append_step, _load_compat_student, _save_npz_atomic
+from collect_dagger_data import _append_step, _extract_root_q_array, _load_compat_student, _save_npz_atomic
 from env import SeerVecEnv
 from search_engine import SearchConfig
 
@@ -44,6 +44,11 @@ def main() -> None:
     p.add_argument("--ckpt", type=str, required=True, help="Neural checkpoint driving MCTS (e.g. R2 champion)")
     p.add_argument("--search-preset", type=str, default="mcts", help="Side-0 (rescuer) search preset (default: mcts)")
     p.add_argument("--opp-preset", type=str, default="mcts_fast", help="Side-1 (defender) preset: mcts_fast / 1ply / pure")
+    p.add_argument("--prior-temp", type=float, default=None, help="Optional MCTS prior softening temperature (e.g. 2.0)")
+    p.add_argument("--prior-weight", type=float, default=None, help="Optional MCTS prior weight override")
+    p.add_argument("--c-puct-root", type=float, default=None, help="Optional MCTS root c_puct override")
+    p.add_argument("--label-temp", type=float, default=0.0, help="Decoupled training label temperature (>0, e.g. 0.05)")
+    p.add_argument("--label-prior-weight", type=float, default=0.0, help="Prior log-prob anchor weight inside label_probs (e.g. 0.12 prevents near-tie FOW noise flips)")
     p.add_argument("--replays-per-seed", type=int, default=6, help="Distinct FOW world replays per turning point")
     p.add_argument("--max-steps", type=int, default=120, help="Max steps per replayed battle")
     p.add_argument("--workers", type=int, default=32)
@@ -74,6 +79,16 @@ def main() -> None:
         torch.backends.cudnn.allow_tf32 = True
 
     s0_cfg = SearchConfig.from_preset(args.search_preset, time_budget_ms=60000.0)
+    if args.prior_temp is not None and args.prior_temp > 0:
+        s0_cfg.prior_temp = float(args.prior_temp)
+    if args.prior_weight is not None and args.prior_weight >= 0:
+        s0_cfg.prior_weight = float(args.prior_weight)
+    if args.c_puct_root is not None and args.c_puct_root > 0:
+        s0_cfg.c_puct_root = float(args.c_puct_root)
+    if args.label_temp is not None and args.label_temp > 0:
+        s0_cfg.label_temp = float(args.label_temp)
+    if args.label_prior_weight is not None and args.label_prior_weight > 0:
+        s0_cfg.label_prior_weight = float(args.label_prior_weight)
     s0_cfg.strict_live_fow = True
     s0_opts = s0_cfg.to_js_options(sim_trust=1.0)
 
@@ -81,6 +96,12 @@ def main() -> None:
     s1_opts = None
     if opp_is_search:
         s1_cfg = SearchConfig.from_preset(args.opp_preset, time_budget_ms=60000.0)
+        if args.prior_temp is not None and args.prior_temp > 0:
+            s1_cfg.prior_temp = float(args.prior_temp)
+        if args.prior_weight is not None and args.prior_weight >= 0:
+            s1_cfg.prior_weight = float(args.prior_weight)
+        if args.c_puct_root is not None and args.c_puct_root > 0:
+            s1_cfg.c_puct_root = float(args.c_puct_root)
         s1_cfg.strict_live_fow = True
         s1_opts = s1_cfg.to_js_options(sim_trust=1.0)
 
@@ -195,11 +216,15 @@ def main() -> None:
                     r0 = sr0.get((k, 0))
                     if r0 is not None:
                         probs0 = np.asarray(r0["probs"], dtype=np.float32)
+                        label_probs0 = np.asarray(r0.get("label_probs") or r0["probs"], dtype=np.float32)
                         wp0 = float(r0.get("nash_win_prob", r0.get("search_win_prob", r0.get("win_prob", 0.5))))
                         val0 = max(-1.0, min(1.0, 2.0 * wp0 - 1.0))
                         before_len = len(ep_bufs[k])
                         # Blunder replay only retains rescued wins -> policy-only (value_weight=0.0) so value head never inflates!
-                        _append_step(ep_bufs[k], obs0, k, probs0, val0, value_weight=0.0)
+                        _append_step(
+                            ep_bufs[k], obs0, k, label_probs0, val0, value_weight=0.0,
+                            raw_probs=p0_np[k], root_q=_extract_root_q_array(r0, len(label_probs0)),
+                        )
 
                         if step_i == 0 and len(ep_bufs[k]) > before_len:
                             orig_v = batch_jobs[k]["orig_val"]
@@ -275,6 +300,9 @@ def main() -> None:
             "seeds_file": str(seeds_path),
             "search_preset": args.search_preset,
             "opp_preset": args.opp_preset,
+            "prior_temp": float(s0_cfg.prior_temp),
+            "label_temp": float(s0_cfg.label_temp),
+            "label_prior_weight": float(s0_cfg.label_prior_weight),
             "replays_per_seed": args.replays_per_seed,
             "num_seeds": len(seeds_list),
             "rescued_seeds": len(rescued_seed_ids),

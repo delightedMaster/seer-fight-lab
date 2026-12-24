@@ -213,6 +213,9 @@ def load_and_merge_datasets(
     hist_list: list[np.ndarray] = []
     hid_list: list[np.ndarray] = []
     all_have_hist = True
+    rp_list: list[np.ndarray] = []
+    rq_list: list[np.ndarray] = []
+    all_have_root_q = True
 
     for idx_f, ((p, max_n), meta) in enumerate(zip(parsed, metas)):
         if meta["dims"] != target_meta["dims"]:
@@ -280,6 +283,12 @@ def load_and_merge_datasets(
             else:
                 all_have_hist = False
 
+            if "raw_probs" in raw.files and "root_q" in raw.files:
+                rp_list.append(_take("raw_probs", np.float32))
+                rq_list.append(_take("root_q", np.float32))
+            else:
+                all_have_root_q = False
+
         remapped = (m_lut is not None) or (mv_lut is not None)
         per_file_counts.append({
             "path": str(p),
@@ -299,8 +308,47 @@ def load_and_merge_datasets(
     if all_have_hist and hist_list:
         merged["history"] = np.concatenate(hist_list, axis=0)
         merged["history_ids"] = np.concatenate(hid_list, axis=0)
+    if all_have_root_q and rp_list:
+        merged["raw_probs"] = np.concatenate(rp_list, axis=0)
+        merged["root_q"] = np.concatenate(rq_list, axis=0)
     target_meta["merged_sources"] = per_file_counts
     return merged, target_meta
+
+
+def _recompute_kl_anchored_labels(
+    root_q: np.ndarray,
+    raw_probs: np.ndarray,
+    mask: np.ndarray,
+    *,
+    label_temp: float,
+    label_prior_weight: float,
+    prior_temp: float = 2.0,
+    prior_floor: float = 0.02,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Reconstruct KL-regularized policy improvement labels `softmax(Q/tau + w*log(p_soft))` offline."""
+    valid_q = np.isfinite(root_q) & mask
+    has_any = valid_q.any(axis=-1)
+    eff_t = max(0.005, float(label_temp))
+    w = max(0.0, float(label_prior_weight))
+    inv_pt = 1.0 / max(0.1, float(prior_temp))
+
+    # Soften raw_probs over legal actions identically to online_mcts.mjs `softenProbs`
+    p_clean = np.where(mask, np.maximum(raw_probs, 0.0), 0.0)
+    if abs(prior_temp - 1.0) > 1e-6:
+        p_soft = np.where(p_clean > 0.0, np.power(np.maximum(p_clean, 1e-12), inv_pt), 0.0)
+    else:
+        p_soft = p_clean
+    p_sum = p_soft.sum(axis=-1, keepdims=True)
+    p_soft = np.where(p_sum > 1e-12, p_soft / np.maximum(p_sum, 1e-12), p_clean)
+    p_clipped = np.maximum(prior_floor, p_soft)
+
+    scores = np.where(valid_q, root_q / eff_t + (w * np.log(p_clipped) if w > 0.0 else 0.0), -1e9)
+    max_s = scores.max(axis=-1, keepdims=True)
+    exps = np.where(valid_q, np.exp(np.clip(scores - max_s, -40.0, 0.0)), 0.0)
+    denom = exps.sum(axis=-1, keepdims=True)
+    probs = np.where(has_any[:, None] & (denom > 1e-12), exps / np.maximum(denom, 1e-12), p_clean).astype(np.float32)
+    acts = np.argmax(probs, axis=-1).astype(np.int64)
+    return probs, acts
 
 
 def main() -> None:
@@ -332,6 +380,11 @@ def main() -> None:
     p.add_argument("--obs-noise", type=float, default=0.02, help="Gaussian jitter std on continuous features during train")
     p.add_argument("--vf-coef", type=float, default=0.5)
     p.add_argument("--value-blend", type=float, default=0.5, help="Weight on dense teacher_value vs exact outcome_value")
+    p.add_argument("--confidence-weight-alpha", type=float, default=0.0, help="Exponent (>0) to weight clear top1-top2 gap targets higher than near-ties")
+    p.add_argument("--anchor-kl", type=float, default=0.0, help="Optional KL(init_pi || pi) anchor penalty toward --init-ckpt")
+    p.add_argument("--recompute-label-temp", type=float, default=0.0, help="If >0 and dataset has root_q+raw_probs, recompute target_probs offline as softmax(Q/T + w*log(p_prior))")
+    p.add_argument("--recompute-label-prior-weight", type=float, default=0.40, help="Prior weight w used with --recompute-label-temp")
+    p.add_argument("--recompute-prior-temp", type=float, default=2.0, help="Prior softening temperature used with --recompute-label-temp")
     p.add_argument(
         "--symmetric-value-only",
         action=argparse.BooleanOptionalAction,
@@ -368,6 +421,22 @@ def main() -> None:
     m_all = data["mask"]
     tp_all = data["target_probs"]
     ta_all = data["target_action"]
+    if args.recompute_label_temp > 0.0:
+        if "root_q" not in data or "raw_probs" not in data:
+            raise ValueError("--recompute-label-temp requires datasets saved with `root_q` and `raw_probs`")
+        tp_all, ta_all = _recompute_kl_anchored_labels(
+            data["root_q"],
+            data["raw_probs"],
+            m_all,
+            label_temp=args.recompute_label_temp,
+            label_prior_weight=args.recompute_label_prior_weight,
+            prior_temp=args.recompute_prior_temp,
+        )
+        print(
+            f"[bc] Recomputed KL-anchored labels offline: temp={args.recompute_label_temp}, "
+            f"prior_w={args.recompute_label_prior_weight}, prior_temp={args.recompute_prior_temp}",
+            flush=True,
+        )
     tv_all = data["teacher_value"]
     ov_all = data["outcome_value"]
     vw_all = data["value_weight"]
@@ -421,10 +490,18 @@ def main() -> None:
         history_dim=int(h_all.shape[2]) if has_hist else int(dims.get("history", 20)),
     ).to(device)
 
+    anchor_model = None
     if args.init_ckpt and Path(args.init_ckpt).exists():
         src_model, src_meta = load_checkpoint(Path(args.init_ckpt), device)
         adapted = load_state_dict_compat(model, src_model.state_dict(), src_meta=src_meta, dst_meta=meta)
         print(f"[bc] Warm-started from {args.init_ckpt} (adapted={adapted})", flush=True)
+        if args.anchor_kl > 0.0:
+            anchor_model = SeerEntityTransformer(**{**model.config, "dropout": 0.0}).to(device)
+            load_state_dict_compat(anchor_model, src_model.state_dict(), src_meta=src_meta, dst_meta=meta)
+            anchor_model.eval()
+            for _p in anchor_model.parameters():
+                _p.requires_grad_(False)
+            print(f"[bc] Anchor KL enabled: coef={args.anchor_kl}", flush=True)
 
     n_params = sum(x.numel() for x in model.parameters())
     print(f"[bc] SeerEntityTransformer params: {n_params:,}", flush=True)
@@ -593,12 +670,31 @@ def main() -> None:
                 logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
             log_p = F.log_softmax(logits, dim=-1)
             probs = log_p.exp()
-            pol_loss = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
+            pol_per_sample = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1)
+            if args.confidence_weight_alpha > 0.0:
+                tp_top2 = torch.topk(target_p, k=min(2, target_p.shape[-1]), dim=-1).values
+                gap = (tp_top2[:, 0] - tp_top2[:, 1]) if tp_top2.shape[-1] >= 2 else tp_top2[:, 0]
+                cw = (gap / 0.25).clamp(min=0.25, max=2.0).pow(args.confidence_weight_alpha)
+                cw = cw / cw.mean().clamp(min=1e-6)
+                pol_loss = (pol_per_sample * cw).mean()
+            else:
+                pol_loss = pol_per_sample.mean()
             ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
+            kl_anchor = torch.zeros((), device=device, dtype=pol_loss.dtype)
+            if anchor_model is not None and args.anchor_kl > 0.0:
+                with torch.no_grad():
+                    if use_amp:
+                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                            a_logits, _ = anchor_model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                    else:
+                        a_logits, _ = anchor_model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                    a_log_p = F.log_softmax(a_logits, dim=-1)
+                    a_probs = a_log_p.exp()
+                kl_anchor = (a_probs * (a_log_p.clamp(min=-30.0) - log_p.clamp(min=-30.0))).sum(dim=-1).mean()
             vw_sum = bvw.sum()
             vf_raw = ((val - byv).pow(2) * bvw).sum() / vw_sum.clamp(min=1e-12)
             vf_loss = torch.where(vw_sum > 0.0, vf_raw, torch.zeros((), device=device, dtype=vf_raw.dtype))
-            loss = pol_loss + args.vf_coef * vf_loss - args.ent_bonus * ent
+            loss = pol_loss + args.vf_coef * vf_loss - args.ent_bonus * ent + args.anchor_kl * kl_anchor
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()

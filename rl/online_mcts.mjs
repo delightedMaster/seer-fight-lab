@@ -65,6 +65,9 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   const obsMode = options.obsMode || 'live';
   const encodeObs = options.packedObs ? encodeObservationPacked : encodeObservation;
   const priorWeight = Number(options.priorWeight ?? 0.22);
+  const priorTemp = Math.max(0.1, Number(options.priorTemp ?? 1.0));
+  const labelTemp = Number(options.labelTemp ?? 0.0);
+  const labelPriorWeight = Math.max(0.0, Number(options.labelPriorWeight ?? 0.0));
   const temp = Math.max(0.01, Number(options.temp ?? 0.06));
   const nashWeight = clamp(Number(options.nashWeight ?? 0.50), 0, 1);
   const riskWeight = clamp(Number(options.riskWeight ?? 0.25), 0, 0.8);
@@ -150,16 +153,37 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     };
   }
 
+  function softenProbs(rawProbs, cands) {
+    if (!rawProbs || priorTemp === 1.0) return null;
+    const invT = 1 / priorTemp;
+    const out = new Array(rawProbs.length).fill(0);
+    let sum = 0;
+    const list = cands || rawProbs.map((_, i) => i);
+    for (const a of list) {
+      if (a < 0) continue;
+      const p = Math.max(0, Number(rawProbs[a] ?? 0));
+      const v = p > 0 ? Math.pow(p, invT) : 0;
+      out[a] = v;
+      sum += v;
+    }
+    if (sum <= 0) return null;
+    for (const a of list) {
+      if (a >= 0) out[a] /= sum;
+    }
+    return out;
+  }
+
   function normalizePriors(cands, rawProbs, isRoot) {
     const n = cands.length;
     if (n <= 1) return [1.0];
+    const src = (priorTemp !== 1.0 && rawProbs) ? (softenProbs(rawProbs, cands) || rawProbs) : rawProbs;
     const floor = isRoot ? 0.04 / n : 0.01 / n;
     const out = new Array(n);
     let sum = 0;
     for (let i = 0; i < n; i++) {
       const a = cands[i];
-      const p = a >= 0 ? Math.max(0, Number(rawProbs?.[a] ?? 0)) : 1.0;
-      const v = (isRoot ? Math.sqrt(p + 1e-4) : p) + floor;
+      const p = a >= 0 ? Math.max(0, Number(src?.[a] ?? 0)) : 1.0;
+      const v = (isRoot && priorTemp === 1.0 ? Math.sqrt(p + 1e-4) : p) + floor;
       out[i] = v;
       sum += v;
     }
@@ -630,9 +654,10 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     // instead of ~12.1pp, letting strong MCTS Q advantages flip NN.
     // Under OOV (simTrust < 0.9), keep strict 1e-4 floor so NN guards against unimplemented pets.
     const priorFloor = simTrust >= 0.9 ? 0.02 : 1e-4;
+    const rootPriorSrc = (priorTemp !== 1.0) ? (softenProbs(rootProbsSelf, legalSelf) || rootProbsSelf) : rootProbsSelf;
     const rawLogScores = rootCandA.map(a => {
       const q = qByAction[a] ?? baseWp;
-      const p = Math.max(priorFloor, rootProbsSelf[a] ?? priorFloor);
+      const p = Math.max(priorFloor, rootPriorSrc[a] ?? priorFloor);
       return (q / effTemp) + effPriorW * Math.log(p);
     });
     const maxS = Math.max(...rawLogScores);
@@ -642,6 +667,29 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
     const fullProbs = new Array(numActions).fill(0);
     for (let i = 0; i < nA; i++) fullProbs[rootCandA[i]] = candProbs[i];
+
+    // Decoupled KL-regularized policy improvement training label:
+    //   pi_label(a) \propto p_prior(a)^w * exp(Q(a) / tau)
+    // When labelPriorWeight == 0, reduces to pure-Q softmax(Q / tau).
+    // When labelPriorWeight > 0 (e.g. tau=0.05, w=0.12), large Q gaps override the prior
+    // while noisy near-tie FOW positions stay anchored to the prior instead of flipping randomly.
+    let labelProbs = null;
+    if (labelTemp > 0) {
+      const effLabelT = Math.max(0.005, labelTemp);
+      const lScores = rootCandA.map(a => {
+        const q = qByAction[a] ?? baseWp;
+        if (labelPriorWeight > 0) {
+          const p = Math.max(priorFloor, rootPriorSrc[a] ?? priorFloor);
+          return (q / effLabelT) + labelPriorWeight * Math.log(p);
+        }
+        return q / effLabelT;
+      });
+      const maxL = Math.max(...lScores);
+      const lExps = lScores.map(s => Math.exp(s - maxL));
+      const sumL = lExps.reduce((x, y) => x + y, 0) || 1;
+      labelProbs = new Array(numActions).fill(0);
+      for (let i = 0; i < nA; i++) labelProbs[rootCandA[i]] = lExps[i] / sumL;
+    }
 
     let bestIdx = 0;
     for (let i = 1; i < nA; i++) if (candProbs[i] > candProbs[bestIdx]) bestIdx = i;
@@ -657,6 +705,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       applied: true,
       action: chosenAction,
       probs: fullProbs,
+      ...(labelProbs ? {label_probs: labelProbs} : {}),
       win_prob: blendedWp,
       raw_win_prob: baseWp,
       search_win_prob: bestQ,
