@@ -34,7 +34,7 @@ if str(RL_DIR) not in sys.path:
 
 from collect_alpha_flywheel import _run_dual_side_search_batch, _sample_action_from_probs
 from collect_dagger_data import _append_step, _extract_root_q_array, _load_compat_student, _save_npz_atomic
-from env import SeerVecEnv
+from env import ObsBatch, SeerVecEnv
 from search_engine import SearchConfig
 
 
@@ -161,6 +161,8 @@ def main() -> None:
         rescued_seed_ids: set[str] = set()
 
         cursor = 0
+        step_bufs = [env.alloc_step_buffers(), env.alloc_step_buffers()]
+        step_buf_slot = 0
         while cursor < len(jobs):
             active = min(B, len(jobs) - cursor)
             batch_jobs = jobs[cursor : cursor + active]
@@ -182,38 +184,36 @@ def main() -> None:
                 if done_mask[:active].all():
                     break
                 with torch.no_grad():
-                    a0_t, _, v0_t, p0_t = model.act(obs0, device, deterministic=True)
-                    a1_t, _, v1_t, p1_t = model.act(obs1, device, deterministic=True)
-                    act0 = a0_t.cpu().numpy().copy()
-                    act1 = a1_t.cpu().numpy().copy()
-                    p0_np = p0_t.cpu().numpy()
-                    v0_np = v0_t.cpu().numpy()
-                    p1_np = p1_t.cpu().numpy()
-                    v1_np = v1_t.cpu().numpy()
+                    root_obs = ObsBatch.concat([obs0, obs1])
+                    a_all_t, _, v_all_t, p_all_t = model.act(root_obs, device, deterministic=True, use_amp=use_bf16)
+                    assert p_all_t is not None
+                    packed_pv = torch.cat([p_all_t.float(), v_all_t.float().unsqueeze(-1)], dim=-1).cpu().numpy()
+                    a_all_np = a_all_t.cpu().numpy()
+                    act0 = a_all_np[:B].copy()
+                    act1 = a_all_np[B:].copy()
+                    p0_np = packed_pv[:B, :-1]
+                    v0_np = packed_pv[:B, -1]
+                    p1_np = packed_pv[B:, :-1]
+                    v1_np = packed_pv[B:, -1]
 
-                reqs0: list[tuple[int, int, np.ndarray, float]] = []
-                reqs1: list[tuple[int, int, np.ndarray, float]] = []
+                # Unified single lockstep batch across Side 0 (`s0_opts`) and Side 1 (`s1_opts`)!
+                reqs_all: list[tuple[int, int, np.ndarray, float, dict[str, Any]]] = []
                 for k in range(active):
                     if done_mask[k]:
                         continue
                     if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
-                        reqs0.append((k, 0, p0_np[k], float(v0_np[k])))
-                    if opp_is_search and bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
-                        reqs1.append((k, 1, p1_np[k], float(v1_np[k])))
+                        reqs_all.append((k, 0, p0_np[k], float(v0_np[k]), s0_opts))
+                    if opp_is_search and s1_opts is not None and bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
+                        reqs_all.append((k, 1, p1_np[k], float(v1_np[k]), s1_opts))
 
-                sr0, _, _ = _run_dual_side_search_batch(
-                    env, model, device, reqs0, s0_opts, max_batch_size=nn_batch_sz, use_bf16=use_bf16
+                sr_all, _, _ = _run_dual_side_search_batch(
+                    env, model, device, reqs_all, s0_opts, max_batch_size=nn_batch_sz, use_bf16=use_bf16
                 )
-                sr1: dict[tuple[int, int], dict[str, Any]] = {}
-                if opp_is_search and reqs1 and s1_opts is not None:
-                    sr1, _, _ = _run_dual_side_search_batch(
-                        env, model, device, reqs1, s1_opts, max_batch_size=nn_batch_sz, use_bf16=use_bf16
-                    )
 
                 for k in range(active):
                     if done_mask[k]:
                         continue
-                    r0 = sr0.get((k, 0))
+                    r0 = sr_all.get((k, 0))
                     if r0 is not None:
                         probs0 = np.asarray(r0["probs"], dtype=np.float32)
                         label_probs0 = np.asarray(r0.get("label_probs") or r0["probs"], dtype=np.float32)
@@ -236,11 +236,18 @@ def main() -> None:
                         else:
                             act0[k] = int(r0["action"])
 
-                    r1 = sr1.get((k, 1))
+                    r1 = sr_all.get((k, 1))
                     if r1 is not None:
                         act1[k] = int(r1["action"])
 
-                handle = env.step_async(actions0=act0, actions1=act1, shaping=0.0, auto_reset=False)
+                step_buf_slot ^= 1
+                handle = env.step_async(
+                    actions0=act0,
+                    actions1=act1,
+                    shaping=0.0,
+                    auto_reset=False,
+                    out=step_bufs[step_buf_slot],
+                )
                 obs0, obs1, _r0, _r1, dones, outcomes = env.step_wait(handle)
                 for k in range(active):
                     if not done_mask[k] and dones[k]:

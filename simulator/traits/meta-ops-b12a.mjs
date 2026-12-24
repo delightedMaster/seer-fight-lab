@@ -1,6 +1,13 @@
 // Meta Batch 12A Soul Primitives & Helpers:
 import {RULE_CHANNELS, registerRule, queryRuleAny} from '../kernel/rule-center.mjs';
-import { registerStayStateKeys } from './spirit-helpers.mjs';
+import {
+  registerStayStateKeys,
+  effectiveMaxHpOf,
+  hasTraitOp,
+  calcTypeEffectiveness,
+  getTypeEnList,
+} from './spirit-helpers.mjs';
+export { hasTraitOp, calcTypeEffectiveness };
 
 registerStayStateKeys([
   'kenzhateImmRound', 'kenzhateEvadeRound', 'kenzhateClearRoundAtEnd', 'kenzhateBoostRound', 'kenzhateTurnEndRunRound',
@@ -21,7 +28,6 @@ import {STATUS_DEFS, applyStatusResult,
   clearStatuses,
 } from '../statuses.mjs';
 import {isOffFieldTargetBlocked} from '../effects/spec-op-handlers.mjs';
-import {effectiveMaxHpOf} from './spirit-helpers.mjs';
 
 // ==================== 内部通用工具 ====================
 
@@ -65,94 +71,27 @@ function findSide(state, fighter) {
   return -1;
 }
 
-export function hasTraitOp(fighter, op) {
-  const check = (n) => {
-    if (!n) return false;
-    if (Array.isArray(n)) return n.some(check);
-    if (typeof n !== 'object') return false;
-    if (n.op === op) return true;
-    if (n.then && check(n.then)) return true;
-    if (n.else && check(n.else)) return true;
-    if (n.actions && check(n.actions)) return true;
-    return false;
-  };
-  return check(fighter?.traits);
-}
-
 function isAttackMove(ctx, move = null) {
   const mv = move ?? ctx?.move ?? ctx?.skill ?? ctx?.usedMove ?? null;
   if (!mv) return true;
-  if (typeof mv === 'number') return [1, 2].includes(Number(mv));
+  if (typeof mv === 'number') {
+    const n = Number(mv);
+    return n === 1 || n === 2;
+  }
   const cat = Number(mv.Category ?? mv.category ?? mv.Cat ?? mv.typeCategory);
-  return [1, 2].includes(cat);
-}
-
-function combineRelation(x, y) {
-  if (x === 2 && y === 2) return 4;
-  if (x === 0 || y === 0) return (x + y) / 4;
-  return (x + y) / 2;
-}
-
-export function calcTypeEffectiveness(attackType, defendType, data, ctx = null) {
-  if (attackType == null || defendType == null) return 1;
-  const ce = ctx?.effectiveness;
-  if (typeof ce === 'function') {
-    try {
-      const v = ce(attackType, defendType);
-      if (typeof v === 'number' && Number.isFinite(v)) return v;
-    } catch {
-      // fall through
-    }
-  }
-  const resolvedData = data ?? ctx?.data ?? ctx?.state?.data ?? null;
-  const types = Array.isArray(resolvedData?.types) ? resolvedData.types : [];
-  const at = types.find((t) => t.id === attackType) || types.find((t) => String(t.id) === String(attackType));
-  const dt = types.find((t) => t.id === defendType) || types.find((t) => String(t.id) === String(defendType));
-  const toArr = (entry, fallback) => {
-    if (!entry) return [fallback];
-    if (Array.isArray(entry.en)) return entry.en.length ? entry.en : [fallback];
-    if (entry.en != null) return [entry.en];
-    if (Array.isArray(entry.enNames)) return entry.enNames.length ? entry.enNames : [fallback];
-    return [fallback];
-  };
-  const aes = toArr(at, attackType);
-  const des = toArr(dt, defendType);
-  const relations = resolvedData?.relations;
-  if (Array.isArray(relations)) {
-    const rel = (x, y) => {
-      const factor = relations.find((r) => r.type === x)?.Opponent?.find((o) => o.type === y)?.multiple;
-      return typeof factor === 'number' && Number.isFinite(factor) ? factor : 1;
-    };
-    if (aes.length === 1 && des.length === 1) return rel(aes[0], des[0]);
-    if (aes.length === 1) return combineRelation(rel(aes[0], des[0]), rel(aes[0], des[1]));
-    const against = (y) => combineRelation(rel(aes[0], y), rel(aes[1], y));
-    return des.length === 1 ? against(des[0]) : (against(des[0]) + against(des[1])) / 2;
-  }
-  if (relations && typeof relations === 'object') {
-    let result = null;
-    for (const ae of aes) {
-      for (const de of des) {
-        let rel = relations?.[ae]?.[de];
-        if (rel == null) rel = relations?.[String(ae)]?.[String(de)];
-        if (typeof rel === 'number' && Number.isFinite(rel)) {
-          result = result === null ? rel : combineRelation(result, rel);
-        }
-      }
-    }
-    if (result !== null) return result;
-    const rel2 = relations?.[attackType]?.[defendType];
-    if (typeof rel2 === 'number' && Number.isFinite(rel2)) return rel2;
-  }
-  return 1;
+  return cat === 1 || cat === 2;
 }
 
 function calcStabMultiplier(fighterType, moveType, data) {
   if (fighterType == null || moveType == null) return 1;
   if (fighterType === moveType) return 1.5;
-  const types = Array.isArray(data?.types) ? data.types : [];
-  const ft = types.find((t) => t.id === fighterType);
-  const mt = types.find((t) => t.id === moveType);
-  if (ft?.en?.length && mt?.en?.length && mt.en.some((e) => ft.en.includes(e))) return 1.5;
+  const ftEn = getTypeEnList(fighterType, data);
+  const mtEn = getTypeEnList(moveType, data);
+  if (ftEn?.length && mtEn?.length) {
+    for (let i = 0; i < mtEn.length; i++) {
+      if (ftEn.includes(mtEn[i])) return 1.5;
+    }
+  }
   return 1;
 }
 
@@ -433,6 +372,8 @@ export function installMetaB12APrimitives(PRIMITIVES) {
 }
 
 registerRule(RULE_CHANNELS.BLOCKS_STATUS, 'b12a:kenzhate',
-  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatus(fighter, battle), { priority: 110 });
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatus(fighter, battle),
+  { priority: 110, spiritId: 4749, soulId: 'effectIcon:1953' });
 registerRule(RULE_CHANNELS.BLOCKS_STAT_DOWN, 'b12a:kenzhate',
-  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatDown(fighter, battle), { priority: 100 });
+  ({ fighter, battle }) => (battle?.boss ?? 0) === 0 && kenzhateBlocksStatDown(fighter, battle),
+  { priority: 100, spiritId: 4749, soulId: 'effectIcon:1953' });

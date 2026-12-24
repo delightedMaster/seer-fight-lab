@@ -169,15 +169,18 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
     c.log(`${c.target.name} 受到 ${n} 点百分比伤害`);
     return n > 0;
   });
+  const stole1180Map = new WeakMap();
+  const stole1310Map = new WeakMap();
   // 1180: the steal resolves before damage (#34: 先吸取强化，再结算伤害); the 必定致命 grant stays after the attack
   // so this hit does not consume it. The success flag lives only within this action.
   def(1180, '吸取能力提升后必定致命', ['power', 'skillEffect'], (c, a) => {
     if (c.hook === 'power') {
-      c.self.stole1180 = count(takeFoeUp({...c, h})) > 0;
-      return c.self.stole1180;
+      const stole = count(takeFoeUp({...c, h})) > 0;
+      stole1180Map.set(c.self, stole);
+      return stole;
     }
-    const stole = c.self.stole1180 === true;
-    delete c.self.stole1180;
+    const stole = stole1180Map.get(c.self) === true;
+    stole1180Map.delete(c.self);
     return stole ? critNext(c, a[0]) : false;
   });
   def(652, '消除能力提升后必定暴击', ['afterAttack'], (c, a) => (clearedUp(c) ? critNext(c, a[0]) : false));
@@ -271,9 +274,13 @@ export function buildConditionalCritPriority(h, {clearedRound, clearedUp, inflic
   });
   def(1310, '必定先出手', ['power', 'afterAttack'], (c, a) => {
     // The steal happens before damage (#34); the grant after the attack, like 1180.
-    if (c.hook === 'power') { c.self.stole1310 = count(takeFoeUp({...c, h})) > 0; return c.self.stole1310; }
-    const stole = c.self.stole1310 === true;
-    delete c.self.stole1310;
+    if (c.hook === 'power') {
+      const stole = count(takeFoeUp({...c, h})) > 0;
+      stole1310Map.set(c.self, stole);
+      return stole;
+    }
+    const stole = stole1310Map.get(c.self) === true;
+    stole1310Map.delete(c.self);
     return stole ? grantFirst(c, 1310, a[0], {allSkills: true}) : false;
   });
   def(1817, '技能必定先手', ['skillEffect'], c => (clearedRound(c) ? grantFirst(c, 1817, 1, {allSkills: true}) : false));

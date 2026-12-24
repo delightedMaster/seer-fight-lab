@@ -95,17 +95,18 @@ export function buildConditionalRoundClear(h, {clearedRound} = {}) {
   });
 
   // 1179: 在技效时断回合（伤害前）；「下 N 次攻击伤害额外提升」延后到 afterAttack 挂载，避免本次攻击立即自消耗 1 次。
+  const cleared1179Map = new WeakMap();
   defs.set(1179, {
     hooks: ['skillEffect', 'afterAttack'],
     label: '消除成功则下 N 次攻击伤害额外提升',
     apply(c, a) {
       if (c.hook === 'skillEffect') {
         const ok = clearedRound(c);
-        c.self._cleared1179 = ok;
+        cleared1179Map.set(c.self, ok);
         return ok;
       }
-      const ok = c.self._cleared1179 === true;
-      delete c.self._cleared1179;
+      const ok = cleared1179Map.get(c.self) === true;
+      cleared1179Map.delete(c.self);
       if (!ok) return false;
       h.grantTurn(c.self, 1179, null, {spec: {op: 'outgoingMul', a: 1 + a[1] / 100, attacksOnly: true, extra: true, left: a[0]}});
       c.log(`${c.self.name} 获得下 ${a[0]} 次攻击技能造成的伤害额外提升 ${a[1]}%`);

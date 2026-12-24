@@ -45,6 +45,7 @@ import {
   addStage,
   hasStatDown,
   applyChanneledDamage,
+  fastGetMoveById,
 } from '../effects/ops.mjs';
 import { putStatus, rollStatusChance } from '../effects/conditional-status.mjs';
 import { STATUS_DEFS, engineStatusFromClient, applyStatusResult,
@@ -59,19 +60,12 @@ const BLEED_ID = eng(16);
 const BURN_POISON_FROST_IDS = new Set([eng(1), eng(2), eng(5)].filter((x) => x != null));
 const SE1364_POOL_IDS = [2, 5, 1, 22, 15, 27].map((c) => eng(c)).filter((x) => x != null);
 
-const moveLookupCache = new WeakMap();
-
 function resolveMoveDef(slot, data) {
   if (!slot) return null;
   if (slot.Category != null && slot.Power != null) return slot;
   const id = slot.id ?? slot.ID;
   if (id == null || !data?.moves) return slot;
-  let map = moveLookupCache.get(data);
-  if (!map) {
-    map = new Map(data.moves.map((m) => [m.ID, m]));
-    moveLookupCache.set(data, map);
-  }
-  return map.get(id) ?? slot;
+  return fastGetMoveById(data, id) ?? slot;
 }
 
 /** 携带的所有攻击技能（物攻/特攻）面板威力之和 W（属性技能含第五 28702 威力 0 不计入）。 */

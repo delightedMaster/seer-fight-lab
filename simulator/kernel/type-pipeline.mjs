@@ -11,12 +11,13 @@
  * Static invariant: direct `fighter.type = ...` mutations outside this module are
  * forbidden and enforced by `simulator/audit-static.mjs` (`rawTypeWriteViolations`).
  */
-import { RULE_CHANNELS, queryRuleAny } from './rule-center.mjs';
+import { RULE_CHANNELS, hasBattleRule, queryRuleAny } from './rule-center.mjs';
 
 export function isTypeChangeBlocked(state, target, source = null, { ignoreBlock = false, ignoreTypeLock = false } = {}) {
   if (!target) return true;
   if (!ignoreTypeLock && target.typeLocked) return true;
-  if (!ignoreBlock && queryRuleAny(RULE_CHANNELS.BLOCK_TYPE_CHANGE, { state, target, source })) return true;
+  if (!ignoreBlock && hasBattleRule(state, RULE_CHANNELS.BLOCK_TYPE_CHANGE)
+    && queryRuleAny(RULE_CHANNELS.BLOCK_TYPE_CHANGE, { state, target, source })) return true;
   return false;
 }
 

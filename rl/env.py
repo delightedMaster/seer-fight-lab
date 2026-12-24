@@ -95,6 +95,19 @@ class ObsBatch:
             history_ids=self.history_ids[start:end] if self.history_ids is not None else None,
         )
 
+    def copy(self) -> "ObsBatch":
+        return ObsBatch(
+            global_feat=self.global_feat.copy(),
+            fighters=self.fighters.copy(),
+            fighter_ids=self.fighter_ids.copy(),
+            actions=self.actions.copy(),
+            move_ids=self.move_ids.copy(),
+            mask=self.mask.copy(),
+            need_action=self.need_action.copy(),
+            history=self.history.copy() if self.history is not None else None,
+            history_ids=self.history_ids.copy() if self.history_ids is not None else None,
+        )
+
     def select(self, indices: np.ndarray | list[int]) -> "ObsBatch":
         idx = np.asarray(indices, dtype=np.intp)
         return ObsBatch(
@@ -569,54 +582,33 @@ class SeerVecEnv:
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1, orc0, orc1
 
-    def reset_hydrated(
+    def alloc_step_buffers(
         self,
-        snapshots: list[dict[str, Any]],
-        seeds: list[int] | None = None,
-        side: str = "player",
-    ) -> tuple[ObsBatch, ObsBatch]:
-        """Reset all envs from truncated real-battle capture snapshots via `translate.mjs` + `hydrateSimState`."""
-        assert len(snapshots) == self.num_envs, f"Expected {self.num_envs} snapshots, got {len(snapshots)}"
-        if not self.binary:
-            def _run_json(w_idx: int) -> dict[str, Any]:
-                s = w_idx * self.envs_per_worker
-                e = s + self.envs_per_worker
-                payload: dict[str, Any] = {
-                    "cmd": "reset_hydrated",
-                    "snapshots": snapshots[s:e],
-                    "side": side,
-                }
-                if seeds is not None:
-                    payload["seeds"] = seeds[s:e]
-                return self.workers[w_idx].call(payload)
+    ) -> tuple[ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Pre-allocate reusable output buffers for `step_async(..., out=...)`."""
+        return (
+            ObsBatch.empty(self.num_envs, self.dims),
+            ObsBatch.empty(self.num_envs, self.dims),
+            np.empty((self.num_envs,), dtype=np.float32),
+            np.empty((self.num_envs,), dtype=np.float32),
+            np.empty((self.num_envs,), dtype=np.bool_),
+            np.empty((self.num_envs,), dtype=np.uint8),
+        )
 
-            results = list(self.pool.map(_run_json, range(self.num_workers)))
-            obs0 = [o for r in results for o in r["obs0"]]
-            obs1 = [o for r in results for o in r["obs1"]]
-            return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
-
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
-
-        def _run_bin(w_idx: int) -> None:
-            s = w_idx * self.envs_per_worker
-            e = s + self.envs_per_worker
-            payload: dict[str, Any] = {
-                "cmd": "reset_hydrated",
-                "snapshots": snapshots[s:e],
-                "side": side,
-            }
-            if seeds is not None:
-                payload["seeds"] = seeds[s:e]
-            hdr, bin_buf = self.workers[w_idx].call_bin(payload)
-            assert bin_buf is not None
-            n = int(hdr["n"])
-            mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
-
-        list(self.pool.map(_run_bin, range(self.num_workers)))
-        return obs0, obs1
+    def alloc_step_buffers_privileged(
+        self,
+    ) -> tuple[ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Pre-allocate reusable output buffers for `step_async_privileged(..., out=...)`."""
+        return (
+            ObsBatch.empty(self.num_envs, self.dims),
+            ObsBatch.empty(self.num_envs, self.dims),
+            ObsBatch.empty(self.num_envs, self.dims),
+            ObsBatch.empty(self.num_envs, self.dims),
+            np.empty((self.num_envs,), dtype=np.float32),
+            np.empty((self.num_envs,), dtype=np.float32),
+            np.empty((self.num_envs,), dtype=np.bool_),
+            np.empty((self.num_envs,), dtype=np.uint8),
+        )
 
     def step_async(
         self,
@@ -628,18 +620,22 @@ class SeerVecEnv:
         gamma: float | None = None,
         ko_bonus: float | None = None,
         auto_reset: bool = True,
+        out: tuple[ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
     ) -> tuple[list[Future], ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Dispatch parallel worker steps immediately and return handle for `step_wait`."""
         assert self.binary, "step_async requires binary=True"
         a0_list = actions0.tolist() if isinstance(actions0, np.ndarray) else ([None if x is None else int(x) for x in actions0] if actions0 is not None else None)
         a1_list = actions1.tolist() if isinstance(actions1, np.ndarray) else ([None if x is None else int(x) for x in actions1] if actions1 is not None else None)
 
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
-        r0 = np.empty((self.num_envs,), dtype=np.float32)
-        r1 = np.empty((self.num_envs,), dtype=np.float32)
-        dones = np.empty((self.num_envs,), dtype=np.bool_)
-        outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
+        if out is not None:
+            obs0, obs1, r0, r1, dones, outcome_codes = out
+        else:
+            obs0 = ObsBatch.empty(self.num_envs, self.dims)
+            obs1 = ObsBatch.empty(self.num_envs, self.dims)
+            r0 = np.empty((self.num_envs,), dtype=np.float32)
+            r1 = np.empty((self.num_envs,), dtype=np.float32)
+            dones = np.empty((self.num_envs,), dtype=np.bool_)
+            outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
 
         def _run_bin(w_idx: int) -> None:
             s = w_idx * self.envs_per_worker
@@ -698,20 +694,24 @@ class SeerVecEnv:
         gamma: float | None = None,
         ko_bonus: float | None = None,
         auto_reset: bool = True,
+        out: tuple[ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
     ) -> tuple[list[Future], ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Dispatch parallel worker steps returning both live and oracle observations for Privileged Critic PPO."""
         assert self.binary and self.privileged_obs, "step_async_privileged requires binary=True and privileged_obs=True"
         a0_list = actions0.tolist() if isinstance(actions0, np.ndarray) else ([None if x is None else int(x) for x in actions0] if actions0 is not None else None)
         a1_list = actions1.tolist() if isinstance(actions1, np.ndarray) else ([None if x is None else int(x) for x in actions1] if actions1 is not None else None)
 
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
-        orc0 = ObsBatch.empty(self.num_envs, self.dims)
-        orc1 = ObsBatch.empty(self.num_envs, self.dims)
-        r0 = np.empty((self.num_envs,), dtype=np.float32)
-        r1 = np.empty((self.num_envs,), dtype=np.float32)
-        dones = np.empty((self.num_envs,), dtype=np.bool_)
-        outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
+        if out is not None:
+            obs0, obs1, orc0, orc1, r0, r1, dones, outcome_codes = out
+        else:
+            obs0 = ObsBatch.empty(self.num_envs, self.dims)
+            obs1 = ObsBatch.empty(self.num_envs, self.dims)
+            orc0 = ObsBatch.empty(self.num_envs, self.dims)
+            orc1 = ObsBatch.empty(self.num_envs, self.dims)
+            r0 = np.empty((self.num_envs,), dtype=np.float32)
+            r1 = np.empty((self.num_envs,), dtype=np.float32)
+            dones = np.empty((self.num_envs,), dtype=np.bool_)
+            outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
 
         def _run_bin(w_idx: int) -> None:
             s = w_idx * self.envs_per_worker
@@ -950,7 +950,7 @@ class SeerVecEnv:
     def describe_env(self, worker_idx: int = 0, env_idx: int = 0) -> dict[str, Any]:
         return self.workers[worker_idx].call({"cmd": "describe_env", "env_idx": env_idx})
 
-    def search_start(
+    def search_start_raw(
         self,
         worker_idx: int,
         env_idx: int,
@@ -959,7 +959,8 @@ class SeerVecEnv:
         options: dict[str, Any] | None = None,
         root_probs_self: list[float] | None = None,
         root_val: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], bytearray | None]:
+        """Binary-aware `search_start` returning raw `(hdr, bin_buf)` for direct zero-copy wave unpacking."""
         payload: dict[str, Any] = {
             "cmd": "search_start",
             "env_idx": int(env_idx),
@@ -971,11 +972,59 @@ class SeerVecEnv:
         if root_val is not None:
             payload["root_val"] = float(root_val)
         if self.binary:
-            hdr, bin_buf = self.workers[worker_idx].call_bin(payload)
-            if hdr.get("obs_bin") and bin_buf is not None:
-                hdr["obs"] = _unpack_obs_block(memoryview(bin_buf), int(hdr["obs_n"]), self.dims)
-            return hdr
-        return self.workers[worker_idx].call(payload)
+            return self.workers[worker_idx].call_bin(payload)
+        return self.workers[worker_idx].call(payload), None
+
+    def search_step_raw(
+        self,
+        worker_idx: int,
+        session_id: int,
+        probs: list[list[float]],
+        values: list[float],
+    ) -> tuple[dict[str, Any], bytearray | None]:
+        """Binary-aware `search_step` returning raw `(hdr, bin_buf)` for direct zero-copy wave unpacking."""
+        payload = {
+            "cmd": "search_step",
+            "session_id": int(session_id),
+            "probs": probs,
+            "values": values,
+        }
+        if self.binary:
+            return self.workers[worker_idx].call_bin(payload)
+        return self.workers[worker_idx].call(payload), None
+
+    def unpack_obs_raw_into(
+        self,
+        bin_buf: bytearray | memoryview,
+        n: int,
+        dst: ObsBatch,
+        dst_start: int,
+    ) -> int:
+        """Unpack `n` binary observations directly into `dst[dst_start:dst_start+n]`."""
+        mv = bin_buf if isinstance(bin_buf, memoryview) else memoryview(bin_buf)
+        return _unpack_obs_block_into(mv, 0, n, self.dims, dst, dst_start)
+
+    def search_start(
+        self,
+        worker_idx: int,
+        env_idx: int,
+        side: int,
+        *,
+        options: dict[str, Any] | None = None,
+        root_probs_self: list[float] | None = None,
+        root_val: float | None = None,
+    ) -> dict[str, Any]:
+        hdr, bin_buf = self.search_start_raw(
+            worker_idx,
+            env_idx,
+            side,
+            options=options,
+            root_probs_self=root_probs_self,
+            root_val=root_val,
+        )
+        if self.binary and hdr.get("obs_bin") and bin_buf is not None:
+            hdr["obs"] = _unpack_obs_block(memoryview(bin_buf), int(hdr["obs_n"]), self.dims)
+        return hdr
 
     def search_step(
         self,
@@ -984,18 +1033,10 @@ class SeerVecEnv:
         probs: list[list[float]],
         values: list[float],
     ) -> dict[str, Any]:
-        payload = {
-            "cmd": "search_step",
-            "session_id": int(session_id),
-            "probs": probs,
-            "values": values,
-        }
-        if self.binary:
-            hdr, bin_buf = self.workers[worker_idx].call_bin(payload)
-            if hdr.get("obs_bin") and bin_buf is not None:
-                hdr["obs"] = _unpack_obs_block(memoryview(bin_buf), int(hdr["obs_n"]), self.dims)
-            return hdr
-        return self.workers[worker_idx].call(payload)
+        hdr, bin_buf = self.search_step_raw(worker_idx, session_id, probs, values)
+        if self.binary and hdr.get("obs_bin") and bin_buf is not None:
+            hdr["obs"] = _unpack_obs_block(memoryview(bin_buf), int(hdr["obs_n"]), self.dims)
+        return hdr
 
     def search_cancel(self, worker_idx: int, session_id: int | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {"cmd": "search_cancel"}

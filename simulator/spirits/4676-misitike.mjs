@@ -41,6 +41,7 @@ import {
   applyChanneledDamage,
   applyOutgoingAmp,
   clearMoveSlotsPp,
+  fastGetMoveById,
 } from '../effects/ops.mjs';
 import { applyStatusResult, engineStatusFromClient } from '../statuses.mjs';
 
@@ -83,9 +84,7 @@ function resolveMoveCategory(m, data) {
   if (m._cat != null) return Number(m._cat);
   if (m.Category != null) return Number(m.Category);
   if (m.category != null) return Number(m.category);
-  const byMap = data?.movesById?.get?.(m.id);
-  if (byMap?.Category != null) return Number(byMap.Category);
-  const found = Array.isArray(data?.moves) ? data.moves.find((mv) => mv.ID === m.id) : null;
+  const found = fastGetMoveById(data, m.id);
   return Number(found?.Category ?? 0);
 }
 

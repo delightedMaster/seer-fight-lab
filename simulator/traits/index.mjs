@@ -5,7 +5,7 @@ import {PRIMITIVES, knownPrimitive, validatePrimitive} from './primitives.mjs';
 import {parseEffects} from '../effects/validation.mjs';
 import {ENGINE_HOOKS, ENGINE_PASSIVE_OPS, tickTimedShields} from './engine-ops.mjs';
 import {STATEFUL_HOOKS} from './stateful-ops.mjs';
-import {RULE_CHANNELS, queryRuleAny} from '../kernel/rule-center.mjs';
+import {RULE_CHANNELS, hasBattleRule, queryRuleAny} from '../kernel/rule-center.mjs';
 export {traitsForIcons, indexTraitEffectMap} from './effect-map.mjs';
 export {PREDICATES} from './predicates.mjs';
 export {PRIMITIVES} from './primitives.mjs';
@@ -109,42 +109,411 @@ function startDuration(node, ctx, path) {
   return record;
 }
 
-const _traitsMetaCache = new WeakMap();
-const PURE_NOOP_EMIT_OPS = new Set(['immuneStatus', 'immuneFoeCrit', 'permanentStat', 'permanentStatPct']);
-
-function collectTraitsMeta(nodes, hooks, ops, isRoot) {
-  let hasHooklessEmitRoot = false;
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    if (!node || typeof node !== 'object') continue;
-    if (node.hook) {
-      hooks.add(node.hook);
-    } else if (isRoot && !PURE_NOOP_EMIT_OPS.has(node.op)) {
-      hasHooklessEmitRoot = true;
-    }
-    if (node.op) ops.add(node.op);
-    if (Array.isArray(node.then)) collectTraitsMeta(node.then, hooks, ops, false);
-    if (Array.isArray(node.else)) collectTraitsMeta(node.else, hooks, ops, false);
-    if (Array.isArray(node.actions)) collectTraitsMeta(node.actions, hooks, ops, false);
+function startDurationParsed(duration, ctx, path) {
+  const kind = duration.code;
+  const state = ensureState(ctx.self);
+  if (kind === 'nexts' && state[path]?.a === 1) {
+    state[path].l = Math.max(state[path].l, duration.n + 1);
+    return state[path];
   }
-  return hasHooklessEmitRoot;
+  const record = {k: kind, a: 1, p: 0, l: duration.n ?? 1, b: ctx.state?.round ?? 0, e: (ctx.hook === 'turnEnd' || ctx.hook === 'battlePhaseEnd') ? 1 : 0};
+  if (kind === 'next' || kind === 'nexts') {
+    record.a = 0;
+    record.p = 1;
+    record.l = kind === 'next' ? 1 : duration.n;
+  }
+  state[path] = record;
+  return record;
 }
 
-function getTraitsMeta(traits) {
-  let meta = _traitsMetaCache.get(traits);
-  if (meta !== undefined) return meta;
-  if (!Object.isFrozen(traits)) return null;
-  const hooks = new Set();
-  const ops = new Set();
-  const hasHooklessEmitRoot = collectTraitsMeta(traits, hooks, ops, true);
-  meta = {
-    hooks,
-    ops,
-    hasHooklessEmitRoot,
-    hasSpeed: hooks.has('speed') || ops.has('speedStage'),
-  };
-  _traitsMetaCache.set(traits, meta);
-  return meta;
+const KIND_PRIM = 0;
+const KIND_EFFECT = 1;
+const KIND_COND = 2;
+const KIND_DURATION = 3;
+
+const _compiledTraitsCache = new WeakMap();
+let _lastCompiledTraits0 = null;
+let _lastCompiled0 = null;
+let _lastCompiledTraits1 = null;
+let _lastCompiled1 = null;
+
+const PURE_NOOP_EMIT_OPS = new Set(['immuneStatus', 'immuneFoeCrit', 'permanentStat', 'permanentStatPct']);
+
+function compileNodeList(nodes, prefix, hooks, opsDict, durationPathsOut) {
+  if (!Array.isArray(nodes) || nodes.length === 0) return null;
+  const out = new Array(nodes.length);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    const path = prefix ? `${prefix}/${i}` : String(i);
+    if (!node || typeof node !== 'object') {
+      out[i] = null;
+      continue;
+    }
+    const hook = node.hook ?? null;
+    if (hook) hooks.add(hook);
+    if (node.op) opsDict[node.op] = true;
+
+    const rawDur = durationOf(node);
+    if (rawDur) {
+      const subDurPaths = [path];
+      const actionNodes = compileNodeList(node.actions, `${path}/a`, hooks, opsDict, subDurPaths);
+      for (let d = 0; d < subDurPaths.length; d++) durationPathsOut.push(subDurPaths[d]);
+      const parsedDur = {
+        kind: rawDur.kind,
+        code: DURATION_KIND[rawDur.kind],
+        n: rawDur.n,
+        rearm: rawDur.rearm,
+        refresh: rawDur.refresh,
+        renewable: rawDur.kind === 'thisTurn' || rawDur.kind === 'nextTurn',
+      };
+      out[i] = {
+        node,
+        path,
+        kind: KIND_DURATION,
+        hook,
+        op: null,
+        duration: parsedDur,
+        thenNodes: null,
+        elseNodes: null,
+        actionNodes,
+        durationPaths: subDurPaths,
+      };
+      continue;
+    }
+
+    if (Array.isArray(node.if)) {
+      const subDurPaths = [];
+      const thenNodes = compileNodeList(node.then, `${path}/t`, hooks, opsDict, subDurPaths);
+      const elseNodes = compileNodeList(node.else, `${path}/e`, hooks, opsDict, subDurPaths);
+      for (let d = 0; d < subDurPaths.length; d++) durationPathsOut.push(subDurPaths[d]);
+      out[i] = {
+        node,
+        path,
+        kind: KIND_COND,
+        hook,
+        op: null,
+        duration: null,
+        thenNodes,
+        elseNodes,
+        actionNodes: null,
+        durationPaths: subDurPaths.length > 0 ? subDurPaths : null,
+      };
+      continue;
+    }
+
+    if (node.effectId != null) {
+      out[i] = {
+        node,
+        path,
+        kind: KIND_EFFECT,
+        hook,
+        op: null,
+        duration: null,
+        thenNodes: null,
+        elseNodes: null,
+        actionNodes: null,
+        durationPaths: null,
+      };
+      continue;
+    }
+
+    out[i] = {
+      node,
+      path,
+      kind: KIND_PRIM,
+      hook,
+      op: node.op ?? null,
+      duration: null,
+      thenNodes: null,
+      elseNodes: null,
+      actionNodes: null,
+      durationPaths: null,
+    };
+  }
+  return out;
+}
+
+function getCompiledTraits(traits) {
+  if (traits === _lastCompiledTraits0) return _lastCompiled0;
+  if (traits === _lastCompiledTraits1) return _lastCompiled1;
+  let compiled = _compiledTraitsCache.get(traits);
+  if (compiled === undefined) {
+    if (!Object.isFrozen(traits)) return null;
+    const hooks = new Set();
+    const opsDict = Object.create(null);
+    const allDurPaths = [];
+    const roots = compileNodeList(traits, '', hooks, opsDict, allDurPaths) ?? [];
+
+    let hasHooklessEmitRoot = false;
+    for (let i = 0; i < roots.length; i++) {
+      const r = roots[i];
+      if (!r) continue;
+      if (!r.hook && !PURE_NOOP_EMIT_OPS.has(r.op)) {
+        hasHooklessEmitRoot = true;
+      }
+    }
+
+    // Pre-compile per-hook root dispatch lists so emit(hook, ctx, traits) only touches
+    // roots that can actually execute on `hook` (matching hook, hookless root, or root with durations).
+    const byHook = Object.create(null);
+    const buildListForHook = (h) => {
+      const list = [];
+      for (let i = 0; i < roots.length; i++) {
+        const r = roots[i];
+        if (!r) continue;
+        if (r.hook === null || r.hook === h || r.durationPaths !== null) {
+          list.push(r);
+        }
+      }
+      return list.length > 0 ? list : null;
+    };
+    if (hasHooklessEmitRoot) {
+      for (let i = 0; i < HOOKS.length; i++) {
+        byHook[HOOKS[i]] = buildListForHook(HOOKS[i]);
+      }
+    }
+    for (const h of hooks) {
+      if (byHook[h] === undefined) byHook[h] = buildListForHook(h);
+    }
+
+    compiled = {
+      roots,
+      hooks,
+      opsDict,
+      byHook,
+      buildListForHook,
+      hasHooklessEmitRoot,
+      hasSpeed: hooks.has('speed') || opsDict.speedStage === true,
+      hasImmuneStatus: opsDict.immuneStatus === true,
+      hasImmuneFoeCrit: opsDict.immuneFoeCrit === true,
+      hasMustCrit: opsDict.mustCrit === true,
+      hasHealMul: opsDict.healMul === true,
+      hasChenxi: opsDict.chenxiTurnStart === true,
+    };
+    _compiledTraitsCache.set(traits, compiled);
+  }
+  _lastCompiledTraits1 = _lastCompiledTraits0;
+  _lastCompiled1 = _lastCompiled0;
+  _lastCompiledTraits0 = traits;
+  _lastCompiled0 = compiled;
+  return compiled;
+}
+
+/**
+ * O(1) check whether `emit(hook, ctx, traits)` can possibly run any node on `traits`.
+ * Allows hot call sites (e.g. `priority-pipeline.mjs`, `traitHitModifiers`) to skip
+ * allocating `effectContext` when a fighter's traits have no handler for `hook`.
+ * @param {Array | null | undefined} traits
+ * @param {string} hook
+ * @returns {boolean}
+ */
+export function canEmitTraitHook(traits, hook) {
+  if (!traits || !traits.length) return false;
+  const compiled = getCompiledTraits(traits);
+  if (!compiled) return true;
+  if (!compiled.hasHooklessEmitRoot && !compiled.hooks.has(hook)) return false;
+  let list = compiled.byHook[hook];
+  if (list === undefined) {
+    list = compiled.buildListForHook(hook);
+    compiled.byHook[hook] = list;
+  }
+  return list !== null;
+}
+
+const _mergedTraitsCache = new WeakMap();
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const key in value) {
+      if (traitHasOwn.call(value, key)) deepFreeze(value[key]);
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * Merge two frozen trait arrays (e.g. `soul.rules` + `equipped.rules`) with a 2-level WeakMap cache,
+ * avoiding repeated `validateTraits` + `structuredClone` overhead in `createBattle`.
+ * @param {readonly Object[] | null | undefined} baseTraits
+ * @param {readonly Object[] | null | undefined} extraTraits
+ * @returns {readonly Object[] | null}
+ */
+export function mergeFrozenTraits(baseTraits, extraTraits) {
+  const hasBase = Array.isArray(baseTraits) && baseTraits.length > 0;
+  const hasExtra = Array.isArray(extraTraits) && extraTraits.length > 0;
+  if (!hasBase && !hasExtra) return null;
+  if (!hasExtra) return baseTraits;
+  if (!hasBase) return extraTraits;
+  if (Object.isFrozen(baseTraits) && Object.isFrozen(extraTraits)) {
+    let inner = _mergedTraitsCache.get(baseTraits);
+    if (inner) {
+      const hit = inner.get(extraTraits);
+      if (hit) return hit;
+    } else {
+      inner = new WeakMap();
+      _mergedTraitsCache.set(baseTraits, inner);
+    }
+    const merged = Object.freeze([...baseTraits, ...extraTraits]);
+    inner.set(extraTraits, merged);
+    return merged;
+  }
+  const merged = [...baseTraits, ...extraTraits];
+  validateTraits(merged);
+  return deepFreeze(structuredClone(merged));
+}
+
+function hasAnyActivePath(traitState, paths) {
+  if (!traitState || !paths) return false;
+  if (paths.length === 1) return Boolean(traitState[paths[0]]?.a);
+  for (let i = 0; i < paths.length; i++) {
+    if (traitState[paths[i]]?.a) return true;
+  }
+  return false;
+}
+
+function runCompiledList(nodes, ctx) {
+  const len = nodes.length;
+  if (len === 0) return false;
+  const saved = ctx.lastTriggered;
+  let previous = null;
+  let any = false;
+  const hook = ctx.hook;
+  for (let i = 0; i < len; i++) {
+    const cnode = nodes[i];
+    if (!cnode) continue;
+    if (cnode.hook !== null && cnode.hook !== hook && !hasAnyActivePath(ctx.self.traitState, cnode.durationPaths)) continue;
+    ctx.lastTriggered = previous;
+    const triggered = visitCompiled(cnode, ctx);
+    previous = triggered;
+    if (triggered) any = true;
+  }
+  ctx.lastTriggered = saved;
+  return any;
+}
+
+function walkCompiledForHook(nodes, ctx) {
+  const len = nodes.length;
+  if (len === 0) return false;
+  const saved = ctx.lastTriggered;
+  let previous = null;
+  let any = false;
+  const hook = ctx.hook;
+  for (let i = 0; i < len; i++) {
+    const cnode = nodes[i];
+    if (!cnode) continue;
+    if (cnode.hook !== hook && !hasAnyActivePath(ctx.self.traitState, cnode.durationPaths)) continue;
+    ctx.lastTriggered = previous;
+    const triggered = visitCompiled(cnode, ctx);
+    previous = triggered;
+    if (triggered) any = true;
+  }
+  ctx.lastTriggered = saved;
+  return any;
+}
+
+function descendActiveCompiled(nodes, ctx) {
+  const len = nodes.length;
+  if (len === 0) return false;
+  const saved = ctx.lastTriggered;
+  const savedDescending = ctx.descending;
+  ctx.descending = true;
+  let previous = null;
+  let any = false;
+  try {
+    for (let i = 0; i < len; i++) {
+      const cnode = nodes[i];
+      if (!cnode || !hasAnyActivePath(ctx.self.traitState, cnode.durationPaths)) continue;
+      ctx.lastTriggered = previous;
+      const triggered = visitCompiled(cnode, ctx);
+      previous = triggered;
+      if (triggered) any = true;
+    }
+  } finally {
+    ctx.descending = savedDescending;
+  }
+  ctx.lastTriggered = saved;
+  return any;
+}
+
+function runSkillEffectNode(node, ctx) {
+  if (ctx.approx) return false;
+  const sFx = ctx.self?.effects;
+  const tFx = ctx.target?.effects;
+  const hadAny = (sFx && sFx.length > 0) || (tFx && tFx.length > 0);
+  let before = null;
+  if (hadAny) {
+    before = new Set();
+    if (sFx) for (let i = 0; i < sFx.length; i++) before.add(sFx[i]);
+    if (tFx) for (let i = 0; i < tFx.length; i++) before.add(tFx[i]);
+  }
+  const ok = invokeSkillEffect(node.effectId, node.args ?? [], ctx).succeeded;
+  const sAfter = ctx.self?.effects;
+  if (sAfter) {
+    for (let i = 0; i < sAfter.length; i++) {
+      if (!before || !before.has(sAfter[i])) sAfter[i].origin = 'trait';
+    }
+  }
+  const tAfter = ctx.target?.effects;
+  if (tAfter) {
+    for (let i = 0; i < tAfter.length; i++) {
+      if (!before || !before.has(tAfter[i])) tAfter[i].origin = 'trait';
+    }
+  }
+  return ok;
+}
+
+function visitCompiled(cnode, ctx) {
+  const hookOk = cnode.hook === null || cnode.hook === ctx.hook;
+  const kind = cnode.kind;
+  if (kind === KIND_PRIM) {
+    if (!hookOk) return false;
+    const fn = PRIMITIVES[cnode.op];
+    if (!fn) throw Error(`未知特性原语 ${cnode.op}`);
+    return fn(cnode.node, ctx);
+  }
+  if (kind === KIND_COND) {
+    if (!hookOk) {
+      if (!hasAnyActivePath(ctx.self.traitState, cnode.durationPaths)) return false;
+      const thenRan = cnode.thenNodes ? descendActiveCompiled(cnode.thenNodes, ctx) : false;
+      const elseRan = cnode.elseNodes ? descendActiveCompiled(cnode.elseNodes, ctx) : false;
+      return thenRan || elseRan;
+    }
+    const preds = cnode.node.if;
+    for (let i = 0; i < preds.length; i++) {
+      if (!testPredicate(preds[i], ctx)) {
+        return cnode.elseNodes ? runCompiledList(cnode.elseNodes, ctx) : false;
+      }
+    }
+    return cnode.thenNodes ? runCompiledList(cnode.thenNodes, ctx) : false;
+  }
+  if (kind === KIND_DURATION) {
+    const duration = cnode.duration;
+    const path = cnode.path;
+    const armOk = cnode.hook !== null ? hookOk : !ctx.descending;
+    if (ctx.approx && !ctx.armDurations) {
+      const record = ctx.self.traitState?.[path];
+      const pendingNext = record?.p === 1 && (record?.k === 'next' || record?.k === 'nexts');
+      if (record?.a !== 1 && !pendingNext) return false;
+      return cnode.actionNodes ? runCompiledList(cnode.actionNodes, ctx) : false;
+    }
+    let record = ctx.self.traitState?.[path];
+    const inactive = !record || (record.a !== 1 && record.p !== 1);
+    if (armOk && (!record || duration.refresh || (inactive && (duration.renewable || duration.rearm)))) {
+      record = startDurationParsed(duration, ctx, path);
+    }
+    if (record?.a !== 1) return false;
+    const ran = cnode.actionNodes
+      ? (armOk ? runCompiledList(cnode.actionNodes, ctx) : walkCompiledForHook(cnode.actionNodes, ctx))
+      : false;
+    if (duration.kind === 'nTimes' && ran && (!ctx.approx || ctx.commitCharges)) {
+      record.l -= 1;
+      if (record.l <= 0) record.a = 0;
+    }
+    return ran;
+  }
+  // KIND_EFFECT
+  if (!hookOk) return false;
+  return runSkillEffectNode(cnode.node, ctx);
 }
 
 function hasActiveUnder(fighter, path) {
@@ -250,14 +619,7 @@ function visit(node, ctx, path) {
   }
   if (!hookOk) return false;
   if (node.effectId != null) {
-    if (ctx.approx) return false;
-    // Trait-granted 回合类 effects are marked origin 'trait' so 消回合 never removes them (they are not skill effects).
-    const before = new Set([...(ctx.self?.effects ?? []), ...(ctx.target?.effects ?? [])]);
-    const ok = invokeSkillEffect(node.effectId, node.args ?? [], ctx).succeeded;
-    for (const fighter of [ctx.self, ctx.target]) {
-      for (const effect of fighter?.effects ?? []) if (!before.has(effect)) effect.origin = 'trait';
-    }
-    return ok;
+    return runSkillEffectNode(node, ctx);
   }
   const fn = PRIMITIVES[node.op];
   if (!fn) throw Error(`未知特性原语 ${node.op}`);
@@ -266,8 +628,22 @@ function visit(node, ctx, path) {
 
 export function emit(hook, ctx, traits) {
   if (!traits?.length) return ctx;
-  const meta = getTraitsMeta(traits);
-  if (meta && !meta.hasHooklessEmitRoot && !meta.hooks.has(hook)) return ctx;
+  const compiled = getCompiledTraits(traits);
+  if (compiled !== null) {
+    if (!compiled.hasHooklessEmitRoot && !compiled.hooks.has(hook)) return ctx;
+    let list = compiled.byHook[hook];
+    if (list === undefined) {
+      list = compiled.buildListForHook(hook);
+      compiled.byHook[hook] = list;
+    }
+    if (list === null) return ctx;
+    ctx.hook = hook;
+    ctx.lastTriggered = null;
+    const wasTrait = ctx.inTrait;
+    ctx.inTrait = true;
+    try { runCompiledList(list, ctx); } finally { ctx.inTrait = wasTrait; }
+    return ctx;
+  }
   ctx.hook = hook;
   ctx.lastTriggered = null;
   // Trait-origin healing is not "skill" healing (heal block distinguishes them).
@@ -278,10 +654,11 @@ export function emit(hook, ctx, traits) {
 }
 
 export function beginTraitTurn(fighters) {
-  for (const fighter of fighters) {
-    const state = fighter.traitState;
+  for (let i = 0; i < fighters.length; i++) {
+    const state = fighters[i]?.traitState;
     if (!state) continue;
-    for (const record of Object.values(state)) {
+    for (const key in state) {
+      const record = state[key];
       if (!record || typeof record !== 'object') continue;
       if (record.p && (record.k === 'next' || record.k === 'nexts')) {
         record.p = 0;
@@ -292,10 +669,11 @@ export function beginTraitTurn(fighters) {
 }
 
 export function endTraitTurn(fighters, round) {
-  for (const fighter of fighters) {
-    const state = fighter.traitState;
+  for (let i = 0; i < fighters.length; i++) {
+    const state = fighters[i]?.traitState;
     if (!state) continue;
-    for (const record of Object.values(state)) {
+    for (const key in state) {
+      const record = state[key];
       if (!record || typeof record !== 'object') continue;
       if (!record.a || record.p) continue;
       if (record.e && record.b === round) continue;
@@ -355,7 +733,8 @@ export function cloneTraitState(state) {
     }
     const cloned = {k: record.k, a: record.a, p: record.p, l: record.l, b: record.b, e: record.e};
     for (const field in record) {
-      if (traitHasOwn.call(cloned, field) || !traitHasOwn.call(record, field)) continue;
+      if (field === 'k' || field === 'a' || field === 'p' || field === 'l' || field === 'b' || field === 'e') continue;
+      if (!traitHasOwn.call(record, field)) continue;
       const value = record[field];
       cloned[field] = (value != null && typeof value === 'object') ? fastCloneTraitVal(value) : value;
     }
@@ -384,6 +763,59 @@ function scan(fighter, foe, battle, visitNode, turn = null, {descend = false} = 
     move: turn?.move ?? null,
   };
   let found = null;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled !== null) {
+    const walkRunningC = (nodes, times) => {
+      if (!nodes) return;
+      for (let i = 0; i < nodes.length; i++) {
+        const cnode = nodes[i];
+        if (!cnode || !cnode.durationPaths) continue;
+        if (cnode.kind === KIND_DURATION) {
+          if (cnode.hook && fighter.traitState?.[cnode.path]?.a === 1) {
+            walkC(cnode.actionNodes, cnode.duration.kind === 'nTimes' ? cnode.path : times);
+          }
+          continue;
+        }
+        if (cnode.kind === KIND_COND) {
+          walkRunningC(cnode.thenNodes, times);
+          walkRunningC(cnode.elseNodes, times);
+        }
+      }
+    };
+    const walkC = (nodes, times) => {
+      if (!nodes) return;
+      for (let i = 0; i < nodes.length; i++) {
+        const cnode = nodes[i];
+        if (!cnode) continue;
+        if (cnode.kind === KIND_DURATION) {
+          if (fighter.traitState?.[cnode.path]?.a !== 1) continue;
+          walkC(cnode.actionNodes, cnode.duration.kind === 'nTimes' ? cnode.path : times);
+          continue;
+        }
+        if (cnode.hook) {
+          if (descend && cnode.kind === KIND_COND && cnode.durationPaths) {
+            walkRunningC(cnode.thenNodes, times);
+            walkRunningC(cnode.elseNodes, times);
+          }
+          continue;
+        }
+        if (cnode.kind === KIND_COND) {
+          const preds = cnode.node.if;
+          let ok = true;
+          for (let p = 0; p < preds.length; p++) {
+            if (!testPredicate(preds[p], ctx)) { ok = false; break; }
+          }
+          walkC(ok ? cnode.thenNodes : cnode.elseNodes, times);
+          if (descend && cnode.durationPaths) walkRunningC(ok ? cnode.elseNodes : cnode.thenNodes, times);
+          continue;
+        }
+        const value = visitNode(cnode.node, {times});
+        if (value != null) found = value;
+      }
+    };
+    walkC(compiled.roots, null);
+    return found;
+  }
   const walkRunning = (nodes, prefix, times) => {
     if (!nodes) return;
     for (let i = 0; i < nodes.length; i++) {
@@ -456,17 +888,29 @@ function spendCharge(fighter, path) {
  */
 export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn = null, {bossOnly = false, activeToxic = false} = {}) {
   if (!bossOnly) {
-    const query = {fighter, foe, battle, kind, id, random, activeToxic};
-    if (kind === 'status' && queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, query)) return true;
-    if (kind === 'statDown' && queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN_GLOBAL, query)) return true;
+    const isStatus = kind === 'status';
+    const isStatDown = kind === 'statDown';
+    let query = null;
+    if (isStatus && hasBattleRule(battle, RULE_CHANNELS.BLOCKS_STATUS_GLOBAL)) {
+      query = {fighter, foe, battle, state: battle, kind, id, random, activeToxic};
+      if (queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS_GLOBAL, query)) return true;
+    } else if (isStatDown && hasBattleRule(battle, RULE_CHANNELS.BLOCKS_STAT_DOWN_GLOBAL)) {
+      query = {fighter, foe, battle, state: battle, kind, id, random, activeToxic};
+      if (queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN_GLOBAL, query)) return true;
+    }
     if (!fighter?.traits?.length) return false;
-    if (kind === 'status' && queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS, query)) return true;
-    if (kind === 'statDown' && queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN, query)) return true;
+    if (isStatus && hasBattleRule(battle, RULE_CHANNELS.BLOCKS_STATUS)) {
+      if (!query) query = {fighter, foe, battle, state: battle, kind, id, random, activeToxic};
+      if (queryRuleAny(RULE_CHANNELS.BLOCKS_STATUS, query)) return true;
+    } else if (isStatDown && hasBattleRule(battle, RULE_CHANNELS.BLOCKS_STAT_DOWN)) {
+      if (!query) query = {fighter, foe, battle, state: battle, kind, id, random, activeToxic};
+      if (queryRuleAny(RULE_CHANNELS.BLOCKS_STAT_DOWN, query)) return true;
+    }
   } else if (!fighter?.traits?.length) {
     return false;
   }
-  const meta = getTraitsMeta(fighter.traits);
-  if (meta && !meta.ops.has('immuneStatus')) return false;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled && !compiled.hasImmuneStatus) return false;
   let done = false;
   return scan(fighter, foe, battle, (node, info) => {
     if (done || !immunityApplies(node, kind, id)) return null;
@@ -487,8 +931,8 @@ export function traitBlocks(fighter, foe, battle, kind, id, random = null, turn 
  */
 export function traitCritImmunity(fighter, foe, battle, random, turn = null) {
   if (!fighter?.traits?.length) return null;
-  const meta = getTraitsMeta(fighter.traits);
-  if (meta && !meta.ops.has('immuneFoeCrit')) return null;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled && !compiled.hasImmuneFoeCrit) return null;
   let hit = null;
   scan(fighter, foe, battle, node => {
     if (hit || node.op !== 'immuneFoeCrit') return null;
@@ -502,8 +946,8 @@ export function traitCritImmunity(fighter, foe, battle, random, turn = null) {
 
 export function traitMustCrit(fighter, foe, battle) {
   if (!fighter?.traits?.length) return null;
-  const meta = getTraitsMeta(fighter.traits);
-  if (meta && !meta.ops.has('mustCrit')) return null;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled && !compiled.hasMustCrit) return null;
   let best = null;
   scan(fighter, foe, battle, node => {
     if (node.op !== 'mustCrit') return null;
@@ -516,8 +960,8 @@ export function traitMustCrit(fighter, foe, battle) {
 /** True when an active (unconditional or satisfied) passive node with this op exists, e.g. 'ignoreFoeUp'. */
 export function traitHasPassive(fighter, foe, battle, op) {
   if (!fighter?.traits?.length) return false;
-  const meta = getTraitsMeta(fighter.traits);
-  if (meta && !meta.ops.has(op)) return false;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled && compiled.opsDict[op] !== true) return false;
   return scan(fighter, foe, battle, node => (node.op === op ? true : null)) === true;
 }
 
@@ -529,8 +973,8 @@ export function traitBlocksFoeStatUp(holder, victim, battle) {
 /** Product of active `healMul` passive multipliers on `fighter` (read before healing). */
 export function traitHealMultiplier(fighter, foe, battle) {
   if (!fighter?.traits?.length) return 1;
-  const meta = getTraitsMeta(fighter.traits);
-  if (meta && !meta.ops.has('healMul')) return 1;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled && !compiled.hasHealMul) return 1;
   let mul = 1;
   scan(fighter, foe, battle, node => {
     if (node.op === 'healMul') mul *= 1 + node.pct / 100;
@@ -540,6 +984,10 @@ export function traitHealMultiplier(fighter, foe, battle) {
 }
 
 export function traitApprox(fighter, foe, hook, battle, extra = {}) {
+  const basePower = extra.power ?? extra.move?.Power ?? 0;
+  if (!canEmitTraitHook(fighter?.traits, hook)) {
+    return {outgoingMul: 1, incomingMul: 1, priorityAdd: 0, heal: 0, bonusDamage: 0, power: basePower, foePowerMul: 1, mustHit: false, dodgePct: 0, hitDelta: 0, defIgnorePct: 0};
+  }
   const ctx = {
     self: fighter,
     foe,
@@ -550,7 +998,7 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
     dealt: extra.dealt ?? 0,
     strikeDamage: extra.strikeDamage ?? 0,
     move: extra.move ?? null,
-    power: extra.power ?? extra.move?.Power ?? 0,
+    power: basePower,
     movedFirst: 'movedFirst' in extra ? extra.movedFirst : false,
     outgoingMul: 1,
     incomingMul: 1,
@@ -582,13 +1030,13 @@ export function traitApprox(fighter, foe, hook, battle, extra = {}) {
  */
 export function traitHitModifiers(attacker, defender, ctxFor) {
   const out = {mustHit: false, dodgePct: 0, hitDelta: 0};
-  if (attacker?.traits?.length) {
+  if (canEmitTraitHook(attacker?.traits, 'hitCheck')) {
     const ctx = ctxFor(attacker, defender);
     ctx.mustHit = false;
     emit('hitCheck', ctx, attacker.traits);
     out.mustHit = ctx.mustHit === true;
   }
-  if (defender?.traits?.length) {
+  if (canEmitTraitHook(defender?.traits, 'defendHit')) {
     const ctx = ctxFor(defender, attacker);
     ctx.dodgePct = 0;
     ctx.hitDelta = 0;
@@ -606,8 +1054,8 @@ export function traitHitModifiers(attacker, defender, ctxFor) {
  */
 export function traitSpeedBonus(fighter, foe, battle) {
   if (!fighter?.traits?.length) return 0;
-  const meta = getTraitsMeta(fighter.traits);
-  if (meta && !meta.hasSpeed) return 0;
+  const compiled = getCompiledTraits(fighter.traits);
+  if (compiled && !compiled.hasSpeed) return 0;
   const probe = {...fighter, traitState: cloneTraitState(fighter.traitState) ?? {}};
   beginTraitTurn([probe]);
   const ctx = {
@@ -629,8 +1077,8 @@ export function traitIgnoredFoeSpeed(foe, battle) {
   const rec = foe.traitState?.['chenxi:ignoreFoeSpd'];
   if (rec && rec.a === 1 && rec.b === round && round > 0) return rec.n ?? 0;
   if (!foe.traits?.length) return 0;
-  const meta = getTraitsMeta(foe.traits);
-  if (meta) return (meta.ops.has('chenxiTurnStart') && (foe.statuses?.length ?? 0) === 0) ? 10 : 0;
+  const compiled = getCompiledTraits(foe.traits);
+  if (compiled) return (compiled.hasChenxi && (foe.statuses?.length ?? 0) === 0) ? 10 : 0;
   if (foe.traits.some(n => n.op === 'chenxiTurnStart') && (foe.statuses?.length ?? 0) === 0) return 10;
   return 0;
 }

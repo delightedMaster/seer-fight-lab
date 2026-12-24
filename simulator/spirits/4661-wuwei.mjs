@@ -34,10 +34,12 @@ import {
 } from '../kernel/index.mjs';
 import { putStatus } from '../effects/conditional-status.mjs';
 import { clearSelfDown } from '../effects/conditional-stage.mjs';
+import { fastGetMoveById } from '../effects/ops.mjs';
 import { STATUS_DEFS, clearStatuses, engineStatusFromClient } from '../statuses.mjs';
 
 export const WUWEI_ID = 4661;
 export const WUWEI_FIFTH_CHAIN = Object.freeze([37460, 13739, 13740, 13741, 13742, 13743, 13744]);
+const FALLBACK_WUWEI = new Map([[37458, 3], [28780, 4], [28781, 5], [37459, 6]]);
 
 const eng = (idx) => engineStatusFromClient(idx);
 const roll = (c, p) => c.random() * 100 < p;
@@ -205,20 +207,19 @@ export const wuwei4661 = defineSpirit({
       // 仅当回合自身未使用技能时触发「无为」
       if (self._usedSkillRound === round) return false;
 
-      const moveById = state?.data?.moves ? new Map(state.data.moves.map((m) => [m.ID, m])) : null;
-      const fallbackWuwei = new Map([[37458, 3], [28780, 4], [28781, 5], [37459, 6]]);
+      const data = state?.data;
       let any = false;
 
       for (const sl of self.moves || []) {
         if (!sl || !(sl.pp > 0)) continue;
         let wuweiKind = null;
-        const mv = moveById?.get(sl.id);
+        const mv = fastGetMoveById(data, sl.id);
         if (mv?.SideEffect?.includes(2190)) {
           const idx = mv.SideEffect.indexOf(2190);
           // 2190 is always the last effect on 37458/28780/28781/37459
-          wuweiKind = idx === mv.SideEffect.length - 1 ? mv.SideEffectArg?.at(-1) : fallbackWuwei.get(sl.id);
+          wuweiKind = idx === mv.SideEffect.length - 1 ? mv.SideEffectArg?.at(-1) : FALLBACK_WUWEI.get(sl.id);
         } else {
-          wuweiKind = fallbackWuwei.get(sl.id) ?? null;
+          wuweiKind = FALLBACK_WUWEI.get(sl.id) ?? null;
         }
         if (!wuweiKind) continue;
 

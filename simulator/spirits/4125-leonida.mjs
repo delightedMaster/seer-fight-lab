@@ -41,6 +41,7 @@ import {
 import {
   applyChanneledDamage,
   applyOutgoingAmp,
+  fastGetMoveById,
 } from '../effects/ops.mjs';
 import { isActiveEffect } from '../effects/spec-op-handlers.mjs';
 import { countStatusSkillBlocks } from '../effects/meta-batch7a.mjs';
@@ -68,9 +69,7 @@ function slotCategory(slot, data) {
   if (slot.Category != null) return Number(slot.Category);
   if (slot.move?.Category != null) return Number(slot.move.Category);
   if (slot.id != null && data?.moves) {
-    const m = Array.isArray(data.moves)
-      ? data.moves.find(x => x && Number(x.ID) === Number(slot.id))
-      : data.moves[slot.id];
+    const m = fastGetMoveById(data, slot.id);
     if (m?.Category != null) return Number(m.Category);
   }
   return null;

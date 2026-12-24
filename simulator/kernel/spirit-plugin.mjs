@@ -27,6 +27,7 @@ import { registerSkillEffect, unregisterSkillEffect } from '../effects/registry.
 const VALID_RULE_CHANNELS = new Set(Object.values(RULE_CHANNELS));
 const VALID_BATTLE_EVENTS = new Set(Object.values(BATTLE_EVENTS));
 const APPROX_ENABLED_HOOKS = new Set(['priority', 'speed', 'modifyOutgoing', 'modifyIncoming']);
+const EMPTY_META = Object.freeze({});
 
 /** @type {Map<number, { plugin: Object, teardown: Array<() => void> }>} */
 const PLUGINS = new Map();
@@ -91,6 +92,7 @@ export function defineSpirit(spec) {
     events: spec.events ?? null,
     sideEffects: spec.sideEffects ?? null,
     specOps: spec.specOps ?? null,
+    meta: spec.meta && typeof spec.meta === 'object' ? Object.freeze({ ...spec.meta }) : EMPTY_META,
   });
 }
 
@@ -307,6 +309,16 @@ export function unregisterSpiritPlugin(id) {
  */
 export function getSpiritPlugin(id) {
   return PLUGINS.get(Number(id))?.plugin ?? null;
+}
+
+/**
+ * Return the frozen declarative `meta` object for plugin `id` (or an empty frozen object `{}`).
+ * Allows engine/observed-engine to query spirit traits/flags without hardcoding monster IDs.
+ * @param {number} id
+ * @returns {Readonly<Record<string, any>>}
+ */
+export function getSpiritPluginMeta(id) {
+  return PLUGINS.get(Number(id))?.plugin?.meta ?? EMPTY_META;
 }
 
 /**

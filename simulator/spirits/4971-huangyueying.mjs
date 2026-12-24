@@ -53,6 +53,7 @@ import {
   breakShield,
   typeComponents,
   isBenchActive,
+  fastGetMoveById,
 } from '../effects/ops.mjs';
 import { isOffFieldTargetBlocked } from '../effects/spec-op-handlers.mjs';
 import { reverseFoeUp, reverseSelfDown } from '../effects/conditional-stage.mjs';
@@ -62,19 +63,12 @@ export const HUANGYUEYING_ID = 4971;
 const SHADOW_TYPE_ID = 13;
 const FEAR_STATUS_ID = 7;
 
-const moveLookupCache = new WeakMap();
-
 function resolveMoveDef(slot, data) {
   if (!slot) return null;
   if (slot.Category != null && slot.Type != null) return slot;
   const id = slot.id ?? slot.ID;
   if (id == null || !data?.moves) return slot;
-  let map = moveLookupCache.get(data);
-  if (!map) {
-    map = new Map(data.moves.map((m) => [m.ID, m]));
-    moveLookupCache.set(data, map);
-  }
-  return map.get(id) ?? slot;
+  return fastGetMoveById(data, id) ?? slot;
 }
 
 function sumPositiveStages(fighter) {

@@ -618,7 +618,17 @@ export function checkFoePpDropAndMark(fighter, beforePps, round) {
   return false;
 }
 
+const CARRIED_HOOK_BITS = Object.freeze({
+  onBattleStart: 1,
+  onEntry: 2,
+  onLethal: 4,
+  actionEnd: 8,
+  turnEnd: 16,
+});
+
 const _moveCarriedHookCache = new WeakMap();
+const _dataCarriedHookCache = new WeakMap();
+const _movesCarriedMaskCache = new WeakMap();
 
 function getMoveCarriedHookInfo(mv, SKILL_EFFECTS) {
   if (!mv?.SideEffect?.length) return null;
@@ -639,10 +649,121 @@ function getMoveCarriedHookInfo(mv, SKILL_EFFECTS) {
   return hooks;
 }
 
+function getDataCarriedCache(data, SKILL_EFFECTS) {
+  const arr = data.moves;
+  const regSize = SKILL_EFFECTS.size;
+  let dc = _dataCarriedHookCache.get(data);
+  if (dc && dc.regSize === regSize && dc.regRef === SKILL_EFFECTS && dc.movesRef === arr && dc.movesLen === arr.length) {
+    return dc;
+  }
+  dc = {
+    regSize,
+    regRef: SKILL_EFFECTS,
+    movesRef: arr,
+    movesLen: arr.length,
+    maskByMoveId: new Map(),
+    extraByMoveId: new Map(),
+  };
+  _dataCarriedHookCache.set(data, dc);
+  return dc;
+}
+
+function getMoveIdCarriedMask(dc, id, data, getMoveById, SKILL_EFFECTS) {
+  let mask = dc.maskByMoveId.get(id);
+  if (mask !== undefined) return mask;
+  const mv = getMoveById(data, id);
+  mask = 0;
+  const se = mv?.SideEffect;
+  if (se?.length) {
+    let extra = null;
+    for (let i = 0; i < se.length; i++) {
+      const def = SKILL_EFFECTS.get(se[i]);
+      const hooks = def?.hooks;
+      if (!hooks?.length) continue;
+      for (let j = 0; j < hooks.length; j++) {
+        const hName = hooks[j];
+        const bit = CARRIED_HOOK_BITS[hName];
+        if (bit) mask |= bit;
+        else {
+          if (!extra) extra = new Set();
+          extra.add(hName);
+        }
+      }
+    }
+    if (extra) dc.extraByMoveId.set(id, extra);
+  }
+  dc.maskByMoveId.set(id, mask);
+  return mask;
+}
+
+function getFighterCarriedMaskRec(moves, data, getMoveById, SKILL_EFFECTS) {
+  const dc = getDataCarriedCache(data, SKILL_EFFECTS);
+  const len = moves.length;
+  let rec = _movesCarriedMaskCache.get(moves);
+  if (rec && rec.dc === dc && rec.len === len) {
+    if (len <= 5) {
+      if (
+        (len < 1 || rec.id0 === moves[0].id)
+        && (len < 2 || rec.id1 === moves[1].id)
+        && (len < 3 || rec.id2 === moves[2].id)
+        && (len < 4 || rec.id3 === moves[3].id)
+        && (len < 5 || rec.id4 === moves[4].id)
+      ) {
+        return rec;
+      }
+    } else {
+      let match = true;
+      for (let i = 0; i < len; i++) {
+        if (rec.ids[i] !== moves[i].id) { match = false; break; }
+      }
+      if (match) return rec;
+    }
+  }
+  let mask = 0;
+  let extra = null;
+  for (let i = 0; i < len; i++) {
+    const id = moves[i].id;
+    mask |= getMoveIdCarriedMask(dc, id, data, getMoveById, SKILL_EFFECTS);
+    if (dc.extraByMoveId.size > 0) {
+      const ex = dc.extraByMoveId.get(id);
+      if (ex) {
+        if (!extra) extra = new Set(ex);
+        else for (const hName of ex) extra.add(hName);
+      }
+    }
+  }
+  if (len <= 5) {
+    rec = {
+      dc,
+      len,
+      id0: len > 0 ? moves[0].id : 0,
+      id1: len > 1 ? moves[1].id : 0,
+      id2: len > 2 ? moves[2].id : 0,
+      id3: len > 3 ? moves[3].id : 0,
+      id4: len > 4 ? moves[4].id : 0,
+      ids: null,
+      mask,
+      extra,
+    };
+  } else {
+    const ids = new Array(len);
+    for (let i = 0; i < len; i++) ids[i] = moves[i].id;
+    rec = { dc, len, id0: 0, id1: 0, id2: 0, id3: 0, id4: 0, ids, mask, extra };
+  }
+  _movesCarriedMaskCache.set(moves, rec);
+  return rec;
+}
+
 /** Generic carried-skill passive hook dispatcher (onBattleStart / onEntry / onLethal / actionEnd / turnEnd). */
 export function hasCarriedSkillHook(fighter, hookName, data, getMoveById, _parseEffects, SKILL_EFFECTS) {
   const moves = fighter?.moves;
   if (!moves?.length || !data) return false;
+  if (data.moves?.length > 32) {
+    const rec = getFighterCarriedMaskRec(moves, data, getMoveById, SKILL_EFFECTS);
+    const bit = CARRIED_HOOK_BITS[hookName];
+    if (bit) return (rec.mask & bit) !== 0;
+    return Boolean(rec.extra && rec.extra.has(hookName));
+  }
   for (let i = 0; i < moves.length; i++) {
     const mv = getMoveById(data, moves[i].id);
     if (!mv?.SideEffect?.length) continue;
@@ -652,16 +773,38 @@ export function hasCarriedSkillHook(fighter, hookName, data, getMoveById, _parse
   return false;
 }
 
-export function dispatchCarriedSkillHook(hookName, owner, ctx, data, getMoveById, parseEffects, SKILL_EFFECTS) {
+/**
+ * Dispatch carried-skill passive hook on `owner`.
+ * `ctxOrFactory` may be a pre-built context object OR a zero-arg factory `() => ctx`
+ * that is invoked lazily ONLY when at least one carried move matches `hookName`.
+ */
+export function dispatchCarriedSkillHook(hookName, owner, ctxOrFactory, data, getMoveById, parseEffects, SKILL_EFFECTS) {
   const moves = owner?.moves;
   if (!moves?.length || !data) return false;
+  const useFastCache = data.moves?.length > 32;
+  let dc = null;
+  const bit = CARRIED_HOOK_BITS[hookName] || 0;
+  if (useFastCache) {
+    const rec = getFighterCarriedMaskRec(moves, data, getMoveById, SKILL_EFFECTS);
+    if (bit ? (rec.mask & bit) === 0 : !(rec.extra && rec.extra.has(hookName))) {
+      return false;
+    }
+    dc = rec.dc;
+  }
+  let ctx = null;
   let fired = false;
   for (let i = 0; i < moves.length; i++) {
     const sl = moves[i];
+    if (useFastCache) {
+      const mMask = getMoveIdCarriedMask(dc, sl.id, data, getMoveById, SKILL_EFFECTS);
+      if (bit ? (mMask & bit) === 0 : !(dc.extraByMoveId.get(sl.id)?.has(hookName))) continue;
+    }
     const mv = getMoveById(data, sl.id);
     if (!mv?.SideEffect?.length) continue;
-    const hooks = getMoveCarriedHookInfo(mv, SKILL_EFFECTS);
-    if (!hooks || !hooks.has(hookName)) continue;
+    if (!useFastCache) {
+      const hooks = getMoveCarriedHookInfo(mv, SKILL_EFFECTS);
+      if (!hooks || !hooks.has(hookName)) continue;
+    }
     let parsed;
     try {
       parsed = parseEffects(mv);
@@ -672,6 +815,7 @@ export function dispatchCarriedSkillHook(hookName, owner, ctx, data, getMoveById
       const eff = parsed[j];
       const def = SKILL_EFFECTS.get(eff.id);
       if (!def?.hooks?.includes(hookName)) continue;
+      if (ctx === null) ctx = typeof ctxOrFactory === 'function' ? ctxOrFactory() : ctxOrFactory;
       def.apply({...ctx, hook: hookName, owner, move: ctx.move ?? mv, slot: ctx.slot ?? sl}, eff.args);
       fired = true;
     }

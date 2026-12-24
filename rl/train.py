@@ -241,7 +241,7 @@ def evaluate_vs_bot(
         for _ in range(max_steps):
             if done_mask.all():
                 break
-            act0, _, _, _ = model.act(obs0, device, deterministic=True, use_amp=(device.type == "cuda"), return_probs=False)
+            act0 = model.act_only(obs0, device, deterministic=True, use_amp=(device.type == "cuda"))
             obs0, _, _, _, dones, outcomes = env.step(
                 act0.cpu().numpy(), bot1=bot_name, shaping=0.0, auto_reset=False
             )
@@ -859,15 +859,20 @@ def train(args: argparse.Namespace) -> None:
 
         obs_states: list[tuple[ObsBatch, ObsBatch]] = []
         orc_states: list[tuple[ObsBatch, ObsBatch] | None] = []
+        step_buf_rings: list[list[Any]] = []
+        step_buf_slots: list[int] = []
         for e in envs:
             if use_priv_critic:
                 o0, o1, c0, c1 = e.reset_privileged()
                 obs_states.append((o0, o1))
                 orc_states.append((c0, c1))
+                step_buf_rings.append([e.alloc_step_buffers_privileged(), e.alloc_step_buffers_privileged()])
             else:
                 o0, o1 = e.reset()
                 obs_states.append((o0, o1))
                 orc_states.append(None)
+                step_buf_rings.append([e.alloc_step_buffers(), e.alloc_step_buffers()])
+            step_buf_slots.append(0)
         n_halves = len(envs)
         t_start = time.perf_counter()
         session_steps = 0
@@ -1075,7 +1080,7 @@ def train(args: argparse.Namespace) -> None:
                     Bh = m["B"]
                     n_sp_h = m["n_sp"]
                     sp_arr = m["sp_idx_arr"]
-                    step_obs = concat_obs([obs0_h, obs1_h.select(sp_arr)]) if n_sp_h > 0 else obs0_h
+                    step_obs = concat_obs([obs0_h, obs1_h.select(sp_arr)]) if n_sp_h > 0 else obs0_h.copy()
                     buf_obs[h].append(step_obs)
                     buf_decided[h][t] = step_obs.need_action.astype(np.float32)
 
@@ -1086,36 +1091,54 @@ def train(args: argparse.Namespace) -> None:
                         orc_pair = orc_states[h]
                         assert orc_pair is not None
                         orc0_h, orc1_h = orc_pair
-                        step_orc = concat_obs([orc0_h, orc1_h.select(sp_arr)]) if n_sp_h > 0 else orc0_h
+                        step_orc = concat_obs([orc0_h, orc1_h.select(sp_arr)]) if n_sp_h > 0 else orc0_h.copy()
                         buf_orc[h].append(step_orc)
-                        _, _, val_all, _ = priv_critic.act(
-                            step_orc, device, deterministic=True, use_amp=use_amp, return_probs=False
-                        )
+                        val_all = priv_critic.value_only(step_orc, device, use_amp=use_amp)
                     buf_act_t[h][t] = act_all
                     buf_logp_t[h][t] = logp_all
                     buf_val_t[h][t] = val_all
 
-                    act_np = act_all.cpu().numpy()
-                    actions0 = act_np[:Bh]
-                    actions1_arr = np.zeros(Bh, dtype=np.int64)
-                    if n_sp_h > 0:
-                        actions1_arr[sp_arr] = act_np[Bh:]
-
+                    # Queue all PFSP opponent forwards on GPU before performing ONE single fused D2H sync!
+                    pfsp_gpu_acts: list[tuple[np.ndarray, torch.Tensor]] = []
                     for m_i, grp in enumerate(pfsp_groups_per_half[h]):
                         if len(grp) == 0:
                             continue
                         pfsp_obs = obs1_h.select(grp)
-                        pfsp_act_t, _, _, _ = opp_models[m_i].act(
-                            pfsp_obs, device, deterministic=False, use_amp=use_amp, return_probs=False
+                        pfsp_act_t = opp_models[m_i].act_only(
+                            pfsp_obs, device, deterministic=False, use_amp=use_amp
                         )
-                        actions1_arr[grp] = pfsp_act_t.cpu().numpy()
+                        pfsp_gpu_acts.append((grp, pfsp_act_t))
 
-                    if len(m["fast_curr_idx_arr"]) > 0:
-                        c_obs = obs1_h.select(m["fast_curr_idx_arr"])
-                        actions1_arr[m["fast_curr_idx_arr"]] = _pick_curriculum_actions_batch(
-                            c_obs, m["fast_curr_bots"]
-                        )
+                    # Prepare CPU curriculum actions while GPU kernels are in flight
+                    fast_curr_acts = (
+                        _pick_curriculum_actions_batch(obs1_h.select(m["fast_curr_idx_arr"]), m["fast_curr_bots"])
+                        if len(m["fast_curr_idx_arr"]) > 0
+                        else None
+                    )
 
+                    if pfsp_gpu_acts:
+                        fused_acts_np = torch.cat(
+                            [act_all] + [t_a for _, t_a in pfsp_gpu_acts], dim=0
+                        ).cpu().numpy()
+                    else:
+                        fused_acts_np = act_all.cpu().numpy()
+
+                    n_act_all = int(act_all.shape[0])
+                    actions0 = fused_acts_np[:Bh]
+                    actions1_arr = np.zeros(Bh, dtype=np.int64)
+                    if n_sp_h > 0:
+                        actions1_arr[sp_arr] = fused_acts_np[Bh:n_act_all]
+                    off_pfsp = n_act_all
+                    for grp, _ in pfsp_gpu_acts:
+                        g_len = len(grp)
+                        actions1_arr[grp] = fused_acts_np[off_pfsp : off_pfsp + g_len]
+                        off_pfsp += g_len
+
+                    if fast_curr_acts is not None:
+                        actions1_arr[m["fast_curr_idx_arr"]] = fast_curr_acts
+
+                    step_buf_slots[h] ^= 1
+                    cur_out = step_buf_rings[h][step_buf_slots[h]]
                     step_fn = envs[h].step_async_privileged if use_priv_critic else envs[h].step_async
                     if m["has_node_bots"]:
                         node_mask = m["node_bot_mask"]
@@ -1123,11 +1146,11 @@ def train(args: argparse.Namespace) -> None:
                             None if node_mask[i] else int(actions1_arr[i]) for i in range(Bh)
                         ]
                         pending_handles[h] = step_fn(
-                            actions0, actions1=actions1_send, bot1=m["node_bot1"], shaping=shaping_now, gamma=gamma
+                            actions0, actions1=actions1_send, bot1=m["node_bot1"], shaping=shaping_now, gamma=gamma, out=cur_out
                         )
                     else:
                         pending_handles[h] = step_fn(
-                            actions0, actions1=actions1_arr, shaping=shaping_now, gamma=gamma
+                            actions0, actions1=actions1_arr, shaping=shaping_now, gamma=gamma, out=cur_out
                         )
 
             for h in range(n_halves):
@@ -1160,8 +1183,8 @@ def train(args: argparse.Namespace) -> None:
                             if m["n_sp"] > 0
                             else orc0_h
                         )
-                        _, _, next_val_t, _ = priv_critic.act(
-                            next_val_obs, device, deterministic=True, use_amp=use_amp, return_probs=False
+                        next_val_t = priv_critic.value_only(
+                            next_val_obs, device, use_amp=use_amp
                         )
                     else:
                         obs0_h, obs1_h = obs_states[h]
@@ -1170,8 +1193,8 @@ def train(args: argparse.Namespace) -> None:
                             if m["n_sp"] > 0
                             else obs0_h
                         )
-                        _, _, next_val_t, _ = model.act(
-                            next_val_obs, device, deterministic=True, use_amp=use_amp, return_probs=False
+                        next_val_t = model.value_only(
+                            next_val_obs, device, use_amp=use_amp
                         )
                     next_val = next_val_t.cpu().numpy()
                     buf_val = buf_val_t[h].cpu().numpy()
@@ -1210,8 +1233,12 @@ def train(args: argparse.Namespace) -> None:
                 adv_std = flat_adv[valid].std().clamp_min(1e-6)
                 flat_adv = (flat_adv - adv_mean) / adv_std
 
-            all_tensors = model.obs_to_tensors(flat_obs, device)
-            all_orc_tensors = priv_critic.obs_to_tensors(flat_orc, device) if (priv_critic is not None and flat_orc is not None) else None
+            all_tensors = model.obs_to_tensors(flat_obs, device, pin_memory=nb)
+            all_orc_tensors = (
+                priv_critic.obs_to_tensors(flat_orc, device, pin_memory=nb)
+                if (priv_critic is not None and flat_orc is not None)
+                else None
+            )
 
             # Precompute frozen KL anchor log-probs ONCE per update (saves 3/4 anchor forwards!)
             use_kl = anchor_model is not None and args.kl_coef > 0.0

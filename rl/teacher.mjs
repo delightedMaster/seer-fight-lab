@@ -57,13 +57,63 @@ const IMMUNE_OR_REFLECT_EFFECTS = new Set([48, 191, 928, 1440, 1700, 478, 695, 7
 const CLEAR_STAGE_EFFECTS = new Set([33, 143, 485, 548, 805, 859, 872, 905, 970, 985, 995, 1061, 1232, 1361, 1471, 1974, 2612]);
 const BUFF_EFFECTS = new Set([4, 433, 523, 585, 626, 749, 806, 843, 885, 946, 959, 1001, 1283, 2621]);
 const HEAL_EFFECTS = new Set([1, 43, 450, 505, 532, 837, 894, 971, 1065, 1239, 1290, 2171, 2327, 2333, 2590, 2613]);
+const BENEFICIAL_STATUS = new Set([26, 29, 31, 33]); // 超频, 星赐, 砥砺, 星哲
+const NEUTRAL_STATUS = new Set([39]); // 抵抗异常
+const inPlaceClone = (s) => s;
+
+const moveMetaCache = new WeakMap();
+function getMoveMeta(mv) {
+  if (!mv) return null;
+  let meta = moveMetaCache.get(mv);
+  if (meta) return meta;
+  const cat = Number(mv.Category);
+  const prio = Number(mv.Priority ?? 0);
+  let hasControl = false;
+  let hasImmRefl = false;
+  let hasClear = false;
+  let hasBuff = false;
+  let hasHeal = false;
+  const se = mv.SideEffect;
+  if (se && se.length) {
+    for (let i = 0; i < se.length; i++) {
+      const id = se[i];
+      if (!hasControl) {
+        if (CONTROL_MOVE_EFFECTS.has(id)) hasControl = true;
+        else {
+          const inf = STATUS_INFLICT[id];
+          if (inf && inf.target === 'opponent' && STATUS_DEFS[inf.statusId]?.control) hasControl = true;
+        }
+      }
+      if (!hasImmRefl && IMMUNE_OR_REFLECT_EFFECTS.has(id)) hasImmRefl = true;
+      if (!hasClear && CLEAR_STAGE_EFFECTS.has(id)) hasClear = true;
+      if (!hasBuff && BUFF_EFFECTS.has(id)) hasBuff = true;
+      if (!hasHeal && HEAL_EFFECTS.has(id)) hasHeal = true;
+    }
+  }
+  const controlStatusIds = [];
+  if (se && se.length) {
+    const parsed = parseEffects(mv);
+    for (let i = 0; i < parsed.length; i++) {
+      const inf = STATUS_INFLICT[parsed[i].id];
+      if (inf && inf.target === 'opponent' && STATUS_DEFS[inf.statusId]?.control) {
+        if (!controlStatusIds.includes(inf.statusId)) controlStatusIds.push(inf.statusId);
+      }
+    }
+  }
+  meta = {cat, prio, hasControl, controlStatusIds, hasImmRefl, hasClear, hasBuff, hasHeal};
+  moveMetaCache.set(mv, meta);
+  return meta;
+}
 
 function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
 function hasActiveOp(fighter, op) {
-  for (const e of fighter.effects || []) {
+  const fx = fighter.effects;
+  if (!fx || !fx.length) return false;
+  for (let i = 0; i < fx.length; i++) {
+    const e = fx[i];
     if (!e.delay && (e.turns == null || e.turns > 0) && e.spec?.op === op) return true;
   }
   return false;
@@ -72,25 +122,31 @@ function hasActiveOp(fighter, op) {
 /** Collect control status IDs that `fighter` can inflict via its current moves with PP > 0. */
 function collectControlStatuses(fighter, moveById) {
   const out = [];
-  for (const slot of fighter.moves || []) {
+  const moves = fighter.moves;
+  if (!moves || !moves.length) return out;
+  for (let i = 0; i < moves.length; i++) {
+    const slot = moves[i];
     if (slot.pp <= 0) continue;
     const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
     if (!mv) continue;
-    for (const eff of parseEffects(mv)) {
-      const inf = STATUS_INFLICT[eff.id];
-      if (inf && inf.target === 'opponent' && STATUS_DEFS[inf.statusId]?.control) {
-        if (!out.includes(inf.statusId)) out.push(inf.statusId);
-      }
+    const cids = getMoveMeta(mv).controlStatusIds;
+    for (let j = 0; j < cids.length; j++) {
+      if (!out.includes(cids[j])) out.push(cids[j]);
     }
   }
   return out;
 }
 
-function hasUsableMoveOfCategory(fighter, moveById, categories) {
-  for (const slot of fighter?.moves || []) {
+function hasUsableMoveOfCategory(fighter, moveById, cat1, cat2 = -1) {
+  const moves = fighter?.moves;
+  if (!moves || !moves.length) return false;
+  for (let i = 0; i < moves.length; i++) {
+    const slot = moves[i];
     if (slot.pp <= 0) continue;
     const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
-    if (mv && categories.includes(Number(mv.Category))) return true;
+    if (!mv) continue;
+    const c = getMoveMeta(mv).cat;
+    if (c === cat1 || c === cat2) return true;
   }
   return false;
 }
@@ -112,8 +168,14 @@ function standingCharacteristicChance(fighter, state, side) {
 function isBlockedFromActiveToxic(target, attacker) {
   if (!target || target.hp <= 0) return true;
   if (attacker?._shenhunIgnoreStatus === true) return false;
-  if (hasStatusImmunity(target) && (target.effects || []).some(e => !e.delay && (e.turns == null || e.turns > 0) && e.id === 48)) {
-    return true;
+  if (hasStatusImmunity(target)) {
+    const fx = target.effects;
+    if (fx && fx.length) {
+      for (let i = 0; i < fx.length; i++) {
+        const e = fx[i];
+        if (!e.delay && (e.turns == null || e.turns > 0) && e.id === 48) return true;
+      }
+    }
   }
   if (hasControlImmunity(target)) return true;
   return false;
@@ -121,7 +183,10 @@ function isBlockedFromActiveToxic(target, attacker) {
 
 function activeEndureKeepHp(fighter) {
   let keep = 0;
-  for (const e of fighter?.effects || []) {
+  const fx = fighter?.effects;
+  if (!fx || !fx.length) return 0;
+  for (let i = 0; i < fx.length; i++) {
+    const e = fx[i];
     if (!e.delay && (e.turns == null || e.turns > 0) && (e.hits == null || e.hits > 0)
         && e.spec?.op === 'incoming' && e.spec.endure != null && e.spec.endure !== false) {
       const k = e.spec.endure === true ? 1 : Number(e.spec.endure);
@@ -131,29 +196,45 @@ function activeEndureKeepHp(fighter) {
   return keep;
 }
 
-function teamBagZhakesi(state, side) {
-  const list = isTeamBattle(state) ? (state.teams?.[side] || []) : (state.fighters?.[side] ? [state.fighters[side]] : []);
-  return list.filter(f => f && f.monsterId === 4762 && !f.vanished
-    && (f.traits || []).some(t => t.op === 'zhakesiOutgoing'));
+function teamBagZhakesiCount(state, side) {
+  const list = isTeamBattle(state) ? state.teams?.[side] : null;
+  if (list) {
+    let cnt = 0;
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      if (!f || f.monsterId !== 4762 || f.vanished) continue;
+      const tr = f.traits;
+      if (tr) {
+        for (let j = 0; j < tr.length; j++) {
+          if (tr[j].op === 'zhakesiOutgoing') { cnt++; break; }
+        }
+      }
+    }
+    return cnt;
+  }
+  const f = state.fighters?.[side];
+  if (!f || f.monsterId !== 4762 || f.vanished || !f.traits) return 0;
+  for (let j = 0; j < f.traits.length; j++) {
+    if (f.traits[j].op === 'zhakesiOutgoing') return 1;
+  }
+  return 0;
 }
 
 /** Check whether `fighter` carries any control-inflicting move (including meta custom effects & active-toxic traits). */
 function hasControlThreat(fighter, moveById, state = null, side = null) {
   if (!fighter) return false;
   if ((fighter.characteristic === 'zhanli' || fighter.characteristic === 'jingdian')
-      && hasUsableMoveOfCategory(fighter, moveById, [1])
+      && hasUsableMoveOfCategory(fighter, moveById, 1)
       && standingCharacteristicChance(fighter, state, side) > 0) {
     return true;
   }
-  for (const slot of fighter.moves || []) {
+  const moves = fighter.moves;
+  if (!moves || !moves.length) return false;
+  for (let i = 0; i < moves.length; i++) {
+    const slot = moves[i];
     if (slot.pp <= 0) continue;
     const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
-    if (!mv?.SideEffect) continue;
-    for (const id of mv.SideEffect) {
-      if (CONTROL_MOVE_EFFECTS.has(id)) return true;
-      const inf = STATUS_INFLICT[id];
-      if (inf && inf.target === 'opponent' && STATUS_DEFS[inf.statusId]?.control) return true;
-    }
+    if (mv && getMoveMeta(mv).hasControl) return true;
   }
   return false;
 }
@@ -162,76 +243,121 @@ function hasControlThreat(fighter, moveById, state = null, side = null) {
 function resistanceScoreAgainst(defender, attacker, moveById) {
   const res = defender.resistance;
   if (!res) return 0;
-  const ctrlIds = collectControlStatuses(attacker, moveById);
-  if (!ctrlIds.length) return 0;
+  const moves = attacker?.moves;
+  if (!moves || !moves.length) return 0;
+  const otherPct = (res.otherPct ?? 5) / 100;
+  const primId = res.primary;
+  const primPct = (res.primaryPct ?? 55) / 100;
+  const secId = res.secondary;
+  const secPct = (res.secondaryPct ?? 18) / 100;
   let best = 0;
-  for (const sid of ctrlIds) {
-    let pct = (res.otherPct ?? 5) / 100;
-    if (res.primary === sid) pct = (res.primaryPct ?? 55) / 100;
-    else if (res.secondary === sid) pct = (res.secondaryPct ?? 18) / 100;
-    if (pct > best) best = pct;
+  for (let i = 0; i < moves.length; i++) {
+    const slot = moves[i];
+    if (slot.pp <= 0) continue;
+    const mv = moveById.get(slot.id) ?? getMoveById(null, slot.id);
+    if (!mv) continue;
+    const cids = getMoveMeta(mv).controlStatusIds;
+    for (let j = 0; j < cids.length; j++) {
+      const sid = cids[j];
+      const pct = sid === primId ? primPct : (sid === secId ? secPct : otherPct);
+      if (pct > best) best = pct;
+    }
   }
   return best;
 }
 
-function activeTacticalScore(self, foe, state, data, moveById, selfSide = null) {
+function activeTacticalScore(self, foe, state, data, moveById, selfSide = null, preMu = null, preSelfSpd = null, preFoeSpd = null) {
   if (!self || self.hp <= 0) return -0.35;
   let s = 0;
-  const hpRatio = clamp(self.hp / Math.max(1, self.maxHp), 0, 1);
+  const maxHp = self.maxHp > 1 ? self.maxHp : 1;
+  const hpRatio = clamp(self.hp / maxHp, 0, 1);
   const foeSide = selfSide != null ? 1 - selfSide : null;
 
   // Active HP matters, with mild concavity (surviving at 35% in Seer can still heal back).
   s += 0.16 * Math.sqrt(hpRatio);
 
   // Shields (red buffer) & barriers (pink buffer) are huge in Peak 6v6.
-  const shieldFrac = clamp((self.shield ?? 0) / Math.max(1, self.maxHp), 0, 1.2);
-  const barrierFrac = clamp((self.barrier ?? 0) / Math.max(1, self.maxHp), 0, 1.2);
+  const shieldFrac = clamp((self.shield ?? 0) / maxHp, 0, 1.2);
+  const barrierFrac = clamp((self.barrier ?? 0) / maxHp, 0, 1.2);
   s += 0.11 * shieldFrac + 0.065 * barrierFrac;
 
   // Stat stages: offense + bulk + speed (speed is decisive for control & OHKO).
-  const st = self.stages || {};
-  const offStage = Math.max(st.atk ?? 0, st.spAtk ?? 0);
-  const defStage = (st.def ?? 0) + (st.spDef ?? 0);
-  const spdStage = st.spd ?? 0;
-  s += 0.026 * clamp(offStage, -4, 6);
-  s += 0.012 * clamp(defStage, -6, 8);
-  s += 0.022 * clamp(spdStage, -4, 6);
+  const st = self.stages;
+  if (st) {
+    const atkSt = st.atk ?? 0;
+    const spAtkSt = st.spAtk ?? 0;
+    const offStage = atkSt >= spAtkSt ? atkSt : spAtkSt;
+    const defStage = (st.def ?? 0) + (st.spDef ?? 0);
+    const spdStage = st.spd ?? 0;
+    s += 0.026 * clamp(offStage, -4, 6);
+    s += 0.012 * clamp(defStage, -6, 8);
+    s += 0.022 * clamp(spdStage, -4, 6);
+  }
 
   // Control status & status protection (weight protection higher when foe actually has control).
   const foeCtrl = hasControlThreat(foe, moveById, state, foeSide);
-  const BENEFICIAL_STATUS = new Set([26, 29, 31, 33]); // 超频, 星赐, 砥砺, 星哲
-  const NEUTRAL_STATUS = new Set([39]); // 抵抗异常
-  if (isControlled(self)) {
+  const selfControlled = isControlled(self);
+  if (selfControlled) {
     s -= 0.14;
-  } else if (self.statuses?.length) {
-    const harmful = self.statuses.filter(st => !BENEFICIAL_STATUS.has(st.id) && !NEUTRAL_STATUS.has(st.id)).length;
-    const beneficial = self.statuses.filter(st => BENEFICIAL_STATUS.has(st.id)).length;
-    if (harmful > 0) s -= Math.min(0.055, harmful * 0.022);
-    if (beneficial > 0) s += Math.min(0.05, beneficial * 0.022);
+  } else {
+    const sts = self.statuses;
+    if (sts && sts.length) {
+      let harmful = 0;
+      let beneficial = 0;
+      for (let i = 0; i < sts.length; i++) {
+        const sid = sts[i].id;
+        if (BENEFICIAL_STATUS.has(sid)) beneficial++;
+        else if (!NEUTRAL_STATUS.has(sid)) harmful++;
+      }
+      if (harmful > 0) s -= Math.min(0.055, harmful * 0.022);
+      if (beneficial > 0) s += Math.min(0.05, beneficial * 0.022);
+    }
   }
 
-  const fx = self.effects || [];
   const hasImm = hasStatusImmunity(self);
-  const hasReflect = fx.some(e => e.reflectStatus && !e.delay && (e.turns == null || e.turns > 0));
-  const hasBlockStat = hasActiveOp(self, 'blockStatus');
-  if (hasImm) s += foeCtrl ? 0.065 : 0.032;
-  if (hasReflect) s += foeCtrl ? 0.055 : 0.025;
-  if (hasBlockStat) s += foeCtrl ? 0.045 : 0.020;
-
-  // Attack / damage immunity, evade, damage reflect, turn heal, guaranteed crit, force first.
-  const hasHitImm =
+  let hasReflect = false;
+  let hasBlockStat = false;
+  let hasHitImm =
     (self.attackImmuneHits ?? 0) > 0 ||
     (self.attackImmuneTurns ?? 0) > 0 ||
     (self.attackDamageImmuneHits ?? 0) > 0 ||
-    (self.attackDamageImmuneTurns ?? 0) > 0 ||
-    fx.some(e => (e.id === 46 && e.hits > 0) || (e.id === 128 && e.turns > 0));
+    (self.attackDamageImmuneTurns ?? 0) > 0;
+  let hasEvade = false;
+  let hasBlockAttack = false;
+  let hasDmgReflect = false;
+  let hasTurnHeal = false;
+  let hasForceFirst = false;
+
+  const fx = self.effects;
+  if (fx && fx.length) {
+    for (let i = 0; i < fx.length; i++) {
+      const e = fx[i];
+      const turns = e.turns;
+      const liveNoDelay = !e.delay && (turns == null || turns > 0);
+      if (liveNoDelay) {
+        if (e.reflectStatus) hasReflect = true;
+        const op = e.spec?.op;
+        if (op === 'blockStatus') hasBlockStat = true;
+        else if (op === 'evade') hasEvade = true;
+        else if (op === 'blockAttack') hasBlockAttack = true;
+        else if (op === 'damageReflect') hasDmgReflect = true;
+        else if (op === 'forceFirst') hasForceFirst = true;
+      }
+      if (!hasHitImm && ((e.id === 46 && e.hits > 0) || (e.id === 128 && turns > 0))) hasHitImm = true;
+      if (!hasTurnHeal && turns > 0 && (e.id === 532 || e.spec?.op === 'turnHeal' || e.spec?.op === 'skillHeal')) hasTurnHeal = true;
+    }
+  }
+
+  if (hasImm) s += foeCtrl ? 0.065 : 0.032;
+  if (hasReflect) s += foeCtrl ? 0.055 : 0.025;
+  if (hasBlockStat) s += foeCtrl ? 0.045 : 0.020;
   if (hasHitImm) s += 0.065;
-  if (hasActiveOp(self, 'evade')) s += 0.05;
-  if (hasActiveOp(self, 'blockAttack')) s += 0.075;
-  if (hasActiveOp(self, 'damageReflect')) s += 0.04;
-  if (fx.some(e => (e.id === 532 || e.spec?.op === 'turnHeal' || e.spec?.op === 'skillHeal') && e.turns > 0)) s += 0.045;
+  if (hasEvade) s += 0.05;
+  if (hasBlockAttack) s += 0.075;
+  if (hasDmgReflect) s += 0.04;
+  if (hasTurnHeal) s += 0.045;
   if ((self.mustCritHits ?? 0) > 0 || (self.mustCritTurns ?? 0) > 0) s += 0.03;
-  if (hasActiveOp(self, 'forceFirst')) s += 0.035;
+  if (hasForceFirst) s += 0.035;
 
   // Exclusive Peak soul/mechanism stacks.
   if ((self.gloryLayers ?? 0) > 0) s += Math.min(6, self.gloryLayers) * 0.025;
@@ -241,37 +367,42 @@ function activeTacticalScore(self, foe, state, data, moveById, selfSide = null) 
   s += huangguLayers(self) * 0.014;
   if (hasGammaCritGuard(self)) s += 0.025;
   // 天启星魂星盘闭环、无极圣武武诛/威怯、混沌地王封邪/留魂之蛊、咤克斯魔王咒怨
+  const ts = self.traitState;
   const dialTicks = starDialTicks(self);
   if (dialTicks > 0) s += dialTicks * 0.014;
   if (isStarDialReturning(self)) s += 0.10;
-  if ((self.traitState?.['star:dialGuard']?.l ?? 0) > 0) s += 0.095;
-  if ((self.traitState?.['star:nextStarQiRound']?.b ?? -1) >= (state?.round ?? 0)) s += 0.022;
+  if (ts) {
+    if ((ts['star:dialGuard']?.l ?? 0) > 0) s += 0.095;
+    if ((ts['star:nextStarQiRound']?.b ?? -1) >= (state?.round ?? 0)) s += 0.022;
+  }
   s += heroGloryLayers(self) * 0.014;
   if (wuzhuTurns(self) > 0) s -= 0.035;
   if (weiqieTurns(self) > 0) s -= 0.055;
-  const fengxie = self.traitState?.['counter:fengxie']?.n ?? 0;
-  if (fengxie > 0) s += Math.min(6, fengxie) * 0.016;
-  const gu = self.traitState?.['counter:liuhunGu']?.n ?? 0;
-  if (gu > 0) s -= Math.min(4, gu) * 0.016;
+  if (ts) {
+    const fengxie = ts['counter:fengxie']?.n ?? 0;
+    if (fengxie > 0) s += Math.min(6, fengxie) * 0.016;
+    const gu = ts['counter:liuhunGu']?.n ?? 0;
+    if (gu > 0) s -= Math.min(4, gu) * 0.016;
+  }
   const curse = devilCurseLayers(self);
   if (curse > 0) s += Math.min(6, curse) * 0.018;
 
   // 极渊DS-001 (4797) 算力储备 / 算力乱流 & 概率特性 (瞬杀/回神/颤栗/静电) 持续威胁估值
-  const dsCompute = self.monsterId === 4797 ? (self.traitState?.['ds:compute']?.n ?? 0) : 0;
-  if (dsCompute > 0) {
-    s += 0.015 * Math.min(2, dsCompute / 50);
+  if (self.monsterId === 4797 && ts) {
+    const dsCompute = ts['ds:compute']?.n ?? 0;
+    if (dsCompute > 0) s += 0.015 * Math.min(2, dsCompute / 50);
   }
   const standChPct = standingCharacteristicChance(self, state, selfSide);
   if (standChPct > 0) {
     const chId = self.characteristic;
     if (chId === 'zhanli' || chId === 'jingdian') {
-      if (hasUsableMoveOfCategory(self, moveById, [1]) && (!foe || foe.hp <= 0 || !isBlockedFromActiveToxic(foe, self))) {
+      if (hasUsableMoveOfCategory(self, moveById, 1) && (!foe || foe.hp <= 0 || !isBlockedFromActiveToxic(foe, self))) {
         s += standChPct >= 100 ? 0.068 : 0.016 * (standChPct / 8);
       }
     } else if (chId === 'shunsha') {
       const blockedByXuanwu = foe?.traitState?.['xuanwu:immuneKill']?.b === (state?.round ?? -1);
-      const hasBagZks = foeSide != null && teamBagZhakesi(state, foeSide).length > 0;
-      if (hasUsableMoveOfCategory(self, moveById, [1, 2]) && !blockedByXuanwu && !hasBagZks) {
+      const hasBagZks = foeSide != null && teamBagZhakesiCount(state, foeSide) > 0;
+      if (hasUsableMoveOfCategory(self, moveById, 1, 2) && !blockedByXuanwu && !hasBagZks) {
         s += standChPct >= 100 ? 0.11 : 0.012 * (standChPct / 3);
       }
     } else if (chId === 'huishen') {
@@ -286,13 +417,13 @@ function activeTacticalScore(self, foe, state, data, moveById, selfSide = null) 
 
   // Immediate offensive / defensive pressure & speed advantage.
   if (foe && foe.hp > 0) {
-    const mu = previewMatchup(self, foe, data, moveById);
-    const selfSpd = actingSpeed(self, foe, state);
-    const foeSpd = actingSpeed(foe, self, state);
+    const mu = preMu ?? previewMatchup(self, foe, data, moveById);
+    const selfSpd = preSelfSpd ?? actingSpeed(self, foe, state);
+    const foeSpd = preFoeSpd ?? actingSpeed(foe, self, state);
     const faster = selfSpd > foeSpd;
     const dmgRatio = clamp(mu.bestCandDmg / Math.max(1, foe.hp), 0, 1.3);
     s += 0.055 * dmgRatio;
-    if (mu.bestCandDmg >= foe.hp && faster && !isControlled(self)) s += 0.065;
+    if (mu.bestCandDmg >= foe.hp && faster && !selfControlled) s += 0.065;
     if (mu.worstDefFactor >= 2 && mu.bestOffFactor <= 1) s -= 0.035;
     if (faster) s += 0.015;
   }
@@ -309,26 +440,46 @@ export function evaluatePeakStateA(state, data, moveById) {
   if (state.result === 'draw') return 0.5;
 
   const hasTeams = isTeamBattle(state);
-  const teamA = hasTeams ? state.teams[0] : [state.fighters[0]];
-  const teamB = hasTeams ? state.teams[1] : [state.fighters[1]];
-  const k = Math.max(1, teamA.length);
+  const f0 = state.fighters[0];
+  const f1 = state.fighters[1];
+  const teamA = hasTeams ? state.teams[0] : null;
+  const teamB = hasTeams ? state.teams[1] : null;
+  const k = hasTeams ? Math.max(1, teamA.length) : 1;
 
   let aliveA = 0, aliveB = 0;
   let hpQualA = 0, hpQualB = 0;
   let totalPpA = 0, totalPpB = 0;
-  for (const f of teamA) {
-    if (f.hp > 0) {
-      aliveA++;
-      // Concave HP quality: a 35% HP bench monster still has ~59% utility in Seer because of healing/pivoting.
-      hpQualA += Math.sqrt(clamp(f.hp / Math.max(1, f.maxHp), 0, 1));
-      for (const m of f.moves || []) totalPpA += Math.min(5, m.pp);
+  if (hasTeams) {
+    for (let i = 0; i < teamA.length; i++) {
+      const f = teamA[i];
+      if (f.hp > 0) {
+        aliveA++;
+        hpQualA += Math.sqrt(clamp(f.hp / Math.max(1, f.maxHp), 0, 1));
+        const mv = f.moves;
+        if (mv) for (let j = 0; j < mv.length; j++) totalPpA += mv[j].pp < 5 ? mv[j].pp : 5;
+      }
     }
-  }
-  for (const f of teamB) {
-    if (f.hp > 0) {
-      aliveB++;
-      hpQualB += Math.sqrt(clamp(f.hp / Math.max(1, f.maxHp), 0, 1));
-      for (const m of f.moves || []) totalPpB += Math.min(5, m.pp);
+    for (let i = 0; i < teamB.length; i++) {
+      const f = teamB[i];
+      if (f.hp > 0) {
+        aliveB++;
+        hpQualB += Math.sqrt(clamp(f.hp / Math.max(1, f.maxHp), 0, 1));
+        const mv = f.moves;
+        if (mv) for (let j = 0; j < mv.length; j++) totalPpB += mv[j].pp < 5 ? mv[j].pp : 5;
+      }
+    }
+  } else {
+    if (f0.hp > 0) {
+      aliveA = 1;
+      hpQualA = Math.sqrt(clamp(f0.hp / Math.max(1, f0.maxHp), 0, 1));
+      const mv = f0.moves;
+      if (mv) for (let j = 0; j < mv.length; j++) totalPpA += mv[j].pp < 5 ? mv[j].pp : 5;
+    }
+    if (f1.hp > 0) {
+      aliveB = 1;
+      hpQualB = Math.sqrt(clamp(f1.hp / Math.max(1, f1.maxHp), 0, 1));
+      const mv = f1.moves;
+      if (mv) for (let j = 0; j < mv.length; j++) totalPpB += mv[j].pp < 5 ? mv[j].pp : 5;
     }
   }
 
@@ -336,8 +487,24 @@ export function evaluatePeakStateA(state, data, moveById) {
   const hpDiff = (hpQualA - hpQualB) / k;
   const ppDiff = clamp((totalPpA - totalPpB) / (k * 20), -1, 1);
 
-  const actA = activeTacticalScore(state.fighters[0], state.fighters[1], state, data, moveById, 0);
-  const actB = activeTacticalScore(state.fighters[1], state.fighters[0], state, data, moveById, 1);
+  let mu01 = null;
+  let mu10 = null;
+  let spd0 = null;
+  let spd1 = null;
+  if (f0 && f1 && f0.hp > 0 && f1.hp > 0) {
+    mu01 = previewMatchup(f0, f1, data, moveById);
+    mu10 = {
+      bestOffFactor: mu01.worstDefFactor,
+      bestCandDmg: mu01.worstFoeDmg,
+      worstDefFactor: mu01.bestOffFactor,
+      worstFoeDmg: mu01.bestCandDmg,
+    };
+    spd0 = actingSpeed(f0, f1, state);
+    spd1 = actingSpeed(f1, f0, state);
+  }
+
+  const actA = activeTacticalScore(f0, f1, state, data, moveById, 0, mu01, spd0, spd1);
+  const actB = activeTacticalScore(f1, f0, state, data, moveById, 1, mu10, spd1, spd0);
   const activeDiff = actA - actB;
 
   // Alive advantage dominates in 6v6; active tactical advantage scales smoothly.
@@ -430,11 +597,11 @@ export function evaluateTransitionValueA(prevState, pair, nextState, data, moveB
 
     if (chId === 'shunsha') {
       if ((nextState.boss ?? 0) === 0 && target.traitState?.['xuanwu:immuneKill']?.b === round) continue;
-      const bagZks = (nextState.boss ?? 0) === 0 ? teamBagZhakesi(nextState, opp) : [];
-      if (bagZks.length > 0) {
+      const bagZksCount = (nextState.boss ?? 0) === 0 ? teamBagZhakesiCount(nextState, opp) : 0;
+      if (bagZksCount > 0) {
         // 咤克斯位于对方背包：瞬杀被拦截并转化为对手 咤克斯 +1 层魔王咒怨（对攻击方不利）
         const sign = s === 0 ? 1 : -1;
-        delta += p * (-sign * 0.018 * bagZks.length);
+        delta += p * (-sign * 0.018 * bagZksCount);
         continue;
       }
       const keepHp = activeEndureKeepHp(target);
@@ -529,12 +696,13 @@ export function auditRosterMoveLimitations(roster, data) {
 }
 
 /** Score a switch-in candidate `cand` against active `foe`. */
-export function scoreSwitchCandidate(cand, foe, state, data, moveById) {
+export function scoreSwitchCandidate(cand, foe, state, data, moveById, foeHasCtrl = null) {
   if (!cand || cand.hp <= 0) return -1e9;
   const mu = previewMatchup(cand, foe, data, moveById);
   const hpRatio = clamp(cand.hp / Math.max(1, cand.maxHp), 0, 1);
   const faster = actingSpeed(cand, foe, state) > actingSpeed(foe, cand, state);
-  const resScore = hasControlThreat(foe, moveById) ? resistanceScoreAgainst(cand, foe, moveById) : 0;
+  const ctrlThreat = foeHasCtrl != null ? foeHasCtrl : hasControlThreat(foe, moveById);
+  const resScore = ctrlThreat ? resistanceScoreAgainst(cand, foe, moveById) : 0;
 
   let score = 0;
   // Type & damage tradeoff
@@ -557,47 +725,65 @@ export function scoreSwitchCandidate(cand, foe, state, data, moveById) {
   // Bonus if candidate carries immunity/clear moves against boosted/control foe
   const foeStages = Math.max(foe.stages?.atk ?? 0, foe.stages?.spAtk ?? 0, foe.stages?.spd ?? 0);
   if (foeStages >= 2) {
-    const hasClear = (cand.moves || []).some(sl => sl.pp > 0 && (moveById.get(sl.id) ?? getMoveById(null, sl.id))?.SideEffect?.some(id => CLEAR_STAGE_EFFECTS.has(id)));
-    if (hasClear) score += 0.45;
+    const cMoves = cand.moves;
+    if (cMoves) {
+      for (let i = 0; i < cMoves.length; i++) {
+        const sl = cMoves[i];
+        if (sl.pp <= 0) continue;
+        const mv = moveById.get(sl.id) ?? getMoveById(null, sl.id);
+        if (mv && getMoveMeta(mv).hasClear) { score += 0.45; break; }
+      }
+    }
   }
   return score;
 }
 
 /** Pick top-N legal switch actions sorted by descending switch score. */
 export function rankSwitchActions(state, side, legal, data, moveById, topK = 2) {
-  const swLegal = legal.filter(i => i >= 7);
-  if (!swLegal.length) return [];
   const foe = state.fighters[1 - side];
   const team = state.teams[side];
-  const scored = swLegal.map(a => ({
-    a,
-    score: scoreSwitchCandidate(team[a - 7], foe, state, data, moveById),
-  }));
+  const scored = [];
+  let foeHasCtrl = null;
+  for (let i = 0; i < legal.length; i++) {
+    const a = legal[i];
+    if (a < 7) continue;
+    if (foeHasCtrl === null) foeHasCtrl = hasControlThreat(foe, moveById);
+    scored.push({a, score: scoreSwitchCandidate(team[a - 7], foe, state, data, moveById, foeHasCtrl)});
+  }
+  if (!scored.length) return [];
   scored.sort((x, y) => y.score - x.score);
-  return scored.slice(0, topK).map(x => x.a);
+  const lim = topK < scored.length ? topK : scored.length;
+  const out = new Array(lim);
+  for (let i = 0; i < lim; i++) out[i] = scored[i].a;
+  return out;
 }
 
 function selectSelfCandidates(state, side, legal, data, moveById) {
   const self = state.fighters[side];
   const out = [];
-  // All usable moves (0..4)
-  for (const a of legal) {
+  let has5 = false;
+  let has6 = false;
+  for (let i = 0; i < legal.length; i++) {
+    const a = legal[i];
     if (a < 5) out.push(a);
+    else if (a === 5) has5 = true;
+    else if (a === 6) has6 = true;
   }
   // HP potion only when meaningfully injured
-  if (legal.includes(5) && self.hp < self.maxHp * 0.80) {
+  if (has5 && self.hp < self.maxHp * 0.80) {
     out.push(5);
   }
   // PP potion only when low on usable PP
-  if (legal.includes(6)) {
-    const usableMoves = (self.moves || []).filter(m => m.pp > 0).length;
+  if (has6) {
+    let usableMoves = 0;
+    const mv = self.moves;
+    if (mv) for (let i = 0; i < mv.length; i++) if (mv[i].pp > 0) usableMoves++;
     if (usableMoves <= 1) out.push(6);
   }
   // Top-2 switch-in candidates (best wall/resistance match + best counter)
   if (isTeamBattle(state)) {
-    for (const sw of rankSwitchActions(state, side, legal, data, moveById, 2)) {
-      out.push(sw);
-    }
+    const sws = rankSwitchActions(state, side, legal, data, moveById, 2);
+    for (let i = 0; i < sws.length; i++) out.push(sws[i]);
   }
   return out.length ? out : [legal[0]];
 }
@@ -609,7 +795,13 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
   const K = isTeamBattle(state) ? state.teams[foeSide].length : 1;
   const mask = getLegalActionMask(state, foeSide, K);
   const legal = [];
-  for (let i = 0; i < mask.length; i++) if (mask[i]) legal.push(i);
+  let hasSwitchLegal = false;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i]) {
+      legal.push(i);
+      if (i >= 7) hasSwitchLegal = true;
+    }
+  }
   if (!legal.length) return [5];
   if (state.phase === 'switch') {
     const best = rankSwitchActions(state, foeSide, legal, data, moveById, 1);
@@ -618,10 +810,16 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
 
   const foe = state.fighters[foeSide];
   const target = state.fighters[1 - foeSide];
-  const regSlots = foe.moves.filter(m => !m.fifth);
-  const fifthSlot = foe.moves.find(m => m.fifth);
+  const regSlots = [];
+  let fifthSlot = null;
+  const fMoves = foe.moves;
+  for (let i = 0; i < fMoves.length; i++) {
+    const m = fMoves[i];
+    if (m.fifth) { if (!fifthSlot) fifthSlot = m; }
+    else regSlots.push(m);
+  }
   const chosen = [];
-  const add = (a) => { if (a != null && legal.includes(a) && !chosen.includes(a)) chosen.push(a); };
+  const add = (a) => { if (a != null && mask[a] && !chosen.includes(a)) chosen.push(a); };
 
   // 1. Highest raw-damage attack move
   let bestDmgAct = null, bestDmg = -1;
@@ -635,34 +833,37 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
     && foeStandChPct > 0 && !isBlockedFromActiveToxic(target, foe);
   const foeShunshaThreat = foe.characteristic === 'shunsha' && foeStandChPct > 0
     && !((state.boss ?? 0) === 0 && target.traitState?.['xuanwu:immuneKill']?.b === state.round);
+  const targetStatusImm = hasStatusImmunity(target);
+  const foeStatusImm = hasStatusImmunity(foe);
+  const targetUp = Math.max(target.stages?.atk ?? 0, target.stages?.spAtk ?? 0, target.stages?.spd ?? 0);
+  const foeNeedsHeal = foe.hp < foe.maxHp * 0.72;
 
-  for (const a of legal) {
+  for (let li = 0; li < legal.length; li++) {
+    const a = legal[li];
     if (a >= 5) continue;
     const slot = a < 4 ? regSlots[a] : fifthSlot;
     const mv = slot ? (moveById.get(slot.id) ?? getMoveById(data, slot.id)) : null;
     if (!mv) continue;
+    const meta = getMoveMeta(mv);
     const {dmg} = previewAttackDamage(foe, target, mv, data);
     if (dmg > bestDmg) { bestDmg = dmg; bestDmgAct = a; }
 
-    const prio = Number(mv.Priority ?? 0);
-    if (prio > 0 && [1, 2].includes(Number(mv.Category))) {
-      const ps = prio * 100 + dmg * 0.5 + (foeToxicCtrl && Number(mv.Category) === 1 ? (foeStandChPct >= 100 ? 180 : 40) : 0);
+    const cat = meta.cat;
+    const isAtkCat = cat === 1 || cat === 2;
+    if (meta.prio > 0 && isAtkCat) {
+      const ps = meta.prio * 100 + dmg * 0.5 + (foeToxicCtrl && cat === 1 ? (foeStandChPct >= 100 ? 180 : 40) : 0);
       if (ps > bestPrioScore) { bestPrioScore = ps; bestPrioAct = a; }
     }
 
-    const effs = mv.SideEffect || [];
     let u = 0;
-    if (Number(mv.Category) === 4) u += 1.5;
-    if (foeToxicCtrl && Number(mv.Category) === 1) u += foeStandChPct >= 100 ? 3.2 : 1.4;
-    if (foeShunshaThreat && [1, 2].includes(Number(mv.Category))) u += foeStandChPct >= 100 ? 3.5 : 0.8;
-    if (effs.some(id => CONTROL_MOVE_EFFECTS.has(id))) u += hasStatusImmunity(target) ? 0.4 : 3.0;
-    if (effs.some(id => IMMUNE_OR_REFLECT_EFFECTS.has(id))) u += hasStatusImmunity(foe) ? 0.3 : 2.5;
-    if (effs.some(id => BUFF_EFFECTS.has(id))) u += 2.0;
-    if (effs.some(id => HEAL_EFFECTS.has(id)) && foe.hp < foe.maxHp * 0.72) u += 2.6;
-    if (effs.some(id => CLEAR_STAGE_EFFECTS.has(id))) {
-      const targetUp = Math.max(target.stages?.atk ?? 0, target.stages?.spAtk ?? 0, target.stages?.spd ?? 0);
-      if (targetUp >= 2) u += 2.8;
-    }
+    if (cat === 4) u += 1.5;
+    if (foeToxicCtrl && cat === 1) u += foeStandChPct >= 100 ? 3.2 : 1.4;
+    if (foeShunshaThreat && isAtkCat) u += foeStandChPct >= 100 ? 3.5 : 0.8;
+    if (meta.hasControl) u += targetStatusImm ? 0.4 : 3.0;
+    if (meta.hasImmRefl) u += foeStatusImm ? 0.3 : 2.5;
+    if (meta.hasBuff) u += 2.0;
+    if (meta.hasHeal && foeNeedsHeal) u += 2.6;
+    if (meta.hasClear && targetUp >= 2) u += 2.8;
     if (u > bestUtilScore) { bestUtilScore = u; bestUtilAct = a; }
   }
 
@@ -671,20 +872,20 @@ function selectFoeThreatCandidates(state, foeSide, data, moveById, maxActions = 
   add(bestPrioAct);
 
   // 4. Consider HP potion if foe is hurt, or best switch if foe is threatened
-  if (chosen.length < maxActions && isTeamBattle(state)) {
+  if (chosen.length < maxActions && isTeamBattle(state) && hasSwitchLegal) {
     const mu = previewMatchup(foe, target, data, moveById);
-    if ((mu.worstDefFactor >= 2 || isControlled(foe) || foe.hp < foe.maxHp * 0.4) && legal.some(i => i >= 7)) {
+    if (mu.worstDefFactor >= 2 || isControlled(foe) || foe.hp < foe.maxHp * 0.4) {
       const sw = rankSwitchActions(state, foeSide, legal, data, moveById, 1);
       if (sw.length) add(sw[0]);
     }
   }
-  if (chosen.length < maxActions && foe.hp < foe.maxHp * 0.55 && legal.includes(5)) {
+  if (chosen.length < maxActions && foe.hp < foe.maxHp * 0.55 && mask[5]) {
     add(5);
   }
   // Fill remaining slot with any unused damaging/fifth move
-  for (const a of [4, 0, 1, 2, 3]) {
-    if (chosen.length >= maxActions) break;
-    add(a);
+  const fallbackOrder = [4, 0, 1, 2, 3];
+  for (let i = 0; i < 5 && chosen.length < maxActions; i++) {
+    add(fallbackOrder[i]);
   }
   return chosen.length ? chosen : [legal[0]];
 }
@@ -713,7 +914,7 @@ function fastSecondPlyValue(childState, side, data, moveById, options = {}) {
       const sw1 = rankSwitchActions(childState, 1, l1, data, moveById, 1)[0] ?? l1[0];
       a1 = actionIndexToEngine(childState, 1, sw1);
     }
-    const postSw = stepBattle(childState, [a0, a1], data, undefined, stepOpts);
+    const postSw = stepBattle(childState, [a0, a1], data, inPlaceClone, stepOpts);
     const va = evaluatePeakStateA(postSw, data, moveById);
     return side === 0 ? va : 1 - va;
   }
@@ -721,14 +922,25 @@ function fastSecondPlyValue(childState, side, data, moveById, options = {}) {
   // Mini 2x2 simultaneous lookahead -> maximin value (very fast, captures 2-turn combos!)
   const myCands = selectFoeThreatCandidates(childState, side, data, moveById, 2);
   const foeCands = selectFoeThreatCandidates(childState, 1 - side, data, moveById, 2);
+  const nMy = myCands.length;
+  const nFoe = foeCands.length;
+  const foeEngs = new Array(nFoe);
+  for (let j = 0; j < nFoe; j++) foeEngs[j] = actionIndexToEngine(childState, 1 - side, foeCands[j]);
+  const f0 = childState.fighters?.[0];
+  const f1 = childState.fighters?.[1];
+  const canInPlaceLast = !(
+    (f0?.characteristic && CHARACTERISTICS[f0.characteristic]?.probabilistic) ||
+    (f1?.characteristic && CHARACTERISTICS[f1.characteristic]?.probabilistic)
+  );
   let bestMin = -Infinity;
-  for (const ma of myCands) {
-    const myEng = actionIndexToEngine(childState, side, ma);
+  for (let i = 0; i < nMy; i++) {
+    const myEng = actionIndexToEngine(childState, side, myCands[i]);
     let worst = Infinity;
-    for (const fa of foeCands) {
-      const foeEng = actionIndexToEngine(childState, 1 - side, fa);
+    for (let j = 0; j < nFoe; j++) {
+      const foeEng = foeEngs[j];
       const pair = side === 0 ? [myEng, foeEng] : [foeEng, myEng];
-      const next2 = stepBattle(childState, pair, data, undefined, stepOpts);
+      const isLast = i === nMy - 1 && j === nFoe - 1;
+      const next2 = stepBattle(childState, pair, data, (isLast && canInPlaceLast) ? inPlaceClone : undefined, stepOpts);
       const va = evaluateTransitionValueA(childState, pair, next2, data, moveById, options);
       const v = side === 0 ? va : 1 - va;
       if (v < worst) worst = v;
@@ -755,7 +967,8 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
   // Forced replacement phase: evaluate every legal switch-in via actual 1-turn post-switch simulation!
   if (state.phase === 'switch') {
     if (!state.pendingSwitch?.[side]) return {action: 5, candidates: [5], probs: [1], value: 0.5};
-    const swLegal = legal.filter(i => i >= 7);
+    const swLegal = [];
+    for (let i = 0; i < legal.length; i++) if (legal[i] >= 7) swLegal.push(legal[i]);
     if (swLegal.length <= 1) {
       const a = swLegal[0] ?? legal[0];
       return {action: a, candidates: [a], probs: [1], value: 0.5};
@@ -767,12 +980,16 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
     }
     let bestAct = swLegal[0];
     let bestScore = -Infinity;
-    for (const a of swLegal) {
+    const foe = state.fighters[1 - side];
+    const team = state.teams[side];
+    const foeHasCtrl = hasControlThreat(foe, moveById);
+    for (let i = 0; i < swLegal.length; i++) {
+      const a = swLegal[i];
       const eng = actionIndexToEngine(state, side, a);
       const pair = side === 0 ? [eng, null] : [null, eng];
       const postSw = stepBattle(state, pair, data, undefined, stepOpts);
       const v = fastSecondPlyValue(postSw, side, data, moveById, options);
-      const heur = scoreSwitchCandidate(state.teams[side][a - 7], state.fighters[1 - side], state, data, moveById);
+      const heur = scoreSwitchCandidate(team[a - 7], foe, state, data, moveById, foeHasCtrl);
       const combined = v + 0.04 * heur;
       if (combined > bestScore) { bestScore = combined; bestAct = a; }
     }
@@ -784,40 +1001,64 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
 
   const n = myCands.length;
   const m = foeCands.length;
-  const matrix = Array.from({length: n}, () => new Array(m).fill(0.5));
-  const nextStates = Array.from({length: n}, () => new Array(m).fill(null));
+  const matrix = new Array(n);
+  const needNextStates = depth2 && n > 1;
+  const nextStates = needNextStates ? new Array(n) : null;
+  const foeEngs = new Array(m);
+  for (let j = 0; j < m; j++) foeEngs[j] = actionIndexToEngine(state, 1 - side, foeCands[j]);
 
   // Depth-1 simultaneous-move matrix
   for (let i = 0; i < n; i++) {
     const myEng = actionIndexToEngine(state, side, myCands[i]);
+    const row = new Array(m);
+    const nsRow = needNextStates ? new Array(m) : null;
     for (let j = 0; j < m; j++) {
-      const foeEng = actionIndexToEngine(state, 1 - side, foeCands[j]);
+      const foeEng = foeEngs[j];
       const pair = side === 0 ? [myEng, foeEng] : [foeEng, myEng];
       const next = stepBattle(state, pair, data, undefined, stepOpts);
       const va = evaluateTransitionValueA(state, pair, next, data, moveById, options);
-      matrix[i][j] = side === 0 ? va : 1 - va;
-      nextStates[i][j] = next;
+      row[j] = side === 0 ? va : 1 - va;
+      if (nsRow) nsRow[j] = next;
     }
+    matrix[i] = row;
+    if (nextStates) nextStates[i] = nsRow;
   }
 
   // Selective Depth-2 refinement on top-2 self actions x top-2 foe threats
-  if (depth2 && n > 1) {
-    const rowMeans = matrix.map((row, idx) => ({
-      idx,
-      score: row.reduce((a, b) => a + b, 0) / m + Math.min(...row) * 0.5,
-    }));
+  if (needNextStates) {
+    const rowMeans = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const row = matrix[i];
+      let sum = 0;
+      let mn = Infinity;
+      for (let j = 0; j < m; j++) {
+        const v = row[j];
+        sum += v;
+        if (v < mn) mn = v;
+      }
+      rowMeans[i] = {idx: i, score: sum / m + mn * 0.5};
+    }
     rowMeans.sort((x, y) => y.score - x.score);
-    const topRows = rowMeans.slice(0, Math.min(2, n)).map(x => x.idx);
+    const topRCnt = n < 2 ? n : 2;
+    const topRows = new Array(topRCnt);
+    for (let k = 0; k < topRCnt; k++) topRows[k] = rowMeans[k].idx;
 
-    const colWorst = Array.from({length: m}, (_, j) => ({
-      j,
-      score: Math.min(...topRows.map(i => matrix[i][j])),
-    }));
+    const colWorst = new Array(m);
+    for (let j = 0; j < m; j++) {
+      let mn = Infinity;
+      for (let k = 0; k < topRCnt; k++) {
+        const v = matrix[topRows[k]][j];
+        if (v < mn) mn = v;
+      }
+      colWorst[j] = {j, score: mn};
+    }
     colWorst.sort((x, y) => x.score - y.score);
-    const topCols = colWorst.slice(0, Math.min(2, m)).map(x => x.j);
+    const topCCnt = m < 2 ? m : 2;
 
-    for (const i of topRows) {
-      for (const j of topCols) {
+    for (let ri = 0; ri < topRCnt; ri++) {
+      const i = topRows[ri];
+      for (let ci = 0; ci < topCCnt; ci++) {
+        const j = colWorst[ci].j;
         const child = nextStates[i][j];
         if (!child || child.result) continue;
         const v2 = fastSecondPlyValue(child, side, data, moveById, options);
@@ -833,7 +1074,9 @@ export function getTeacherPolicy(state, side, data, moveById, options = {}) {
   let bestWorst = -Infinity;
   for (let i = 0; i < n; i++) {
     const p = sol.a[i];
-    const w = Math.min(...matrix[i]);
+    const row = matrix[i];
+    let w = Infinity;
+    for (let j = 0; j < m; j++) if (row[j] < w) w = row[j];
     if (p > bestProb + 0.015 || (Math.abs(p - bestProb) <= 0.015 && w > bestWorst)) {
       bestProb = p;
       bestWorst = w;

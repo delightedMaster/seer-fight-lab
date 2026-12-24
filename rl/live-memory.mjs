@@ -16,6 +16,21 @@ import {actingOrder, isTeamBattle} from '../simulator/engine.mjs';
 
 export const HISTORY_LEN = 6;
 
+// Precomputed `${a}:${b}` keys for 6v6 slots (avoids template string allocation on hot paths).
+export const SLOT_PAIR_KEYS = (() => {
+  const tbl = new Array(8);
+  for (let a = 0; a < 8; a++) {
+    const row = new Array(8);
+    for (let b = 0; b < 8; b++) row[b] = `${a}:${b}`;
+    tbl[a] = row;
+  }
+  return tbl;
+})();
+
+export function slotPairKey(a, b) {
+  return (a >= 0 && a < 8 && b >= 0 && b < 8) ? SLOT_PAIR_KEYS[a][b] : `${a}:${b}`;
+}
+
 const _neutralStatsCache = new WeakMap();
 
 /**
@@ -79,22 +94,35 @@ export function createInitialLiveView(K, selfTeam, foeTeam, {obsMode = 'live', a
 }
 
 /**
- * Deep-clone a Fog-of-War `liveView` (single canonical implementation shared by
+ * Copy-on-write clone of a Fog-of-War `liveView` (single canonical implementation shared by
  * `translate.mjs`, `online_search.mjs`, and `bridge.mjs`).
+ *
+ * - History records & `lastTurn` are treated as immutable once created, so only the shallow
+ *   `history` array is copied (zero `{...h}` object spreads per clone).
+ * - `revealedMoves` Sets and `speedRel` Map are shared via copy-on-write flags (`_cowRevMask`,
+ *   `_cowSpeedRel`) on BOTH parent and clone, materialized lazily in `commitPostStepMemory`
+ *   only when a new move ID or speed relation is actually added/changed.
  */
 export function cloneLiveView(lv) {
   if (!lv) return null;
+  const revMoves = lv.revealedMoves;
+  const len = revMoves ? revMoves.length : 0;
+  const fullMask = len > 0 ? ((1 << len) - 1) : 0;
+  lv._cowRevMask = fullMask;
+  lv._cowSpeedRel = true;
   return {
     K: lv.K,
-    revealed: [...lv.revealed],
-    lastSeenHp: [...lv.lastSeenHp],
-    lastSeenMaxHp: [...lv.lastSeenMaxHp],
-    revealedMoves: lv.revealedMoves.map(s => new Set(s)),
-    selfCastCounts: [...(lv.selfCastCounts || [])],
-    foeCastCounts: [...(lv.foeCastCounts || [])],
-    speedRel: new Map(lv.speedRel || []),
-    history: (lv.history || []).map(h => ({...h})),
-    lastTurn: lv.lastTurn ? {...lv.lastTurn} : null,
+    revealed: lv.revealed.slice(),
+    lastSeenHp: lv.lastSeenHp.slice(),
+    lastSeenMaxHp: lv.lastSeenMaxHp.slice(),
+    revealedMoves: revMoves ? revMoves.slice() : [],
+    selfCastCounts: lv.selfCastCounts ? lv.selfCastCounts.slice() : [],
+    foeCastCounts: lv.foeCastCounts ? lv.foeCastCounts.slice() : [],
+    speedRel: lv.speedRel || new Map(),
+    history: lv.history ? lv.history.slice() : [],
+    lastTurn: lv.lastTurn || null,
+    _cowRevMask: fullMask,
+    _cowSpeedRel: true,
   };
 }
 
@@ -272,8 +300,17 @@ export function commitPostStepMemory(mem, snap, nextState) {
       view.selfCastCounts[mySlotBefore] += 1;
     }
     if (typeof foeEng === 'number') {
-      if (view.revealedMoves[foeSlotBefore]) {
-        view.revealedMoves[foeSlotBefore].add(foeEng);
+      const revSet = view.revealedMoves[foeSlotBefore];
+      if (revSet && !revSet.has(foeEng)) {
+        const bit = 1 << foeSlotBefore;
+        if ((view._cowRevMask & bit) !== 0) {
+          const clonedSet = new Set(revSet);
+          clonedSet.add(foeEng);
+          view.revealedMoves[foeSlotBefore] = clonedSet;
+          view._cowRevMask &= ~bit;
+        } else {
+          revSet.add(foeEng);
+        }
       }
       if (view.foeCastCounts && foeSlotBefore < view.foeCastCounts.length) {
         view.foeCastCounts[foeSlotBefore] += 1;
@@ -284,9 +321,19 @@ export function commitPostStepMemory(mem, snap, nextState) {
       const mySpdStage = side === 0 ? snap.spdStage0 : snap.spdStage1;
       const foeSpdStage = side === 0 ? snap.spdStage1 : snap.spdStage0;
       const selfFaster = snap.firstSide === side;
-      const key = `${mySlotBefore}:${foeSlotBefore}`;
-      if (selfFaster && mySpdStage <= foeSpdStage) view.speedRel.set(key, 1);
-      else if (!selfFaster && mySpdStage >= foeSpdStage) view.speedRel.set(key, -1);
+      let newVal = 0;
+      if (selfFaster && mySpdStage <= foeSpdStage) newVal = 1;
+      else if (!selfFaster && mySpdStage >= foeSpdStage) newVal = -1;
+      if (newVal !== 0) {
+        const key = slotPairKey(mySlotBefore, foeSlotBefore);
+        if (view.speedRel.get(key) !== newVal) {
+          if (view._cowSpeedRel) {
+            view.speedRel = new Map(view.speedRel);
+            view._cowSpeedRel = false;
+          }
+          view.speedRel.set(key, newVal);
+        }
+      }
     }
 
     const foeTeamAfter = hasTeams ? nextState.teams[foeSide] : [nextState.fighters[foeSide]];

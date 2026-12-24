@@ -32,6 +32,7 @@ import {
   applyOutgoingAmp,
   clearMoveSlotsPp,
   clearStageSign,
+  fastGetTypeById,
   hasStatUp,
   stagedStatOf,
 } from '../effects/ops.mjs';
@@ -82,9 +83,8 @@ function isAttackMove(ctx, move = null) {
 function calcStabMultiplier(selfType, moveType, data) {
   if (selfType == null || moveType == null) return 1;
   if (Number(selfType) === Number(moveType)) return 1.5;
-  const types = Array.isArray(data?.types) ? data.types : [];
-  const st = types.find((t) => t.id === selfType);
-  const mt = types.find((t) => t.id === moveType);
+  const st = fastGetTypeById(data, selfType);
+  const mt = fastGetTypeById(data, moveType);
   if (st?.en && mt?.en) {
     const sArr = Array.isArray(st.en) ? st.en : [st.en];
     const mArr = Array.isArray(mt.en) ? mt.en : [mt.en];
