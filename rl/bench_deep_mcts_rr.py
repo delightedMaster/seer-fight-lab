@@ -187,6 +187,12 @@ def main() -> None:
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
     p.add_argument("--build-profile", type=str, default="", help="Defaults to checkpoints_v6_67p/<mode>/build_profile_<mode>.json")
     p.add_argument("--ckpt", action="append", required=True, help="Candidate model spec `name=path` (pass >=2 times)")
+    p.add_argument(
+        "--challenger",
+        type=str,
+        default="",
+        help="Gauntlet mode: only play this challenger against every other --ckpt (skips old-vs-old pairs). Omit for full N-way round-robin.",
+    )
     p.add_argument("--preset", type=str, default="mcts_deep")
     p.add_argument("--prior-temp", type=float, default=2.0)
     p.add_argument("--pairs", type=int, default=32, help="Mirrored pairs per matchup (games = 2*pairs)")
@@ -210,12 +216,20 @@ def main() -> None:
     cfg.strict_live_fow = True
     js_opts = cfg.to_js_options(sim_trust=1.0)
     names = list(ckpts.keys())
-    matchups = [(names[i], names[j]) for i in range(len(names)) for j in range(i + 1, len(names))]
+    challenger = args.challenger.strip()
+    if challenger:
+        if challenger not in ckpts:
+            raise ValueError(f"--challenger {challenger!r} not found in --ckpt names {names}")
+        matchups = [(challenger, opp) for opp in names if opp != challenger]
+        fmt = "gauntlet"
+    else:
+        matchups = [(names[i], names[j]) for i in range(len(names)) for j in range(i + 1, len(names))]
+        fmt = "round_robin"
 
     print(
-        f"CONFIG: mode={args.rule_mode} preset={args.preset} W={cfg.num_worlds} sims={cfg.simulations} "
-        f"depth={cfg.max_depth} prior_temp={cfg.prior_temp} prior_weight={cfg.prior_weight} | "
-        f"models={names} | pairs={args.pairs} ({args.pairs*2}g/matchup) | "
+        f"CONFIG: mode={args.rule_mode} format={fmt}{f'({challenger})' if challenger else ''} preset={args.preset} "
+        f"W={cfg.num_worlds} sims={cfg.simulations} depth={cfg.max_depth} prior_temp={cfg.prior_temp} prior_weight={cfg.prior_weight} | "
+        f"models={names} | matchups={len(matchups)} pairs={args.pairs} ({args.pairs*2}g/matchup) | "
         f"envs={args.workers}x{args.envs_per_worker} | device={device} (bf16={use_bf16})",
         flush=True,
     )
@@ -263,6 +277,8 @@ def main() -> None:
             ranking.sort(key=lambda x: x["avg_score"], reverse=True)
             out_path.write_text(json.dumps({
                 "rule_mode": args.rule_mode,
+                "format": fmt,
+                "challenger": challenger or None,
                 "preset": args.preset,
                 "prior_temp": args.prior_temp,
                 "num_worlds": cfg.num_worlds,
@@ -275,10 +291,21 @@ def main() -> None:
                 "ranking": ranking,
             }, indent=2), encoding="utf-8")
 
-    print(f"\n=== FINAL {len(names)}-WAY DEEP-MCTS RANKING ({args.rule_mode}) ===", flush=True)
     final_doc = json.loads(out_path.read_text(encoding="utf-8"))
-    for i, r in enumerate(final_doc["ranking"], 1):
-        print(f"  #{i} {r['name']:12s} | AvgScore={r['avg_score']*100:5.2f}% (W{r['wins']}/D{r['draws']}/L{r['losses']} / {r['games']}g)", flush=True)
+    if challenger:
+        print(f"\n=== FINAL DEEP-MCTS GAUNTLET: {challenger} ({args.rule_mode}) ===", flush=True)
+        for r in final_doc["matchups"]:
+            print(f"  {r['a']:12s} vs {r['b']:12s} | Score={r['score']*100:5.2f}% (W{r['wins']}/D{r['draws']}/L{r['losses']} / {r['games']}g)", flush=True)
+        ch_row = next(x for x in final_doc["ranking"] if x["name"] == challenger)
+        print(
+            f"  OVERALL {challenger:12s} | AvgScore={ch_row['avg_score']*100:5.2f}% "
+            f"(W{ch_row['wins']}/D{ch_row['draws']}/L{ch_row['losses']} / {ch_row['games']}g)",
+            flush=True,
+        )
+    else:
+        print(f"\n=== FINAL {len(names)}-WAY DEEP-MCTS RANKING ({args.rule_mode}) ===", flush=True)
+        for i, r in enumerate(final_doc["ranking"], 1):
+            print(f"  #{i} {r['name']:12s} | AvgScore={r['avg_score']*100:5.2f}% (W{r['wins']}/D{r['draws']}/L{r['losses']} / {r['games']}g)", flush=True)
     print(f"Saved -> {out_path}", flush=True)
 
 
