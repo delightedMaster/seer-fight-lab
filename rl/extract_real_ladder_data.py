@@ -394,6 +394,8 @@ def main() -> None:
     p.add_argument("--drop-thresh", type=float, default=0.15)
     p.add_argument("--tight-band", type=float, default=0.35)
     p.add_argument("--max-seeds-per-battle", type=int, default=6)
+    p.add_argument("--sports-min-date", type=str, default="", help="Keep only sports battles on/after YYYY-MM-DD (e.g. 2026-12-18)")
+    p.add_argument("--wild-min-date", type=str, default="", help="Keep only wild battles on/after YYYY-MM-DD")
     p.add_argument("--cpu", action="store_true")
     args = p.parse_args()
 
@@ -469,6 +471,24 @@ def main() -> None:
             )
             rmode = "wild" if (summary_mode == "wild" or has_ban or has_sports_illegal) else "sports"
 
+            # Optional per-mode date cutoff (e.g. keep only King-tier sports battles >= 2026-12-18)
+            min_date = args.sports_min_date.strip() if rmode == "sports" else args.wild_min_date.strip()
+            started_date = str(battle.get("started_at") or "")[:10]
+            if len(started_date) != 10 or not started_date[:4].isdigit():
+                import re as _re
+                _m = _re.search(r"(20\d{2})(\d{2})(\d{2})", rel_name)
+                started_date = f"{_m.group(1)}-{_m.group(2)}-{_m.group(3)}" if _m else ""
+            if min_date and started_date and started_date < min_date:
+                tier_counts[rmode]["TRASH"] += 1
+                tier_counts["all"]["TRASH"] += 1
+                reason_tag = f"before_{rmode}_min_date"
+                trash_reason_counts[reason_tag] += 1
+                curated_entries.append({
+                    "file": rel_name, "rule_mode": rmode, "started_date": started_date,
+                    "tier": "TRASH", "reasons": [reason_tag],
+                })
+                continue
+
             # Deduplicate identical captures
             sig = (battle.get("battle_id"), battle.get("started_at"), nt, tuple(p_raw), tuple(e_raw))
             if sig in seen_sigs:
@@ -513,6 +533,7 @@ def main() -> None:
             entry_summary: dict[str, Any] = {
                 "file": rel_name,
                 "rule_mode": rmode,
+                "started_date": started_date,
                 "winner": winner,
                 "turns": nt,
                 "p_ready": p_ready_cnt,
@@ -685,12 +706,14 @@ def main() -> None:
         teams_list.sort(key=lambda x: (-x["weight"], -x["appearances"]))
 
         t_out = out_dir / f"real_teams_{rmode}.json"
+        mode_min_date = args.sports_min_date.strip() if rmode == "sports" else args.wild_min_date.strip()
         t_out.write_text(
             json.dumps(
                 {
                     "rule_mode": rmode,
                     "generated_at": now_iso,
                     "captures_dir": str(cap_dir),
+                    "min_date": mode_min_date or None,
                     "exclude_scripts": bool(args.exclude_scripts),
                     "tier_counts": dict(tier_counts[rmode]),
                     "num_unique_teams": len(teams_list),
@@ -710,6 +733,7 @@ def main() -> None:
                     "rule_mode": rmode,
                     "generated_at": now_iso,
                     "captures_dir": str(cap_dir),
+                    "min_date": mode_min_date or None,
                     "exclude_scripts": bool(args.exclude_scripts),
                     "num_seeds": len(seeds_list),
                     "seeds": seeds_list,

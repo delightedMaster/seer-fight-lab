@@ -28,6 +28,24 @@ from env import ObsBatch, SeerVecEnv
 from model import SeerEntityTransformer, load_checkpoint, load_state_dict_compat
 
 
+def _extract_root_q_array(search_res: dict | None, num_actions: int) -> np.ndarray | None:
+    """Extract dense `[num_actions]` float32 root Q-values (`NaN` for unexpanded actions)."""
+    if not search_res:
+        return None
+    q_map = search_res.get("q_values")
+    if not isinstance(q_map, dict) or not q_map:
+        return None
+    arr = np.full((num_actions,), np.nan, dtype=np.float32)
+    for k_str, q_val in q_map.items():
+        try:
+            idx = int(k_str)
+            if 0 <= idx < num_actions:
+                arr[idx] = float(q_val)
+        except (TypeError, ValueError):
+            continue
+    return arr
+
+
 def _append_step(
     ep_buf: list[dict],
     obs: ObsBatch,
@@ -35,6 +53,9 @@ def _append_step(
     pol: np.ndarray | list[float] | None,
     val: float,
     value_weight: float = 1.0,
+    *,
+    raw_probs: np.ndarray | list[float] | None = None,
+    root_q: np.ndarray | None = None,
 ) -> None:
     if not obs.need_action[k] or pol is None:
         return
@@ -60,6 +81,14 @@ def _append_step(
     if obs.history is not None and obs.history_ids is not None:
         item_rec["history"] = obs.history[k].astype(np.float16)
         item_rec["history_ids"] = obs.history_ids[k].astype(np.int16)
+    if raw_probs is not None:
+        rp = np.asarray(raw_probs, dtype=np.float32)
+        if rp.shape == p_arr.shape:
+            item_rec["raw_probs"] = rp.astype(np.float16)
+    if root_q is not None:
+        rq = np.asarray(root_q, dtype=np.float32)
+        if rq.shape == p_arr.shape:
+            item_rec["root_q"] = rq.astype(np.float16)
     ep_buf.append(item_rec)
 
 
@@ -84,6 +113,9 @@ def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float
     if collected and "history" in collected[0]:
         save_kwargs["history"] = np.stack([x["history"] for x in collected], axis=0)
         save_kwargs["history_ids"] = np.stack([x["history_ids"] for x in collected], axis=0)
+    if collected and all(("raw_probs" in x and "root_q" in x) for x in collected):
+        save_kwargs["raw_probs"] = np.stack([x["raw_probs"] for x in collected], axis=0)
+        save_kwargs["root_q"] = np.stack([x["root_q"] for x in collected], axis=0)
     np.savez_compressed(tmp_path, **save_kwargs)
     for attempt in range(8):
         try:

@@ -32,7 +32,7 @@ RL_DIR = Path(__file__).resolve().parent
 if str(RL_DIR) not in sys.path:
     sys.path.insert(0, str(RL_DIR))
 
-from collect_dagger_data import _append_step, _load_compat_student, _save_npz_atomic
+from collect_dagger_data import _append_step, _extract_root_q_array, _load_compat_student, _save_npz_atomic
 from env import ObsBatch, SeerVecEnv
 from search_engine import SearchConfig, evaluate_obs_with_model
 
@@ -196,6 +196,11 @@ def main() -> None:
     )
     p.add_argument("--num-worlds", type=int, default=None, help="Optional override for determinized FOW worlds")
     p.add_argument("--simulations", type=int, default=None, help="Optional override for MCTS simulations")
+    p.add_argument("--prior-temp", type=float, default=None, help="Optional MCTS prior softening temperature (e.g. 2.0)")
+    p.add_argument("--prior-weight", type=float, default=None, help="Optional MCTS prior weight override")
+    p.add_argument("--c-puct-root", type=float, default=None, help="Optional MCTS root c_puct override")
+    p.add_argument("--label-temp", type=float, default=0.0, help="Decoupled training label temperature (>0, e.g. 0.05)")
+    p.add_argument("--label-prior-weight", type=float, default=0.0, help="Prior log-prob anchor weight inside label_probs (e.g. 0.12 prevents near-tie FOW noise flips)")
     p.add_argument("--target-samples", type=int, default=50000, help="Target MCTS-labeled decision samples")
     p.add_argument("--save-every", type=int, default=10000, help="Periodic atomic save interval")
     p.add_argument("--workers", type=int, default=32)
@@ -234,6 +239,16 @@ def main() -> None:
     )
     if args.simulations is not None and args.simulations > 0:
         search_cfg.simulations = int(args.simulations)
+    if args.prior_temp is not None and args.prior_temp > 0:
+        search_cfg.prior_temp = float(args.prior_temp)
+    if args.prior_weight is not None and args.prior_weight >= 0:
+        search_cfg.prior_weight = float(args.prior_weight)
+    if args.c_puct_root is not None and args.c_puct_root > 0:
+        search_cfg.c_puct_root = float(args.c_puct_root)
+    if args.label_temp is not None and args.label_temp > 0:
+        search_cfg.label_temp = float(args.label_temp)
+    if args.label_prior_weight is not None and args.label_prior_weight > 0:
+        search_cfg.label_prior_weight = float(args.label_prior_weight)
     search_cfg.strict_live_fow = True
     js_opts = search_cfg.to_js_options(sim_trust=1.0)
 
@@ -328,6 +343,11 @@ def main() -> None:
                 "search_mode": search_cfg.mode,
                 "search_worlds": search_cfg.num_worlds,
                 "search_simulations": search_cfg.simulations,
+                "prior_temp": float(search_cfg.prior_temp),
+                "prior_weight": float(search_cfg.prior_weight),
+                "c_puct_root": float(search_cfg.c_puct_root),
+                "label_temp": float(search_cfg.label_temp),
+                "label_prior_weight": float(search_cfg.label_prior_weight),
                 "strict_live_fow": True,
                 "team_size": args.team_size,
                 "rule_mode": args.rule_mode,
@@ -400,12 +420,16 @@ def main() -> None:
                     if r0.get("changed_top1"):
                         total_changed += 1
                     probs0 = np.asarray(r0["probs"], dtype=np.float32)
+                    label_probs0 = np.asarray(r0.get("label_probs") or r0["probs"], dtype=np.float32)
                     wp0 = float(r0.get("nash_win_prob", r0.get("search_win_prob", r0.get("win_prob", 0.5))))
                     val0 = max(-1.0, min(1.0, 2.0 * wp0 - 1.0))
                     # Only symmetric 2-sided MCTS self-play (k < n_sp) trains the value head;
                     # asymmetric games vs PureNN/Bots train policy only (value_weight=0.0) to prevent value inflation!
                     vw0 = 1.0 if k < n_sp else 0.0
-                    _append_step(ep_buf0[k], obs0, k, probs0, val0, value_weight=vw0)
+                    _append_step(
+                        ep_buf0[k], obs0, k, label_probs0, val0, value_weight=vw0,
+                        raw_probs=p0_np[k], root_q=_extract_root_q_array(r0, len(label_probs0)),
+                    )
 
                     if in_explore or (args.sample_prob > 0.0 and rng.random() < args.sample_prob):
                         act0[k] = _sample_action_from_probs(
@@ -421,9 +445,13 @@ def main() -> None:
                         if r1.get("changed_top1"):
                             total_changed += 1
                         probs1 = np.asarray(r1["probs"], dtype=np.float32)
+                        label_probs1 = np.asarray(r1.get("label_probs") or r1["probs"], dtype=np.float32)
                         wp1 = float(r1.get("nash_win_prob", r1.get("search_win_prob", r1.get("win_prob", 0.5))))
                         val1 = max(-1.0, min(1.0, 2.0 * wp1 - 1.0))
-                        _append_step(ep_buf1[k], obs1, k, probs1, val1, value_weight=1.0)
+                        _append_step(
+                            ep_buf1[k], obs1, k, label_probs1, val1, value_weight=1.0,
+                            raw_probs=p1_np[k], root_q=_extract_root_q_array(r1, len(label_probs1)),
+                        )
 
                         if in_explore or (args.sample_prob > 0.0 and rng.random() < args.sample_prob):
                             act1_mixed[k] = _sample_action_from_probs(
