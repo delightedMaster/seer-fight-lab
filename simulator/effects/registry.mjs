@@ -24,7 +24,6 @@ import {runStageSpec} from './conditional-stage.mjs';
 import {procStatUpClearedAuras} from './meta-batch1.mjs';
 import {runMetaBatch2SkillAura} from './meta-batch2b.mjs';
 import {RANDOM_STATUS_IDS, countStatusSkillBlocks} from './meta-batch7a.mjs';
-import {tryHandle1089OnFoeAttack} from './meta-batch12b.mjs';
 import {SPEC_OP_PHASES, hasSpecOp, runRegisteredSpecOp} from '../kernel/spec-op-registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
 import {createDamageResult} from '../damage-result.mjs';
@@ -2063,10 +2062,6 @@ export function procTriggers(holder, ctx, on) {
     }
     if (on === 'foeAttack' && hasSpecOp(effect.spec?.op, SPEC_OP_PHASES.FOE_ATTACK_TRIGGER)) {
       runRegisteredSpecOp(effect.spec, ctx, CONDITIONAL_HELPERS);
-      continue;
-    }
-    if (on === 'foeAttack' && effect.spec?.op === 'onFoeAttackRandomStatus') {
-      tryHandle1089OnFoeAttack(holder, ctx.target, ctx);
       continue;
     }
     const curRound = ctx.state?.round ?? ctx.round ?? 0;

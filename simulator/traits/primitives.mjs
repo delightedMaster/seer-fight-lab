@@ -4,9 +4,6 @@ import {applyStatusResult, clearStatuses, STATUS_DEFS, hasStatusImmunity} from '
 import {installEnginePrimitives, validateEnginePrimitive} from './engine-ops.mjs';
 import {installDamageR2Primitives, validateDamageR2Primitive} from './damage-r2-ops.mjs'; // batch 29 r2 (damage)
 import {installStatefulPrimitives, validateStatefulPrimitive} from './stateful-ops.mjs';
-import {installMetaB12APrimitives} from './meta-ops-b12a.mjs';
-import {installMetaB12BPrimitives} from './meta-ops-b12b.mjs';
-import {installMetaB14Primitives} from './meta-ops-b14.mjs';
 import {procStatUpClearedAuras} from '../effects/meta-batch1.mjs';
 
 function who(ctx, target) {
@@ -395,10 +392,6 @@ export const PRIMITIVES = {
 installEnginePrimitives(PRIMITIVES); // batch 5: rebirth, survive, lockout, timed shield, power edits
 installDamageR2Primitives(PRIMITIVES); // batch 29 r2: crit damage, defence ignore, power floor, PP refund, panel percent
 installStatefulPrimitives(PRIMITIVES); // batch 29 round 2: counters and speed stage (stateful-ops.mjs)
-
-installMetaB12APrimitives(PRIMITIVES); // meta batch 12A sparring souls (4749, 3291, 4732, 4942)
-installMetaB12BPrimitives(PRIMITIVES); // meta batch 12B sparring souls (4586, 3407, 4622, 4761)
-installMetaB14Primitives(PRIMITIVES); // meta batch 14 sparring souls (4510, 4840, 4853, 4355, 4648)
 
 export function knownPrimitive(op) {
   return Object.prototype.hasOwnProperty.call(PRIMITIVES, op);

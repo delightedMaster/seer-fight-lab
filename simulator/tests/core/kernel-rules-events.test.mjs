@@ -340,13 +340,10 @@ test('EventCenter: live stepBattle delivers all BATTLE_EVENTS cleanly without po
   }
 });
 
-test('SoulCompilerRegistry: lists glory + meta-batch12/14 + spirit plugins and supports dynamic Batch 15+ registration', () => {
+test('SoulCompilerRegistry: lists glory + spirit plugins (76/76 migrated) and supports dynamic Batch 15+ registration', () => {
   const registered = listSoulCompilers();
   assert.equal(registered[0], 'glory');
-  for (const i of [12, 14]) {
-    assert.ok(registered.includes(`meta-batch${i}`), `Missing meta-batch${i} in ${JSON.stringify(registered)}`);
-  }
-  for (const id of [4258, 4444, 4468, 4644, 4921]) {
+  for (const id of [3407, 4258, 4355, 4444, 4468, 4510, 4586, 4644, 4648, 4749, 4761, 4840, 4853, 4921]) {
     assert.ok(registered.includes(`spirit:${id}:soul`), `Missing spirit:${id}:soul in ${JSON.stringify(registered)}`);
   }
 
@@ -442,22 +439,19 @@ test('Priority & RuleCenter regressions: IGNORE_FOE_PRIORITY (SE #2142), preview
 });
 
 test('T1 migration: SpecOpRegistry, self-registered compilers/rules/onLeave, and SE #1647/#1885 DamageResult barrier vs immunity', () => {
-  // 1. Self-registered soul compilers preserve exact remaining legacy deterministic priority order, followed by spirit plugins
+  // 1. Self-registered soul compilers preserve glory first, followed by 100% migrated spirit plugins
   const compilers = listSoulCompilers();
-  assert.deepEqual(compilers.slice(0, 3), [
-    'glory',
-    'meta-batch12', 'meta-batch14',
-  ]);
+  assert.equal(compilers[0], 'glory');
   assert.ok(compilers.includes('spirit:3788:soul'));
   assert.ok(compilers.includes('spirit:4762:soul'));
-  for (const id of [4258, 4444, 4468, 4644, 4921]) {
+  for (const id of [3407, 4258, 4355, 4444, 4468, 4510, 4586, 4644, 4648, 4749, 4761, 4840, 4853, 4921]) {
     assert.ok(compilers.includes(`spirit:${id}:soul`), `Missing spirit:${id}:soul compiler`);
   }
 
-  // 2. Self-registered onLeave handlers include migrated spirit:4500:onLeave and b14:mhwtOnLeave
+  // 2. Self-registered onLeave handlers include migrated spirit:4500:onLeave and spirit:4853:onLeave
   const leaveIds = listOnLeaveHandlers();
   assert.ok(leaveIds.includes('spirit:4500:onLeave'));
-  assert.ok(leaveIds.includes('b14:mhwtOnLeave'));
+  assert.ok(leaveIds.includes('spirit:4853:onLeave'));
 
   // 3. SpecOpRegistry populates built-in Batch 10A-13 ops & supports zero-engine-edit Batch 15+ phase hooks
   assert.ok(hasSpecOp('puniFoeAtkPercent', SPEC_OP_PHASES.FOE_ATTACK_PRE));
@@ -891,7 +885,7 @@ test('M2 Kernel Channels & P0 Regressions (STATUS_REWRITE, critDamageZero, pink 
   const realData = loadData(defaultDataRoot());
 
   // 1. RULE_CHANNELS.STATUS_REWRITE: 3407 real-time weak->雷解(32) & foe tab-3->烧伤(3)
-  assert.ok(listRules(RULE_CHANNELS.STATUS_REWRITE).includes('b12b:gelaonsiStatusRewrite'));
+  assert.ok(listRules(RULE_CHANNELS.STATUS_REWRITE).includes('spirit:3407:rule:statusRewrite'));
   {
     const gelaonsi = {
       monsterId: 3407, name: '格劳恩斯', hp: 1000, maxHp: 1000, statuses: [], effects: [],

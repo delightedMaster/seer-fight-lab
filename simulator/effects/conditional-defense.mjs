@@ -19,7 +19,7 @@
 //
 // Passive effects ("N 回合内") are granted by the applying action and count that round, like effect 52.
 // Delayed ones ("下 N 回合") use delayedAura and start next round. Charges ("下 N 次") have no timer.
-import {hasStatUp, clearStageSign} from './ops.mjs';
+import {hasStatUp, clearStageSign, effectiveMaxHpOf} from './ops.mjs';
 import {hasAbnormalStatus} from '../statuses.mjs';
 
 export const DEFENSE_SHAPES = {
@@ -144,6 +144,29 @@ export function missAvoidance(defender, move) {
     dodge = Math.max(dodge, e.spec.dodge ?? e.spec.dodgePct ?? 0);
   }
   return dodge;
+}
+
+/** 1023 (冰凌·拥天): 对手攻击 MISS 时，若自身持有 missHealDenom 闪避回血光环则恢复最大体力的 1/denom。 */
+export function onEvadeMissHeal1023(defender, attacker, move, ctx = null) {
+  if (!defender || defender.hp <= 0) return 0;
+  if (move && ![1, 2].includes(Number(move.Category ?? move.category))) return 0;
+  const fx = (defender.effects || []).find(
+    (e) => live(e) && e.spec?.op === 'evade' && (e.spec.missHealDenom ?? 0) > 0,
+  );
+  if (!fx) return 0;
+  const denom = Math.max(1, fx.spec.missHealDenom);
+  const raw = Math.floor((defender.maxHp ?? 0) / denom);
+  if (raw <= 0) return 0;
+  const gained = typeof ctx?.heal === 'function'
+    ? ctx.heal(defender, raw)
+    : (() => {
+      const cap = effectiveMaxHpOf(defender);
+      const before = defender.hp;
+      defender.hp = Math.min(cap, defender.hp + raw);
+      return defender.hp - before;
+    })();
+  ctx?.log?.(`${defender.name} 闪避了 ${attacker?.name ?? '对手'} 的攻击，恢复 ${gained} 点体力`);
+  return gained;
 }
 
 /** The attacker's own attacks always hit (81). */

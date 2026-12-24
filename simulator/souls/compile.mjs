@@ -18,8 +18,6 @@ import {statefulAtom} from './grammar-stateful.mjs'; // batch 29 round 2: counte
 import {finalAtom, FULL_HP_TURN_ASSUMPTION} from './grammar-final.mjs'; // batch 29 round 2 closing forms (soul-rules-8)
 import {r3Atom} from './grammar-r3.mjs'; // issue #37 souls (soul-rules-10)
 import {classicSoulAtom} from './grammar-glory.mjs'; // issue #38 souls (self-registers on SoulCompilerRegistry)
-import './grammar-meta-batch12.mjs';
-import './grammar-meta-batch14.mjs';
 import '../spirits/index.mjs';
 
 const statusNames = ['中毒','冻伤','烧伤','流血','麻痹','疲惫','害怕','睡眠','石化','混乱','衰弱','寄生','感染','束缚','失神','冰封','瘫痪','失明','易燃','焚烬','诅咒','烈焰诅咒','致命诅咒','虚弱诅咒','沉默'];
