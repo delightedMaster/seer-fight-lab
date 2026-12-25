@@ -307,6 +307,12 @@ def main() -> None:
     p.add_argument("--pcr-fast-sims", type=int, default=48, help="Fast-turn MCTS simulations under PCR")
     p.add_argument("--pcr-fast-worlds", type=int, default=2, help="Fast-turn FOW worlds under PCR")
     p.add_argument("--pcr-fast-depth", type=int, default=4, help="Fast-turn MCTS max depth under PCR")
+    p.add_argument(
+        "--pcr-sync-batch",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Synchronize PCR full/fast roll across the entire lockstep batch (eliminates straggler bubbles, ~2.5-3x faster)",
+    )
     p.add_argument("--target-samples", type=int, default=50000, help="Target MCTS-labeled decision samples")
     p.add_argument("--save-every", type=int, default=10000, help="Periodic atomic save interval")
     p.add_argument("--workers", type=int, default=32)
@@ -428,7 +434,8 @@ def main() -> None:
             f"preset={search_cfg.resolved_preset} (mode={search_cfg.mode}, W={search_cfg.num_worlds}, "
             f"sims={search_cfg.simulations}, depth={search_cfg.max_depth}, strict_live_fow=True"
             + (
-                f", PCR={pcr_full_prob:.2f} fast={fast_js_opts['simulations']}s/W{fast_js_opts['numWorlds']}/d{fast_js_opts['maxDepth']}"
+                f", PCR={pcr_full_prob:.2f}({'sync' if args.pcr_sync_batch else 'indep'}) "
+                f"fast={fast_js_opts['simulations']}s/W{fast_js_opts['numWorlds']}/d{fast_js_opts['maxDepth']}"
                 if use_pcr and fast_js_opts is not None
                 else ""
             )
@@ -477,6 +484,7 @@ def main() -> None:
                 "label_temp": float(search_cfg.label_temp),
                 "label_prior_weight": float(search_cfg.label_prior_weight),
                 "pcr_full_prob": pcr_full_prob,
+                "pcr_sync_batch": bool(args.pcr_sync_batch),
                 "pcr_fast_sims": int(fast_js_opts["simulations"]) if fast_js_opts else None,
                 "pcr_fast_worlds": int(fast_js_opts["numWorlds"]) if fast_js_opts else None,
                 "pcr_fast_depth": int(fast_js_opts["maxDepth"]) if fast_js_opts else None,
@@ -539,15 +547,21 @@ def main() -> None:
                     v1_np = np.empty(0, dtype=np.float32)
 
             # 2. Build unified non-omniscient search requests across Side 0 (all envs) & Side 1 (striped self-play envs)
-            # Under KataGo PCR (`use_pcr`), roll full vs fast search symmetrically per SP env turn:
-            #   - Full turns: `policy_weight=1.0`, full `js_opts`
-            #   - Fast turns: `policy_weight=0.0`, `fast_js_opts` (trains value/WDL/margin/MLH symmetrically at 3-4x game throughput)
-            # Non-SP envs (vs PureNN/Bots) always run full search because their value_weight is already 0.0.
+            # Under KataGo PCR (`use_pcr`):
+            #   - `pcr_sync_batch=True` (default): roll ONE full/fast coin for the entire lockstep batch so all
+            #     workers finish fast turns together (~10x faster wave) and fill the GPU together on full turns,
+            #     eliminating lockstep straggler bubbles (~2.5-3x wall-clock speedup).
+            #   - Full turns: `policy_weight=1.0`, full `js_opts` (all envs recorded).
+            #   - Fast turns: `policy_weight=0.0`, `fast_js_opts` (SP envs record symmetric value targets; non-SP
+            #     envs advance quickly without recording dead vw=0/pw=0 rows).
             reqs: list[tuple[Any, ...]] = []
             turn_is_full = np.ones(B, dtype=np.bool_)
             if use_pcr and fast_js_opts is not None:
-                pcr_rolls = rng.random(B) < pcr_full_prob
-                turn_is_full = (~sp_mask) | pcr_rolls
+                if args.pcr_sync_batch:
+                    turn_is_full.fill(bool(rng.random() < pcr_full_prob))
+                else:
+                    pcr_rolls = rng.random(B) < pcr_full_prob
+                    turn_is_full = (~sp_mask) | pcr_rolls
             for k in range(B):
                 req_opts = js_opts if turn_is_full[k] else (fast_js_opts or js_opts)
                 if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
@@ -575,10 +589,6 @@ def main() -> None:
                 r0 = sr_map.get((k, 0))
                 if r0 is not None:
                     total_searched += 1
-                    if pw_k > 0.0:
-                        pcr_full_samples += 1
-                    else:
-                        pcr_fast_samples += 1
                     if r0.get("changed_top1"):
                         total_changed += 1
                     probs0 = np.asarray(r0["probs"], dtype=np.float32)
@@ -587,12 +597,18 @@ def main() -> None:
                     val0 = max(-1.0, min(1.0, 2.0 * wp0 - 1.0))
                     # Only symmetric 2-sided MCTS self-play (`sp_mask`) trains the value head;
                     # asymmetric games vs PureNN/Bots train policy only (value_weight=0.0) to prevent value inflation!
+                    # Skip appending dead (vw=0 & pw=0) non-SP fast turns under sync-batch PCR.
                     vw0 = 1.0 if is_sp else 0.0
-                    _append_step(
-                        ep_buf0[k], obs0, k, label_probs0, val0, value_weight=vw0,
-                        policy_weight=pw_k, step_turn=int(ep_turn[k]),
-                        raw_probs=p0_np[k], root_q=_extract_root_q_array(r0, len(label_probs0)),
-                    )
+                    if vw0 > 0.0 or pw_k > 0.0:
+                        if pw_k > 0.0:
+                            pcr_full_samples += 1
+                        else:
+                            pcr_fast_samples += 1
+                        _append_step(
+                            ep_buf0[k], obs0, k, label_probs0, val0, value_weight=vw0,
+                            policy_weight=pw_k, step_turn=int(ep_turn[k]),
+                            raw_probs=p0_np[k], root_q=_extract_root_q_array(r0, len(label_probs0)),
+                        )
 
                     if in_explore or (args.sample_prob > 0.0 and rng.random() < args.sample_prob):
                         act0[k] = _sample_action_from_probs(
