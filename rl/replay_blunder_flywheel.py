@@ -35,6 +35,7 @@ if str(RL_DIR) not in sys.path:
 from collect_alpha_flywheel import _run_dual_side_search_batch, _sample_action_from_probs
 from collect_dagger_data import _append_step, _extract_root_q_array, _load_compat_student, _save_npz_atomic
 from env import ObsBatch, SeerVecEnv
+from model import can_torch_compile
 from search_engine import SearchConfig
 
 
@@ -60,6 +61,7 @@ def main() -> None:
     p.add_argument("--root-sample-prob", type=float, default=0.35, help="Prob of sampling root action from search_probs for diverse recovery lines")
     p.add_argument("--keep-improved-root", action="store_true", default=True, help="Keep root label on loss if MCTS improved value >= +0.15 & flipped top1")
     p.add_argument("--nn-batch-size", type=int, default=1024)
+    p.add_argument("--no-compile", action="store_true", help="Disable CUDA torch.compile (Triton/Inductor) fusion")
     p.add_argument("--seed", type=int, default=20261213)
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--out", type=str, required=True, help="Output .npz path compatible with train_bc.py")
@@ -145,6 +147,9 @@ def main() -> None:
         model = _load_compat_student(Path(args.ckpt), env.dims, device, env_info=env.info)
         B = env.num_envs
         nn_batch_sz = args.nn_batch_size if device.type == "cuda" else 64
+        if (not args.no_compile) and can_torch_compile(device):
+            if model.enable_compile(mode="default", static_batch_sizes={nn_batch_sz, 2 * B}):
+                print(f"[blunder-replay] torch.compile enabled (static B={sorted({nn_batch_sz, 2 * B})})", flush=True)
 
         print(
             f"[blunder-replay] PID={os.getpid()} | seeds={len(seeds_list)} x {args.replays_per_seed} = {len(jobs)} replays | "

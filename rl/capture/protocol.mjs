@@ -95,6 +95,47 @@ const SHENHUN_BIT_ITEMS = [
   [8, 'fixed'],
 ];
 
+const WUWEI_EVOLVED_FIFTH_IDS = new Set([13739, 13740, 13741, 13742, 13743, 13744]);
+
+export function splitTreeSeaBaseMaxHp(rawMaxHp, tempMaxHp, initMaxHp = 0) {
+  const raw = Math.max(1, Number(rawMaxHp || 0));
+  const t = Math.max(0, Number(tempMaxHp || 0));
+  if (t <= 0) return {baseMaxHp: raw, tempMaxHp: 0};
+  const minus = raw - t;
+  if (minus > 0 && Math.abs(Math.floor(minus * 0.21) - t) <= 2) {
+    return {baseMaxHp: minus, tempMaxHp: t};
+  }
+  if (Math.abs(Math.floor(raw * 0.21) - t) <= 2) {
+    return {baseMaxHp: raw, tempMaxHp: t};
+  }
+  const init = Math.max(0, Number(initMaxHp || 0));
+  if (init > 0 && raw >= init + t - 2) {
+    return {baseMaxHp: init, tempMaxHp: t};
+  }
+  return {baseMaxHp: raw, tempMaxHp: t};
+}
+
+export function reconcileTreeSeaOwner(owner, tempMaxHp) {
+  if (!owner) return;
+  const t = Math.max(0, Number(tempMaxHp || 0));
+  owner.traitState ??= {};
+  if (t > 0) {
+    const {baseMaxHp} = splitTreeSeaBaseMaxHp(owner.maxHp, t, owner.initMaxHp);
+    owner.maxHp = baseMaxHp;
+    owner.tempMaxHp = t;
+    owner.traitState.maluo2190TempMaxHp = t;
+    if (owner.hp > baseMaxHp + t) owner.hp = baseMaxHp + t;
+  } else {
+    const prevT = Math.max(0, Number(owner.tempMaxHp || owner.traitState.maluo2190TempMaxHp || 0));
+    if (prevT > 0 && owner.initMaxHp > 0 && owner.maxHp >= owner.initMaxHp + prevT - 2) {
+      owner.maxHp = owner.initMaxHp;
+    }
+    owner.tempMaxHp = 0;
+    delete owner.traitState.maluo2190TempMaxHp;
+    if (owner.hp > owner.maxHp) owner.hp = owner.maxHp;
+  }
+}
+
 const WUXING_SIGN_NAMES = {
   196: '金之肃革',
   197: '木之伸曲',
@@ -358,9 +399,14 @@ export function translateStatusesAndEffects(statusList, signsList, maxHp, fighte
         }
         continue;
       }
-      case 143:
-        traitState.maluo2190TempMaxHp = Math.max(0, sp > 0 ? sp : lv);
+      case 143: {
+        const tMax = Math.max(0, sp > 0 ? sp : lv);
+        sideStatePatch._treeSea = {active: true, tempMaxHp: tMax, ownerId: 3739};
+        if (fighterMonsterId === 3739) {
+          traitState.maluo2190TempMaxHp = tMax;
+        }
         continue;
+      }
       case 160:
         if (lv > 0) traitState['sate:dust'] = {k: 'times', a: 1};
         continue;
@@ -436,7 +482,7 @@ export function tagMovesWithFifth(skills, monster) {
   for (const sk of clean) {
     const id = Number(sk.id ?? 0);
     if (!id) continue;
-    const isFifth = fifthSet.has(id);
+    const isFifth = fifthSet.has(id) || WUWEI_EVOLVED_FIFTH_IDS.has(id);
     if (isFifth) hasExplicitFifth = true;
     out.push({id, pp: Math.max(0, Number(sk.pp ?? 5)), fifth: isFifth});
   }
@@ -543,11 +589,38 @@ export function applySideSignPatch(state, side, sideStatePatch, hasAuthSigns) {
   if (!Array.isArray(state.sideState)) state.sideState = [{}, {}];
   if (!Array.isArray(state._serverSideState)) state._serverSideState = [{}, {}];
   if (!Array.isArray(state._serverClearedSideKeys)) state._serverClearedSideKeys = [new Set(), new Set()];
+  if (!Array.isArray(state.treeSea)) state.treeSea = [null, null];
+  if (!Array.isArray(state._serverTreeSea)) state._serverTreeSea = [undefined, undefined];
   const ss = state.sideState[side] || (state.sideState[side] = {});
   const authSs = state._serverSideState[side];
   const clearedSs = state._serverClearedSideKeys[side];
 
   const team = state.teams?.[side] || [];
+  const maluo = team.find(m => m && m.monsterId === 3739) || null;
+  if (sideStatePatch._treeSea) {
+    const tsRec = {
+      active: true,
+      tempMaxHp: Math.max(0, Number(sideStatePatch._treeSea.tempMaxHp || 0)),
+      ownerId: 3739,
+    };
+    state.treeSea[side] = tsRec;
+    state._serverTreeSea[side] = {...tsRec};
+    if (maluo) {
+      reconcileTreeSeaOwner(maluo, tsRec.tempMaxHp);
+      maluo._serverTs ??= {};
+      maluo._serverTs.maluo2190TempMaxHp = tsRec.tempMaxHp;
+      maluo._serverClearedTraitKeys?.delete('maluo2190TempMaxHp');
+    }
+  } else if (hasAuthSigns) {
+    state.treeSea[side] = null;
+    state._serverTreeSea[side] = null;
+    if (maluo) {
+      reconcileTreeSeaOwner(maluo, 0);
+      if (maluo._serverTs) delete maluo._serverTs.maluo2190TempMaxHp;
+      maluo._serverClearedTraitKeys ??= new Set();
+      maluo._serverClearedTraitKeys.add('maluo2190TempMaxHp');
+    }
+  }
   const qiao = team.find(m => m && m.monsterId === 4186) || null;
   if (sideStatePatch._qiaoJinzu && qiao) {
     qiao.traitState ??= {};
@@ -736,6 +809,16 @@ export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAll
         ? snap.locked_skills
         : (revealAllMoves ? [0, 0, 0, 0, 0] : null);
       syncMovesFromServer(fighter, snap.skills, monsterById, {revealAllMoves, lockedSkills: effectiveLocked});
+      if (fighter.monsterId === 4661) {
+        const evolved = validSkills(snap.skills).find(sk => WUWEI_EVOLVED_FIFTH_IDS.has(Number(sk.id)));
+        if (evolved) {
+          const tier = clampInt(Number(evolved.id) - 13738, 1, 6);
+          const rec = makeCounter(tier);
+          fighter.traitState['wuwei:guali'] = rec;
+          fighter._serverTs['wuwei:guali'] = structuredClone(rec);
+          fighter._serverClearedTraitKeys?.delete('wuwei:guali');
+        }
+      }
     } else if (revealAllMoves && Array.isArray(snap.locked_skills)) {
       applyServerLockedSkills(fighter, snap.locked_skills);
     }
@@ -780,8 +863,14 @@ export function applyBenchHpList(team, benchList, liveView, isFoe) {
     const maxHp = Number(b.max_hp ?? 0);
     const hp = Math.max(0, Number(b.hp ?? f.hp));
     if (maxHp > 0) {
-      f.maxHp = maxHp;
-      f.hp = Math.min(hp, maxHp);
+      if (f.monsterId === 3739 && (f.tempMaxHp || 0) > 0) {
+        const {baseMaxHp} = splitTreeSeaBaseMaxHp(maxHp, f.tempMaxHp, f.initMaxHp);
+        f.maxHp = baseMaxHp;
+        f.hp = Math.min(hp, baseMaxHp + f.tempMaxHp);
+      } else {
+        f.maxHp = maxHp;
+        f.hp = Math.min(hp, maxHp);
+      }
     } else if (hp === 0) {
       f.hp = 0;
     }
@@ -823,7 +912,7 @@ export function summarizeFighterUi(f, rawPet, latestSnap, suitName, revealFull) 
     pet_id: f.monsterId,
     name: f.name,
     hp: f.hp,
-    max_hp: f.maxHp,
+    max_hp: f.maxHp + (f.tempMaxHp || 0),
     shield: f.shield ?? 0,
     barrier: f.barrier ?? 0,
     stages: stPairs,

@@ -15,7 +15,14 @@ import torch.nn as nn
 
 from bp_engine import conflicts_with_selected
 from env import ObsBatch, SeerVecEnv
-from model import SeerEntityTransformer, export_onnx, load_checkpoint, load_state_dict_compat, save_checkpoint
+from model import (
+    SeerEntityTransformer,
+    can_torch_compile,
+    export_onnx,
+    load_checkpoint,
+    load_state_dict_compat,
+    save_checkpoint,
+)
 
 
 class LeaguePool:
@@ -428,12 +435,15 @@ def _build_env_sparring_rates(
 def _build_env_mix(
     num_workers: int,
     epw: int,
-    n_t_pw: int,
-    n_td1_pw: int,
-    n_pk_pw: int,
+    n_t_total: int,
+    n_td1_total: int,
+    n_pk_total: int,
 ) -> dict:
     B = num_workers * epw
-    use_node_teacher = (n_t_pw + n_td1_pw + n_pk_pw) > 0
+    n_t_tot = max(0, min(B, int(n_t_total)))
+    n_td1_tot = max(0, min(B - n_t_tot, int(n_td1_total)))
+    n_pk_tot = max(0, min(B - n_t_tot - n_td1_tot, int(n_pk_total)))
+    use_node_teacher = (n_t_tot + n_td1_tot + n_pk_tot) > 0
 
     sp_indices: list[int] = []
     pfsp_indices: list[int] = []
@@ -443,32 +453,61 @@ def _build_env_mix(
     node_bot_mask = np.zeros(B, dtype=np.bool_)
 
     if use_node_teacher:
-        # Stripe teacher / teacher_d1 / peak_script evenly across EVERY worker to eliminate stragglers
-        rem_pw = epw - n_t_pw - n_td1_pw - n_pk_pw
-        sp_pw = max(1, int(round(rem_pw * 0.62))) if rem_pw >= 2 else rem_pw
-        pfsp_pw = max(0, int(round(rem_pw * 0.30)))
-        if sp_pw + pfsp_pw > rem_pw:
-            pfsp_pw = max(0, rem_pw - sp_pw)
+        # Load-balanced disjoint placement: assign heavy 2-ply `teacher` (weight 2.2) first,
+        # then 1-ply `teacher_d1` (weight 1.0) onto the least-loaded workers so workers don't
+        # stack both 2-ply and 1-ply serially when `num_workers > n_t_tot`.
+        w_t = [0] * num_workers
+        w_td1 = [0] * num_workers
+        w_pk = [0] * num_workers
+        w_used = [0] * num_workers
+        w_load = [0.0] * num_workers
+
+        def _assign_bot(count: int, bucket: list[int], cost: float) -> None:
+            for _ in range(count):
+                best_w = -1
+                best_key = (1e18, 1e18, 1e18)
+                for w in range(num_workers):
+                    if w_used[w] >= epw:
+                        continue
+                    key = (w_load[w], w_used[w], w)
+                    if key < best_key:
+                        best_key = key
+                        best_w = w
+                if best_w < 0:
+                    break
+                bucket[best_w] += 1
+                w_used[best_w] += 1
+                w_load[best_w] += cost
+
+        _assign_bot(n_t_tot, w_t, 2.2)
+        _assign_bot(n_td1_tot, w_td1, 1.0)
+        _assign_bot(n_pk_tot, w_pk, 0.25)
+
         for w in range(num_workers):
             base = w * epw
             pos = 0
-            for _ in range(sp_pw):
+            rem_w = epw - w_used[w]
+            sp_w = max(1, int(round(rem_w * 0.62))) if rem_w >= 2 else rem_w
+            pfsp_w = max(0, int(round(rem_w * 0.30)))
+            if sp_w + pfsp_w > rem_w:
+                pfsp_w = max(0, rem_w - sp_w)
+            for _ in range(sp_w):
                 sp_indices.append(base + pos)
                 pos += 1
-            for _ in range(pfsp_pw):
+            for _ in range(pfsp_w):
                 pfsp_indices.append(base + pos)
                 pos += 1
-            for _ in range(n_t_pw):
+            for _ in range(w_t[w]):
                 idx = base + pos
                 node_bot1[idx] = "teacher"
                 node_bot_mask[idx] = True
                 pos += 1
-            for _ in range(n_td1_pw):
+            for _ in range(w_td1[w]):
                 idx = base + pos
                 node_bot1[idx] = "teacher_d1"
                 node_bot_mask[idx] = True
                 pos += 1
-            for _ in range(n_pk_pw):
+            for _ in range(w_pk[w]):
                 idx = base + pos
                 node_bot1[idx] = "peak_script"
                 node_bot_mask[idx] = True
@@ -507,9 +546,9 @@ def _build_env_mix(
         "node_bot1": node_bot1,
         "node_bot_mask": node_bot_mask,
         "has_node_bots": bool(node_bot_mask.any()),
-        "n_teacher": n_t_pw * num_workers,
-        "n_teacher_d1": n_td1_pw * num_workers,
-        "n_node_other": int(node_bot_mask.sum()) - (n_t_pw + n_td1_pw) * num_workers,
+        "n_teacher": n_t_tot,
+        "n_teacher_d1": n_td1_tot,
+        "n_node_other": int(node_bot_mask.sum()) - (n_t_tot + n_td1_tot),
     }
 
 
@@ -694,6 +733,7 @@ def train(args: argparse.Namespace) -> None:
         else:
             dim_ff = args.d_model * 4
 
+        use_v8_heads = bool(res_model is not None and res_model.use_v8_heads)
         model = SeerEntityTransformer(
             global_dim=dims["global"],
             fighter_dim=dims["fighter"],
@@ -707,6 +747,7 @@ def train(args: argparse.Namespace) -> None:
             use_history=bool(dims.get("history_len", 0) > 0),
             history_len=int(dims.get("history_len", 6)),
             history_dim=int(dims.get("history", 20)),
+            use_v8_heads=use_v8_heads,
         ).to(device)
         n_opp_models = max(1, int(args.league_opps))
         opp_models = [SeerEntityTransformer(**model.config).to(device) for _ in range(n_opp_models)]
@@ -818,11 +859,35 @@ def train(args: argparse.Namespace) -> None:
         )
 
         epw = args.envs_per_worker
-        n_t_pw = max(0, min(epw, args.teacher_per_worker))
-        n_td1_pw = max(0, min(epw - n_t_pw, args.teacher_d1_per_worker))
-        n_pk_pw = max(0, min(epw - n_t_pw - n_td1_pw, args.peak_script_per_worker))
+        tot_w = sum(e.num_workers for e in envs)
+        t_all = args.teacher_total if args.teacher_total >= 0 else max(0, args.teacher_per_worker) * tot_w
+        td1_all = args.teacher_d1_total if args.teacher_d1_total >= 0 else max(0, args.teacher_d1_per_worker) * tot_w
+        pk_all = args.peak_script_total if args.peak_script_total >= 0 else max(0, args.peak_script_per_worker) * tot_w
 
-        mixes = [_build_env_mix(e.num_workers, epw, n_t_pw, n_td1_pw, n_pk_pw) for e in envs]
+        def _split_count(total_cnt: int) -> list[int]:
+            if len(envs) == 1:
+                return [total_cnt]
+            out: list[int] = []
+            rem = total_cnt
+            rem_w = tot_w
+            for idx_e, e in enumerate(envs):
+                if idx_e == len(envs) - 1:
+                    out.append(rem)
+                else:
+                    share = int(round(rem * e.num_workers / max(1, rem_w)))
+                    out.append(share)
+                    rem -= share
+                    rem_w -= e.num_workers
+            return out
+
+        t_splits = _split_count(t_all)
+        td1_splits = _split_count(td1_all)
+        pk_splits = _split_count(pk_all)
+
+        mixes = [
+            _build_env_mix(e.num_workers, epw, nt, ntd1, npk)
+            for e, nt, ntd1, npk in zip(envs, t_splits, td1_splits, pk_splits)
+        ]
         has_sparring = len(env0.sparring_indices) > 0
         tot_spar_envs = 0
         for e, m in zip(envs, mixes):
@@ -840,7 +905,7 @@ def train(args: argparse.Namespace) -> None:
                 f"(SP envs strictly Core vs Core)",
                 flush=True,
             )
-        if (n_t_pw + n_td1_pw + n_pk_pw) > 0:
+        if (t_all + td1_all + pk_all) > 0:
             tot_sp = sum(len(m["sp_indices"]) for m in mixes)
             tot_pfsp = sum(len(m["pfsp_indices"]) for m in mixes)
             tot_t = sum(m["n_teacher"] for m in mixes)
@@ -856,6 +921,36 @@ def train(args: argparse.Namespace) -> None:
                 f"node_other={tot_other}, fast_curr={tot_fast}",
                 flush=True,
             )
+
+        use_compile = (not args.no_compile) and (not use_v8_heads) and can_torch_compile(device)
+        rollout_bs_set = {m["B"] + m["n_sp"] for m in mixes}
+        opp_bs_set = {
+            len(m["pfsp_idx_arr"][i::n_opp_models])
+            for m in mixes
+            for i in range(n_opp_models)
+            if len(m["pfsp_idx_arr"][i::n_opp_models]) > 0
+        }
+        if use_compile:
+            compiled_parts: list[str] = []
+            if model.enable_compile(mode="default", static_batch_sizes={args.minibatch, *rollout_bs_set}):
+                compiled_parts.append(f"actor(B={sorted({args.minibatch, *rollout_bs_set})})")
+            if priv_critic is not None:
+                if priv_critic.enable_compile(
+                    mode="default", static_batch_sizes={args.minibatch, *rollout_bs_set}, value_only=True
+                ):
+                    compiled_parts.append(f"priv_critic(val,B={sorted({args.minibatch, *rollout_bs_set})})")
+            if anchor_model is not None:
+                if anchor_model.enable_compile(mode="default", static_batch_sizes={args.minibatch}):
+                    compiled_parts.append(f"anchor(B=[{args.minibatch}])")
+            if opp_bs_set:
+                opp_ok = 0
+                for om in opp_models:
+                    if om.enable_compile(mode="reduce-overhead", static_batch_sizes=opp_bs_set):
+                        opp_ok += 1
+                if opp_ok > 0:
+                    compiled_parts.append(f"oppsx{opp_ok}(cg,B={sorted(opp_bs_set)})")
+            if compiled_parts:
+                print(f"[seer-rl] torch.compile enabled: {', '.join(compiled_parts)}", flush=True)
 
         obs_states: list[tuple[ObsBatch, ObsBatch]] = []
         orc_states: list[tuple[ObsBatch, ObsBatch] | None] = []
@@ -876,6 +971,36 @@ def train(args: argparse.Namespace) -> None:
         n_halves = len(envs)
         t_start = time.perf_counter()
         session_steps = 0
+
+        # Pre-allocate persistent direct-to-GPU rollout observation buffers (eliminates CPU concat_obs + duplicate H2D!)
+        T_cfg = rollout_steps
+        half_cols = [m["B"] + m["n_sp"] for m in mixes]
+        half_row_offs: list[int] = []
+        _off_acc = 0
+        for hc in half_cols:
+            half_row_offs.append(_off_acc)
+            _off_acc += T_cfg * hc
+        total_rollout_rows = _off_acc
+        gpu_obs_buf = model.alloc_obs_buffers(
+            total_rollout_rows,
+            device,
+            num_fighters=int(dims["num_fighters"]),
+            num_actions=int(dims["num_actions"]),
+        )
+        gpu_orc_buf = (
+            priv_critic.alloc_obs_buffers(
+                total_rollout_rows,
+                device,
+                num_fighters=int(dims["num_fighters"]),
+                num_actions=int(dims["num_actions"]),
+            )
+            if (use_priv_critic and priv_critic is not None)
+            else None
+        )
+        ema_params_cache = list(ema_model.parameters()) if ema_model is not None else []
+        model_params_cache = list(model.parameters()) if ema_model is not None else []
+        ema_bufs_cache = list(ema_model.buffers()) if ema_model is not None else []
+        model_bufs_cache = list(model.buffers()) if ema_model is not None else []
 
         def _base_meta(upd: int, steps: int, eval_dict: dict | None = None) -> dict:
             m = {
@@ -1007,8 +1132,6 @@ def train(args: argparse.Namespace) -> None:
             ]
 
             T = rollout_steps
-            buf_obs: list[list[ObsBatch]] = [[] for _ in range(n_halves)]
-            buf_orc: list[list[ObsBatch]] | None = ([[] for _ in range(n_halves)] if use_priv_critic else None)
             buf_act_t: list[torch.Tensor] = []
             buf_logp_t: list[torch.Tensor] = []
             buf_val_t: list[torch.Tensor] = []
@@ -1016,7 +1139,7 @@ def train(args: argparse.Namespace) -> None:
             buf_done: list[np.ndarray] = []
             buf_decided: list[np.ndarray] = []
             for h in range(n_halves):
-                cols = mixes[h]["B"] + mixes[h]["n_sp"]
+                cols = half_cols[h]
                 buf_act_t.append(torch.empty((T, cols), dtype=torch.long, device=device))
                 buf_logp_t.append(torch.empty((T, cols), dtype=torch.float32, device=device))
                 buf_val_t.append(torch.empty((T, cols), dtype=torch.float32, device=device))
@@ -1080,20 +1203,21 @@ def train(args: argparse.Namespace) -> None:
                     Bh = m["B"]
                     n_sp_h = m["n_sp"]
                     sp_arr = m["sp_idx_arr"]
-                    step_obs = concat_obs([obs0_h, obs1_h.select(sp_arr)]) if n_sp_h > 0 else obs0_h.copy()
-                    buf_obs[h].append(step_obs)
+                    step_obs = concat_obs([obs0_h, obs1_h.select(sp_arr)]) if n_sp_h > 0 else obs0_h
                     buf_decided[h][t] = step_obs.need_action.astype(np.float32)
 
-                    act_all, logp_all, val_all, _ = model.act(
-                        step_obs, device, deterministic=False, use_amp=use_amp, return_probs=False
+                    row_start = half_row_offs[h] + t * half_cols[h]
+                    step_obs_t = model.copy_obs_into(step_obs, gpu_obs_buf, row_start, device)
+                    act_all, logp_all, val_all, _ = model.act_tensors(
+                        step_obs_t, deterministic=False, use_amp=use_amp, return_probs=False
                     )
-                    if use_priv_critic and priv_critic is not None and buf_orc is not None:
+                    if use_priv_critic and priv_critic is not None and gpu_orc_buf is not None:
                         orc_pair = orc_states[h]
                         assert orc_pair is not None
                         orc0_h, orc1_h = orc_pair
-                        step_orc = concat_obs([orc0_h, orc1_h.select(sp_arr)]) if n_sp_h > 0 else orc0_h.copy()
-                        buf_orc[h].append(step_orc)
-                        val_all = priv_critic.value_only(step_orc, device, use_amp=use_amp)
+                        step_orc = concat_obs([orc0_h, orc1_h.select(sp_arr)]) if n_sp_h > 0 else orc0_h
+                        step_orc_t = priv_critic.copy_obs_into(step_orc, gpu_orc_buf, row_start, device)
+                        val_all = priv_critic.value_only_tensors(step_orc_t, use_amp=use_amp)
                     buf_act_t[h][t] = act_all
                     buf_logp_t[h][t] = logp_all
                     buf_val_t[h][t] = val_all
@@ -1210,8 +1334,6 @@ def train(args: argparse.Namespace) -> None:
                     adv_flat_list.append(adv_h.reshape(-1))
                     ret_flat_list.append(ret_h.reshape(-1))
 
-            flat_obs = concat_obs([o for h in range(n_halves) for o in buf_obs[h]])
-            flat_orc = concat_obs([o for h in range(n_halves) for o in buf_orc[h]]) if (use_priv_critic and buf_orc is not None) else None
             flat_act = torch.cat([buf_act_t[h].reshape(-1) for h in range(n_halves)], dim=0)
             flat_logp = torch.cat([buf_logp_t[h].reshape(-1) for h in range(n_halves)], dim=0)
             N = int(flat_act.shape[0])
@@ -1226,37 +1348,39 @@ def train(args: argparse.Namespace) -> None:
                 np.concatenate([buf_decided[h].reshape(-1) for h in range(n_halves)], axis=0)
             ).to(device=device, dtype=torch.float32, non_blocking=nb)
 
-            # Normalize advantages over actual decision steps only
-            valid = flat_decided > 0.5
-            if valid.any():
-                adv_mean = flat_adv[valid].mean()
-                adv_std = flat_adv[valid].std().clamp_min(1e-6)
+            # Filter strictly to real decision steps (need_action == True) before KL anchor & PPO epochs:
+            # mathematically identical to multiplying loss by mb_dec, while eliminating wasted GPU compute!
+            valid_mask = flat_decided > 0.5
+            valid_idx = torch.nonzero(valid_mask, as_tuple=False).squeeze(-1)
+            has_valid = int(valid_idx.numel()) > 0
+            if has_valid:
+                adv_valid = flat_adv[valid_idx]
+                adv_mean = adv_valid.mean()
+                adv_std = adv_valid.std().clamp_min(1e-6)
                 flat_adv = (flat_adv - adv_mean) / adv_std
+            else:
+                valid_idx = torch.arange(N, device=device)
+            n_valid = int(valid_idx.numel())
 
-            all_tensors = model.obs_to_tensors(flat_obs, device, pin_memory=nb)
-            all_orc_tensors = (
-                priv_critic.obs_to_tensors(flat_orc, device, pin_memory=nb)
-                if (priv_critic is not None and flat_orc is not None)
-                else None
-            )
+            all_tensors = gpu_obs_buf
+            all_orc_tensors = gpu_orc_buf
 
-            # Precompute frozen KL anchor log-probs ONCE per update (saves 3/4 anchor forwards!)
+            # Precompute frozen KL anchor log-probs ONCE per update over valid decision steps only
             use_kl = anchor_model is not None and args.kl_coef > 0.0
             all_anc_logp: torch.Tensor | None = None
             if use_kl:
                 assert anchor_model is not None
-                anc_chunks: list[torch.Tensor] = []
+                all_anc_logp = torch.empty((N, int(dims["num_actions"])), dtype=torch.float32, device=device)
                 with torch.no_grad():
-                    for start in range(0, N, args.minibatch):
-                        end = min(N, start + args.minibatch)
-                        mb_t = tuple(x[start:end] for x in all_tensors)
+                    for start in range(0, n_valid, args.minibatch):
+                        chunk_idx = valid_idx[start : start + args.minibatch]
+                        mb_t = tuple(x[chunk_idx] for x in all_tensors)
                         if use_amp and device.type == "cuda":
                             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                                 anc_logits, _ = anchor_model(*mb_t)
                         else:
                             anc_logits, _ = anchor_model(*mb_t)
-                        anc_chunks.append(torch.log_softmax(anc_logits, dim=-1))
-                all_anc_logp = torch.cat(anc_chunks, dim=0)
+                        all_anc_logp[chunk_idx] = torch.log_softmax(anc_logits, dim=-1)
 
             model.train()
             if priv_critic is not None:
@@ -1271,14 +1395,13 @@ def train(args: argparse.Namespace) -> None:
                 if ema_model is None:
                     return
                 with torch.no_grad():
-                    for p_e, p_c in zip(ema_model.parameters(), model.parameters()):
-                        p_e.mul_(ema_decay).add_(p_c.data, alpha=1.0 - ema_decay)
-                    for b_e, b_c in zip(ema_model.buffers(), model.buffers()):
+                    torch._foreach_lerp_(ema_params_cache, model_params_cache, 1.0 - ema_decay)
+                    for b_e, b_c in zip(ema_bufs_cache, model_bufs_cache):
                         b_e.copy_(b_c)
 
             for _epoch in range(args.ppo_epochs):
-                perm = torch.randperm(N, device=device)
-                starts = list(range(0, N, args.minibatch))
+                perm = valid_idx[torch.randperm(n_valid, device=device)]
+                starts = list(range(0, n_valid, args.minibatch))
                 n_mbs = len(starts)
                 optimizer.zero_grad(set_to_none=True)
                 if critic_optimizer is not None:
@@ -1286,8 +1409,7 @@ def train(args: argparse.Namespace) -> None:
                 for mb_idx, start in enumerate(starts):
                     mb = perm[start : start + args.minibatch]
                     mb_tensors = tuple(x[mb] for x in all_tensors)
-                    mb_dec = flat_decided[mb]
-                    denom = mb_dec.sum().clamp_min(1.0)
+                    mb_ret = flat_ret[mb]
                     rem_in_epoch = n_mbs - (mb_idx // grad_accum) * grad_accum
                     accum_div = float(min(grad_accum, rem_in_epoch))
 
@@ -1296,42 +1418,57 @@ def train(args: argparse.Namespace) -> None:
                         mb_orc_tensors = tuple(x[mb] for x in all_orc_tensors)
                         if use_amp and device.type == "cuda":
                             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                                _, priv_val = priv_critic(*mb_orc_tensors)
+                                priv_val = priv_critic.forward_value(*mb_orc_tensors)
                         else:
-                            _, priv_val = priv_critic(*mb_orc_tensors)
-                        pvf_loss = 0.5 * (((priv_val - flat_ret[mb]) ** 2) * mb_dec).sum() / denom
+                            priv_val = priv_critic.forward_value(*mb_orc_tensors)
+                        if has_valid:
+                            pvf_loss = 0.5 * (priv_val - mb_ret).pow(2).mean()
+                        else:
+                            mb_dec = flat_decided[mb]
+                            denom = mb_dec.sum().clamp_min(1.0)
+                            pvf_loss = 0.5 * (((priv_val - mb_ret) ** 2) * mb_dec).sum() / denom
                         (pvf_loss / accum_div).backward()
                         pvf_loss_sum += pvf_loss.detach()
                         priv_val_detached = priv_val.detach()
 
                     if use_kl:
-                        new_logp, entropy, new_val, cur_logits = model.evaluate_actions(
-                            mb_tensors, flat_act[mb], use_amp=use_amp, return_logits=True
+                        new_logp, entropy, new_val, cur_logp = model.evaluate_actions(
+                            mb_tensors, flat_act[mb], use_amp=use_amp, return_log_probs=True
                         )
                     else:
                         new_logp, entropy, new_val = model.evaluate_actions(
                             mb_tensors, flat_act[mb], use_amp=use_amp
                         )
-                        cur_logits = None
+                        cur_logp = None
 
                     ratio = (new_logp - flat_logp[mb]).exp()
                     mb_adv = flat_adv[mb]
                     surr1 = ratio * mb_adv
                     surr2 = ratio.clamp(1.0 - args.clip_eps, 1.0 + args.clip_eps) * mb_adv
-                    pg_loss = -(torch.min(surr1, surr2) * mb_dec).sum() / denom
                     if priv_val_detached is not None and live_val_distill > 0.0:
-                        live_val_target = (1.0 - live_val_distill) * flat_ret[mb] + live_val_distill * priv_val_detached
+                        live_val_target = (1.0 - live_val_distill) * mb_ret + live_val_distill * priv_val_detached
                     else:
-                        live_val_target = flat_ret[mb]
-                    vf_loss = 0.5 * (((new_val - live_val_target) ** 2) * mb_dec).sum() / denom
-                    ent = (entropy * mb_dec).sum() / denom
+                        live_val_target = mb_ret
+
+                    if has_valid:
+                        pg_loss = -torch.min(surr1, surr2).mean()
+                        vf_loss = 0.5 * (new_val - live_val_target).pow(2).mean()
+                        ent = entropy.mean()
+                    else:
+                        mb_dec = flat_decided[mb]
+                        denom = mb_dec.sum().clamp_min(1.0)
+                        pg_loss = -(torch.min(surr1, surr2) * mb_dec).sum() / denom
+                        vf_loss = 0.5 * (((new_val - live_val_target) ** 2) * mb_dec).sum() / denom
+                        ent = (entropy * mb_dec).sum() / denom
                     loss = pg_loss + args.vf_coef * vf_loss - ent_coef * ent
-                    if use_kl and cur_logits is not None and all_anc_logp is not None:
+                    if use_kl and cur_logp is not None and all_anc_logp is not None:
                         anc_logp = all_anc_logp[mb]
                         anc_p = anc_logp.exp()
-                        cur_logp = torch.log_softmax(cur_logits, dim=-1)
                         kl_per_step = (anc_p * (anc_logp.clamp(min=-30.0) - cur_logp.clamp(min=-30.0))).sum(dim=-1)
-                        kl_loss = (kl_per_step * mb_dec).sum() / denom
+                        if has_valid:
+                            kl_loss = kl_per_step.mean()
+                        else:
+                            kl_loss = (kl_per_step * flat_decided[mb]).sum() / flat_decided[mb].sum().clamp_min(1.0)
                         loss = loss + args.kl_coef * kl_loss
                         kl_sum += kl_loss.detach()
 
@@ -1517,6 +1654,9 @@ def main() -> None:
     p.add_argument("--teacher-per-worker", type=int, default=0, help="Envs per worker vs 2-ply Nash teacher (striped evenly)")
     p.add_argument("--teacher-d1-per-worker", type=int, default=0, help="Envs per worker vs 1-ply Nash teacher_d1 (striped evenly)")
     p.add_argument("--peak-script-per-worker", type=int, default=0, help="Envs per worker vs 30-pet Peak script bot")
+    p.add_argument("--teacher-total", type=int, default=-1, help="Total envs vs 2-ply Nash teacher across all workers (overrides --teacher-per-worker; enables disjoint load-balanced worker placement)")
+    p.add_argument("--teacher-d1-total", type=int, default=-1, help="Total envs vs 1-ply Nash teacher_d1 across all workers (overrides --teacher-d1-per-worker; enables disjoint load-balanced worker placement)")
+    p.add_argument("--peak-script-total", type=int, default=-1, help="Total envs vs Peak script bot across all workers (overrides --peak-script-per-worker)")
     p.add_argument("--eval-teacher", type=int, default=0, help="Episodes vs full 2-ply teacher at each eval checkpoint")
     p.add_argument("--eval-sparring", type=int, default=0, help="Dedicated Core-vs-Sparring eval episodes at each eval checkpoint")
     p.add_argument("--eval-sparring-bot", type=str, default="peak_script", choices=["peak_script", "heuristic", "teacher_d1", "teacher", "greedy"], help="Opponent bot used for --eval-sparring")
@@ -1528,6 +1668,7 @@ def main() -> None:
     p.add_argument("--eval-only-ckpt", type=str, default=None, help="Internal: evaluate a single checkpoint on CPU and write JSON result")
     p.add_argument("--eval-result-json", type=str, default=None, help="Internal: output JSON path for --eval-only-ckpt")
     p.add_argument("--no-amp", action="store_true", help="Disable CUDA BF16 mixed-precision autocast")
+    p.add_argument("--no-compile", action="store_true", help="Disable CUDA torch.compile (Triton/Inductor) fusion")
     p.add_argument("--cpu", action="store_true")
     train(p.parse_args())
 

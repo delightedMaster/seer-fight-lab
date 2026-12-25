@@ -14,12 +14,13 @@ import {
   hasOverclock, hasSubjugated, hasStatusImmunity,
 } from '../simulator/statuses.mjs';
 import {shentuLayers} from '../simulator/spirits/3311-shengguang-lingshen.mjs';
+import {wuweiGualiLayers} from '../simulator/spirits/4661-wuwei.mjs';
 import {wuzhuTurns, weiqieTurns} from '../simulator/spirits/4800-wujishengwu.mjs';
 import {getPublicNeutralStats, HISTORY_LEN, slotPairKey} from './live-memory.mjs';
 
 export {HISTORY_LEN};
-export const GLOBAL_DIM = 42;
-export const FIGHTER_DIM = 171;
+export const GLOBAL_DIM = 46;
+export const FIGHTER_DIM = 173;
 export const ACTION_DIM = 34;
 export const HISTORY_DIM = 20;
 export const HISTORY_ID_DIM = 4;
@@ -418,6 +419,12 @@ function encodeTraitStateInto(f, ts, activeOrSelf, vec, base) {
         break;
       case 'lusiwangReviveUsed':
         if (f.monsterId === 4648 && v) vec[base + 162] = 1;
+        break;
+      case 'wuwei:guali':
+        if (v.n > 0) vec[base + 171] = clamp(v.n / 6, 0, 1);
+        break;
+      case 'maluoRebirthChecked':
+        if (f.monsterId === 3739 && v) vec[base + 172] = 1;
         break;
     }
   }
@@ -836,6 +843,9 @@ function previewDamageFast(
       const layers = shentuLayers(self);
       const lim = layers < 7 ? layers : 7;
       for (let i = 0; i < lim; i++) power += SHENTU_POWERS[i] * 0.25;
+    }
+    if (self.monsterId === 4661 && (meta.id === 37460 || (meta.id >= 13739 && meta.id <= 13744))) {
+      power = 170 + 50 * wuweiGualiLayers(self);
     }
   }
   const gemEffects = slot?.gemId ? resolveGemEffects(slot.gemId, data?.gems) : null;
@@ -1356,7 +1366,11 @@ function encodeActionsSection(
         else if (cat === 2) aOut[aBase + 2] = 1;
         else if (cat === 4) aOut[aBase + 3] = 1;
         if (a === 4) aOut[aBase + 6] = 1;
-        aOut[aBase + 7] = clamp((meta.power + gemPow) / 160, 0, 1.5);
+        let effPower = meta.power + gemPow;
+        if (meta.power === 0 && self.monsterId === 4661 && (meta.id === 37460 || (meta.id >= 13739 && meta.id <= 13744))) {
+          effPower = 170 + 50 * wuweiGualiLayers(self) + gemPow;
+        }
+        aOut[aBase + 7] = clamp(effPower / 160, 0, 3);
         aOut[aBase + 8] = clamp(effPrio * 0.2, -1, 1);
         const effAcc = meta.acc * selfAccMul;
         aOut[aBase + 9] = clamp((effAcc < 100 ? effAcc : 100) * 0.01, 0, 1);
@@ -1581,6 +1595,29 @@ function encodeActionsSection(
   }
 }
 
+function findTreeSeaOwner(team, treeEntry) {
+  if (!Array.isArray(team) || !team.length) return null;
+  if (treeEntry?.ownerId != null) {
+    for (let i = 0; i < team.length; i++) {
+      if (team[i] && team[i].monsterId === treeEntry.ownerId) return team[i];
+    }
+  }
+  for (let i = 0; i < team.length; i++) {
+    if (team[i] && team[i].monsterId === 3739) return team[i];
+  }
+  return treeEntry?.owner ?? null;
+}
+
+function treeSeaPoolFrac(owner, tempMaxHp) {
+  if (!owner || owner.hp <= 0 || tempMaxHp <= 0) return 0;
+  const effMax = owner.maxHp + (owner.tempMaxHp || 0);
+  // Support both simulator (maxHp=base, tempMaxHp=delta) and unsplit live maxHp=base+delta
+  const baseMax = (owner.tempMaxHp || 0) > 0
+    ? owner.maxHp
+    : (Math.abs(Math.floor((effMax - tempMaxHp) * 0.21) - tempMaxHp) <= 2 ? effMax - tempMaxHp : owner.maxHp);
+  return clamp((owner.hp - baseMax) / tempMaxHp, 0, 1);
+}
+
 function canCopySelfFighterLiveToOracle(f, isActive) {
   if (!f || isActive) return false;
   if (f.monsterId === 4840) return false;
@@ -1763,6 +1800,30 @@ export function encodeObservationInto(
   gOut[gBase + 40] = clamp((selfSs?.shenhun?.items?.length ?? 0) * 0.25, 0, 1);
   gOut[gBase + 41] = clamp((foeSs?.shenhun?.items?.length ?? 0) * 0.25, 0, 1);
 
+  // Team-level Endless Tree Sea (#3739 玛洛迪斯 苍茫树海) features [42..45]
+  // [42..43]: active & tier strength (Sign 143 sp_value / 420, public in live FOW)
+  // [44..45]: remaining temp HP pool fraction (exact for self/active/oracle; 0.5 for hidden live bench foe)
+  const selfTree = state.treeSea?.[side];
+  const foeTree = state.treeSea?.[1 - side];
+  if (selfTree?.active) {
+    const owner = findTreeSeaOwner(selfTeam, selfTree);
+    const tMax = Math.max(0, Number(selfTree.tempMaxHp || owner?.tempMaxHp || owner?.traitState?.maluo2190TempMaxHp || 0));
+    gOut[gBase + 42] = clamp((tMax > 0 ? tMax : 210) / 420, 0.25, 1);
+    gOut[gBase + 44] = treeSeaPoolFrac(owner, tMax);
+  } else {
+    gOut[gBase + 42] = 0;
+    gOut[gBase + 44] = 0;
+  }
+  if (foeTree?.active) {
+    const owner = findTreeSeaOwner(foeTeam, foeTree);
+    const tMax = Math.max(0, Number(foeTree.tempMaxHp || owner?.tempMaxHp || owner?.traitState?.maluo2190TempMaxHp || 0));
+    gOut[gBase + 43] = clamp((tMax > 0 ? tMax : 210) / 420, 0.25, 1);
+    gOut[gBase + 45] = (!isLive || owner === foe) ? treeSeaPoolFrac(owner, tMax) : 0.5;
+  } else {
+    gOut[gBase + 43] = 0;
+    gOut[gBase + 45] = 0;
+  }
+
   // 2. Fighter tokens [2*K, FIGHTER_DIM] + fighter_ids [2*K]
   const preZeroed = Boolean(views._preZeroed);
   const fOut = views.fighters;
@@ -1913,6 +1974,14 @@ export function encodeOracleFromLiveInto(
   gOut[gBase + 6] = clamp(selfSpd / (foeSpdRef > 1 ? foeSpdRef : 1) - 1, -1, 1);
   gOut[gBase + 10] = foeHpSum / (K > 1 ? K : 1);
   gOut[gBase + 33] = foeWujiKnown;
+  const foeTreeOracle = state.treeSea?.[1 - side];
+  if (foeTreeOracle?.active) {
+    const owner = findTreeSeaOwner(foeTeam, foeTreeOracle);
+    const tMax = Math.max(0, Number(foeTreeOracle.tempMaxHp || owner?.tempMaxHp || owner?.traitState?.maluo2190TempMaxHp || 0));
+    gOut[gBase + 45] = treeSeaPoolFrac(owner, tMax);
+  } else {
+    gOut[gBase + 45] = 0;
+  }
 
   // 2. Fighter tokens: copy unchanged self bench fighters directly; re-encode active self & all foe fighters
   const fOut = oracleViews.fighters;

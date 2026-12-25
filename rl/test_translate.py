@@ -232,7 +232,7 @@ class TranslateTests(unittest.TestCase):
             expected.parent.name in ("sports", "wild")
             or expected.parent.name.endswith(("v5_refresh_300upd", "v5_dualpool", "v4_h6"))
         )
-        allowed_dims = {(42, 171, 34), (42, 163, 34), (42, 156, 34), (34, 122, 34)} if is_modern else {(34, 112, 34)}
+        allowed_dims = {(46, 173, 34), (42, 171, 34), (42, 163, 34), (42, 156, 34), (34, 122, 34)} if is_modern else {(34, 112, 34)}
 
         battle = _sample_battle()
         mid_base = {k: v for k, v in battle.items() if k != "result"}
@@ -895,7 +895,7 @@ class TranslateTests(unittest.TestCase):
 
         self0 = live_t1["obs"]["fighters"][0]
         foe0 = live_t1["obs"]["fighters"][2]
-        self.assertEqual(len(self0), 171)
+        self.assertEqual(len(self0), 173)
         self.assertAlmostEqual(self0[156], 1.0, places=5)       # Sign 45 拥君之盾
         self.assertAlmostEqual(self0[157], 1.0, places=5)       # Sign 46 绝缘之罩
         self.assertAlmostEqual(self0[159], 1.0, places=5)       # Sign 141 曝
@@ -909,6 +909,107 @@ class TranslateTests(unittest.TestCase):
         for idx in (156, 157, 159, 161):
             self.assertAlmostEqual(self0_t2[idx], 0.0, places=5)
         self.assertAlmostEqual(foe0_t2[160], 0.0, places=5)
+
+    def test_tree_sea_sign143_and_wuwei_guali_live_parity(self):
+        """Sign 143 (苍茫树海) populates global[42..45], persists across bench switch, splits tempMaxHp on hydration, and clears when absent; Wuwei evolved 5th move populates fighter[171]."""
+        battle = {
+            "battle_id": 7742,
+            "be_challenged": 0,
+            "players": {
+                "player": {
+                    "user_id": 1,
+                    "suit": {"id": 447, "name": "晨曦之星战甲"},
+                    "pets": [
+                        {"pet_id": 3739, "name": "玛洛迪斯", "level": 100, "hp": 1198, "max_hp": 1198, "catch_time": 3001, "skills": [{"id": 32662, "pp": 20}, {"id": 26425, "pp": 5}, {"id": 29211, "pp": 5}, {"id": 32664, "pp": 5}, {"id": 32665, "pp": 5}]},
+                        {"pet_id": 4661, "name": "无为觉者", "level": 100, "hp": 1000, "max_hp": 1000, "catch_time": 3002, "skills": [{"id": 37458, "pp": 1}, {"id": 28780, "pp": 2}, {"id": 28781, "pp": 4}, {"id": 37459, "pp": 8}, {"id": 37460, "pp": 0}]},
+                    ],
+                },
+                "enemy": {
+                    "user_id": 2,
+                    "suit": {"id": 462, "name": "影翼裁决"},
+                    "pets": [
+                        {"pet_id": 3739, "name": "玛洛迪斯", "level": 100, "hp": 1198, "max_hp": 1198, "catch_time": 4001, "skills": [{"id": 32662, "pp": 20}]},
+                        {"pet_id": 3673, "name": "艾夏拉", "level": 100, "hp": 1080, "max_hp": 1080, "catch_time": 4002, "skills": [{"id": 26275, "pp": 5}]},
+                    ],
+                },
+            },
+            "events": [{"type": "battle_begin", "player_pet": 3739, "enemy_pet": 3739}],
+            "turns": [
+                {
+                    "turn": 1,
+                    "actions": [
+                        {"action_type": "skill", "side": "player", "skill_id": 29211, "damage": 0},
+                        {"action_type": "skill", "side": "enemy", "skill_id": 32662, "damage": 100},
+                    ],
+                    "state": {
+                        "player": {
+                            "pet_id": 3739, "hp": 1349, "max_hp": 1449,
+                            "signs": [{"id": 143, "name": "苍茫树海", "lv": 0, "rounds": 0, "sp_value": 251}],
+                        },
+                        "enemy": {
+                            "pet_id": 3739, "hp": 1449, "max_hp": 1449,
+                            "signs": [{"id": 143, "name": "苍茫树海", "lv": 0, "rounds": 0, "sp_value": 251}],
+                        },
+                    },
+                },
+                {
+                    "turn": 2,
+                    "actions": [
+                        {"action_type": "switch", "side": "player", "to_pet_id": 4661, "to_catch_time": 3002, "hp": 1000, "max_hp": 1000},
+                        {"action_type": "switch", "side": "enemy", "to_pet_id": 3673, "to_catch_time": 4002, "hp": 1080, "max_hp": 1080},
+                    ],
+                    "state": {
+                        "player": {
+                            "pet_id": 4661, "hp": 1000, "max_hp": 1000,
+                            "skills": [{"id": 37458, "pp": 0}, {"id": 28780, "pp": 2}, {"id": 28781, "pp": 4}, {"id": 37459, "pp": 8}, {"id": 13741, "pp": 0}],
+                            "signs": [{"id": 143, "name": "苍茫树海", "lv": 0, "rounds": 0, "sp_value": 251}],
+                            "bench_hp": [{"catch_time": 3001, "pet_id": 3739, "hp": 1349, "max_hp": 1449}],
+                        },
+                        "enemy": {
+                            "pet_id": 3673, "hp": 1080, "max_hp": 1080,
+                            "signs": [{"id": 143, "name": "苍茫树海", "lv": 0, "rounds": 0, "sp_value": 251}],
+                        },
+                    },
+                },
+                {
+                    "turn": 3,
+                    "actions": [
+                        {"action_type": "skill", "side": "player", "skill_id": 37458, "damage": 80},
+                        {"action_type": "skill", "side": "enemy", "skill_id": 26275, "damage": 0},
+                    ],
+                    "state": {
+                        "player": {"pet_id": 4661, "hp": 1000, "max_hp": 1000, "signs": []},
+                        "enemy": {"pet_id": 3673, "hp": 1000, "max_hp": 1080, "signs": []},
+                    },
+                },
+            ],
+            "result": None,
+        }
+
+        with CaptureTranslator() as tr:
+            t1 = tr.encode_live({**battle, "turns": battle["turns"][:1], "_live": {"trigger": "turn_end", "turn": 1}}, side="player", obs_mode="live")
+            t2 = tr.encode_live({**battle, "turns": battle["turns"][:2], "_live": {"trigger": "turn_end", "turn": 2}}, side="player", obs_mode="live")
+            t3 = tr.encode_live({**battle, "turns": battle["turns"][:3], "_live": {"trigger": "turn_end", "turn": 3}}, side="player", obs_mode="live")
+
+        g1 = t1["obs"]["global"]
+        self.assertEqual(len(g1), 46)
+        self.assertAlmostEqual(g1[42], 251 / 420, places=4)         # self treeSea strength
+        self.assertAlmostEqual(g1[43], 251 / 420, places=4)         # foe treeSea strength
+        self.assertAlmostEqual(g1[44], 151 / 251, places=4)         # self remaining pool (1349-1198)/251
+        self.assertAlmostEqual(g1[45], 1.0, places=4)               # active foe remaining pool (1449-1198)/251
+
+        # Turn 2: both 3739 on bench -> self sees exact bench pool, live FOW foe masks bench pool to 0.5; Wuwei 13741 -> tier 3/6 = 0.5
+        g2 = t2["obs"]["global"]
+        self.assertAlmostEqual(g2[42], 251 / 420, places=4)
+        self.assertAlmostEqual(g2[43], 251 / 420, places=4)
+        self.assertAlmostEqual(g2[44], 151 / 251, places=4)
+        self.assertAlmostEqual(g2[45], 0.5, places=4)
+        self.assertAlmostEqual(t2["obs"]["fighters"][1][171], 3 / 6, places=4)
+
+        # Turn 3: authoritative signs=[] clears Tree Sea on both sides
+        g3 = t3["obs"]["global"]
+        for idx in (42, 43, 44, 45):
+            self.assertAlmostEqual(g3[idx], 0.0, places=5)
 
     def test_explicit_snapshot_id_prevents_last_live_race(self):
         """`encode_live` returns explicit `snapshot_id`; `search_start` resolves it even after newer snapshots arrive."""

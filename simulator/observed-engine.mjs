@@ -157,8 +157,9 @@ function tickUncertainties(state) {
 
 function syncObservedSnapshotToFighter(f, snap, { syncEffects = false } = {}) {
   if (!f || !snap) return;
+  if (snap.tempMaxHp != null) f.tempMaxHp = Math.max(0, Number(snap.tempMaxHp));
   if (snap.maxHp > 0) f.maxHp = Math.max(1, Number(snap.maxHp));
-  if (snap.hp != null) f.hp = Math.max(0, Math.min(f.maxHp, Number(snap.hp)));
+  if (snap.hp != null) f.hp = Math.max(0, Math.min(f.maxHp + (f.tempMaxHp || 0), Number(snap.hp)));
   if (snap.stages) {
     const st = snap.stages;
     f.stages = {
@@ -1147,6 +1148,27 @@ export function createObservedEngine(deps) {
         }
         if (snap.authSideState.shenhun) {
           state.sideState[s].shenhun = structuredClone(snap.authSideState.shenhun);
+        }
+        if (Object.prototype.hasOwnProperty.call(snap.authSideState, 'treeSea')) {
+          state.treeSea ??= [null, null];
+          const authTs = snap.authSideState.treeSea;
+          const maluo = state.teams?.[s]?.find(m => m && m.monsterId === 3739) || null;
+          if (authTs?.active) {
+            const tMax = Math.max(0, Number(authTs.tempMaxHp || 0));
+            state.treeSea[s] = { active: true, tempMaxHp: tMax, ownerId: authTs.ownerId ?? 3739, ...(maluo ? { owner: maluo } : {}) };
+            if (maluo && tMax > 0) {
+              maluo.tempMaxHp = tMax;
+              maluo.traitState ??= {};
+              maluo.traitState.maluo2190TempMaxHp = tMax;
+            }
+          } else {
+            state.treeSea[s] = null;
+            if (maluo) {
+              maluo.tempMaxHp = 0;
+              if (maluo.traitState) delete maluo.traitState.maluo2190TempMaxHp;
+              if (maluo.hp > maluo.maxHp) maluo.hp = maluo.maxHp;
+            }
+          }
         }
       }
       if (Array.isArray(snap?.teamTraitPatches) && Array.isArray(state.teams?.[s])) {

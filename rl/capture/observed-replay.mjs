@@ -186,6 +186,7 @@ function initBattleTranslation(battle, ctx, {side = 'player', obsMode = 'live', 
     active,
     fighters: [teams[0][active[0]], teams[1][active[1]]],
     sideState: [{}, {}],
+    treeSea: [null, null],
     result: requireStartedForStarterMeta ? (battle.result ?? null) : null,
   };
 
@@ -886,7 +887,7 @@ export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode 
     catch_time: sf.catchTime,
     name: sf.name,
     hp: sf.hp,
-    max_hp: sf.maxHp,
+    max_hp: sf.maxHp + (sf.tempMaxHp || 0),
   }));
 
   const enemyRosterSlots = state.teams[foeIdx].map((ef, idx) => {

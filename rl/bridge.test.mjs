@@ -42,16 +42,16 @@ test('rl/bridge.mjs (1v1) loads READY roster, enforces sports pool, and runs hig
     assert.equal(info.obs_mode, 'live');
     assert.ok(info.roster.length >= 12, `expected >=12 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {
-      global: 42, fighter: 171, action: 34, num_fighters: 2, num_actions: 7,
+      global: 46, fighter: 173, action: 34, num_fighters: 2, num_actions: 7,
       history_len: 6, history: 20, history_ids: 4,
     });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
     assert.equal(reset.ok, true);
     assert.equal(reset.obs0.length, 16);
-    assert.equal(reset.obs0[0].global.length, 42);
+    assert.equal(reset.obs0[0].global.length, 46);
     assert.equal(reset.obs0[0].fighters.length, 2);
-    assert.equal(reset.obs0[0].fighters[0].length, 171);
+    assert.equal(reset.obs0[0].fighters[0].length, 173);
     assert.equal(reset.obs0[0].history.length, 6);
     assert.equal(reset.obs0[0].history[0].length, 20);
     assert.equal(reset.obs0[0].actions.length, 7);
@@ -91,7 +91,7 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 6);
     assert.deepEqual(info.dims, {
-      global: 42, fighter: 171, action: 34, num_fighters: 12, num_actions: 13,
+      global: 46, fighter: 173, action: 34, num_fighters: 12, num_actions: 13,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -460,7 +460,7 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   assert.ok(obsAfterRace.fighters[0][83] > 0, 'precise immStatusTurns encoded at fighter index 83');
 
   // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121) + visible buffs (122..162) + extended statuses (163..170)
-  assert.equal(FIGHTER_DIM, 171, 'FIGHTER_DIM expanded to 171 (+8 extended abnormal statuses > 28)');
+  assert.equal(FIGHTER_DIM, 173, 'FIGHTER_DIM expanded to 173 (+wuwei:guali, +maluoRebirthChecked)');
   assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
   assert.equal(obsAfterRace.history[0].length, 20, 'HISTORY_DIM = 20 (+mySkillFailed, +foeSkillFailed)');
   assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');
@@ -1044,7 +1044,7 @@ test('rl/encoder.mjs encodes every STATUS_DEFS abnormal status (1..39) including
 
   const baseline = encodeObservation(mkState(), 0, {data, moveById, monsterById, monsterVocab, moveVocab, obsMode: 'live'});
   assert.equal(baseline.fighters[0].length, FIGHTER_DIM);
-  assert.equal(FIGHTER_DIM, 171);
+  assert.equal(FIGHTER_DIM, 173);
 
   for (const idStr of Object.keys(STATUS_DEFS)) {
     const sid = Number(idStr);
