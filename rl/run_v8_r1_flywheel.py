@@ -90,6 +90,19 @@ def main() -> None:
     p.add_argument("--anchor-kl", type=float, default=0.12)
     p.add_argument("--surprise-weight", type=float, default=0.50)
     p.add_argument("--seed", type=int, default=20261225)
+    p.add_argument(
+        "--extra-pcr-data",
+        type=str,
+        nargs="*",
+        default=[],
+        help="Optional pre-collected PCR .npz shard(s) to merge into Stage 3 train_bc alongside Stage 2 output",
+    )
+    p.add_argument(
+        "--pcr-filename",
+        type=str,
+        default="",
+        help="Optional override filename for Stage 2 PCR .npz inside out_dir",
+    )
     args = p.parse_args()
 
     mode = args.mode
@@ -107,7 +120,8 @@ def main() -> None:
     sparring_rate = 0.50 if mode == "sports" else 0.55
 
     blunder_npz = out_dir / f"blunder_replay_v8_r1_{mode}.npz"
-    pcr_npz = out_dir / f"flywheel_v8_r1_{mode}_pcr.npz"
+    pcr_npz = out_dir / (args.pcr_filename if args.pcr_filename else f"flywheel_v8_r1_{mode}_pcr.npz")
+    extra_pcr_paths = [Path(x) for x in (args.extra_pcr_data or []) if str(x).strip()]
     v8_ckpt = out_dir / f"v8_r1_{mode}_bc_6v6.pt"
     l0_json = out_dir / f"l0_probe_v8_r1_{mode}.json"
     summary_json = out_dir / f"v8_r1_{mode}_summary.json"
@@ -198,7 +212,7 @@ def main() -> None:
 
     # Stage 3: V8 Multi-Head BC Training + KataGo PSW + Inline L0 Probe
     if not v8_ckpt.exists():
-        data_args = [str(pcr_npz)]
+        data_args = [str(p) for p in extra_pcr_paths if p.exists()] + [str(pcr_npz)]
         if args.blunder_cap > 0 and blunder_npz.exists():
             data_args.append(f"{blunder_npz}@{args.blunder_cap}")
         run_cmd(
