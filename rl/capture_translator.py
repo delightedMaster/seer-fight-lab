@@ -249,6 +249,76 @@ class CaptureTranslator:
             payload["session_id"] = int(session_id)
         return self._rpc(payload)
 
+    def lead_eval_turn0(
+        self,
+        team_a_ids: list[int],
+        team_b_ids: list[int],
+        *,
+        rule_mode: str = "sports",
+        obs_mode: str = "live",
+        num_worlds: int = 2,
+        seed: int = 20261226,
+        build_profile_path: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cmd": "lead_eval_turn0",
+            "team_a_ids": [int(x) for x in team_a_ids],
+            "team_b_ids": [int(x) for x in team_b_ids],
+            "rule_mode": str(rule_mode),
+            "obs_mode": str(obs_mode),
+            "num_worlds": int(num_worlds),
+            "seed": int(seed),
+        }
+        if build_profile_path:
+            payload["build_profile_path"] = str(build_profile_path)
+        return self._rpc(payload)
+
+    def lead_1ply_start(
+        self,
+        team_a_ids: list[int],
+        team_b_ids: list[int],
+        *,
+        rule_mode: str = "sports",
+        obs_mode: str = "live",
+        num_worlds: int = 2,
+        seed: int = 20261226,
+        build_profile_path: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cmd": "lead_1ply_start",
+            "team_a_ids": [int(x) for x in team_a_ids],
+            "team_b_ids": [int(x) for x in team_b_ids],
+            "rule_mode": str(rule_mode),
+            "obs_mode": str(obs_mode),
+            "num_worlds": int(num_worlds),
+            "seed": int(seed),
+        }
+        if build_profile_path:
+            payload["build_profile_path"] = str(build_profile_path)
+        return self._rpc(payload)
+
+    def lead_1ply_step(
+        self,
+        session_id: int,
+        probs: list[list[float]],
+        *,
+        top_k: int = 3,
+        mean_roll: bool = True,
+    ) -> dict[str, Any]:
+        return self._rpc({
+            "cmd": "lead_1ply_step",
+            "session_id": int(session_id),
+            "probs": probs,
+            "top_k": int(top_k),
+            "mean_roll": bool(mean_roll),
+        })
+
+    def lead_1ply_cancel(self, session_id: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"cmd": "lead_1ply_cancel"}
+        if session_id is not None:
+            payload["session_id"] = int(session_id)
+        return self._rpc(payload)
+
     def close(self) -> None:
         if getattr(self, "_proc", None) is not None and self._proc.poll() is None:
             try:

@@ -492,6 +492,57 @@ class TestPeakBPEngine(unittest.TestCase):
             self.assertEqual(len(res["recommended_bans"]), 3)
             self.assertEqual(len(res["recommended_lineup"]), 6)
 
+    def test_battle_model_1ply_lead_nash_and_oov(self) -> None:
+        from advisor_config import DEFAULT_CKPT
+        from bp_engine import LiveBPAdvisor
+        from capture_translator import LiveAdvisorEngine
+        from lead_selector import BattleModelLeadEvaluator
+
+        ckpt = Path(DEFAULT_CKPT)
+        if not ckpt.exists():
+            self.skipTest(f"Default battle checkpoint missing: {ckpt}")
+
+        # Use 6 real Sports core-roster IDs for both sides
+        t_a = [3788, 4354, 3577, 3586, 3673, 3613]
+        t_b = [3788, 3432, 4354, 3586, 3673, 3613]
+        with BattleModelLeadEvaluator(ckpt_path=ckpt, device="cpu", mode="1ply", obs_mode="live", num_worlds=2, top_k=3) as ev:
+            r_ab = ev.evaluate_lead_matrix(t_a, t_b, rule_mode="sports", mode="1ply", obs_mode="live", num_worlds=2, top_k=3)
+            r_ba = ev.evaluate_lead_matrix(t_b, t_a, rule_mode="sports", mode="1ply", obs_mode="live", num_worlds=2, top_k=3)
+            self.assertEqual(r_ab.payoff_matrix.shape, (6, 6))
+            self.assertLess(float(np.max(np.abs(r_ab.payoff_matrix + r_ba.payoff_matrix.T - 1.0))), 1e-4)
+            self.assertAlmostEqual(float(r_ab.pi_a.sum()), 1.0, places=5)
+            self.assertAlmostEqual(float(r_ab.pi_b.sum()), 1.0, places=5)
+            self.assertEqual(r_ab.oov_cells, 0)
+
+            # Verify OOV monster (both playable non-roster and unknown 999999) triggers clean fallback without crashing
+            t_b_oov = [999999, 3432, 4354, 3586, 3673, 3613]
+            fb = np.full((6, 6), 0.77, dtype=np.float64)
+            r_oov = ev.evaluate_lead_matrix(t_a, t_b_oov, rule_mode="sports", mode="turn0", obs_mode="live", num_worlds=2, fallback_matrix=fb)
+            self.assertEqual(r_oov.oov_cells, 6)
+            self.assertTrue(np.allclose(r_oov.payoff_matrix[:, 0], 0.77, atol=1e-6))
+
+        # End-to-end LiveBPAdvisor starter-phase integration with LiveAdvisorEngine
+        engine = LiveAdvisorEngine(ckpt, device="cpu", search_mode="off")
+        try:
+            advisor = LiveBPAdvisor(rule_mode="sports", battle_engine=engine, lead_mode="1ply", lead_worlds=2, lead_top_k=3)
+            bag_ids = [3788, 4354, 3577, 3586, 3673, 3613, 3432, 4000, 3829, 3972, 3307, 4046]
+            my_bag = [{"catch_time": 1000 + i, "pet_id": mid, "name": f"M{mid}", "slot": i + 1} for i, mid in enumerate(bag_ids)]
+            opp_pool = [{"catch_time": 2000 + i, "pet_id": mid, "name": f"O{mid}", "slot": i + 1} for i, mid in enumerate(bag_ids)]
+            res = advisor.advise({
+                "session_id": 42, "phase": "starter", "format": 2, "format_name": "6v6",
+                "rule_mode": "sports", "ban_count": 3, "pick_count": 6,
+                "my_bag": my_bag, "opponent_pool": opp_pool,
+                "my_bans": [2000, 2001, 2002], "opp_bans": [1009, 1010, 1011],
+            })
+            self.assertTrue(res["ready"])
+            self.assertEqual(res["lead_model"], "battle_1ply_live_nash")
+            self.assertEqual(len(res["recommended_lineup"]), 6)
+            self.assertGreaterEqual(len(res["recommended_starters"]), 1)
+            self.assertEqual(res["recommended_lineup"][0]["catch_time"], res["recommended_starters"][0]["catch_time"])
+            self.assertIn("lead_nash_prob", res["recommended_starters"][0])
+        finally:
+            engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

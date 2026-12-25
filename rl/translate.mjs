@@ -13,6 +13,12 @@ import readline from 'node:readline';
 import {cloneLiveView} from './live-memory.mjs';
 import {createSearchSession} from './online_search.mjs';
 import {
+  evalLeadTurn0,
+  startLead1PlySession,
+  stepLead1PlySession,
+  cancelLead1PlySession,
+} from './lead_eval.mjs';
+import {
   GLOBAL_DIM,
   FIGHTER_DIM,
   ACTION_DIM,
@@ -156,6 +162,18 @@ function handleStdioCommand(req, state) {
       ctx._searchSessions.clear();
     }
     return {resp: {ok: true}};
+  }
+  if (req.cmd === 'lead_eval_turn0') {
+    return evalLeadTurn0(state.defaultCtx, req);
+  }
+  if (req.cmd === 'lead_1ply_start') {
+    return startLead1PlySession(state.defaultCtx, req);
+  }
+  if (req.cmd === 'lead_1ply_step') {
+    return stepLead1PlySession(state.defaultCtx, req);
+  }
+  if (req.cmd === 'lead_1ply_cancel') {
+    return cancelLead1PlySession(state.defaultCtx, req);
   }
   return {resp: {ok: false, error: `unknown cmd: ${req.cmd}`}};
 }

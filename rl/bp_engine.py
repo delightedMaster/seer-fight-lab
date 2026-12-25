@@ -1278,6 +1278,10 @@ class LiveBPAdvisor:
         prior_blend: float = 0.25,
         bp_net_path: str | Path | None = None,
         use_bp_net: bool = True,
+        battle_engine: Any = None,
+        lead_mode: str = "1ply",
+        lead_worlds: int = 2,
+        lead_top_k: int = 3,
     ):
         self.rule_mode = "wild" if str(rule_mode).lower() == "wild" else "sports"
         self.prior_blend = float(prior_blend)
@@ -1294,6 +1298,10 @@ class LiveBPAdvisor:
         self._rule_cache: dict[str, tuple[Path | None, dict[int, dict], MatchupModel | None, dict[int, int], int]] = {}
         self.bp_net: Any = None
         self.bp_net_path: Path | None = None
+        self.lead_evaluator: Any = None
+        self._lead_mode = str(lead_mode or "1ply").strip().lower()
+        self._lead_worlds = max(1, int(lead_worlds))
+        self._lead_top_k = max(1, min(6, int(lead_top_k)))
         if use_bp_net:
             try:
                 from bp_net import load_default_bp_net
@@ -1303,8 +1311,30 @@ class LiveBPAdvisor:
                     self.bp_net_path = self.bp_net.ckpt_path
             except Exception:
                 self.bp_net = None
+        if battle_engine is not None:
+            self.attach_battle_engine(battle_engine)
 
         self.set_rule_mode(self.rule_mode)
+
+    def attach_battle_engine(self, battle_engine: Any) -> bool:
+        """Attach a live `LiveAdvisorEngine` to power Battle-Model 1-Ply 6x6 Lead Nash selection."""
+        if battle_engine is None:
+            self.lead_evaluator = None
+            return False
+        try:
+            from lead_selector import BattleModelLeadEvaluator
+
+            self.lead_evaluator = BattleModelLeadEvaluator(
+                engine=battle_engine,
+                mode=self._lead_mode,
+                obs_mode="live",
+                num_worlds=self._lead_worlds,
+                top_k=self._lead_top_k,
+            )
+            return True
+        except Exception:
+            self.lead_evaluator = None
+            return False
 
     def _load_raw_matrix(self, path: Path | None) -> tuple[list[int], list[str], np.ndarray | None]:
         if path is None or not path.exists():
@@ -1500,6 +1530,8 @@ class LiveBPAdvisor:
             "rival_user_id": int(bp_snap.get("rival_user_id") or 0),
             "ready": False,
             "bp_model": "bp_net_6v6" if self.bp_net is not None else "legacy_matrix",
+            "lead_model": "legacy_matrix",
+            "lead_elapsed_ms": 0.0,
             "nash_win_prob": None,
             "oov_counts": {"self_meta": 0, "self_unknown": 0, "opp_meta": 0, "opp_unknown": 0},
             "base_roster_size": self.base_roster_size,
@@ -1642,7 +1674,9 @@ class LiveBPAdvisor:
         elif phase == "starter":
             pick_res = solve_pick_k(my_rem, opp_rem, dyn_model, k_a=pick_count, k_b=pick_count, nash_iters=140)
             base_out["nash_win_prob"] = round(float(pick_res.nash_win_prob), 4)
-            self._attach_pick_details(base_out, pick_res, my_rem, dyn_model, meta_map, forced_lead=None)
+            self._attach_pick_details(
+                base_out, pick_res, my_rem, dyn_model, meta_map, forced_lead=None, use_battle_lead=True
+            )
             base_out["ready"] = True
 
         # ---- Stage 3: LINEUP (user locked starter -> optimize exact 5 backups!) ----
@@ -1679,6 +1713,30 @@ class LiveBPAdvisor:
         base_out["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return base_out
 
+    def _order_team_with_lead(self, team_indices: Sequence[int], lead_idx: int, meta_map: dict[int, dict[str, Any]]) -> list[int]:
+        """Place `lead_idx` at slot 0 and keep positional-soul specialists (e.g. 薇尔诗) in middle slots."""
+        team = [int(x) for x in team_indices]
+        if lead_idx not in team or len(team) <= 1:
+            return team
+        rest = [m for m in team if m != lead_idx]
+        if len(team) == 2:
+            return [lead_idx, rest[0]]
+        mid_special = [m for m in rest if int(meta_map[m]["pet_id"]) in MIDDLE_SLOT_IDS]
+        if not mid_special:
+            return [lead_idx] + rest
+        mid_normal = [m for m in rest if m not in mid_special]
+        n_rest = len(rest)
+        slots: list[int | None] = [None] * n_rest
+        center_full = (len(team) - 1) / 2.0
+        center_order = sorted(range(n_rest), key=lambda pos: (abs((pos + 1) - center_full), pos))
+        for m, pos in zip(mid_special, center_order):
+            slots[pos] = m
+        it_norm = iter(mid_normal)
+        for pos in range(n_rest):
+            if slots[pos] is None:
+                slots[pos] = next(it_norm)
+        return [lead_idx] + [int(x) for x in slots if x is not None]
+
     def _attach_pick_details(
         self,
         out: dict[str, Any],
@@ -1687,26 +1745,83 @@ class LiveBPAdvisor:
         dyn_model: MatchupModel,
         meta_map: dict[int, dict[str, Any]],
         forced_lead: int | None,
+        use_battle_lead: bool = False,
     ) -> None:
-        ordered_a = pick_res.ordered_team_a
-        ordered_b = pick_res.ordered_team_b
-        _, ranked_leads = dyn_model.best_lead(ordered_a, ordered_b)
+        ordered_a = list(pick_res.ordered_team_a)
+        ordered_b = list(pick_res.ordered_team_b)
+        opp_lead_idx = int(pick_res.best_lead_b)
 
-        starters_out = []
-        for idx, score in ranked_leads[:3]:
-            avg_mu = float(dyn_model.M[idx, ordered_b].mean())
-            worst_mu = float(dyn_model.M[idx, ordered_b].min())
-            starters_out.append(
-                self._pet_entry(
-                    idx,
-                    meta_map,
-                    {
-                        "lead_score": round(float(score), 3),
-                        "avg_matchup": round(avg_mu, 3),
-                        "worst_matchup": round(worst_mu, 3),
-                    },
+        lead_res = None
+        if (
+            use_battle_lead
+            and forced_lead is None
+            and self.lead_evaluator is not None
+            and len(ordered_a) >= 2
+            and len(ordered_b) >= 2
+        ):
+            try:
+                team_a_ids = [int(meta_map[m]["pet_id"]) for m in ordered_a]
+                team_b_ids = [int(meta_map[m]["pet_id"]) for m in ordered_b]
+                fallback_mat = dyn_model.M[np.ix_(ordered_a, ordered_b)]
+                lead_res = self.lead_evaluator.evaluate_lead_matrix(
+                    team_a_ids,
+                    team_b_ids,
+                    rule_mode=self.rule_mode,
+                    fallback_matrix=fallback_mat,
                 )
+            except Exception:
+                lead_res = None
+
+        if lead_res is not None:
+            best_a_idx = ordered_a[lead_res.best_pos]
+            ordered_a = self._order_team_with_lead(ordered_a, best_a_idx, meta_map)
+            b_order = sorted(
+                range(len(ordered_b)),
+                key=lambda j: (round(float(lead_res.pi_b[j]), 4), float(-(lead_res.pi_a @ lead_res.payoff_matrix)[j])),
+                reverse=True,
             )
+            opp_lead_idx = ordered_b[b_order[0]]
+            ordered_b = self._order_team_with_lead(ordered_b, opp_lead_idx, meta_map)
+            out["lead_model"] = lead_res.method
+            out["lead_elapsed_ms"] = round(float(lead_res.elapsed_ms), 2)
+
+            starters_out = []
+            # Map lead_res positions back to original pre-reordered ordered_a indices
+            orig_a = list(pick_res.ordered_team_a)
+            for pos in lead_res.ranked_positions[:3]:
+                idx = orig_a[pos]
+                starters_out.append(
+                    self._pet_entry(
+                        idx,
+                        meta_map,
+                        {
+                            "lead_score": round(float(lead_res.ev_a[pos]), 4),
+                            "lead_nash_prob": round(float(lead_res.pi_a[pos]), 3),
+                            "avg_matchup": round(float(lead_res.payoff_matrix[pos].mean()), 3),
+                            "worst_matchup": round(float(lead_res.worst_a[pos]), 3),
+                        },
+                    )
+                )
+            top_ranked_lead = best_a_idx
+        else:
+            _, ranked_leads = dyn_model.best_lead(ordered_a, ordered_b)
+            starters_out = []
+            for idx, score in ranked_leads[:3]:
+                avg_mu = float(dyn_model.M[idx, ordered_b].mean())
+                worst_mu = float(dyn_model.M[idx, ordered_b].min())
+                starters_out.append(
+                    self._pet_entry(
+                        idx,
+                        meta_map,
+                        {
+                            "lead_score": round(float(score), 3),
+                            "avg_matchup": round(avg_mu, 3),
+                            "worst_matchup": round(worst_mu, 3),
+                        },
+                    )
+                )
+            top_ranked_lead = ranked_leads[0][0]
+
         out["recommended_starters"] = starters_out
         out["recommended_lineup"] = [
             self._pet_entry(
@@ -1726,7 +1841,7 @@ class LiveBPAdvisor:
             for m in my_rem
             if m not in picked_set
         ]
-        out["opp_likely_lead"] = self._pet_entry(pick_res.best_lead_b, meta_map)
+        out["opp_likely_lead"] = self._pet_entry(opp_lead_idx, meta_map)
         out["opp_likely_team"] = [
             self._pet_entry(
                 m,
@@ -1744,7 +1859,7 @@ class LiveBPAdvisor:
         for pos, m in enumerate(ordered_a):
             if int(meta_map[m]["pet_id"]) in MIDDLE_SLOT_IDS:
                 tips.append(f"{meta_map[m]['short']}放{pos + 1}号位")
-        if forced_lead is not None and forced_lead != ranked_leads[0][0]:
+        if forced_lead is not None and forced_lead != top_ranked_lead:
             tips.append(f"已按所选首发重算最优后备")
         out["positional_tip"] = " · ".join(tips)
 

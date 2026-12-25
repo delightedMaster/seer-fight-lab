@@ -192,7 +192,7 @@ def main() -> None:
         rule_mode=args.rule_mode,
         search_config=search_cfg,
     )
-    bp_advisor = None if args.no_bp else LiveBPAdvisor(rule_mode=args.rule_mode)
+    bp_advisor = None if args.no_bp else LiveBPAdvisor(rule_mode=args.rule_mode, battle_engine=engine)
     server = AdvisorTcpServer((args.host, args.port), engine, bp_advisor=bp_advisor)
     summary = engine.model_summary()
     print(
