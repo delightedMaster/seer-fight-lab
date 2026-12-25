@@ -210,7 +210,9 @@ class BPNetEvaluator:
     def __init__(self, ckpt_path: str | Path, device: str | torch.device | None = None):
         self.ckpt_path = Path(ckpt_path)
         if device is None:
-            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            # Keep lightweight 433k-param BPSetTransformer on CPU by default so it stays
+            # 100% isolated from the battle model's CUDA context and runs in ~15-50ms.
+            self.device = torch.device("cpu")
         else:
             self.device = torch.device(device)
 
