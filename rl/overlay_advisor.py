@@ -855,7 +855,7 @@ class OverlayHUD:
         self._bp_opp_pool: list[int] | None = None
         self._bp_pool_battle_id: int | None = None
         self._last_rendered_gen = 0
-        self._search_presets = ("1ply_wide", "mcts_fast", "mcts", "mcts_deep", "off")
+        self._search_presets = ("mcts_parallel", "mcts_deep", "off")
         self.in_bp_mode = False
         self.latest_bp_advice: dict[str, Any] | None = None
         self.advisor_worker = _AdvisorWorker(self.engine, self.in_q)
@@ -1192,7 +1192,9 @@ class OverlayHUD:
 
     def _refresh_search_button(self) -> None:
         m = self.engine.search_config.resolved_preset
-        if m == "mcts_deep":
+        if m == "mcts_parallel":
+            self.search_btn.config(text="搜:多核极深", bg="#7c3aed", fg="#ffffff")
+        elif m == "mcts_deep":
             self.search_btn.config(text="搜:MCTS极深", bg="#581c87", fg="#ffffff")
         elif m == "mcts":
             self.search_btn.config(text="搜:MCTS深", bg="#6d28d9", fg="#ffffff")
@@ -1834,9 +1836,9 @@ def main() -> None:
     p.add_argument("--no-oov-rerank", action="store_true", help="Disable 1-ply simulator lookahead rerank on OOV monsters")
     p.add_argument(
         "--search",
-        default="mcts_fast",
-        choices=["off", "1ply_wide", "mcts_fast", "mcts", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide", "mcts_deep"],
-        help="Online tree search preset (default: mcts_fast, ~0.50s CPU, +177 Elo; toggleable live on HUD)",
+        default="mcts_parallel",
+        choices=["off", "1ply_wide", "mcts_fast", "mcts", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide", "mcts_deep", "mcts_parallel"],
+        help="Online tree search preset (default: mcts_parallel, 6-core 12W 3600sims ~1.5s; toggleable live on HUD)",
     )
     p.add_argument("--search-worlds", type=int, default=0, help="Override number of FOW worlds (0 = preset default)")
     p.add_argument("--search-budget-ms", type=float, default=0.0, help="Override search hard timeout ms (0 = preset default)")
@@ -1897,9 +1899,10 @@ def main() -> None:
     dual_txt = f" + wild={Path(wd_info['ckpt']).parent.name}/{Path(wd_info['ckpt']).name}(u{wd_info.get('update')})" if wd_info else ""
     print(
         f"[Seer AI 军师] 模型=sports:{Path(args.ckpt).parent.name}/{Path(args.ckpt).name}(u{sp_upd}){dual_txt} "
+        f"device={summary.get('device')}{'/bf16' if summary.get('bf16') else ''} "
         f"dims=({engine.cfg['global_dim']}/{engine.cfg['fighter_dim']}/{engine.cfg['action_dim']}) "
         f"vocab={len(engine.meta.get('monster_vocab', {}))}宠/{len(engine.meta.get('move_vocab', {}))}技 "
-        f"obs_mode={args.obs_mode} search={search_cfg.resolved_preset}(W={search_cfg.num_worlds}) oov_rerank={'ON' if engine.oov_rerank else 'OFF'} "
+        f"obs_mode={args.obs_mode} search={search_cfg.resolved_preset}(W={search_cfg.num_worlds},P={summary.get('parallel_workers', 1) or 1}) oov_rerank={'ON' if engine.oov_rerank else 'OFF'} "
         f"bp={'ON(' + str(bp_advisor.base_roster_size) + 'p)' if bp_advisor else 'OFF'}"
     )
     if save_enabled:

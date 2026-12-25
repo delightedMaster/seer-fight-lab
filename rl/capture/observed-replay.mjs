@@ -98,12 +98,11 @@ export function resolveLiveSnapshot(ctx, {snapshotId = null, battle = null, side
   if (snapshotId && ctx._liveSnapshots?.has(snapshotId)) {
     return ctx._liveSnapshots.get(snapshotId);
   }
-  let live = ctx._lastLive;
-  if (battle && (!live || live.battleId !== (battle.battle_id ?? 0))) {
+  if (battle) {
     translateLiveSnapshot(battle, ctx, {side, obsMode});
-    live = ctx._lastLive;
+    return ctx._lastLive || null;
   }
-  return live || null;
+  return ctx._lastLive || null;
 }
 
 function makeReplayTurnSig(turnRec) {

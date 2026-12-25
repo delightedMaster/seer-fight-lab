@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import argparse
 import atexit
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+import os
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import subprocess
 import threading
 import time
@@ -20,9 +23,9 @@ from typing import Any
 import numpy as np
 import torch
 
-from env import ObsBatch
+from env import ObsBatch, _U32_STRUCT, _read_exact, _unpack_obs_block_into
 from model import SeerEntityTransformer
-from search_engine import SearchConfig, evaluate_obs_with_model, run_single_search
+from search_engine import SearchConfig, evaluate_obs_with_model, run_parallel_search, run_single_search
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TRANSLATE_SCRIPT = REPO_ROOT / "rl" / "translate.mjs"
@@ -103,21 +106,27 @@ def adapt_obs_batch(
 
 
 class CaptureTranslator:
-    """Persistent Node.js worker wrapping `rl/translate.mjs --stdio`."""
+    """Persistent Node.js worker wrapping `rl/translate.mjs --stdio [--binary]`."""
 
     def __init__(
         self,
         monster_vocab: dict[str, int] | None = None,
         move_vocab: dict[str, int] | None = None,
+        *,
+        binary: bool = False,
     ):
+        self.binary = bool(binary)
+        cmd = ["node", str(TRANSLATE_SCRIPT), "--stdio"]
+        if self.binary:
+            cmd.append("--binary")
         self._proc = subprocess.Popen(
-            ["node", str(TRANSLATE_SCRIPT), "--stdio"],
+            cmd,
             cwd=str(REPO_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
+            text=(not self.binary),
+            encoding=(None if self.binary else "utf-8"),
+            bufsize=(0 if self.binary else 1),
         )
         atexit.register(self.close)
         self._rpc({"cmd": "ping"})
@@ -127,7 +136,27 @@ class CaptureTranslator:
     def _rpc(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self._proc.poll() is not None or not self._proc.stdin or not self._proc.stdout:
             raise RuntimeError("translate.mjs worker is closed")
-        self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        raw_line = json.dumps(payload, ensure_ascii=False) + "\n"
+        if self.binary:
+            self._proc.stdin.write(raw_line.encode("utf-8"))
+            self._proc.stdin.flush()
+            hdr_len_b = _read_exact(self._proc.stdout, 4)
+            (hdr_len,) = _U32_STRUCT.unpack(hdr_len_b)
+            hdr_bytes = _read_exact(self._proc.stdout, hdr_len)
+            resp = json.loads(hdr_bytes.decode("utf-8"))
+            bin_len = int(resp.get("bin") or 0)
+            bin_buf = _read_exact(self._proc.stdout, bin_len) if bin_len > 0 else None
+            if not resp.get("ok"):
+                raise RuntimeError(f"translate.mjs error: {resp.get('error')}")
+            if bin_buf is not None and resp.get("obs_bin") and int(resp.get("obs_n") or 0) > 0:
+                dims = resp.get("obs_dims")
+                n_obs = int(resp["obs_n"])
+                if isinstance(dims, dict):
+                    batch = ObsBatch.empty(n_obs, dims)
+                    _unpack_obs_block_into(memoryview(bin_buf), 0, n_obs, dims, batch, 0)
+                    resp["obs"] = batch
+            return resp
+        self._proc.stdin.write(raw_line)
         self._proc.stdin.flush()
         line = self._proc.stdout.readline()
         if not line:
@@ -251,11 +280,19 @@ def _normalize_rule_mode(mode: Any) -> str:
     return "wild" if m == "wild" else "sports"
 
 
+def _resolve_device(device: str) -> torch.device:
+    req = str(device or "auto").strip().lower()
+    if req == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(req)
+
+
 class LiveAdvisorEngine:
     """Reusable stateful engine: live battle snapshot -> Top-K recommendations + win prob.
 
-    Supports hot-swapping between dedicated ``sports`` and ``wild`` checkpoints while
-    sharing a single persistent ``translate.mjs`` worker.
+    Supports hot-swapping between dedicated ``sports`` and ``wild`` checkpoints,
+    automatic CUDA BF16 inference, zero-copy binary wave IPC, and persistent
+    multi-process root-parallelized MCTS world workers (e.g. 6-core `mcts_parallel`).
     """
 
     def __init__(
@@ -263,7 +300,7 @@ class LiveAdvisorEngine:
         ckpt_path: str | Path,
         side: str = "player",
         obs_mode: str = "live",
-        device: str = "cpu",
+        device: str = "auto",
         oov_rerank: bool = True,
         oov_seeds_per_pair: int = 2,
         wild_ckpt_path: str | Path | None = None,
@@ -273,7 +310,14 @@ class LiveAdvisorEngine:
     ):
         self.side = side
         self.obs_mode = obs_mode
-        self.device = torch.device(device)
+        self.device = _resolve_device(device)
+        self.use_bf16 = bool(
+            self.device.type == "cuda"
+            and bool(getattr(torch.cuda, "is_bf16_supported", lambda: False)())
+        )
+        if self.device.type == "cuda":
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
         self.oov_rerank = bool(oov_rerank)
         self.oov_seeds_per_pair = max(1, int(oov_seeds_per_pair))
         self._lock = threading.RLock()
@@ -284,8 +328,9 @@ class LiveAdvisorEngine:
         else:
             self.search_config = SearchConfig(mode="off")
 
+        dev_str = str(self.device)
         sports_path = Path(ckpt_path)
-        sports_model, sports_meta = load_pt_policy(sports_path, device=device)
+        sports_model, sports_meta = load_pt_policy(sports_path, device=dev_str)
         self._models: dict[str, tuple[SeerEntityTransformer, dict[str, Any], dict[str, Any], Path]] = {
             "sports": (sports_model, sports_meta, sports_model.config, sports_path),
         }
@@ -295,7 +340,7 @@ class LiveAdvisorEngine:
                 if w_path.resolve() == sports_path.resolve():
                     self._models["wild"] = self._models["sports"]
                 else:
-                    w_model, w_meta = load_pt_policy(w_path, device=device)
+                    w_model, w_meta = load_pt_policy(w_path, device=dev_str)
                     self._models["wild"] = (w_model, w_meta, w_model.config, w_path)
 
         self.active_rule_mode: str = "sports"
@@ -303,8 +348,40 @@ class LiveAdvisorEngine:
         self.translator = CaptureTranslator(
             monster_vocab=self.meta.get("monster_vocab"),
             move_vocab=self.meta.get("move_vocab"),
+            binary=True,
         )
+        self._search_pool: list[CaptureTranslator] = []
+        self._search_executor: ThreadPoolExecutor | None = None
         self.set_rule_mode(rule_mode)
+        if self.search_config.parallel_workers > 1:
+            self._ensure_search_pool(self.search_config.parallel_workers)
+
+    def _effective_parallel_workers(self, requested: int) -> int:
+        cpu_cap = max(1, os.cpu_count() or 4)
+        return max(1, min(int(requested), cpu_cap))
+
+    def _ensure_search_pool(self, requested_workers: int) -> list[CaptureTranslator]:
+        target = self._effective_parallel_workers(requested_workers)
+        if target <= 1:
+            return []
+        if len(self._search_pool) >= target:
+            return self._search_pool[:target]
+        need = target - len(self._search_pool)
+        mv = self.meta.get("monster_vocab")
+        mov = self.meta.get("move_vocab")
+        with ThreadPoolExecutor(max_workers=need) as spawn_ex:
+            created = list(
+                spawn_ex.map(
+                    lambda _: CaptureTranslator(monster_vocab=mv, move_vocab=mov, binary=True),
+                    range(need),
+                )
+            )
+        self._search_pool.extend(created)
+        if self._search_executor is None or self._search_executor._max_workers < len(self._search_pool):
+            if self._search_executor is not None:
+                self._search_executor.shutdown(wait=False)
+            self._search_executor = ThreadPoolExecutor(max_workers=len(self._search_pool))
+        return self._search_pool[:target]
 
     @property
     def has_wild_model(self) -> bool:
@@ -315,6 +392,8 @@ class LiveAdvisorEngine:
         new_cfg = SearchConfig.from_preset(cfg) if isinstance(cfg, str) else cfg
         with self._lock:
             self.search_config = new_cfg
+            if new_cfg.parallel_workers > 1:
+                self._ensure_search_pool(new_cfg.parallel_workers)
         return new_cfg
 
     def set_rule_mode(self, rule_mode: Any) -> str:
@@ -336,10 +415,11 @@ class LiveAdvisorEngine:
                 meta.get("monster_vocab") != prev_meta.get("monster_vocab")
                 or meta.get("move_vocab") != prev_meta.get("move_vocab")
             ):
-                self.translator.set_vocab(
-                    meta.get("monster_vocab"),
-                    meta.get("move_vocab"),
-                )
+                mv = meta.get("monster_vocab")
+                mov = meta.get("move_vocab")
+                self.translator.set_vocab(mv, mov)
+                for w in self._search_pool:
+                    w.set_vocab(mv, mov)
             return self.active_rule_mode
 
     def model_summary(self) -> dict[str, Any]:
@@ -359,6 +439,9 @@ class LiveAdvisorEngine:
             "total_steps": self.meta.get("total_steps"),
             "team_size": self.meta.get("team_size"),
             "dual_model": self.has_wild_model,
+            "device": str(self.device),
+            "bf16": self.use_bf16,
+            "parallel_workers": len(self._search_pool),
             "models": models_info,
         }
 
@@ -423,6 +506,7 @@ class LiveAdvisorEngine:
         *,
         search_cfg: SearchConfig,
         bp_opp_pool: list[int] | None = None,
+        battle: dict[str, Any] | None = None,
     ) -> tuple[list[dict[str, Any]], float, dict[str, Any]] | None:
         if len(ranked) <= 1:
             return None
@@ -437,21 +521,83 @@ class LiveAdvisorEngine:
         else:
             return None
 
-        js_opts = search_cfg.to_js_options(sim_trust=sim_trust, bp_opp_pool=bp_opp_pool)
-        res = run_single_search(
-            start_fn=lambda: self.translator.search_start(
-                options=js_opts,
-                snapshot_id=t_res.get("snapshot_id"),
-                side=self.side,
-                obs_mode=self.obs_mode,
-                root_probs_self=[float(x) for x in probs],
-                root_val=float(val),
-            ),
-            step_fn=lambda sid, p, v: self.translator.search_step(sid, p, v),
-            eval_fn=lambda obs_l: evaluate_obs_with_model(self.model, obs_l, self.device),
-            cancel_fn=lambda sid: self.translator.search_cancel(sid),
-            time_budget_ms=search_cfg.time_budget_ms,
+        root_probs_list = [float(x) for x in probs]
+        eval_fn = lambda obs_l: evaluate_obs_with_model(
+            self.model, obs_l, self.device, max_batch_size=512, use_bf16=self.use_bf16,
         )
+
+        eff_p = self._effective_parallel_workers(search_cfg.parallel_workers)
+        if (
+            eff_p > 1
+            and search_cfg.mode == "mcts"
+            and search_cfg.num_worlds >= 2
+            and battle is not None
+        ):
+            eff_p = min(eff_p, int(search_cfg.num_worlds))
+            workers = self._ensure_search_pool(eff_p)
+            base_w = int(search_cfg.num_worlds) // eff_p
+            rem_w = int(search_cfg.num_worlds) % eff_p
+            base_s = max(16, int(search_cfg.simulations) // eff_p)
+            rem_s = int(search_cfg.simulations) % eff_p
+            base_seed = (
+                int(t_res.get("battle_id") or 0) * 131
+                + int(t_res.get("round") or 0) * 977
+                + 20261212
+            ) & 0xFFFFFFFF
+
+            worker_starts = []
+            worker_steps = []
+            worker_cancels = []
+            for wi, w_tr in enumerate(workers):
+                w_worlds = base_w + (1 if wi < rem_w else 0)
+                w_sims = base_s + (1 if wi < rem_s else 0)
+                w_opts = search_cfg.to_js_options(sim_trust=sim_trust, bp_opp_pool=bp_opp_pool)
+                w_opts["numWorlds"] = w_worlds
+                w_opts["simulations"] = w_sims
+                # Distinct seed per worker with alternating parity so challenger 0/1 stays balanced across workers
+                w_opts["seed"] = ((base_seed + wi * 7919 + 17) ^ (wi & 1)) & 0xFFFFFFFF
+
+                worker_starts.append(
+                    lambda tr=w_tr, opts=w_opts: tr.search_start(
+                        options=opts,
+                        battle=battle,
+                        side=self.side,
+                        obs_mode=self.obs_mode,
+                        root_probs_self=root_probs_list,
+                        root_val=float(val),
+                    )
+                )
+                worker_steps.append(lambda sid, p, v, tr=w_tr: tr.search_step(sid, p, v))
+                worker_cancels.append(lambda sid, tr=w_tr: tr.search_cancel(sid))
+
+            res = run_parallel_search(
+                worker_starts,
+                worker_steps,
+                worker_cancels,
+                eval_fn,
+                root_probs_self=root_probs_list,
+                root_val=float(val),
+                search_cfg=search_cfg,
+                sim_trust=sim_trust,
+                pool=self._search_executor,
+                time_budget_ms=search_cfg.time_budget_ms,
+            )
+        else:
+            js_opts = search_cfg.to_js_options(sim_trust=sim_trust, bp_opp_pool=bp_opp_pool)
+            res = run_single_search(
+                start_fn=lambda: self.translator.search_start(
+                    options=js_opts,
+                    snapshot_id=t_res.get("snapshot_id"),
+                    side=self.side,
+                    obs_mode=self.obs_mode,
+                    root_probs_self=root_probs_list,
+                    root_val=float(val),
+                ),
+                step_fn=lambda sid, p, v: self.translator.search_step(sid, p, v),
+                eval_fn=eval_fn,
+                cancel_fn=lambda sid: self.translator.search_cancel(sid),
+                time_budget_ms=search_cfg.time_budget_ms,
+            )
         if not res.get("applied"):
             return None
 
@@ -537,9 +683,13 @@ class LiveAdvisorEngine:
                 history_dim=self.cfg.get("history_dim") if self.cfg.get("use_history") else None,
             )
             tensors = self.model.obs_to_tensors(batch, self.device)
-            logits, values = self.model(*tensors)
-            probs = torch.softmax(logits[0], dim=-1).cpu().numpy()
-            val = float(values[0].cpu().item())
+            if self.use_bf16 and self.device.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    logits, values = self.model(*tensors)
+            else:
+                logits, values = self.model(*tensors)
+            probs = torch.softmax(logits[0].float(), dim=-1).cpu().numpy()
+            val = float(values[0].float().cpu().item())
             base_wp = float(np.clip((val + 1.0) / 2.0, 0.0, 1.0))
             out["win_prob"] = base_wp
 
@@ -575,6 +725,7 @@ class LiveAdvisorEngine:
             out["recommendations"] = recs
             search_ctx = {
                 "base_out": out,
+                "battle": battle,
                 "t_res": t_res,
                 "probs": probs,
                 "val": val,
@@ -595,6 +746,7 @@ class LiveAdvisorEngine:
         """Stage-2 online tree search refinement using an already-encoded `search_ctx`."""
         with self._lock:
             base_out = dict(search_ctx["base_out"])
+            battle = search_ctx.get("battle")
             t_res = search_ctx["t_res"]
             probs = search_ctx["probs"]
             val = float(search_ctx["val"])
@@ -608,6 +760,7 @@ class LiveAdvisorEngine:
                     sr = self._apply_online_search(
                         t_res, probs, val, ranked, top_k=top_k,
                         search_cfg=eff_search, bp_opp_pool=bp_opp_pool,
+                        battle=battle,
                     )
                     if sr is not None:
                         base_out["recommendations"], base_out["win_prob"], base_out["search"] = sr
@@ -657,6 +810,18 @@ class LiveAdvisorEngine:
 
     def close(self) -> None:
         self.translator.close()
+        for w in self._search_pool:
+            try:
+                w.close()
+            except Exception:
+                pass
+        self._search_pool.clear()
+        if self._search_executor is not None:
+            try:
+                self._search_executor.shutdown(wait=False)
+            except Exception:
+                pass
+            self._search_executor = None
 
     def __enter__(self) -> "LiveAdvisorEngine":
         return self

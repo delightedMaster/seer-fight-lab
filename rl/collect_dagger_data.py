@@ -21,6 +21,8 @@ import os
 import time
 from pathlib import Path
 
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
 import numpy as np
 import torch
 
@@ -54,6 +56,8 @@ def _append_step(
     val: float,
     value_weight: float = 1.0,
     *,
+    policy_weight: float = 1.0,
+    step_turn: int | None = None,
     raw_probs: np.ndarray | list[float] | None = None,
     root_q: np.ndarray | None = None,
 ) -> None:
@@ -77,7 +81,10 @@ def _append_step(
         "target_action": int(np.argmax(p_arr)),
         "teacher_value": float(val),
         "value_weight": float(value_weight),
+        "policy_weight": float(policy_weight),
     }
+    if step_turn is not None:
+        item_rec["_step_turn"] = int(step_turn)
     if obs.history is not None and obs.history_ids is not None:
         item_rec["history"] = obs.history[k].astype(np.float16)
         item_rec["history_ids"] = obs.history_ids[k].astype(np.int16)
@@ -107,6 +114,7 @@ def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float
         teacher_value=np.asarray([x["teacher_value"] for x in collected], dtype=np.float32),
         outcome_value=np.asarray([x["outcome_value"] for x in collected], dtype=np.float32),
         value_weight=np.asarray([x.get("value_weight", 1.0) for x in collected], dtype=np.float32),
+        policy_weight=np.asarray([x.get("policy_weight", 1.0) for x in collected], dtype=np.float32),
         episode_id=np.asarray([x["episode_id"] for x in collected], dtype=np.int32),
         meta_json=np.asarray(json.dumps(meta, ensure_ascii=False)),
     )
@@ -116,6 +124,9 @@ def _save_npz_atomic(out_path: Path, collected: list[dict], meta: dict) -> float
     if collected and all(("raw_probs" in x and "root_q" in x) for x in collected):
         save_kwargs["raw_probs"] = np.stack([x["raw_probs"] for x in collected], axis=0)
         save_kwargs["root_q"] = np.stack([x["root_q"] for x in collected], axis=0)
+    if collected and all(("moves_left" in x and "alive_margin" in x) for x in collected):
+        save_kwargs["moves_left"] = np.asarray([x["moves_left"] for x in collected], dtype=np.float32)
+        save_kwargs["alive_margin"] = np.asarray([x["alive_margin"] for x in collected], dtype=np.float32)
     np.savez_compressed(tmp_path, **save_kwargs)
     for attempt in range(8):
         try:

@@ -13,7 +13,7 @@
  *      SimTrust-gated neural prior anchoring.
  */
 import {isTeamBattle} from '../simulator/engine.mjs';
-import {solveMatrix} from '../simulator/strategy.mjs';
+import {solveMatrix, solvePiKLMatrix} from '../simulator/strategy.mjs';
 import {
   encodeObservation,
   encodeObservationInto,
@@ -52,18 +52,28 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   } = helpers;
 
   const startedMs = performance.now();
-  const numWorlds = Math.max(1, Math.min(8, Number(options.numWorlds ?? 4)));
-  const maxSims = Math.max(16, Math.min(2000, Number(options.simulations ?? 160)));
-  const waveSize = Math.max(4, Math.min(48, Number(options.waveSize ?? 16)));
-  const maxDepth = Math.max(2, Math.min(8, Number(options.maxDepth ?? 5)));
+  const numWorlds = Math.max(1, Math.min(32, Number(options.numWorlds ?? 4)));
+  const maxSims = Math.max(16, Math.min(16000, Number(options.simulations ?? 160)));
+  const waveSize = Math.max(4, Math.min(128, Number(options.waveSize ?? 16)));
+  const maxDepth = Math.max(2, Math.min(10, Number(options.maxDepth ?? 5)));
   const topA = Math.max(2, Math.min(13, Number(options.topA ?? 5)));
   const topB = Math.max(2, Math.min(13, Number(options.topB ?? 4)));
   const internalTopA = Math.max(2, Math.min(8, Number(options.internalTopA ?? 3)));
   const internalTopB = Math.max(2, Math.min(8, Number(options.internalTopB ?? 3)));
+  const depth2TopA = Math.max(2, Math.min(internalTopA, Number(options.depth2TopA ?? 2)));
+  const depth2TopB = Math.max(2, Math.min(internalTopB, Number(options.depth2TopB ?? 2)));
   const cPuctRoot = Number(options.cPuctRoot ?? 0.65);
   const cPuct = Number(options.cPuct ?? 0.85);
   const fpuReduction = Number(options.fpuReduction ?? 0.04);
+  const fpuDynamic = Boolean(options.fpuDynamic);
+  const depthDiscount = clamp(Number(options.depthDiscount ?? 1.0), 0.90, 1.0);
+  const piklLambda = Math.max(0.0, Number(options.piklLambda ?? 0.0));
+  const piklOppLambda = Math.max(0.0, Number(options.piklOppLambda ?? piklLambda));
+  const depth1Equilibrium = Boolean(options.depth1Equilibrium);
+  const weightedWorldSched = Boolean(options.weightedWorldSched);
+  const beliefWeighting = Boolean(options.beliefWeighting);
   const meanRoll = options.meanRoll !== false;
+  const rootMeanRoll = options.rootMeanRoll !== undefined ? Boolean(options.rootMeanRoll) : meanRoll;
   const strictLiveFow = options.strictLiveFow !== false;
   const obsMode = options.obsMode || 'live';
   const binaryWave = Boolean(options.binaryWave);
@@ -71,6 +81,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   const useWaveBuf = Boolean((binaryWave || packedObs) && acquireObsWaveBuffer);
   const priorWeight = Number(options.priorWeight ?? 0.22);
   const priorTemp = Math.max(0.1, Number(options.priorTemp ?? 1.0));
+  const oppPriorTemp = Math.max(0.1, Number(options.oppPriorTemp ?? priorTemp));
   const labelTemp = Number(options.labelTemp ?? 0.0);
   const labelPriorWeight = Math.max(0.0, Number(options.labelPriorWeight ?? 0.0));
   const temp = Math.max(0.01, Number(options.temp ?? 0.06));
@@ -79,6 +90,8 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   const simTrust = clamp(Number(options.simTrust ?? 1.0), 0, 1);
   const timeBudgetMs = Number(options.timeBudgetMs ?? 1500);
   const earlyStop = options.earlyStop !== false;
+  const oracleValueWeight = clamp(Number(options.oracleValueWeight ?? 0), 0, 1);
+  const useOracleLeaf = oracleValueWeight > 0;
 
   const foeIdx = 1 - sideIdx;
   const K = isTeamBattle(state) ? state.teams[sideIdx].length : 1;
@@ -93,6 +106,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     teamSize: K,
     obsMode,
   };
+  const oracleEncCtx = useOracleLeaf ? {...encCtx, obsMode: 'oracle'} : null;
 
   const baseSeed = ((options.seed ?? ((state.round ?? 0) * 977 + 20261212)) >>> 0) || 1;
   const rng = mulberry32(baseSeed ^ 0xA5A5A5A5);
@@ -106,16 +120,25 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   const waveSims = [];
   const waveSides = [];
   const waveLvs = [];
+  const waveIsOracle = [];
   let lastWaveMaskU8 = null;
   let lastWaveObs = null;
   const scratchMaskA = new Uint8Array(numActions);
   const scratchMaskB = new Uint8Array(numActions);
 
-  function enqueueObs(sim, side, lv) {
+  function clearWaveQueues() {
+    waveSims.length = 0;
+    waveSides.length = 0;
+    waveLvs.length = 0;
+    waveIsOracle.length = 0;
+  }
+
+  function enqueueObs(sim, side, lv, isOracle = false) {
     const idx = waveSims.length;
     waveSims.push(sim);
     waveSides.push(side);
     waveLvs.push(lv);
+    waveIsOracle.push(isOracle ? 1 : 0);
     return idx;
   }
 
@@ -124,31 +147,33 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     if (n === 0) return null;
     stats.nn_batches++;
     stats.nn_states += n;
+    const oracleIndices = [];
     if (useWaveBuf && waveBuf) {
       const {views, buf} = waveBuf.prepare(n);
       for (let i = 0; i < n; i++) {
-        encodeObservationInto(waveSims[i], waveSides[i], encCtx, views, i, waveLvs[i]);
+        const isOr = waveIsOracle[i] === 1 && oracleEncCtx != null;
+        if (isOr) oracleIndices.push(i);
+        encodeObservationInto(waveSims[i], waveSides[i], isOr ? oracleEncCtx : encCtx, views, i, isOr ? null : waveLvs[i]);
       }
-      waveSims.length = 0;
-      waveSides.length = 0;
-      waveLvs.length = 0;
+      clearWaveQueues();
       lastWaveMaskU8 = views.mask;
       lastWaveObs = null;
+      const extra = oracleIndices.length ? {oracleIndices} : {};
       if (binaryWave) {
-        return {done: false, stage: stageName, obsBin: buf, obsCount: n};
+        return {done: false, stage: stageName, obsBin: buf, obsCount: n, ...extra};
       }
-      return {done: false, stage: stageName, obs: slicePackedObsFromWave(views, n, K), obsBin: buf, obsCount: n};
+      return {done: false, stage: stageName, obs: slicePackedObsFromWave(views, n, K), obsBin: buf, obsCount: n, ...extra};
     }
     const obsBatch = new Array(n);
     for (let i = 0; i < n; i++) {
-      obsBatch[i] = encodeObservation(waveSims[i], waveSides[i], encCtx, waveLvs[i]);
+      const isOr = waveIsOracle[i] === 1 && oracleEncCtx != null;
+      if (isOr) oracleIndices.push(i);
+      obsBatch[i] = encodeObservation(waveSims[i], waveSides[i], isOr ? oracleEncCtx : encCtx, isOr ? null : waveLvs[i]);
     }
-    waveSims.length = 0;
-    waveSides.length = 0;
-    waveLvs.length = 0;
+    clearWaveQueues();
     lastWaveMaskU8 = null;
     lastWaveObs = obsBatch;
-    return {done: false, stage: stageName, obs: obsBatch};
+    return {done: false, stage: stageName, obs: obsBatch, ...(oracleIndices.length ? {oracleIndices} : {})};
   }
 
   function readWaveMaskInto(slotIdx, dst) {
@@ -201,7 +226,11 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   let rootCandB = [];
   let seedRecords = [];
   let pendingLeaves = [];
+  let pendingFoeInits = [];
   let nextWorldCursor = 0;
+  let worldAllocCounts = [];
+  let worldAllocTotal = 0;
+  let cachedRootWeights = null;
 
   const PENDING_SENTINEL = Symbol('pending');
 
@@ -228,9 +257,9 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     };
   }
 
-  function softenProbs(rawProbs, cands) {
-    if (!rawProbs || priorTemp === 1.0) return null;
-    const invT = 1 / priorTemp;
+  function softenProbs(rawProbs, cands, tempOverride = priorTemp) {
+    if (!rawProbs || tempOverride === 1.0) return null;
+    const invT = 1 / tempOverride;
     const out = new Array(rawProbs.length).fill(0);
     let sum = 0;
     const list = cands || rawProbs.map((_, i) => i);
@@ -248,23 +277,66 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     return out;
   }
 
-  function normalizePriors(cands, rawProbs, isRoot) {
+  function normalizePriors(cands, rawProbs, isRoot, tempOverride = priorTemp) {
     const n = cands.length;
     if (n <= 1) return [1.0];
-    const src = (priorTemp !== 1.0 && rawProbs) ? (softenProbs(rawProbs, cands) || rawProbs) : rawProbs;
+    const src = (tempOverride !== 1.0 && rawProbs) ? (softenProbs(rawProbs, cands, tempOverride) || rawProbs) : rawProbs;
     const floor = isRoot ? 0.04 / n : 0.01 / n;
     const out = new Array(n);
     let sum = 0;
     for (let i = 0; i < n; i++) {
       const a = cands[i];
       const p = a >= 0 ? Math.max(0, Number(src?.[a] ?? 0)) : 1.0;
-      const v = (isRoot && priorTemp === 1.0 ? Math.sqrt(p + 1e-4) : p) + floor;
+      const v = (isRoot && tempOverride === 1.0 ? Math.sqrt(p + 1e-4) : p) + floor;
       out[i] = v;
       sum += v;
     }
     if (sum <= 0) return new Array(n).fill(1 / n);
     for (let i = 0; i < n; i++) out[i] /= sum;
     return out;
+  }
+
+  function initNodeFoe(node, pOpp, cachedMaskB = null) {
+    const sim = node.sim;
+    const isRoot = node.isRoot;
+    const depth = node.depth;
+    const maxKB = isRoot ? topB : (depth >= 2 ? depth2TopB : internalTopB);
+    let candB;
+    if (sim.phase === 'switch') {
+      const sSw = Boolean(sim.pendingSwitch?.[sideIdx]);
+      const fSw = Boolean(sim.pendingSwitch?.[foeIdx]);
+      if (sSw && !fSw) {
+        candB = [-1];
+      } else {
+        const mB = cachedMaskB || (fillLegalActionMask(sim, foeIdx, K, scratchMaskB, 0), scratchMaskB);
+        candB = selectTopActions(pOpp, mB, maxKB);
+      }
+    } else {
+      const mB = cachedMaskB || (fillLegalActionMask(sim, foeIdx, K, scratchMaskB, 0), scratchMaskB);
+      candB = selectTopActions(pOpp, mB, maxKB, {
+        ensureDiversity: isRoot,
+        sim,
+        sideIdx: foeIdx,
+        moveById: ctx.moveById,
+      });
+    }
+    if (!candB.length) candB = [-1];
+    const nA = node.candA.length;
+    const nB = candB.length;
+    node.candB = candB;
+    node.priorB = normalizePriors(candB, pOpp, isRoot, oppPriorTemp);
+    node.visitsB = new Float64Array(nB);
+    node.valueSumB = new Float64Array(nB);
+    node.inFlightB = new Float64Array(nB);
+    if ((isRoot || (depth1Equilibrium && depth === 1)) && nA > 1 && nB > 1) {
+      node.jointVisits = Array.from({length: nA}, () => new Float64Array(nB));
+      node.jointValueSum = Array.from({length: nA}, () => new Float64Array(nB));
+      node.sigmaA = node.priorA.slice();
+      node.sigmaB = node.priorB.slice();
+    }
+    node.children = Array.from({length: nA}, () => new Array(nB).fill(null));
+    node.foeReady = true;
+    node.foePending = false;
   }
 
   function createNode(
@@ -279,11 +351,12 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     forcedCandB = null,
     cachedMaskA = null,
     cachedMaskB = null,
+    lazyFoe = false,
   ) {
     stats.tree_nodes++;
     const term = terminalWinProb(sim.result, sideIdx);
     if (term != null) {
-      return {sim, mem, depth, terminal: term, totalVisits: 0};
+      return {sim, mem, depth, terminal: term, totalVisits: 0, foeReady: true, foePending: false};
     }
     // Depth >= maxDepth internal leaves are never expanded or entered by selectPair/extractPv;
     // only terminal/depth/valuePrior/totalVisits are ever read.
@@ -296,17 +369,20 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         terminal: null,
         valuePrior: clamp(valueWp, 0.01, 0.99),
         totalVisits: 0,
+        foeReady: true,
+        foePending: false,
       };
     }
 
     // Progressive internal narrowing: full (topA x topB) at root, (internalTopA x internalTopB) at depth 1,
-    // and focused (2 x 2) at depth >= 2 so 160-384 sims reliably penetrate 5-6 plies within ~1.2-1.6s.
-    const maxKA = isRoot ? topA : (depth >= 2 ? Math.min(2, internalTopA) : internalTopA);
-    const maxKB = isRoot ? topB : (depth >= 2 ? Math.min(2, internalTopB) : internalTopB);
+    // and (depth2TopA x depth2TopB) at depth >= 2.
+    const maxKA = isRoot ? topA : (depth >= 2 ? depth2TopA : internalTopA);
+    const maxKB = isRoot ? topB : (depth >= 2 ? depth2TopB : internalTopB);
 
     let candA = forcedCandA;
     let candB = forcedCandB;
-    if (!candA || !candB) {
+    const deferFoe = Boolean(lazyFoe && !isRoot && !candB);
+    if (!candA || (!deferFoe && !candB)) {
       if (sim.phase === 'switch') {
         const sSw = Boolean(sim.pendingSwitch?.[sideIdx]);
         const fSw = Boolean(sim.pendingSwitch?.[foeIdx]);
@@ -318,7 +394,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
           candB = candB || [-1];
         } else if (!sSw && fSw) {
           candA = candA || [-1];
-          if (!candB) {
+          if (!deferFoe && !candB) {
             const mB = cachedMaskB || (fillLegalActionMask(sim, foeIdx, K, scratchMaskB, 0), scratchMaskB);
             candB = selectTopActions(pOpp, mB, maxKB);
           }
@@ -327,7 +403,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
             const mA = cachedMaskA || (fillLegalActionMask(sim, sideIdx, K, scratchMaskA, 0), scratchMaskA);
             candA = selectTopActions(pSelf, mA, maxKA);
           }
-          if (!candB) {
+          if (!deferFoe && !candB) {
             const mB = cachedMaskB || (fillLegalActionMask(sim, foeIdx, K, scratchMaskB, 0), scratchMaskB);
             candB = selectTopActions(pOpp, mB, maxKB);
           }
@@ -342,7 +418,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
             moveById: ctx.moveById,
           });
         }
-        if (!candB) {
+        if (!deferFoe && !candB) {
           const mB = cachedMaskB || (fillLegalActionMask(sim, foeIdx, K, scratchMaskB, 0), scratchMaskB);
           candB = selectTopActions(pOpp, mB, maxKB, {
             ensureDiversity: isRoot,
@@ -354,20 +430,57 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       }
     }
     if (!candA.length) candA = [-1];
-    if (!candB.length) candB = [-1];
 
     const nA = candA.length;
+    if (deferFoe && !candB) {
+      return {
+        sim,
+        mem,
+        depth,
+        isRoot: false,
+        terminal: null,
+        foeReady: false,
+        foePending: false,
+        candA,
+        candB: null,
+        priorA: normalizePriors(candA, pSelf, false),
+        priorB: null,
+        valuePrior: clamp(valueWp, 0.01, 0.99),
+        visitsA: new Float64Array(nA),
+        valueSumA: new Float64Array(nA),
+        inFlightA: new Float64Array(nA),
+        visitsB: null,
+        valueSumB: null,
+        inFlightB: null,
+        jointVisits: null,
+        jointValueSum: null,
+        sigmaA: null,
+        sigmaB: null,
+        _qMat: null,
+        _lastNashVisits: -1,
+        children: null,
+        totalVisits: 0,
+        inFlightTot: 0,
+      };
+    }
+
+    if (!candB.length) candB = [-1];
     const nB = candB.length;
+    const priorA = normalizePriors(candA, pSelf, isRoot, priorTemp);
+    const priorB = normalizePriors(candB, pOpp, isRoot, oppPriorTemp);
+    const useJoint = Boolean(isRoot || (depth1Equilibrium && depth === 1 && nA > 1 && nB > 1));
     return {
       sim,
       mem,
       depth,
       isRoot,
       terminal: null,
+      foeReady: true,
+      foePending: false,
       candA,
       candB,
-      priorA: normalizePriors(candA, pSelf, isRoot),
-      priorB: normalizePriors(candB, pOpp, isRoot),
+      priorA,
+      priorB,
       valuePrior: clamp(valueWp, 0.01, 0.99),
       visitsA: new Float64Array(nA),
       valueSumA: new Float64Array(nA),
@@ -375,10 +488,10 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       visitsB: new Float64Array(nB),
       valueSumB: new Float64Array(nB),
       inFlightB: new Float64Array(nB),
-      jointVisits: isRoot ? Array.from({length: nA}, () => new Float64Array(nB)) : null,
-      jointValueSum: isRoot ? Array.from({length: nA}, () => new Float64Array(nB)) : null,
-      sigmaA: isRoot ? normalizePriors(candA, pSelf, true) : null,
-      sigmaB: isRoot ? normalizePriors(candB, pOpp, true) : null,
+      jointVisits: useJoint ? Array.from({length: nA}, () => new Float64Array(nB)) : null,
+      jointValueSum: useJoint ? Array.from({length: nA}, () => new Float64Array(nB)) : null,
+      sigmaA: useJoint ? priorA.slice() : null,
+      sigmaB: useJoint ? priorB.slice() : null,
       _qMat: null,
       _lastNashVisits: -1,
       children: Array.from({length: nA}, () => new Array(nB).fill(null)),
@@ -387,33 +500,43 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     };
   }
 
-  function refreshRootNash(root) {
-    if (!root || !root.jointVisits || root.terminal != null) return;
-    if (root.totalVisits === root._lastNashVisits) return;
-    const nA = root.candA.length;
-    const nB = root.candB.length;
+  function refreshNodeEquilibrium(node, solveIters = 120) {
+    if (!node || !node.jointVisits || node.terminal != null) return;
+    if (node.totalVisits === node._lastNashVisits) return;
+    const nA = node.candA.length;
+    const nB = node.candB.length;
     if (nA <= 1 || nB <= 1) return;
-    let qMat = root._qMat;
+    let qMat = node._qMat;
     if (!qMat) {
       qMat = Array.from({length: nA}, () => new Float64Array(nB));
-      root._qMat = qMat;
+      node._qMat = qMat;
     }
     for (let i = 0; i < nA; i++) {
-      const jvRow = root.jointVisits[i];
-      const jsRow = root.jointValueSum[i];
+      const jvRow = node.jointVisits[i];
+      const jsRow = node.jointValueSum[i];
       const qRow = qMat[i];
       for (let j = 0; j < nB; j++) {
-        qRow[j] = jvRow[j] > 0 ? jsRow[j] / jvRow[j] : root.valuePrior;
+        qRow[j] = jvRow[j] > 0 ? jsRow[j] / jvRow[j] : node.valuePrior;
       }
     }
-    const sol = solveMatrix(qMat, 160);
-    for (let i = 0; i < nA; i++) {
-      root.sigmaA[i] = 0.65 * sol.a[i] + 0.35 * root.priorA[i];
+    if (piklLambda > 0) {
+      const sol = solvePiKLMatrix(qMat, node.priorA, node.priorB, piklLambda, piklOppLambda, solveIters);
+      for (let i = 0; i < nA; i++) node.sigmaA[i] = sol.a[i];
+      for (let j = 0; j < nB; j++) node.sigmaB[j] = sol.b[j];
+    } else {
+      const sol = solveMatrix(qMat, solveIters);
+      for (let i = 0; i < nA; i++) {
+        node.sigmaA[i] = 0.65 * sol.a[i] + 0.35 * node.priorA[i];
+      }
+      for (let j = 0; j < nB; j++) {
+        node.sigmaB[j] = 0.65 * sol.b[j] + 0.35 * node.priorB[j];
+      }
     }
-    for (let j = 0; j < nB; j++) {
-      root.sigmaB[j] = 0.65 * sol.b[j] + 0.35 * root.priorB[j];
-    }
-    root._lastNashVisits = root.totalVisits;
+    node._lastNashVisits = node.totalVisits;
+  }
+
+  function refreshRootNash(root) {
+    refreshNodeEquilibrium(root, piklLambda > 0 ? 90 : 160);
   }
 
   function selectPair(node) {
@@ -421,7 +544,16 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     const nB = node.candB.length;
     const sqrtN = Math.sqrt(1 + node.totalVisits + node.inFlightTot);
 
-    if (node.isRoot && node.jointVisits) {
+    const useJointSelect = Boolean(
+      node.jointVisits && (
+        node.isRoot || (depth1Equilibrium && node.totalVisits >= Math.max(4, nA + nB))
+      ),
+    );
+    if (useJointSelect) {
+      if (!node.isRoot && node.totalVisits - node._lastNashVisits >= 4) {
+        refreshNodeEquilibrium(node, 60);
+      }
+      const cEff = node.isRoot ? cPuctRoot : cPuct;
       let bestI = 0;
       if (nA > 1) {
         let bestScA = -Infinity;
@@ -434,7 +566,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
           }
           const denom = node.visitsA[i] + node.inFlightA[i];
           const vlossPen = node.inFlightA[i] > 0 ? (0.04 * node.inFlightA[i]) / Math.max(1, denom) : 0;
-          const u = cPuctRoot * node.priorA[i] * (sqrtN / (1 + denom));
+          const u = cEff * node.priorA[i] * (sqrtN / (1 + denom));
           const sc = ev - vlossPen + u + rng() * 1e-4;
           if (sc > bestScA) {
             bestScA = sc;
@@ -454,7 +586,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
           }
           const denom = node.visitsB[j] + node.inFlightB[j];
           const vlossPen = node.inFlightB[j] > 0 ? (0.04 * node.inFlightB[j]) / Math.max(1, denom) : 0;
-          const u = cPuctRoot * node.priorB[j] * (sqrtN / (1 + denom));
+          const u = cEff * node.priorB[j] * (sqrtN / (1 + denom));
           const sc = evB - vlossPen + u + rng() * 1e-4;
           if (sc > bestScB) {
             bestScB = sc;
@@ -465,8 +597,18 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       return {i: bestI, j: bestJ};
     }
 
-    const fpuA = clamp(node.valuePrior - fpuReduction, 0.02, 0.98);
-    const fpuB = clamp((1 - node.valuePrior) - fpuReduction, 0.02, 0.98);
+    let fpuRedA = fpuReduction;
+    let fpuRedB = fpuReduction;
+    if (fpuDynamic) {
+      let visMassA = 0;
+      for (let i = 0; i < nA; i++) if (node.visitsA[i] > 0) visMassA += node.priorA[i];
+      let visMassB = 0;
+      for (let j = 0; j < nB; j++) if (node.visitsB[j] > 0) visMassB += node.priorB[j];
+      fpuRedA = fpuReduction * Math.sqrt(Math.max(0, visMassA));
+      fpuRedB = fpuReduction * Math.sqrt(Math.max(0, visMassB));
+    }
+    const fpuA = clamp(node.valuePrior - fpuRedA, 0.02, 0.98);
+    const fpuB = clamp((1 - node.valuePrior) - fpuRedB, 0.02, 0.98);
 
     let bestI = 0;
     if (nA > 1) {
@@ -511,19 +653,23 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   }
 
   function backupPath(path, valueWp, isDeep = true) {
+    let vCur = valueWp;
     for (let k = path.length - 1; k >= 0; k--) {
+      if (depthDiscount < 0.999999 && k < path.length - 1) {
+        vCur = 0.5 + depthDiscount * (vCur - 0.5);
+      }
       const {node, i, j} = path[k];
       node.inFlightTot = Math.max(0, node.inFlightTot - 1);
       node.inFlightA[i] = Math.max(0, node.inFlightA[i] - 1);
       node.inFlightB[j] = Math.max(0, node.inFlightB[j] - 1);
       node.totalVisits += 1;
       node.visitsA[i] += 1;
-      node.valueSumA[i] += valueWp;
+      node.valueSumA[i] += vCur;
       node.visitsB[j] += 1;
-      node.valueSumB[j] += valueWp;
+      node.valueSumB[j] += vCur;
       if (node.jointVisits) {
         node.jointVisits[i][j] += 1;
-        node.jointValueSum[i][j] += valueWp;
+        node.jointValueSum[i][j] += vCur;
       }
     }
     stats.simulations++;
@@ -600,11 +746,20 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       const qByIdx = qMat.map(row => row[0]);
       return {qByIdx, nashVal: Math.max(...qByIdx), oppWeights: [1.0], qMat, visitsByIdx};
     }
-    const sol = solveMatrix(qMat, solveIters);
     const pOppSub = candB.map(b => Math.max(1e-4, pOppWorld?.[b] ?? 0));
     const pOppSum = pOppSub.reduce((x, y) => x + y, 0) || 1;
     const pOppNorm = pOppSub.map(x => x / pOppSum);
-    const oppWeights = candB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
+    let sol;
+    let oppWeights;
+    if (piklLambda > 0) {
+      const pSelfNorm = normalizePriors(rootCandA, rootProbsSelf, true, priorTemp);
+      const pOppPikl = normalizePriors(candB, pOppWorld, true, oppPriorTemp);
+      sol = solvePiKLMatrix(qMat, pSelfNorm, pOppPikl, piklLambda, piklOppLambda, Math.min(200, solveIters));
+      oppWeights = sol.b;
+    } else {
+      sol = solveMatrix(qMat, solveIters);
+      oppWeights = candB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
+    }
     const qByIdx = new Array(nA).fill(baseWp);
     for (let i = 0; i < nA; i++) {
       let ev = 0;
@@ -660,7 +815,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     if (!rootNode || rootNode.terminal != null) return pv;
     let node = rootNode;
     for (let step = 0; step < Math.min(5, maxDepth); step++) {
-      if (!node || node.terminal != null || !node.candA?.length) break;
+      if (!node || node.terminal != null || !node.candA?.length || !node.foeReady || !node.candB?.length) break;
       let bi = 0;
       if (step === 0) {
         const idx = node.candA.indexOf(chosenAction);
@@ -748,12 +903,20 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         for (let i = 0; i < nA; i++) qByAction[rootCandA[i]] = qMat[i][0];
         nashVal = Math.max(...rootCandA.map(a => qByAction[a]));
       } else {
-        const sol = solveMatrix(qMat, 800);
-        nashVal = sol.value;
         const pOppSub = rootCandB.map(b => Math.max(1e-4, rootOppProbsAvg[b] ?? 0));
         const pOppSum = pOppSub.reduce((x, y) => x + y, 0) || 1;
         const pOppNorm = pOppSub.map(x => x / pOppSum);
-        oppWeights = rootCandB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
+        if (piklLambda > 0) {
+          const pSelfNorm = normalizePriors(rootCandA, rootProbsSelf, true, priorTemp);
+          const pOppPikl = normalizePriors(rootCandB, rootOppProbsAvg, true, oppPriorTemp);
+          const sol = solvePiKLMatrix(qMat, pSelfNorm, pOppPikl, piklLambda, piklOppLambda, 200);
+          nashVal = sol.value;
+          oppWeights = sol.b;
+        } else {
+          const sol = solveMatrix(qMat, 800);
+          nashVal = sol.value;
+          oppWeights = rootCandB.map((_, j) => nashWeight * sol.b[j] + (1 - nashWeight) * pOppNorm[j]);
+        }
         for (let i = 0; i < nA; i++) {
           let ev = 0;
           let worstPlausible = Infinity;
@@ -860,9 +1023,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   function buildRootSeedWave() {
     const tSim0 = performance.now();
     seedRecords = [];
-    waveSims.length = 0;
-    waveSides.length = 0;
-    waveLvs.length = 0;
+    clearWaveQueues();
 
     for (let wIdx = 0; wIdx < roots.length; wIdx++) {
       const root = roots[wIdx];
@@ -889,7 +1050,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
           try {
             stats.sim_steps++;
             const {sim: nextSim, mem: nextMem} = stepWorld(
-              root.sim, root.mem, sideIdx, a, effB, ctx.data, ctx.moveById, stepSeed, meanRoll, maxDepth > 1,
+              root.sim, root.mem, sideIdx, a, effB, ctx.data, ctx.moveById, stepSeed, rootMeanRoll, maxDepth > 1,
             );
             const termWp = terminalWinProb(nextSim.result, sideIdx);
             if (termWp != null) {
@@ -906,15 +1067,11 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
             } else {
               const lvSelf = obsMode === 'live' ? nextMem?.[sideIdx] : null;
               const obsSelfIdx = enqueueObs(nextSim, sideIdx, lvSelf);
-              let obsFoeIdx = -1;
-              if (maxDepth > 1) {
-                const needFoeP = !(nextSim.phase === 'switch' && nextSim.pendingSwitch?.[sideIdx] && !nextSim.pendingSwitch?.[foeIdx]);
-                if (needFoeP) {
-                  const lvFoe = obsMode === 'live' ? nextMem?.[foeIdx] : null;
-                  obsFoeIdx = enqueueObs(nextSim, foeIdx, lvFoe);
-                }
-              }
-              seedRecords.push({wIdx, i, j, sim: nextSim, mem: nextMem, obsSelfIdx, obsFoeIdx});
+              const obsOracleIdx = useOracleLeaf ? enqueueObs(nextSim, sideIdx, null, true) : -1;
+              // Lazy Foe Eval: defer encoding/evaluating `foeIdx` until PUCT actually descends into this node!
+              const lazyFoe = maxDepth > 1
+                && !(nextSim.phase === 'switch' && nextSim.pendingSwitch?.[sideIdx] && !nextSim.pendingSwitch?.[foeIdx]);
+              seedRecords.push({wIdx, i, j, sim: nextSim, mem: nextMem, obsSelfIdx, obsOracleIdx, lazyFoe});
             }
           } catch {
             // Skip invalid transition cleanly
@@ -948,21 +1105,46 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
 
     const tSim0 = performance.now();
     pendingLeaves = [];
+    pendingFoeInits = [];
     const pendingKeyMap = new Map();
-    waveSims.length = 0;
-    waveSides.length = 0;
-    waveLvs.length = 0;
+    const pendingFoeMap = new Map();
+    clearWaveQueues();
+
+    if (weightedWorldSched && (!cachedRootWeights || cachedRootWeights.length !== roots.length)) {
+      cachedRootWeights = getRootWorldWeights();
+      worldAllocCounts = new Array(roots.length).fill(0);
+      worldAllocTotal = 0;
+    }
 
     const maxAttempts = waveSize * 3;
     let attempts = 0;
     while (
-      pendingLeaves.length < waveSize
+      (pendingLeaves.length + pendingFoeInits.length) < waveSize
       && stats.deep_simulations + pendingLeaves.length < maxSims
       && attempts < maxAttempts
     ) {
       attempts++;
-      const wIdx = nextWorldCursor % roots.length;
-      nextWorldCursor++;
+      let wIdx;
+      if (weightedWorldSched && cachedRootWeights && roots.length > 1) {
+        let bestW = 0;
+        let bestDeficit = -Infinity;
+        const targetTot = worldAllocTotal + 1;
+        for (let wi = 0; wi < roots.length; wi++) {
+          const r = roots[wi];
+          if (!r || r.terminal != null) continue;
+          const deficit = (cachedRootWeights[wi] ?? 0) * targetTot - (worldAllocCounts[wi] ?? 0);
+          if (deficit > bestDeficit) {
+            bestDeficit = deficit;
+            bestW = wi;
+          }
+        }
+        wIdx = bestW;
+        worldAllocCounts[wIdx] = (worldAllocCounts[wIdx] ?? 0) + 1;
+        worldAllocTotal++;
+      } else {
+        wIdx = nextWorldCursor % roots.length;
+        nextWorldCursor++;
+      }
       const root = roots[wIdx];
       if (!root || root.terminal != null) continue;
 
@@ -971,6 +1153,24 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       let expandedOrFinished = false;
 
       while (node.depth < maxDepth) {
+        if (!node.foeReady) {
+          let foeEntry = pendingFoeMap.get(node);
+          if (foeEntry) {
+            foeEntry.paths.push(path);
+          } else if (!node.foePending) {
+            node.foePending = true;
+            const lvFoe = obsMode === 'live' ? node.mem?.[foeIdx] : null;
+            const obsFoeIdx = enqueueObs(node.sim, foeIdx, lvFoe);
+            foeEntry = {node, obsFoeIdx, paths: [path]};
+            pendingFoeInits.push(foeEntry);
+            pendingFoeMap.set(node, foeEntry);
+          } else {
+            releaseVirtualLoss(path);
+          }
+          expandedOrFinished = true;
+          break;
+        }
+
         const {i, j} = selectPair(node);
         node.inFlightTot += 1;
         node.inFlightA[i] += 1;
@@ -1003,21 +1203,16 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
             );
             const termWp = terminalWinProb(nextSim.result, sideIdx);
             if (termWp != null) {
-              node.children[i][j] = {sim: nextSim, mem: nextMem, depth: nextDepth, terminal: termWp, totalVisits: 1};
+              node.children[i][j] = {sim: nextSim, mem: nextMem, depth: nextDepth, terminal: termWp, totalVisits: 1, foeReady: true, foePending: false};
               stats.tree_nodes++;
               backupPath(path, termWp, true);
             } else {
               node.children[i][j] = PENDING_SENTINEL;
               const lvSelf = obsMode === 'live' ? nextMem?.[sideIdx] : null;
               const obsSelfIdx = enqueueObs(nextSim, sideIdx, lvSelf);
-              let obsFoeIdx = -1;
-              if (nextDepth < maxDepth) {
-                const needFoeP = !(nextSim.phase === 'switch' && nextSim.pendingSwitch?.[sideIdx] && !nextSim.pendingSwitch?.[foeIdx]);
-                if (needFoeP) {
-                  const lvFoe = obsMode === 'live' ? nextMem?.[foeIdx] : null;
-                  obsFoeIdx = enqueueObs(nextSim, foeIdx, lvFoe);
-                }
-              }
+              const obsOracleIdx = useOracleLeaf ? enqueueObs(nextSim, sideIdx, null, true) : -1;
+              const lazyFoe = nextDepth < maxDepth
+                && !(nextSim.phase === 'switch' && nextSim.pendingSwitch?.[sideIdx] && !nextSim.pendingSwitch?.[foeIdx]);
               const leafEntry = {
                 parent: node,
                 i,
@@ -1028,7 +1223,8 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
                 depth: nextDepth,
                 paths: [path],
                 obsSelfIdx,
-                obsFoeIdx,
+                obsOracleIdx,
+                lazyFoe,
               };
               pendingLeaves.push(leafEntry);
               let pMap = pendingKeyMap.get(node);
@@ -1177,6 +1373,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         stateIsHydrated: Boolean(options.stateIsHydrated),
         bpOppPool: options.bpOppPool || null,
         uncertainties: options.uncertainties,
+        beliefWeighting,
         seed: baseSeed,
       });
       rootFoeForcedSwitch = Boolean(hasPendingRootFoeForcedSwitch?.(state, sideIdx));
@@ -1184,9 +1381,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         prepareWorldsForRootFoeSwitch(worlds, foeIdx);
       }
 
-      waveSims.length = 0;
-      waveSides.length = 0;
-      waveLvs.length = 0;
+      clearWaveQueues();
       const needSelf = rootProbsSelf == null || rootVal == null;
       if (needSelf) {
         const lvSelf = obsMode === 'live' ? liveView : null;
@@ -1232,9 +1427,7 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
         }
         rootFoeForcedPets = applyRootFoeForcedSwitches(worlds, foeSwitchProbs, sideIdx, ctx, baseSeed, meanRoll);
         stats.sim_steps += worlds.length;
-        waveSims.length = 0;
-        waveSides.length = 0;
-        waveLvs.length = 0;
+        clearWaveQueues();
         for (let w = 0; w < worlds.length; w++) {
           const lvFoe = obsMode === 'live' ? worlds[w].mem?.[foeIdx] : null;
           enqueueObs(worlds[w].sim, foeIdx, lvFoe);
@@ -1262,14 +1455,15 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       if (stage === 'mcts_seed') {
         for (const rec of seedRecords) {
           const root = roots[rec.wIdx];
-          const vWp = clamp((Number(valuesList[rec.obsSelfIdx] ?? 0) + 1) * 0.5, 0, 1);
+          const liveWp = clamp((Number(valuesList[rec.obsSelfIdx] ?? 0) + 1) * 0.5, 0, 1);
+          const vWp = (useOracleLeaf && rec.obsOracleIdx >= 0)
+            ? ((1 - oracleValueWeight) * liveWp + oracleValueWeight * clamp((Number(valuesList[rec.obsOracleIdx] ?? 0) + 1) * 0.5, 0, 1))
+            : liveWp;
           const pSelf = probsList[rec.obsSelfIdx] || [];
-          const pOpp = (rec.obsFoeIdx >= 0 && probsList[rec.obsFoeIdx])
-            ? probsList[rec.obsFoeIdx]
-            : [];
           const mA = readWaveMaskInto(rec.obsSelfIdx, scratchMaskA);
-          const mB = readWaveMaskInto(rec.obsFoeIdx, scratchMaskB);
-          root.children[rec.i][rec.j] = createNode(rec.sim, rec.mem, pSelf, pOpp, vWp, 1, false, null, null, mA, mB);
+          root.children[rec.i][rec.j] = createNode(
+            rec.sim, rec.mem, pSelf, [], vWp, 1, false, null, null, mA, null, rec.lazyFoe,
+          );
           root.totalVisits += 1;
           root.visitsA[rec.i] += 1;
           root.valueSumA[rec.i] += vWp;
@@ -1283,15 +1477,24 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       }
 
       if (stage === 'mcts_wave') {
+        for (const fInit of pendingFoeInits) {
+          const pOpp = probsList[fInit.obsFoeIdx] || [];
+          const mB = readWaveMaskInto(fInit.obsFoeIdx, scratchMaskB);
+          initNodeFoe(fInit.node, pOpp, mB);
+          for (const p of fInit.paths) {
+            releaseVirtualLoss(p);
+          }
+        }
         for (const leaf of pendingLeaves) {
-          const vWp = clamp((Number(valuesList[leaf.obsSelfIdx] ?? 0) + 1) * 0.5, 0, 1);
+          const liveWp = clamp((Number(valuesList[leaf.obsSelfIdx] ?? 0) + 1) * 0.5, 0, 1);
+          const vWp = (useOracleLeaf && leaf.obsOracleIdx >= 0)
+            ? ((1 - oracleValueWeight) * liveWp + oracleValueWeight * clamp((Number(valuesList[leaf.obsOracleIdx] ?? 0) + 1) * 0.5, 0, 1))
+            : liveWp;
           const pSelf = probsList[leaf.obsSelfIdx] || [];
-          const pOpp = (leaf.obsFoeIdx >= 0 && probsList[leaf.obsFoeIdx])
-            ? probsList[leaf.obsFoeIdx]
-            : [];
           const mA = leaf.depth < maxDepth ? readWaveMaskInto(leaf.obsSelfIdx, scratchMaskA) : null;
-          const mB = leaf.depth < maxDepth ? readWaveMaskInto(leaf.obsFoeIdx, scratchMaskB) : null;
-          const newNode = createNode(leaf.sim, leaf.mem, pSelf, pOpp, vWp, leaf.depth, false, null, null, mA, mB);
+          const newNode = createNode(
+            leaf.sim, leaf.mem, pSelf, [], vWp, leaf.depth, false, null, null, mA, null, leaf.lazyFoe,
+          );
           leaf.parent.children[leaf.i][leaf.j] = newNode;
           for (const path of leaf.paths) {
             backupPath(path, vWp, true);

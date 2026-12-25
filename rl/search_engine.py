@@ -6,7 +6,9 @@ live battles or `SeerVecEnv` for offline mirrored 6v6 benchmarks).
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import math
 import time
 from typing import Any, Callable
 
@@ -34,14 +36,26 @@ class SearchConfig:
     max_depth: int = 5         # MCTS max search depth (plies)
     internal_top_a: int = 4    # MCTS branching factor for internal self nodes
     internal_top_b: int = 4    # MCTS branching factor for internal foe nodes
+    depth2_top_a: int = 2      # MCTS branching factor at depth >= 2 (self)
+    depth2_top_b: int = 2      # MCTS branching factor at depth >= 2 (foe)
     c_puct_root: float = 1.15
     c_puct: float = 0.85
+    fpu_reduction: float = 0.04
+    fpu_dynamic: bool = False  # KataGo dynamic FPU: fpu_reduction * sqrt(visited_prior_mass)
+    depth_discount: float = 1.0  # Mild per-ply shrink toward 0.5 (e.g. 0.992 breaks endgame loops)
+    pikl_lambda: float = 0.0   # >0 enables piKL-Hedge KL-regularized simultaneous equilibrium
+    pikl_opp_lambda: float | None = None
+    depth1_equilibrium: bool = False  # Joint equilibrium solver at Depth 1 (fixes DUCT RPS loops)
+    weighted_world_sched: bool = False  # Allocate sims proportionally to world posterior weight
+    belief_weighting: bool = False  # Bayesian archetype sampling & posterior world weighting
     early_stop: bool = True
     mean_roll: bool = True     # Use mean damage roll & skip <50% crit noise
+    root_mean_roll: bool | None = None  # Override meanRoll specifically at Root (depth 0)
     strict_live_fow: bool = True
     keep_foe_auras: bool = False
     prior_weight: float = 0.30
     prior_temp: float = 1.0
+    opp_prior_temp: float | None = None  # Asymmetric opponent prior softening temperature
     label_temp: float = 0.0
     label_prior_weight: float = 0.0
     temp: float = 0.08
@@ -49,6 +63,7 @@ class SearchConfig:
     risk_weight: float = 0.15
     ply2_blend: float = 0.80
     time_budget_ms: float = 1500.0
+    parallel_workers: int = 1  # >1 enables multi-process root-parallelized worlds in LiveAdvisorEngine
 
     @property
     def enabled(self) -> bool:
@@ -133,11 +148,64 @@ class SearchConfig:
                 c_puct_root=0.65, c_puct=0.85,
                 prior_weight=0.22, temp=0.06, nash_weight=0.65, risk_weight=0.15,
                 time_budget_ms=4200.0,
+                parallel_workers=1,
+            )
+        elif key in ("mcts_parallel", "mcts_mp", "mcts_multi", "parallel"):
+            cfg = cls(
+                mode="mcts", preset_name="mcts_parallel",
+                num_worlds=12, top_a=7, top_b=6,
+                simulations=3600, wave_size=32, max_depth=7,
+                internal_top_a=3, internal_top_b=3,
+                c_puct_root=0.65, c_puct=0.85,
+                prior_weight=0.22, prior_temp=2.0, temp=0.06, nash_weight=0.65, risk_weight=0.15,
+                time_budget_ms=4500.0,
+                parallel_workers=6,
+            )
+        elif key in ("mcts_v8", "v8"):
+            # Clean V8 preset assembled strictly from single-factor A/B #3b winners:
+            # belief_weighting + weighted_world_sched (+21.7 Elo), depth1_equilibrium (+21.7 Elo),
+            # and piKL-Hedge (0.03/0.025, +38 Elo over opp_sharp drag), keeping tight 3x3/2x2 tree & pt=2.0.
+            cfg = cls(
+                mode="mcts", preset_name="mcts_v8",
+                num_worlds=12, top_a=7, top_b=6,
+                simulations=2400, wave_size=32, max_depth=6,
+                internal_top_a=3, internal_top_b=3,
+                depth2_top_a=2, depth2_top_b=2,
+                c_puct_root=0.65, c_puct=0.85,
+                fpu_reduction=0.04, fpu_dynamic=False,
+                depth_discount=1.0,
+                pikl_lambda=0.03, pikl_opp_lambda=0.025,
+                depth1_equilibrium=True,
+                weighted_world_sched=True,
+                belief_weighting=True,
+                prior_weight=0.22, prior_temp=2.0,
+                temp=0.06, nash_weight=0.65, risk_weight=0.15,
+                time_budget_ms=4500.0,
+                parallel_workers=1,
+            )
+        elif key in ("mcts_v8_parallel", "v8_parallel"):
+            cfg = cls(
+                mode="mcts", preset_name="mcts_v8_parallel",
+                num_worlds=12, top_a=7, top_b=6,
+                simulations=3600, wave_size=32, max_depth=7,
+                internal_top_a=3, internal_top_b=3,
+                depth2_top_a=2, depth2_top_b=2,
+                c_puct_root=0.65, c_puct=0.85,
+                fpu_reduction=0.04, fpu_dynamic=False,
+                depth_discount=1.0,
+                pikl_lambda=0.03, pikl_opp_lambda=0.025,
+                depth1_equilibrium=True,
+                weighted_world_sched=True,
+                belief_weighting=True,
+                prior_weight=0.22, prior_temp=2.0,
+                temp=0.06, nash_weight=0.65, risk_weight=0.15,
+                time_budget_ms=4500.0,
+                parallel_workers=6,
             )
         else:
             raise ValueError(
                 f"Unknown search preset: {preset!r} "
-                "(expected off/1ply_wide/mcts_fast/mcts/1ply/2ply/2ply_wide/mcts_deep)"
+                "(expected off/1ply_wide/mcts_fast/mcts/1ply/2ply/2ply_wide/mcts_deep/mcts_parallel/mcts_v8/mcts_v8_parallel)"
             )
         if num_worlds is not None and num_worlds > 0:
             cfg.num_worlds = int(num_worlds)
@@ -164,8 +232,17 @@ class SearchConfig:
             "maxDepth": int(self.max_depth),
             "internalTopA": int(self.internal_top_a),
             "internalTopB": int(self.internal_top_b),
+            "depth2TopA": int(self.depth2_top_a),
+            "depth2TopB": int(self.depth2_top_b),
             "cPuctRoot": float(self.c_puct_root),
             "cPuct": float(self.c_puct),
+            "fpuReduction": float(self.fpu_reduction),
+            "fpuDynamic": bool(self.fpu_dynamic),
+            "depthDiscount": float(self.depth_discount),
+            "piklLambda": float(self.pikl_lambda),
+            "depth1Equilibrium": bool(self.depth1_equilibrium),
+            "weightedWorldSched": bool(self.weighted_world_sched),
+            "beliefWeighting": bool(self.belief_weighting),
             "earlyStop": bool(self.early_stop),
             "timeBudgetMs": float(self.time_budget_ms),
             "meanRoll": bool(self.mean_roll),
@@ -181,6 +258,12 @@ class SearchConfig:
             "ply2Blend": float(self.ply2_blend),
             "simTrust": float(sim_trust),
         }
+        if self.pikl_opp_lambda is not None:
+            opts["piklOppLambda"] = float(self.pikl_opp_lambda)
+        if self.root_mean_roll is not None:
+            opts["rootMeanRoll"] = bool(self.root_mean_roll)
+        if self.opp_prior_temp is not None:
+            opts["oppPriorTemp"] = float(self.opp_prior_temp)
         if bp_opp_pool:
             opts["bpOppPool"] = [int(x) for x in bp_opp_pool]
         return opts
@@ -454,3 +537,388 @@ def run_single_search(
     stats["ipc_plus_sim_ms"] = round(ipc_ms, 2)
     res["stats"] = stats
     return res
+
+
+def solve_matrix_py(q_mat: list[list[float]], iterations: int = 800) -> tuple[list[float], list[float], float]:
+    """Zero-sum simultaneous-move Nash solver via Average Regret Matching (ports simulator/strategy.mjs)."""
+    n_a = len(q_mat)
+    n_b = len(q_mat[0]) if n_a > 0 else 0
+    if n_a == 0 or n_b == 0:
+        return [], [], 0.5
+    if n_a == 1 and n_b == 1:
+        return [1.0], [1.0], float(q_mat[0][0])
+
+    mat = np.asarray(q_mat, dtype=np.float64)
+    reg_a = np.zeros(n_a, dtype=np.float64)
+    reg_b = np.zeros(n_b, dtype=np.float64)
+    sum_a = np.zeros(n_a, dtype=np.float64)
+    sum_b = np.zeros(n_b, dtype=np.float64)
+    inv_a = 1.0 / n_a
+    inv_b = 1.0 / n_b
+
+    for _ in range(iterations):
+        pos_a = np.maximum(reg_a, 0.0)
+        sa = float(pos_a.sum())
+        pa = (pos_a / sa) if sa > 1e-12 else np.full(n_a, inv_a)
+        pos_b = np.maximum(reg_b, 0.0)
+        sb = float(pos_b.sum())
+        pb = (pos_b / sb) if sb > 1e-12 else np.full(n_b, inv_b)
+
+        ev_a = mat @ pb
+        v = float(pa @ ev_a)
+        reg_a += ev_a - v
+        ev_b = pa @ mat
+        reg_b += v - ev_b
+        sum_a += pa
+        sum_b += pb
+
+    sa_tot = float(sum_a.sum())
+    sb_tot = float(sum_b.sum())
+    avg_a = (sum_a / sa_tot) if sa_tot > 1e-12 else np.full(n_a, inv_a)
+    avg_b = (sum_b / sb_tot) if sb_tot > 1e-12 else np.full(n_b, inv_b)
+    val = float(avg_a @ mat @ avg_b)
+    return avg_a.tolist(), avg_b.tolist(), val
+
+
+def solve_pikl_matrix_py(
+    matrix: list[list[float]],
+    prior_a: list[float],
+    prior_b: list[float],
+    lambda_a: float = 0.06,
+    lambda_b: float = 0.06,
+    iterations: int = 200,
+) -> tuple[list[float], list[float], float]:
+    """Python equivalent of `simulator/strategy.mjs` `solvePiKLMatrix` for parallel root aggregation."""
+    mat = np.asarray(matrix, dtype=np.float64)
+    n_a, n_b = mat.shape
+    lam_a = max(1e-4, float(lambda_a))
+    lam_b = max(1e-4, float(lambda_b))
+    pa = np.maximum(1e-6, np.asarray(prior_a, dtype=np.float64))
+    pa /= pa.sum()
+    pb = np.maximum(1e-6, np.asarray(prior_b, dtype=np.float64))
+    pb /= pb.sum()
+    log_pa = np.log(pa)
+    log_pb = np.log(pb)
+    a = pa.copy()
+    b = pb.copy()
+    u_a = np.zeros(n_a, dtype=np.float64)
+    u_b = np.zeros(n_b, dtype=np.float64)
+    s_a = np.zeros(n_a, dtype=np.float64)
+    s_b = np.zeros(n_b, dtype=np.float64)
+    w_sum = 0.0
+    for t in range(1, max(8, int(iterations)) + 1):
+        u_a += mat @ b
+        u_b += (1.0 - mat).T @ a
+        w_sum += float(t)
+        s_a += float(t) * a
+        s_b += float(t) * b
+        la = (u_a + lam_a * t * log_pa) / (1.0 + lam_a * t)
+        la -= la.max()
+        ea = np.exp(np.clip(la, -40.0, 0.0))
+        a = ea / max(1e-12, float(ea.sum()))
+        lb = (u_b + lam_b * t * log_pb) / (1.0 + lam_b * t)
+        lb -= lb.max()
+        eb = np.exp(np.clip(lb, -40.0, 0.0))
+        b = eb / max(1e-12, float(eb.sum()))
+    avg_a = s_a / max(1e-12, w_sum)
+    avg_b = s_b / max(1e-12, w_sum)
+    val = float(avg_a @ mat @ avg_b)
+    return avg_a.tolist(), avg_b.tolist(), val
+
+
+def aggregate_parallel_mcts_results(
+    worker_results: list[dict[str, Any]],
+    *,
+    root_probs_self: list[float],
+    root_val: float,
+    search_cfg: SearchConfig,
+    sim_trust: float = 1.0,
+) -> dict[str, Any]:
+    """Aggregate root-parallelized MCTS worker outputs into one unified Nash-solved result."""
+    applied = [r for r in worker_results if r and r.get("applied")]
+    if not applied:
+        return {"applied": False, "skipped_reason": "all_workers_skipped"}
+    if len(applied) == 1:
+        res = dict(applied[0])
+        st = dict(res.get("stats") or {})
+        st["parallel_workers"] = 1
+        res["stats"] = st
+        return res
+
+    base_wp = max(0.0, min(1.0, (float(root_val) + 1.0) * 0.5))
+    num_actions = len(root_probs_self)
+    cand_a = [int(a) for a in (applied[0].get("cand_a") or [])]
+    n_a = len(cand_a)
+    if n_a == 0:
+        return dict(applied[0])
+
+    weights = [max(1.0, float((r.get("stats") or {}).get("worlds", 1))) for r in applied]
+    w_sum = sum(weights)
+    norm_w = [w / w_sum for w in weights]
+
+    # Check if all workers share the exact same root (cand_a, cand_b) matrix for joint-Nash aggregation
+    cand_b0 = [int(b) for b in (applied[0].get("cand_b") or [])]
+    n_b0 = len(cand_b0)
+    can_joint_matrix = (
+        n_b0 > 1
+        and all(
+            not (r.get("stats") or {}).get("root_foe_forced_switch")
+            and [int(a) for a in (r.get("cand_a") or [])] == cand_a
+            and [int(b) for b in (r.get("cand_b") or [])] == cand_b0
+            and isinstance(r.get("q_matrix"), list)
+            and len(r["q_matrix"]) == n_a
+            and all(isinstance(row, list) and len(row) == n_b0 for row in r["q_matrix"])
+            for r in applied
+        )
+    )
+
+    q_by_action: dict[int, float] = {}
+    q_mat_agg: list[list[float]] = []
+    opp_weights: list[float] = [1.0]
+    nash_val = base_wp
+
+    if can_joint_matrix:
+        q_mat_agg = [
+            [
+                sum(float(r["q_matrix"][i][j]) * nw for r, nw in zip(applied, norm_w))
+                for j in range(n_b0)
+            ]
+            for i in range(n_a)
+        ]
+        avg_opp_w = [
+            sum(float((r.get("opp_weights") or [1.0 / n_b0] * n_b0)[j]) * nw for r, nw in zip(applied, norm_w))
+            for j in range(n_b0)
+        ]
+        s_ow = sum(avg_opp_w) or 1.0
+        avg_opp_w = [x / s_ow for x in avg_opp_w]
+        if float(search_cfg.pikl_lambda) > 0.0:
+            pt_a = max(0.1, float(search_cfg.prior_temp))
+            p_self_sub = [
+                (max(0.0, float(root_probs_self[a])) ** (1.0 / pt_a)) if a < num_actions else 1e-4
+                for a in cand_a
+            ]
+            s_ps = sum(p_self_sub) or 1.0
+            p_self_norm = [x / s_ps for x in p_self_sub]
+            lam_b = float(search_cfg.pikl_opp_lambda) if search_cfg.pikl_opp_lambda is not None else float(search_cfg.pikl_lambda)
+            _sol_a, sol_b, nash_val = solve_pikl_matrix_py(
+                q_mat_agg, p_self_norm, avg_opp_w, float(search_cfg.pikl_lambda), lam_b, 200
+            )
+            opp_weights = sol_b
+        else:
+            _sol_a, sol_b, nash_val = solve_matrix_py(q_mat_agg, 800)
+            nw_mix = max(0.0, min(1.0, float(search_cfg.nash_weight)))
+            opp_weights = [nw_mix * sol_b[j] + (1.0 - nw_mix) * avg_opp_w[j] for j in range(n_b0)]
+        rw = max(0.0, min(0.8, float(search_cfg.risk_weight)))
+        for i, a in enumerate(cand_a):
+            ev = sum(q_mat_agg[i][j] * opp_weights[j] for j in range(n_b0))
+            plausible = [q_mat_agg[i][j] for j in range(n_b0) if opp_weights[j] >= 0.12]
+            worst = min(plausible) if plausible else min(q_mat_agg[i])
+            q_by_action[a] = (1.0 - rw) * ev + rw * worst
+    else:
+        for a in cand_a:
+            key = str(a)
+            q_by_action[a] = sum(float((r.get("q_values") or {}).get(key, base_wp)) * nw for r, nw in zip(applied, norm_w))
+        nash_val = sum(float(r.get("nash_win_prob", base_wp)) * nw for r, nw in zip(applied, norm_w))
+        q_mat_agg = applied[0].get("q_matrix") or []
+        opp_weights = applied[0].get("opp_weights") or [1.0]
+
+    # Exact online_mcts.mjs finalization (KL-regularized softmax over aggregated Q)
+    eff_temp = max(0.01, float(search_cfg.temp)) / max(0.15, float(sim_trust))
+    eff_prior_w = float(search_cfg.prior_weight) + (1.0 - float(sim_trust)) * 1.2
+    prior_floor = 0.02 if sim_trust >= 0.9 else 1e-4
+
+    # Soften root_probs_self identically to online_mcts.mjs `softenProbs`
+    pt = max(0.1, float(search_cfg.prior_temp))
+    if abs(pt - 1.0) > 1e-6:
+        inv_pt = 1.0 / pt
+        soft = [0.0] * num_actions
+        s_sum = 0.0
+        for a in range(num_actions):
+            p = max(0.0, float(root_probs_self[a]))
+            v = (p ** inv_pt) if p > 0.0 else 0.0
+            soft[a] = v
+            s_sum += v
+        prior_src = [v / s_sum for v in soft] if s_sum > 1e-12 else list(root_probs_self)
+    else:
+        prior_src = list(root_probs_self)
+
+    raw_scores = [
+        (q_by_action[a] / eff_temp) + eff_prior_w * math.log(max(prior_floor, float(prior_src[a]) if a < num_actions else prior_floor))
+        for a in cand_a
+    ]
+    max_s = max(raw_scores)
+    exps = [math.exp(max(-40.0, min(0.0, s - max_s))) for s in raw_scores]
+    sum_e = sum(exps) or 1.0
+    cand_probs = [e / sum_e for e in exps]
+
+    full_probs = [0.0] * num_actions
+    for i, a in enumerate(cand_a):
+        if 0 <= a < num_actions:
+            full_probs[a] = cand_probs[i]
+
+    best_idx = max(range(n_a), key=lambda i: cand_probs[i])
+    chosen_action = cand_a[best_idx]
+    raw_top1 = int(applied[0].get("raw_top1", cand_a[0]))
+    best_q = q_by_action[chosen_action]
+    blended_wp = max(0.0, min(1.0, (1.0 - 0.70 * sim_trust) * base_wp + (0.70 * sim_trust) * best_q))
+
+    # Merge root visits & aggregate worker stats
+    visits_map: dict[str, int] = {}
+    for a in cand_a:
+        k = str(a)
+        visits_map[k] = sum(int((r.get("root_visits") or {}).get(k, 0)) for r in applied)
+
+    # Pick principal variation from the worker that visited chosen_action the most
+    best_pv_worker = max(applied, key=lambda r: int((r.get("root_visits") or {}).get(str(chosen_action), 0)))
+    pv = best_pv_worker.get("principal_variation") or []
+
+    agg_stats = {
+        "mode": "mcts",
+        "preset": search_cfg.resolved_preset,
+        "parallel_workers": len(applied),
+        "depth": int(search_cfg.max_depth),
+        "worlds": sum(int((r.get("stats") or {}).get("worlds", 0)) for r in applied),
+        "simulations": sum(int((r.get("stats") or {}).get("simulations", 0)) for r in applied),
+        "deep_simulations": sum(int((r.get("stats") or {}).get("deep_simulations", 0)) for r in applied),
+        "waves": max(int((r.get("stats") or {}).get("waves", 0)) for r in applied),
+        "tree_nodes": sum(int((r.get("stats") or {}).get("tree_nodes", 0)) for r in applied),
+        "max_depth_reached": max(int((r.get("stats") or {}).get("max_depth_reached", 0)) for r in applied),
+        "sim_steps": sum(int((r.get("stats") or {}).get("sim_steps", 0)) for r in applied),
+        "nn_states": sum(int((r.get("stats") or {}).get("nn_states", 0)) for r in applied),
+        "sim_trust": float(sim_trust),
+        "early_stopped": all(bool((r.get("stats") or {}).get("early_stopped", False)) for r in applied),
+    }
+
+    return {
+        "applied": True,
+        "action": chosen_action,
+        "probs": full_probs,
+        "win_prob": blended_wp,
+        "raw_win_prob": base_wp,
+        "search_win_prob": best_q,
+        "nash_win_prob": nash_val,
+        "raw_top1": raw_top1,
+        "changed_top1": chosen_action != raw_top1,
+        "cand_a": cand_a,
+        "cand_b": cand_b0,
+        "q_values": {str(a): round(q_by_action[a], 4) for a in cand_a},
+        "q_matrix": [[round(v, 4) for v in row] for row in q_mat_agg],
+        "opp_weights": [round(v, 4) for v in opp_weights],
+        "root_visits": visits_map,
+        "principal_variation": pv,
+        "stats": agg_stats,
+    }
+
+
+def run_parallel_search(
+    worker_starts: list[Callable[[], dict[str, Any]]],
+    worker_steps: list[Callable[[int, list[list[float]], list[float]], dict[str, Any]]],
+    worker_cancels: list[Callable[[int], None]],
+    eval_fn: Callable[[ObsBatch | list[dict[str, Any]]], tuple[list[list[float]], list[float]]],
+    *,
+    root_probs_self: list[float],
+    root_val: float,
+    search_cfg: SearchConfig,
+    sim_trust: float = 1.0,
+    pool: ThreadPoolExecutor | None = None,
+    time_budget_ms: float | None = None,
+) -> dict[str, Any]:
+    """Drive P parallel Node MCTS workers in lockstep with a single fused NN batch per wave."""
+    p_cnt = len(worker_starts)
+    if p_cnt == 0:
+        return {"applied": False, "skipped_reason": "no_workers"}
+
+    t_total0 = time.perf_counter()
+    nn_ms = 0.0
+    ipc_ms = 0.0
+    own_pool = pool is None
+    ex = pool if pool is not None else ThreadPoolExecutor(max_workers=p_cnt)
+
+    try:
+        t0 = time.perf_counter()
+        init_resps = list(ex.map(lambda fn: fn(), worker_starts))
+        ipc_ms += (time.perf_counter() - t0) * 1000.0
+
+        finished: list[dict[str, Any]] = []
+        pending: dict[int, dict[str, Any]] = {}
+        for idx, resp in enumerate(init_resps):
+            if resp.get("done"):
+                finished.append(dict(resp.get("result") or {}))
+            else:
+                pending[idx] = resp
+
+        hard_limit_ms = (time_budget_ms * 1.15 + 250.0) if time_budget_ms is not None else None
+
+        while pending:
+            if hard_limit_ms is not None and (time.perf_counter() - t_total0) * 1000.0 > hard_limit_ms:
+                for idx, resp in pending.items():
+                    sid = resp.get("session_id")
+                    if sid is not None:
+                        try:
+                            worker_cancels[idx](int(sid))
+                        except Exception:
+                            pass
+                break
+
+            active_ids = list(pending.keys())
+            slices: dict[int, tuple[int, int]] = {}
+            first_obs = pending[active_ids[0]].get("obs")
+
+            t_nn0 = time.perf_counter()
+            if isinstance(first_obs, ObsBatch):
+                parts: list[ObsBatch] = []
+                cur = 0
+                for idx in active_ids:
+                    ob = pending[idx].get("obs")
+                    cnt = int(ob.need_action.shape[0]) if isinstance(ob, ObsBatch) else 0
+                    if cnt > 0:
+                        parts.append(ob)
+                    slices[idx] = (cur, cur + cnt)
+                    cur += cnt
+                if parts:
+                    probs_all, vals_all = eval_fn(ObsBatch.concat(parts))
+                else:
+                    probs_all, vals_all = [], []
+            else:
+                flat_obs: list[dict[str, Any]] = []
+                for idx in active_ids:
+                    ob = pending[idx].get("obs") or []
+                    st = len(flat_obs)
+                    flat_obs.extend(ob)
+                    slices[idx] = (st, len(flat_obs))
+                probs_all, vals_all = eval_fn(flat_obs)
+            nn_ms += (time.perf_counter() - t_nn0) * 1000.0
+
+            def _do_step(idx: int) -> tuple[int, dict[str, Any]]:
+                st, en = slices[idx]
+                sid = int(pending[idx]["session_id"])
+                return idx, worker_steps[idx](sid, probs_all[st:en], vals_all[st:en])
+
+            t_ipc0 = time.perf_counter()
+            step_outs = list(ex.map(_do_step, active_ids))
+            ipc_ms += (time.perf_counter() - t_ipc0) * 1000.0
+
+            next_pending: dict[int, dict[str, Any]] = {}
+            for idx, resp in step_outs:
+                if resp.get("done"):
+                    finished.append(dict(resp.get("result") or {}))
+                else:
+                    next_pending[idx] = resp
+            pending = next_pending
+
+        agg = aggregate_parallel_mcts_results(
+            finished,
+            root_probs_self=root_probs_self,
+            root_val=root_val,
+            search_cfg=search_cfg,
+            sim_trust=sim_trust,
+        )
+        stats = dict(agg.get("stats") or {})
+        stats["total_ms"] = round((time.perf_counter() - t_total0) * 1000.0, 2)
+        stats["nn_ms"] = round(nn_ms, 2)
+        stats["ipc_plus_sim_ms"] = round(ipc_ms, 2)
+        agg["stats"] = stats
+        return agg
+    finally:
+        if own_pool:
+            ex.shutdown(wait=False)

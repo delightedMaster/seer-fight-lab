@@ -25,6 +25,8 @@ import sys
 import time
 from typing import Any
 
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
 import numpy as np
 import torch
 
@@ -34,6 +36,7 @@ if str(RL_DIR) not in sys.path:
 
 from collect_dagger_data import _append_step, _extract_root_q_array, _load_compat_student, _save_npz_atomic
 from env import ObsBatch, SeerVecEnv
+from model import can_torch_compile
 from search_engine import SearchConfig, evaluate_obs_with_model
 
 
@@ -292,11 +295,18 @@ def main() -> None:
     )
     p.add_argument("--num-worlds", type=int, default=None, help="Optional override for determinized FOW worlds")
     p.add_argument("--simulations", type=int, default=None, help="Optional override for MCTS simulations")
+    p.add_argument("--max-depth", type=int, default=None, help="Optional override for MCTS max depth")
     p.add_argument("--prior-temp", type=float, default=None, help="Optional MCTS prior softening temperature (e.g. 2.0)")
     p.add_argument("--prior-weight", type=float, default=None, help="Optional MCTS prior weight override")
     p.add_argument("--c-puct-root", type=float, default=None, help="Optional MCTS root c_puct override")
     p.add_argument("--label-temp", type=float, default=0.0, help="Decoupled training label temperature (>0, e.g. 0.05)")
     p.add_argument("--label-prior-weight", type=float, default=0.0, help="Prior log-prob anchor weight inside label_probs (e.g. 0.12 prevents near-tie FOW noise flips)")
+    # V8 KataGo Playout Cap Randomization (PCR): full search on pcr_full_prob of symmetric SP turns (policy_weight=1.0),
+    # fast search on remaining SP turns (policy_weight=0.0, value_weight=1.0) for 3-4x more diverse symmetric value games.
+    p.add_argument("--pcr-full-prob", type=float, default=1.0, help="KataGo PCR full-search probability on SP turns (1.0=off; V8=0.25)")
+    p.add_argument("--pcr-fast-sims", type=int, default=48, help="Fast-turn MCTS simulations under PCR")
+    p.add_argument("--pcr-fast-worlds", type=int, default=2, help="Fast-turn FOW worlds under PCR")
+    p.add_argument("--pcr-fast-depth", type=int, default=4, help="Fast-turn MCTS max depth under PCR")
     p.add_argument("--target-samples", type=int, default=50000, help="Target MCTS-labeled decision samples")
     p.add_argument("--save-every", type=int, default=10000, help="Periodic atomic save interval")
     p.add_argument("--workers", type=int, default=32)
@@ -317,6 +327,7 @@ def main() -> None:
     p.add_argument("--explore-temp", type=float, default=1.0, help="Sampling temperature during opening explore turns")
     p.add_argument("--sample-prob", type=float, default=0.10, help="Post-opening stochastic sampling prob from search_probs")
     p.add_argument("--nn-batch-size", type=int, default=1024, help="GPU chunk batch size for MCTS leaf eval")
+    p.add_argument("--no-compile", action="store_true", help="Disable CUDA torch.compile (Triton/Inductor) fusion")
     p.add_argument("--seed", type=int, default=20261212)
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--out", type=str, required=True, help="Output .npz path compatible with train_bc.py")
@@ -335,6 +346,8 @@ def main() -> None:
     )
     if args.simulations is not None and args.simulations > 0:
         search_cfg.simulations = int(args.simulations)
+    if args.max_depth is not None and args.max_depth > 0:
+        search_cfg.max_depth = int(args.max_depth)
     if args.prior_temp is not None and args.prior_temp > 0:
         search_cfg.prior_temp = float(args.prior_temp)
     if args.prior_weight is not None and args.prior_weight >= 0:
@@ -347,6 +360,15 @@ def main() -> None:
         search_cfg.label_prior_weight = float(args.label_prior_weight)
     search_cfg.strict_live_fow = True
     js_opts = search_cfg.to_js_options(sim_trust=1.0)
+    pcr_full_prob = float(np.clip(args.pcr_full_prob, 0.01, 1.0))
+    use_pcr = pcr_full_prob < 0.9999
+    fast_js_opts: dict[str, Any] | None = None
+    if use_pcr:
+        fast_js_opts = dict(js_opts)
+        fast_js_opts["simulations"] = max(16, int(args.pcr_fast_sims))
+        fast_js_opts["numWorlds"] = max(1, min(int(js_opts["numWorlds"]), int(args.pcr_fast_worlds)))
+        fast_js_opts["maxDepth"] = max(2, min(int(js_opts["maxDepth"]), int(args.pcr_fast_depth)))
+        fast_js_opts["waveSize"] = min(int(js_opts["waveSize"]), max(8, fast_js_opts["simulations"] // 2))
 
     rng = np.random.default_rng(args.seed)
     profile_arg = (
@@ -404,7 +426,13 @@ def main() -> None:
         print(
             f"[flywheel] PID={os.getpid()} | ckpt={args.ckpt} on {device} (bf16={use_bf16}) | "
             f"preset={search_cfg.resolved_preset} (mode={search_cfg.mode}, W={search_cfg.num_worlds}, "
-            f"sims={search_cfg.simulations}, depth={search_cfg.max_depth}, strict_live_fow=True)\n"
+            f"sims={search_cfg.simulations}, depth={search_cfg.max_depth}, strict_live_fow=True"
+            + (
+                f", PCR={pcr_full_prob:.2f} fast={fast_js_opts['simulations']}s/W{fast_js_opts['numWorlds']}/d{fast_js_opts['maxDepth']}"
+                if use_pcr and fast_js_opts is not None
+                else ""
+            )
+            + ")\n"
             f"[flywheel] envs={B} ({args.workers}w x {args.envs_per_worker}e, striped=True) | "
             f"mix: {n_sp} MCTS-vs-MCTS (2x), {n_pure} MCTS-vs-PureNN, {n_bot} MCTS-vs-Bots | "
             f"pool={args.pool_mode} (core={len(env.core_indices)}, spar={len(env.sparring_indices)}, "
@@ -426,6 +454,8 @@ def main() -> None:
         games_sp = games_pure = games_bot = 0
         total_searched = 0
         total_changed = 0
+        pcr_full_samples = 0
+        pcr_fast_samples = 0
         total_nn_states_acc = 0
         total_nn_ms_acc = 0.0
         next_save_at = args.save_every
@@ -440,11 +470,18 @@ def main() -> None:
                 "search_mode": search_cfg.mode,
                 "search_worlds": search_cfg.num_worlds,
                 "search_simulations": search_cfg.simulations,
+                "search_max_depth": search_cfg.max_depth,
                 "prior_temp": float(search_cfg.prior_temp),
                 "prior_weight": float(search_cfg.prior_weight),
                 "c_puct_root": float(search_cfg.c_puct_root),
                 "label_temp": float(search_cfg.label_temp),
                 "label_prior_weight": float(search_cfg.label_prior_weight),
+                "pcr_full_prob": pcr_full_prob,
+                "pcr_fast_sims": int(fast_js_opts["simulations"]) if fast_js_opts else None,
+                "pcr_fast_worlds": int(fast_js_opts["numWorlds"]) if fast_js_opts else None,
+                "pcr_fast_depth": int(fast_js_opts["maxDepth"]) if fast_js_opts else None,
+                "pcr_full_samples": pcr_full_samples,
+                "pcr_fast_samples": pcr_fast_samples,
                 "strict_live_fow": True,
                 "team_size": args.team_size,
                 "rule_mode": args.rule_mode,
@@ -469,6 +506,10 @@ def main() -> None:
             }
 
         nn_batch_sz = args.nn_batch_size if device.type == "cuda" else 64
+        if (not args.no_compile) and can_torch_compile(device):
+            root_bs = B + len(nn1_indices)
+            if model.enable_compile(mode="default", static_batch_sizes={nn_batch_sz, root_bs}):
+                print(f"[flywheel] torch.compile enabled (static B={sorted({nn_batch_sz, root_bs})})", flush=True)
 
         while len(collected) < args.target_samples:
             # 1. Single fused root policy/value forward pass for Side 0 (all envs) + Side 1 (striped SP + pure-NN envs)
@@ -498,13 +539,22 @@ def main() -> None:
                     v1_np = np.empty(0, dtype=np.float32)
 
             # 2. Build unified non-omniscient search requests across Side 0 (all envs) & Side 1 (striped self-play envs)
-            reqs: list[tuple[int, int, np.ndarray, float]] = []
+            # Under KataGo PCR (`use_pcr`), roll full vs fast search symmetrically per SP env turn:
+            #   - Full turns: `policy_weight=1.0`, full `js_opts`
+            #   - Fast turns: `policy_weight=0.0`, `fast_js_opts` (trains value/WDL/margin/MLH symmetrically at 3-4x game throughput)
+            # Non-SP envs (vs PureNN/Bots) always run full search because their value_weight is already 0.0.
+            reqs: list[tuple[Any, ...]] = []
+            turn_is_full = np.ones(B, dtype=np.bool_)
+            if use_pcr and fast_js_opts is not None:
+                pcr_rolls = rng.random(B) < pcr_full_prob
+                turn_is_full = (~sp_mask) | pcr_rolls
             for k in range(B):
+                req_opts = js_opts if turn_is_full[k] else (fast_js_opts or js_opts)
                 if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
-                    reqs.append((k, 0, p0_np[k], float(v0_np[k])))
+                    reqs.append((k, 0, p0_np[k], float(v0_np[k]), req_opts))
                 if sp_mask[k] and bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
                     p1_idx = int(nn1_pos_map[k])
-                    reqs.append((k, 1, p1_np[p1_idx], float(v1_np[p1_idx])))
+                    reqs.append((k, 1, p1_np[p1_idx], float(v1_np[p1_idx]), req_opts))
 
             sr_map, n_states, nn_ms = _run_dual_side_search_batch(
                 env, model, device, reqs, js_opts, max_batch_size=nn_batch_sz, use_bf16=use_bf16
@@ -521,9 +571,14 @@ def main() -> None:
             for k in range(B):
                 in_explore = (ep_turn[k] < args.explore_turns)
                 is_sp = bool(sp_mask[k])
+                pw_k = 1.0 if bool(turn_is_full[k]) else 0.0
                 r0 = sr_map.get((k, 0))
                 if r0 is not None:
                     total_searched += 1
+                    if pw_k > 0.0:
+                        pcr_full_samples += 1
+                    else:
+                        pcr_fast_samples += 1
                     if r0.get("changed_top1"):
                         total_changed += 1
                     probs0 = np.asarray(r0["probs"], dtype=np.float32)
@@ -535,6 +590,7 @@ def main() -> None:
                     vw0 = 1.0 if is_sp else 0.0
                     _append_step(
                         ep_buf0[k], obs0, k, label_probs0, val0, value_weight=vw0,
+                        policy_weight=pw_k, step_turn=int(ep_turn[k]),
                         raw_probs=p0_np[k], root_q=_extract_root_q_array(r0, len(label_probs0)),
                     )
 
@@ -549,6 +605,10 @@ def main() -> None:
                     r1 = sr_map.get((k, 1))
                     if r1 is not None:
                         total_searched += 1
+                        if pw_k > 0.0:
+                            pcr_full_samples += 1
+                        else:
+                            pcr_fast_samples += 1
                         if r1.get("changed_top1"):
                             total_changed += 1
                         probs1 = np.asarray(r1["probs"], dtype=np.float32)
@@ -558,6 +618,7 @@ def main() -> None:
                         p1_idx = int(nn1_pos_map[k])
                         _append_step(
                             ep_buf1[k], obs1, k, label_probs1, val1, value_weight=1.0,
+                            policy_weight=pw_k, step_turn=int(ep_turn[k]),
                             raw_probs=p1_np[p1_idx], root_q=_extract_root_q_array(r1, len(label_probs1)),
                         )
 
@@ -572,6 +633,10 @@ def main() -> None:
                     if rng.random() < 0.15 and bool(obs1.need_action[k]):
                         p1_idx = int(nn1_pos_map[k])
                         act1_mixed[k] = _sample_action_from_probs(p1_np[p1_idx], obs1.mask[k], rng, temp=1.0)
+
+            # Snapshot pre-step alive/HP ratios before auto_reset overwrites obs0 on terminal steps
+            # global_feat[7]=selfAlive/K, [8]=foeAlive/K, [9]=selfHpSum/K, [10]=foeHpSum/K
+            pre_g0_margin = obs0.global_feat[:, 7:11].copy()
 
             # 4. Step all envs cleanly using reusable 2-slot output buffer ring
             step_buf_slot ^= 1
@@ -590,15 +655,25 @@ def main() -> None:
                 if dones[k]:
                     finished_games += 1
                     oc = outcomes[k]
+                    a_alive, b_alive, a_hp, b_hp = (
+                        float(pre_g0_margin[k, 0]),
+                        float(pre_g0_margin[k, 1]),
+                        float(pre_g0_margin[k, 2]),
+                        float(pre_g0_margin[k, 3]),
+                    )
                     if oc == "A":
                         z0 = 1.0
                         wins_a += 1
+                        margin_a = float(np.clip(0.6 * a_alive + 0.4 * a_hp, 0.05, 1.0))
                     elif oc == "B":
                         z0 = -1.0
                         losses_a += 1
+                        margin_a = -float(np.clip(0.6 * b_alive + 0.4 * b_hp, 0.05, 1.0))
                     else:
                         z0 = 0.0
                         draws += 1
+                        margin_a = float(np.clip(0.6 * (a_alive - b_alive) + 0.4 * (a_hp - b_hp), -1.0, 1.0))
+                    total_ep_turns = max(1, int(ep_turn[k]))
 
                     if sp_mask[k]:
                         games_sp += 1
@@ -614,15 +689,21 @@ def main() -> None:
                             wins_bot += 1
 
                     for item in ep_buf0[k]:
+                        st = int(item.pop("_step_turn", 0))
                         item["outcome_value"] = z0
                         item["episode_id"] = finished_games
+                        item["alive_margin"] = margin_a
+                        item["moves_left"] = float(np.clip((total_ep_turns - st) / 50.0, 0.0, 1.0))
                         collected.append(item)
                     ep_buf0[k].clear()
 
                     if sp_mask[k]:
                         for item in ep_buf1[k]:
+                            st = int(item.pop("_step_turn", 0))
                             item["outcome_value"] = -z0
                             item["episode_id"] = finished_games
+                            item["alive_margin"] = -margin_a
+                            item["moves_left"] = float(np.clip((total_ep_turns - st) / 50.0, 0.0, 1.0))
                             collected.append(item)
                         ep_buf1[k].clear()
 
@@ -637,10 +718,15 @@ def main() -> None:
                 chg_pct = total_changed / max(1, total_searched) * 100.0
                 pure_wr = (wins_pure / games_pure * 100.0) if games_pure > 0 else 0.0
                 bot_wr = (wins_bot / games_bot * 100.0) if games_bot > 0 else 0.0
+                pcr_str = (
+                    f" | pcrFull={pcr_full_samples}/{pcr_full_samples + pcr_fast_samples}"
+                    if use_pcr
+                    else ""
+                )
                 print(
                     f"[flywheel] samples={len(collected):6d}/{args.target_samples} (+{buf_cnt:4d} buf, {sps:5.1f} s/s, ETA={eta_str}) | "
                     f"games={finished_games:4d} (vsPure={pure_wr:4.1f}%/{games_pure}g, vsBot={bot_wr:4.1f}%/{games_bot}g) | "
-                    f"chgTop1={chg_pct:4.1f}% | nn={total_nn_states_acc/1e3:.0f}k ({total_nn_ms_acc/1e3:.1f}s) | "
+                    f"chgTop1={chg_pct:4.1f}%{pcr_str} | nn={total_nn_states_acc/1e3:.0f}k ({total_nn_ms_acc/1e3:.1f}s) | "
                     f"elapsed={dt:5.1f}s",
                     flush=True,
                 )

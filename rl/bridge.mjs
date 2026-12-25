@@ -804,9 +804,10 @@ function packObsListBinary(obsList) {
 
 function sendSearchOut(sid, out, req) {
   if (BINARY_MODE && req.binary_obs !== false && !out.done) {
+    const extraHdr = out.oracleIndices && out.oracleIndices.length ? {oracle_indices: out.oracleIndices} : {};
     if (out.obsBin && out.obsCount > 0) {
       sendResponse(
-        {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obsCount},
+        {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obsCount, ...extraHdr},
         out.obsBin,
       );
       return;
@@ -814,7 +815,7 @@ function sendSearchOut(sid, out, req) {
     if (Array.isArray(out.obs) && out.obs.length > 0) {
       const binBuf = packObsListBinary(out.obs);
       sendResponse(
-        {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obs.length},
+        {ok: true, session_id: sid, done: false, stage: out.stage, obs_bin: true, obs_n: out.obs.length, ...extraHdr},
         binBuf,
       );
       return;

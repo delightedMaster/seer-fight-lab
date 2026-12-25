@@ -1,0 +1,229 @@
+"""Mirrored 6v6 Live-FOW A/B Benchmark for V8 Search Upgrades (`rl/benchmark_v8_search.py`).
+
+Supports multi-machine sharding via `--seed` and `--games` (e.g. run 64g with `--seed 20261299`
+on machine A and 64g with `--seed 20261399` on machine B, then sum W/D/L cleanly).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+RL_DIR = Path(__file__).resolve().parent
+if str(RL_DIR) not in sys.path:
+    sys.path.insert(0, str(RL_DIR))
+
+import numpy as np
+import torch
+
+from benchmark_4way import load_compat_model, make_mirrored_teams
+from collect_alpha_flywheel import _run_dual_side_search_batch
+from env import ObsBatch, SeerVecEnv
+from search_engine import SearchConfig
+
+
+def elo_diff(score: float) -> float:
+    s = min(0.999, max(0.001, score))
+    return -400.0 * math.log10(1.0 / s - 1.0)
+
+
+def build_cfg(preset: str, worlds: int, sims: int, depth: int) -> SearchConfig:
+    if preset == "v7_base":
+        return SearchConfig(
+            mode="mcts", preset_name=f"v7_base_W{worlds}_s{sims}_d{depth}",
+            num_worlds=worlds, top_a=6 if worlds <= 6 else 7, top_b=5 if worlds <= 6 else 6,
+            simulations=sims, wave_size=24 if sims <= 1000 else 32, max_depth=depth,
+            internal_top_a=3, internal_top_b=3,
+            depth2_top_a=2, depth2_top_b=2,
+            c_puct_root=0.65, c_puct=0.85,
+            fpu_reduction=0.04, fpu_dynamic=False,
+            depth_discount=1.0,
+            pikl_lambda=0.0, depth1_equilibrium=False,
+            weighted_world_sched=False, belief_weighting=False,
+            early_stop=True, mean_roll=True,
+            prior_weight=0.22, prior_temp=2.0, temp=0.06,
+            nash_weight=0.65, risk_weight=0.15,
+            time_budget_ms=60000.0,
+        )
+    if preset == "v8_clean":
+        c = build_cfg("v7_base", worlds, sims, depth)
+        c.preset_name = f"v8_clean_W{worlds}_s{sims}_d{depth}"
+        c.pikl_lambda = 0.03
+        c.pikl_opp_lambda = 0.025
+        c.depth1_equilibrium = True
+        c.weighted_world_sched = True
+        c.belief_weighting = True
+        return c
+    cfg = SearchConfig.from_preset(preset, num_worlds=worlds, time_budget_ms=60000.0)
+    cfg.simulations = sims
+    cfg.max_depth = depth
+    return cfg
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Mirrored 6v6 Live-FOW V8 vs V7 search A/B benchmark")
+    p.add_argument("--ckpt", type=str, default="rl/checkpoints_v7_flywheel/sports_r7_kl/flywheel_r7_kl_sports_bc_6v6.pt")
+    p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--preset-a", type=str, default="v8_clean")
+    p.add_argument("--preset-b", type=str, default="v7_base")
+    p.add_argument("--worlds-a", type=int, default=6)
+    p.add_argument("--worlds-b", type=int, default=6)
+    p.add_argument("--sims-a", type=int, default=600)
+    p.add_argument("--sims-b", type=int, default=600)
+    p.add_argument("--depth-a", type=int, default=6)
+    p.add_argument("--depth-b", type=int, default=6)
+    p.add_argument("--games", type=int, default=64)
+    p.add_argument("--seed", type=int, default=20261299)
+    p.add_argument("--workers", type=int, default=16)
+    p.add_argument("--envs-per-worker", type=int, default=2)
+    p.add_argument("--cpu", action="store_true")
+    p.add_argument("--out", type=str, default="")
+    args = p.parse_args()
+
+    device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
+    use_bf16 = (device.type == "cuda") and bool(getattr(torch.cuda, "is_bf16_supported", lambda: False)())
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+    cfg_a = build_cfg(args.preset_a, args.worlds_a, args.sims_a, args.depth_a)
+    cfg_b = build_cfg(args.preset_b, args.worlds_b, args.sims_b, args.depth_b)
+    opts_a = cfg_a.to_js_options(sim_trust=1.0)
+    opts_b = cfg_b.to_js_options(sim_trust=1.0)
+
+    print(
+        f"[v8-bench] {cfg_a.preset_name} vs {cfg_b.preset_name} | games={args.games} seed={args.seed} | "
+        f"workers={args.workers}x{args.envs_per_worker} device={device}(bf16={use_bf16})",
+        flush=True,
+    )
+
+    with SeerVecEnv(
+        num_workers=args.workers,
+        envs_per_worker=args.envs_per_worker,
+        team_size=6,
+        rule_mode=args.rule_mode,
+        build_mode="resist_only",
+        obs_mode="live",
+        pool_mode="core_vs_sparring",
+        sparring_rate=0.0,
+        binary=True,
+    ) as env:
+        model, _ = load_compat_model(Path(args.ckpt), env.dims, device, env_info=env.info)
+        core_idx = env.core_indices or list(range(len(env.roster)))
+        teams, seeds = make_mirrored_teams(
+            env.roster, num_games=args.games, rule_mode=args.rule_mode, seed=args.seed, allowed_indices=core_idx
+        )
+        B = env.num_envs
+        w = d = l = 0
+        sims_a_rec: list[int] = []
+        sims_b_rec: list[int] = []
+        maxd_a_rec: list[int] = []
+        maxd_b_rec: list[int] = []
+        t0 = time.perf_counter()
+
+        with torch.no_grad():
+            for start_g in range(0, args.games, B):
+                batch_n = min(B, args.games - start_g)
+                batch_teams = [teams[start_g + (i % batch_n)] for i in range(B)]
+                batch_seeds = [seeds[start_g + (i % batch_n)] for i in range(B)]
+                obs0, obs1 = env.reset(teams=batch_teams, seeds=batch_seeds)
+                active = np.zeros(B, dtype=np.bool_)
+                active[:batch_n] = True
+
+                while bool(active.any()):
+                    act_ids = np.flatnonzero(active)
+                    root_obs = ObsBatch.concat([obs0.select(act_ids), obs1.select(act_ids)])
+                    a_t, _, v_t, p_t = model.act(root_obs, device, deterministic=True, use_amp=use_bf16)
+                    assert p_t is not None
+                    n_act = len(act_ids)
+                    a_np = a_t.cpu().numpy()
+                    p_np = p_t.float().cpu().numpy()
+                    v_np = v_t.float().cpu().numpy()
+
+                    act0 = np.zeros(B, dtype=np.int64)
+                    act1 = np.zeros(B, dtype=np.int64)
+                    reqs: list[tuple[Any, ...]] = []
+                    for pos, k in enumerate(act_ids):
+                        act0[k] = int(a_np[pos])
+                        act1[k] = int(a_np[n_act + pos])
+                        if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
+                            reqs.append((int(k), 0, p_np[pos], float(v_np[pos]), opts_a))
+                        if bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
+                            reqs.append((int(k), 1, p_np[n_act + pos], float(v_np[n_act + pos]), opts_b))
+
+                    if reqs:
+                        sr_map, _, _ = _run_dual_side_search_batch(
+                            env, model, device, reqs, max_batch_size=1024, use_bf16=use_bf16
+                        )
+                        for k in act_ids:
+                            r0 = sr_map.get((int(k), 0))
+                            if r0 is not None:
+                                act0[k] = int(r0["action"])
+                                st = r0.get("stats") or {}
+                                sims_a_rec.append(int(st.get("simulations", 0)))
+                                maxd_a_rec.append(int(st.get("max_depth_reached", 0)))
+                            r1 = sr_map.get((int(k), 1))
+                            if r1 is not None:
+                                act1[k] = int(r1["action"])
+                                st = r1.get("stats") or {}
+                                sims_b_rec.append(int(st.get("simulations", 0)))
+                                maxd_b_rec.append(int(st.get("max_depth_reached", 0)))
+
+                    obs0, obs1, _, _, dones, outcomes = env.step(
+                        actions0=act0, actions1=act1, shaping=0.0, auto_reset=False
+                    )
+                    for k in act_ids:
+                        if dones[k]:
+                            active[k] = False
+                            oc = outcomes[k]
+                            if oc == "A":
+                                w += 1
+                            elif oc == "B":
+                                l += 1
+                            else:
+                                d += 1
+
+                done_g = w + d + l
+                sc = (w + 0.5 * d) / max(1, done_g)
+                print(
+                    f"[{cfg_a.preset_name} vs {cfg_b.preset_name}] {done_g:3d}/{args.games}g | "
+                    f"{sc*100:5.2f}% (W{w:2d}/D{d:2d}/L{l:2d}, Elo={elo_diff(sc):+5.1f}) | "
+                    f"sim={np.mean(sims_a_rec):.0f}/{np.mean(sims_b_rec):.0f} "
+                    f"maxD={np.mean(maxd_a_rec):.2f}/{np.mean(maxd_b_rec):.2f} | "
+                    f"{time.perf_counter()-t0:.0f}s",
+                    flush=True,
+                )
+
+    tot = max(1, w + d + l)
+    score = (w + 0.5 * d) / tot
+    res = {
+        "a": cfg_a.preset_name,
+        "b": cfg_b.preset_name,
+        "seed": args.seed,
+        "games": tot,
+        "w": w,
+        "d": d,
+        "l": l,
+        "score": round(score, 4),
+        "elo": round(elo_diff(score), 1),
+        "sim_per_dec_a": round(float(np.mean(sims_a_rec)) if sims_a_rec else 0.0, 1),
+        "sim_per_dec_b": round(float(np.mean(sims_b_rec)) if sims_b_rec else 0.0, 1),
+        "max_depth_a": round(float(np.mean(maxd_a_rec)) if maxd_a_rec else 0.0, 2),
+        "max_depth_b": round(float(np.mean(maxd_b_rec)) if maxd_b_rec else 0.0, 2),
+        "elapsed_s": round(time.perf_counter() - t0, 1),
+    }
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\n=== FINAL RESULT ===\n{json.dumps(res, ensure_ascii=False)}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

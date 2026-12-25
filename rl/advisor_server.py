@@ -171,8 +171,8 @@ def main() -> None:
     p.add_argument("--rule-mode", default="sports", choices=["sports", "wild"])
     p.add_argument(
         "--search",
-        default="mcts_fast",
-        choices=["off", "1ply_wide", "mcts_fast", "mcts", "mcts_deep", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide"],
+        default="mcts_parallel",
+        choices=["off", "1ply_wide", "mcts_fast", "mcts", "mcts_deep", "mcts_parallel", "1ply", "1ply_w4", "2ply_fast", "2ply", "2ply_wide"],
     )
     p.add_argument("--search-worlds", type=int, default=0)
     p.add_argument("--search-budget-ms", type=float, default=0.0)
@@ -194,10 +194,12 @@ def main() -> None:
     )
     bp_advisor = None if args.no_bp else LiveBPAdvisor(rule_mode=args.rule_mode)
     server = AdvisorTcpServer((args.host, args.port), engine, bp_advisor=bp_advisor)
+    summary = engine.model_summary()
     print(
         f"[Seer AI RPC] listening on {args.host}:{args.port} | "
         f"ckpt={Path(args.ckpt).parent.name}/{Path(args.ckpt).name} | "
-        f"search={search_cfg.mode}(W={search_cfg.num_worlds}) | bp={'ON' if bp_advisor else 'OFF'}",
+        f"device={summary.get('device')}{'/bf16' if summary.get('bf16') else ''} | "
+        f"search={search_cfg.resolved_preset}(W={search_cfg.num_worlds},P={summary.get('parallel_workers', 1) or 1}) | bp={'ON' if bp_advisor else 'OFF'}",
         flush=True,
     )
     try:

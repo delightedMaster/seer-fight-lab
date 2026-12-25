@@ -12,6 +12,16 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import {cloneLiveView} from './live-memory.mjs';
 import {createSearchSession} from './online_search.mjs';
+import {
+  GLOBAL_DIM,
+  FIGHTER_DIM,
+  ACTION_DIM,
+  HISTORY_LEN,
+  HISTORY_DIM,
+  HISTORY_ID_DIM,
+  numFightersForTeamSize,
+  numActionsForTeamSize,
+} from './encoder.mjs';
 import {normalizeBattleSnapshot} from './capture/normalize.mjs';
 import {hydrateSimState} from './capture/hydrate.mjs';
 import {
@@ -33,16 +43,31 @@ export {
   translateLiveSnapshot,
 };
 
+function dimsForTeamSize(teamSize) {
+  const k = Math.max(1, Math.min(6, Number(teamSize) || 1));
+  return {
+    global: GLOBAL_DIM,
+    fighter: FIGHTER_DIM,
+    num_fighters: numFightersForTeamSize(k),
+    action: ACTION_DIM,
+    num_actions: numActionsForTeamSize(k),
+    history_len: HISTORY_LEN,
+    history: HISTORY_DIM,
+    history_ids: HISTORY_ID_DIM,
+  };
+}
+
 function handleStdioCommand(req, state) {
+  const binaryMode = Boolean(state.binaryMode);
   if (req.cmd === 'ping') {
-    return {ok: true};
+    return {resp: {ok: true, binary: binaryMode}};
   }
   if (req.cmd === 'set_vocab') {
     state.defaultCtx = createTranslatorContext({
       monsterVocabOverride: req.monster_vocab || null,
       moveVocabOverride: req.move_vocab || null,
     });
-    return {ok: true};
+    return {resp: {ok: true}};
   }
   if (req.cmd === 'encode_battle') {
     const ctx = (req.monster_vocab || req.move_vocab)
@@ -52,7 +77,7 @@ function handleStdioCommand(req, state) {
       side: req.side || 'player',
       obsMode: req.obs_mode || 'live',
     });
-    return {ok: true, ...res};
+    return {resp: {ok: true, ...res}};
   }
   if (req.cmd === 'encode_live') {
     const ctx = (req.monster_vocab || req.move_vocab)
@@ -62,7 +87,7 @@ function handleStdioCommand(req, state) {
       side: req.side || 'player',
       obsMode: req.obs_mode || 'live',
     });
-    return {ok: true, ...res};
+    return {resp: {ok: true, ...res}};
   }
   if (req.cmd === 'search_start') {
     const ctx = state.defaultCtx;
@@ -74,49 +99,100 @@ function handleStdioCommand(req, state) {
     });
     if (!live || live.phase === 'over' || live.phase === 'ready') {
       return {
-        ok: true,
-        session_id: null,
-        done: true,
-        result: {applied: false, skipped_reason: live?.phase ?? 'ready'},
+        resp: {
+          ok: true,
+          session_id: null,
+          done: true,
+          result: {applied: false, skipped_reason: live?.phase ?? 'ready'},
+        },
       };
     }
     ctx._searchSessions ??= new Map();
     const sid = (ctx._nextSearchId = (ctx._nextSearchId || 0) + 1);
+    const reqOpts = req.options || {};
+    const teamSize = live.state?.teams?.[0]?.length || 1;
+    const useBinWave = binaryMode && req.binary_obs !== false;
+    const defaultSeed = ((live.battleId * 131 + live.round * 977 + 20261212) >>> 0) || 1;
+    const effSeed = reqOpts.seed != null ? ((Number(reqOpts.seed) >>> 0) || 1) : defaultSeed;
     const session = createSearchSession(live.state, live.liveView, live.sideIdx, ctx, {
-      ...(req.options || {}),
+      ...reqOpts,
       obsMode: req.obs_mode || live.obsMode || 'live',
       encCtx: live.encCtx,
       stateIsHydrated: false,
+      binaryWave: useBinWave,
       rootProbsSelf: req.root_probs_self ?? null,
       rootVal: req.root_val ?? null,
-      seed: ((live.battleId * 131 + live.round * 977 + 20261212) >>> 0) || 1,
+      seed: effSeed,
     });
     const stepOut = session.start();
     if (!stepOut.done) {
-      ctx._searchSessions.set(sid, session);
+      ctx._searchSessions.set(sid, {session, dims: dimsForTeamSize(teamSize), useBinWave});
     }
-    return {ok: true, session_id: stepOut.done ? null : sid, ...stepOut};
+    return formatSearchStepOut(sid, stepOut, dimsForTeamSize(teamSize), useBinWave);
   }
   if (req.cmd === 'search_step') {
     const ctx = state.defaultCtx;
     const sid = req.session_id;
-    const session = ctx._searchSessions?.get(sid);
-    if (!session) {
-      return {ok: false, error: `unknown search session_id: ${sid}`};
+    const entry = ctx._searchSessions?.get(sid);
+    if (!entry) {
+      return {resp: {ok: false, error: `unknown search session_id: ${sid}`}};
     }
-    const stepOut = session.advance({probs: req.probs || [], values: req.values || []});
+    const stepOut = entry.session.advance({probs: req.probs || [], values: req.values || []});
     if (stepOut.done) {
       ctx._searchSessions.delete(sid);
     }
-    return {ok: true, session_id: stepOut.done ? null : sid, ...stepOut};
+    return formatSearchStepOut(sid, stepOut, entry.dims, entry.useBinWave);
   }
   if (req.cmd === 'search_cancel') {
     const ctx = state.defaultCtx;
-    if (req.session_id != null) ctx._searchSessions?.delete(req.session_id);
-    else ctx._searchSessions?.clear();
-    return {ok: true};
+    if (req.session_id != null) {
+      const entry = ctx._searchSessions?.get(req.session_id);
+      try { entry?.session?.cancel?.(); } catch {}
+      ctx._searchSessions?.delete(req.session_id);
+    } else if (ctx._searchSessions) {
+      for (const entry of ctx._searchSessions.values()) {
+        try { entry?.session?.cancel?.(); } catch {}
+      }
+      ctx._searchSessions.clear();
+    }
+    return {resp: {ok: true}};
   }
-  return {ok: false, error: `unknown cmd: ${req.cmd}`};
+  return {resp: {ok: false, error: `unknown cmd: ${req.cmd}`}};
+}
+
+function formatSearchStepOut(sid, stepOut, dims, useBinWave) {
+  if (useBinWave && !stepOut.done && stepOut.obsBin && stepOut.obsCount > 0) {
+    const hdr = {
+      ok: true,
+      session_id: sid,
+      done: false,
+      stage: stepOut.stage,
+      obs_bin: true,
+      obs_n: stepOut.obsCount,
+      obs_dims: dims,
+    };
+    if (stepOut.oracleIndices && stepOut.oracleIndices.length) {
+      hdr.oracle_indices = stepOut.oracleIndices;
+    }
+    return {resp: hdr, binBuf: stepOut.obsBin};
+  }
+  return {resp: {ok: true, session_id: stepOut.done ? null : sid, ...stepOut}};
+}
+
+function sendStdioResponse(obj, binBuf, binaryMode) {
+  if (!binaryMode) {
+    process.stdout.write(JSON.stringify(obj) + '\n');
+    return;
+  }
+  if (binBuf && binBuf.byteLength > 0) obj.bin = binBuf.byteLength;
+  const hdr = Buffer.from(JSON.stringify(obj), 'utf8');
+  const lenBuf = Buffer.allocUnsafe(4);
+  lenBuf.writeUInt32LE(hdr.byteLength, 0);
+  process.stdout.cork();
+  process.stdout.write(lenBuf);
+  process.stdout.write(hdr);
+  if (binBuf && binBuf.byteLength > 0) process.stdout.write(binBuf);
+  process.stdout.uncork();
 }
 
 // CLI / NDJSON stdio entry point when invoked directly
@@ -126,17 +202,18 @@ const isMain = process.argv[1] && (
 if (isMain) {
   const args = process.argv.slice(2);
   if (args.includes('--stdio')) {
-    const workerState = {defaultCtx: createTranslatorContext()};
+    const binaryMode = args.includes('--binary');
+    const workerState = {defaultCtx: createTranslatorContext(), binaryMode};
     const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});
     rl.on('line', line => {
       const trimmed = line.trim();
       if (!trimmed) return;
       try {
         const req = JSON.parse(trimmed);
-        const resp = handleStdioCommand(req, workerState);
-        process.stdout.write(JSON.stringify(resp) + '\n');
+        const {resp, binBuf} = handleStdioCommand(req, workerState);
+        sendStdioResponse(resp, binBuf || null, binaryMode);
       } catch (err) {
-        process.stdout.write(JSON.stringify({ok: false, error: err?.message || String(err)}) + '\n');
+        sendStdioResponse({ok: false, error: err?.message || String(err)}, null, binaryMode);
       }
     });
   } else {
