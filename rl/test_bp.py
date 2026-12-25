@@ -437,6 +437,61 @@ class TestPeakBPEngine(unittest.TestCase):
         self.assertEqual(sp_res["rule_mode"], "sports")
         self.assertEqual(advisor.rule_mode, "sports")
 
+    def test_bp_set_transformer_antisymmetry_permutation_and_live_integration(self):
+        import tempfile
+        import torch
+        from bp_net import BP_FEAT_DIM, BPNetEvaluator, BPSetTransformer
+        from bp_engine import LiveBPAdvisor
+
+        torch.manual_seed(1234)
+        mids = [4903, 5000, 3613, 3673, 4766, 4950, 3577, 4354, 3711, 3586, 3788, 3432]
+        id_to_vocab = {str(mid): i + 1 for i, mid in enumerate(mids)}
+        net = BPSetTransformer(vocab_size=len(mids), feat_dim=BP_FEAT_DIM, d_model=32, nhead=4, num_layers=1, ff_dim=64, dropout=0.0)
+        net.eval()
+
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_p = Path(td) / "bp_net_test.pt"
+            torch.save({
+                "state_dict": net.state_dict(),
+                "config": {"vocab_size": len(mids), "feat_dim": BP_FEAT_DIM, "d_model": 32, "nhead": 4, "num_layers": 1, "ff_dim": 64},
+                "id_to_vocab": id_to_vocab,
+                "meta": {"test": True},
+            }, ckpt_p)
+
+            ev = BPNetEvaluator(ckpt_p, device="cpu")
+            roster = [{"id": mid, "name": f"M{mid}", "limit": None} for mid in mids]
+            r_ids, r_feats, r_mode = ev.build_roster_tensors(roster, {}, rule_mode="sports")
+
+            t_a = np.array([[0, 1, 2, 3, 4, 5]], dtype=np.int32)
+            t_a_perm = np.array([[5, 2, 0, 4, 1, 3]], dtype=np.int32)
+            t_b = np.array([[6, 7, 8, 9, 10, 11]], dtype=np.int32)
+
+            p_ab = float(ev.eval_pick_matrix(t_a, t_b, r_ids, r_feats, r_mode)[0, 0])
+            p_ba = float(ev.eval_pick_matrix(t_b, t_a, r_ids, r_feats, r_mode)[0, 0])
+            p_aa = float(ev.eval_pick_matrix(t_a, t_a, r_ids, r_feats, r_mode)[0, 0])
+            p_ab_perm = float(ev.eval_pick_matrix(t_a_perm, t_b, r_ids, r_feats, r_mode)[0, 0])
+
+            self.assertAlmostEqual(p_ab + p_ba, 1.0, places=5)
+            self.assertAlmostEqual(p_aa, 0.5, places=5)
+            self.assertAlmostEqual(p_ab, p_ab_perm, places=5)
+
+            L_ab = ev.eval_lead_matrix([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], r_ids, r_feats, r_mode)
+            L_ba = ev.eval_lead_matrix([6, 7, 8, 9, 10, 11], [0, 1, 2, 3, 4, 5], r_ids, r_feats, r_mode)
+            self.assertEqual(L_ab.shape, (6, 6))
+            self.assertLess(float(np.max(np.abs(L_ab + L_ba.T - 1.0))), 1e-5)
+
+            advisor = LiveBPAdvisor(rule_mode="sports", bp_net_path=ckpt_p, use_bp_net=True)
+            my_bag = [{"catch_time": 1000 + i, "pet_id": mid, "name": f"M{mid}", "slot": i + 1} for i, mid in enumerate(mids)]
+            opp_pool = [{"catch_time": 2000 + i, "pet_id": mid, "name": f"O{mid}", "slot": i + 1} for i, mid in enumerate(mids)]
+            res = advisor.advise({
+                "session_id": 9, "phase": "ban", "format": 2, "format_name": "6v6",
+                "ban_count": 3, "pick_count": 6, "my_bag": my_bag, "opponent_pool": opp_pool,
+            })
+            self.assertTrue(res["ready"])
+            self.assertEqual(res["bp_model"], "bp_net_6v6")
+            self.assertEqual(len(res["recommended_bans"]), 3)
+            self.assertEqual(len(res["recommended_lineup"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()
