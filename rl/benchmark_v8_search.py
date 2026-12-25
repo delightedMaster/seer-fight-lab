@@ -68,9 +68,13 @@ def build_cfg(preset: str, worlds: int, sims: int, depth: int) -> SearchConfig:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Mirrored 6v6 Live-FOW V8 vs V7 search A/B benchmark")
+    p = argparse.ArgumentParser(description="Mirrored 6v6 Live-FOW V8 vs V7 search/checkpoint A/B benchmark")
     p.add_argument("--ckpt", type=str, default="rl/checkpoints_v7_flywheel/sports_r7_kl/flywheel_r7_kl_sports_bc_6v6.pt")
+    p.add_argument("--ckpt-b", type=str, default="", help="Optional second checkpoint for Side B (defaults to --ckpt)")
+    p.add_argument("--label-a", type=str, default="", help="Optional display label for Side A")
+    p.add_argument("--label-b", type=str, default="", help="Optional display label for Side B")
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--build-profile", type=str, default="", help="Optional build profile JSON for resist_only")
     p.add_argument("--preset-a", type=str, default="v8_clean")
     p.add_argument("--preset-b", type=str, default="v7_base")
     p.add_argument("--worlds-a", type=int, default=6)
@@ -97,14 +101,20 @@ def main() -> None:
     cfg_b = build_cfg(args.preset_b, args.worlds_b, args.sims_b, args.depth_b)
     opts_a = cfg_a.to_js_options(sim_trust=1.0)
     opts_b = cfg_b.to_js_options(sim_trust=1.0)
+    name_a = args.label_a or cfg_a.preset_name
+    name_b = args.label_b or cfg_b.preset_name
+    ckpt_a_path = Path(args.ckpt)
+    ckpt_b_path = Path(args.ckpt_b) if args.ckpt_b else ckpt_a_path
+    dual_model = ckpt_b_path.resolve() != ckpt_a_path.resolve()
 
     print(
-        f"[v8-bench] {cfg_a.preset_name} vs {cfg_b.preset_name} | games={args.games} seed={args.seed} | "
+        f"[v8-bench] {name_a} vs {name_b} | mode={args.rule_mode} dual_ckpt={dual_model} | "
+        f"games={args.games} seed={args.seed} | "
         f"workers={args.workers}x{args.envs_per_worker} device={device}(bf16={use_bf16})",
         flush=True,
     )
 
-    with SeerVecEnv(
+    env_kwargs: dict[str, Any] = dict(
         num_workers=args.workers,
         envs_per_worker=args.envs_per_worker,
         team_size=6,
@@ -114,8 +124,13 @@ def main() -> None:
         pool_mode="core_vs_sparring",
         sparring_rate=0.0,
         binary=True,
-    ) as env:
-        model, _ = load_compat_model(Path(args.ckpt), env.dims, device, env_info=env.info)
+    )
+    if args.build_profile:
+        env_kwargs["build_profile"] = args.build_profile
+
+    with SeerVecEnv(**env_kwargs) as env:
+        model_a, _ = load_compat_model(ckpt_a_path, env.dims, device, env_info=env.info)
+        model_b = load_compat_model(ckpt_b_path, env.dims, device, env_info=env.info)[0] if dual_model else model_a
         core_idx = env.core_indices or list(range(len(env.roster)))
         teams, seeds = make_mirrored_teams(
             env.roster, num_games=args.games, rule_mode=args.rule_mode, seed=args.seed, allowed_indices=core_idx
@@ -139,42 +154,63 @@ def main() -> None:
 
                 while bool(active.any()):
                     act_ids = np.flatnonzero(active)
-                    root_obs = ObsBatch.concat([obs0.select(act_ids), obs1.select(act_ids)])
-                    a_t, _, v_t, p_t = model.act(root_obs, device, deterministic=True, use_amp=use_bf16)
-                    assert p_t is not None
                     n_act = len(act_ids)
-                    a_np = a_t.cpu().numpy()
-                    p_np = p_t.float().cpu().numpy()
-                    v_np = v_t.float().cpu().numpy()
+                    if dual_model:
+                        a0_t, _, v0_t, p0_t = model_a.act(obs0.select(act_ids), device, deterministic=True, use_amp=use_bf16)
+                        a1_t, _, v1_t, p1_t = model_b.act(obs1.select(act_ids), device, deterministic=True, use_amp=use_bf16)
+                        assert p0_t is not None and p1_t is not None
+                        a0_np, p0_np, v0_np = a0_t.cpu().numpy(), p0_t.float().cpu().numpy(), v0_t.float().cpu().numpy()
+                        a1_np, p1_np, v1_np = a1_t.cpu().numpy(), p1_t.float().cpu().numpy(), v1_t.float().cpu().numpy()
+                    else:
+                        root_obs = ObsBatch.concat([obs0.select(act_ids), obs1.select(act_ids)])
+                        a_t, _, v_t, p_t = model_a.act(root_obs, device, deterministic=True, use_amp=use_bf16)
+                        assert p_t is not None
+                        a_np, p_np, v_np = a_t.cpu().numpy(), p_t.float().cpu().numpy(), v_t.float().cpu().numpy()
+                        a0_np, p0_np, v0_np = a_np[:n_act], p_np[:n_act], v_np[:n_act]
+                        a1_np, p1_np, v1_np = a_np[n_act:], p_np[n_act:], v_np[n_act:]
 
                     act0 = np.zeros(B, dtype=np.int64)
                     act1 = np.zeros(B, dtype=np.int64)
-                    reqs: list[tuple[Any, ...]] = []
+                    reqs_a: list[tuple[Any, ...]] = []
+                    reqs_b: list[tuple[Any, ...]] = []
                     for pos, k in enumerate(act_ids):
-                        act0[k] = int(a_np[pos])
-                        act1[k] = int(a_np[n_act + pos])
+                        act0[k] = int(a0_np[pos])
+                        act1[k] = int(a1_np[pos])
                         if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
-                            reqs.append((int(k), 0, p_np[pos], float(v_np[pos]), opts_a))
+                            reqs_a.append((int(k), 0, p0_np[pos], float(v0_np[pos]), opts_a))
                         if bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
-                            reqs.append((int(k), 1, p_np[n_act + pos], float(v_np[n_act + pos]), opts_b))
+                            reqs_b.append((int(k), 1, p1_np[pos], float(v1_np[pos]), opts_b))
 
-                    if reqs:
+                    sr_map: dict[tuple[int, int], dict[str, Any]] = {}
+                    if dual_model:
+                        if reqs_a:
+                            ma, _, _ = _run_dual_side_search_batch(
+                                env, model_a, device, reqs_a, max_batch_size=1024, use_bf16=use_bf16
+                            )
+                            sr_map.update(ma)
+                        if reqs_b:
+                            mb, _, _ = _run_dual_side_search_batch(
+                                env, model_b, device, reqs_b, max_batch_size=1024, use_bf16=use_bf16
+                            )
+                            sr_map.update(mb)
+                    elif reqs_a or reqs_b:
                         sr_map, _, _ = _run_dual_side_search_batch(
-                            env, model, device, reqs, max_batch_size=1024, use_bf16=use_bf16
+                            env, model_a, device, reqs_a + reqs_b, max_batch_size=1024, use_bf16=use_bf16
                         )
-                        for k in act_ids:
-                            r0 = sr_map.get((int(k), 0))
-                            if r0 is not None:
-                                act0[k] = int(r0["action"])
-                                st = r0.get("stats") or {}
-                                sims_a_rec.append(int(st.get("simulations", 0)))
-                                maxd_a_rec.append(int(st.get("max_depth_reached", 0)))
-                            r1 = sr_map.get((int(k), 1))
-                            if r1 is not None:
-                                act1[k] = int(r1["action"])
-                                st = r1.get("stats") or {}
-                                sims_b_rec.append(int(st.get("simulations", 0)))
-                                maxd_b_rec.append(int(st.get("max_depth_reached", 0)))
+
+                    for k in act_ids:
+                        r0 = sr_map.get((int(k), 0))
+                        if r0 is not None:
+                            act0[k] = int(r0["action"])
+                            st = r0.get("stats") or {}
+                            sims_a_rec.append(int(st.get("simulations", 0)))
+                            maxd_a_rec.append(int(st.get("max_depth_reached", 0)))
+                        r1 = sr_map.get((int(k), 1))
+                        if r1 is not None:
+                            act1[k] = int(r1["action"])
+                            st = r1.get("stats") or {}
+                            sims_b_rec.append(int(st.get("simulations", 0)))
+                            maxd_b_rec.append(int(st.get("max_depth_reached", 0)))
 
                     obs0, obs1, _, _, dones, outcomes = env.step(
                         actions0=act0, actions1=act1, shaping=0.0, auto_reset=False
@@ -193,7 +229,7 @@ def main() -> None:
                 done_g = w + d + l
                 sc = (w + 0.5 * d) / max(1, done_g)
                 print(
-                    f"[{cfg_a.preset_name} vs {cfg_b.preset_name}] {done_g:3d}/{args.games}g | "
+                    f"[{name_a} vs {name_b}] {done_g:3d}/{args.games}g | "
                     f"{sc*100:5.2f}% (W{w:2d}/D{d:2d}/L{l:2d}, Elo={elo_diff(sc):+5.1f}) | "
                     f"sim={np.mean(sims_a_rec):.0f}/{np.mean(sims_b_rec):.0f} "
                     f"maxD={np.mean(maxd_a_rec):.2f}/{np.mean(maxd_b_rec):.2f} | "
@@ -204,8 +240,11 @@ def main() -> None:
     tot = max(1, w + d + l)
     score = (w + 0.5 * d) / tot
     res = {
-        "a": cfg_a.preset_name,
-        "b": cfg_b.preset_name,
+        "a": name_a,
+        "b": name_b,
+        "ckpt_a": str(ckpt_a_path),
+        "ckpt_b": str(ckpt_b_path),
+        "rule_mode": args.rule_mode,
         "seed": args.seed,
         "games": tot,
         "w": w,

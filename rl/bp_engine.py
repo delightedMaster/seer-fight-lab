@@ -451,6 +451,60 @@ class MatchupModel:
         return [lead] + [int(x) for x in slots if x is not None]
 
 
+class NeuralMatchupModel(MatchupModel):
+    """6v6 BP Set-Transformer backed `MatchupModel` replacing 1v1 matrix heuristics.
+
+    Retains `self.M` and `self.strength` purely for fast O(1) candidate shortlist
+    pre-filtering (`_rank_candidate_bans_k` / `_top_pick_k_candidates`), while
+    every actual team-pair payoff, Pick-6 Nash matrix, Ban-3 payoff matrix, and
+    6x6 Lead selection is scored directly by the neural `BPSetTransformer`.
+    """
+
+    def __init__(
+        self,
+        roster: list[dict],
+        matrix: np.ndarray,
+        bp_net: Any,
+        meta_by_id: dict[int, dict[str, Any]] | None = None,
+        rule_mode: str = "sports",
+        bp_priors: dict[int, dict] | None = None,
+        prior_blend: float = 0.0,
+    ):
+        super().__init__(roster=roster, matrix=matrix, bp_priors=bp_priors, prior_blend=prior_blend)
+        self.bp_net = bp_net
+        self.rule_mode = rule_mode
+        self._net_ids, self._net_feats, self._net_mode = bp_net.build_roster_tensors(
+            roster, meta_by_id, rule_mode=rule_mode
+        )
+        self._emb_cache: dict[tuple[int, ...], Any] = {}
+
+    def eval_team_pair(self, team_a: Sequence[int], team_b: Sequence[int]) -> float:
+        ta = np.asarray(team_a, dtype=np.int32)[None, :]
+        tb = np.asarray(team_b, dtype=np.int32)[None, :]
+        P = self.bp_net.eval_pick_matrix(
+            ta, tb, self._net_ids, self._net_feats, self._net_mode, emb_cache=self._emb_cache
+        )
+        return float(P[0, 0])
+
+    def eval_pick_matrix(self, teams_a: np.ndarray, teams_b: np.ndarray) -> np.ndarray:
+        return self.bp_net.eval_pick_matrix(
+            teams_a, teams_b, self._net_ids, self._net_feats, self._net_mode, emb_cache=self._emb_cache
+        )
+
+    def best_lead(self, team_a: Sequence[int], team_b: Sequence[int]) -> tuple[int, list[tuple[int, float]]]:
+        L = self.bp_net.eval_lead_matrix(team_a, team_b, self._net_ids, self._net_feats, self._net_mode)
+        ranked: list[tuple[int, float]] = []
+        for pos, idx in enumerate(team_a):
+            row = L[pos]
+            avg_mu = float(row.mean())
+            worst_mu = float(row.min())
+            aff = LEAD_AFFINITY_BY_ID.get(int(self.roster[idx]["id"]), 0.0)
+            lead_score = 0.65 * avg_mu + 0.35 * worst_mu + aff
+            ranked.append((int(idx), lead_score))
+        ranked.sort(key=lambda x: x[1], reverse=True)
+        return ranked[0][0], ranked
+
+
 def format_slot_lineup(roster: list[dict], ordered_team: Sequence[int]) -> str:
     """Format an ordered BP team as `1号位:Name / 2号位:Name / ...`."""
     return " / ".join(f"{i + 1}号位:{roster[m]['name']}" for i, m in enumerate(ordered_team))
@@ -1231,6 +1285,8 @@ class LiveBPAdvisor:
         matrix_path: str | Path | None = None,
         rule_mode: str = "sports",
         prior_blend: float = 0.25,
+        bp_net_path: str | Path | None = None,
+        use_bp_net: bool = True,
     ):
         self.rule_mode = "wild" if str(rule_mode).lower() == "wild" else "sports"
         self.prior_blend = float(prior_blend)
@@ -1245,6 +1301,17 @@ class LiveBPAdvisor:
         self._raw_matrix: np.ndarray | None = None
         self._matrix_cache: dict[str, tuple[list[int], list[str], np.ndarray]] = {}
         self._rule_cache: dict[str, tuple[Path | None, dict[int, dict], MatchupModel | None, dict[int, int], int]] = {}
+        self.bp_net: Any = None
+        self.bp_net_path: Path | None = None
+        if use_bp_net:
+            try:
+                from bp_net import load_default_bp_net
+
+                self.bp_net = load_default_bp_net(bp_net_path)
+                if self.bp_net is not None:
+                    self.bp_net_path = self.bp_net.ckpt_path
+            except Exception:
+                self.bp_net = None
 
         self.set_rule_mode(self.rule_mode)
 
@@ -1310,9 +1377,11 @@ class LiveBPAdvisor:
             lim = m.get("limit")
             lim_bonus = 0.030 if lim == "限2" else (0.015 if lim == "限3" else 0.0)
             strength = float(np.clip(0.50 + 0.85 * (wr - 0.50) + 0.08 * (ban_share - 0.25) + lim_bonus, 0.36, 0.72))
-            threat_bonus = float(np.clip(0.06 * max(0.0, ban_share - 0.35) + 0.5 * lim_bonus, 0.0, 0.08))
+            # OOV simulator-blindness risk bonus: high-WR unmodeled pets are extra dangerous in live MCTS
+            oov_risk = 0.04 if wr >= 0.48 else (0.02 if wr >= 0.44 else 0.0)
+            threat_bonus = float(np.clip(oov_risk + 0.06 * max(0.0, ban_share - 0.35) + 0.5 * lim_bonus, 0.0, 0.12))
             return strength, threat_bonus, "meta7d"
-        return 0.41, 0.0, "unknown"
+        return 0.44, 0.02, "unknown"
 
     def _build_dynamic_model(
         self,
@@ -1392,7 +1461,18 @@ class LiveBPAdvisor:
                 M[i, j] = v
                 M[j, i] = 1.0 - v
 
-        dyn_model = MatchupModel(roster=roster, matrix=M, bp_priors=None, prior_blend=0.0)
+        if self.bp_net is not None:
+            dyn_model: MatchupModel = NeuralMatchupModel(
+                roster=roster,
+                matrix=M,
+                bp_net=self.bp_net,
+                meta_by_id=self.meta_by_id,
+                rule_mode=self.rule_mode,
+                bp_priors=None,
+                prior_blend=0.0,
+            )
+        else:
+            dyn_model = MatchupModel(roster=roster, matrix=M, bp_priors=None, prior_blend=0.0)
         return dyn_model, my_indices, opp_indices, meta_map, threat_bonus
 
     def _pet_entry(self, idx: int, meta_map: dict[int, dict[str, Any]], extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1428,6 +1508,7 @@ class LiveBPAdvisor:
             "pick_count": pick_count,
             "rival_user_id": int(bp_snap.get("rival_user_id") or 0),
             "ready": False,
+            "bp_model": "bp_net_6v6" if self.bp_net is not None else "legacy_matrix",
             "nash_win_prob": None,
             "oov_counts": {"self_meta": 0, "self_unknown": 0, "opp_meta": 0, "opp_unknown": 0},
             "base_roster_size": self.base_roster_size,
