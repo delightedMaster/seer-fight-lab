@@ -666,7 +666,7 @@ function buildMoveList(monster, entry, revealedMoves, isSelf, ctx) {
  * Sample a plausible Peak fighter config for a revealed opponent monster under Fog-of-War,
  * honoring observed `maxHp`, `suit`, `resistance`, `revealedMoves`, and `speedRel`.
  */
-function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worldIdx) {
+function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worldIdx, beliefWeighting = false) {
   const rawId = Number(foeF?.monsterId ?? 0);
   const rawMon = ctx.monsterById.get(rawId);
   const rawPools = rawMon ? skillPools(rawMon) : null;
@@ -715,12 +715,30 @@ function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worl
         return {arch, cfg, penalty};
       });
       candidates.sort((a, b) => a.penalty - b.penalty);
-      // World 0 uses best-matching build; extra worlds diversify across top-matching archetypes
-      const poolLen = Math.min(candidates.length, worldIdx === 0 ? 1 : Math.max(2, candidates.length));
-      const picked = candidates[worldIdx === 0 ? 0 : Math.floor(rng() * poolLen)];
+      let picked;
+      if (beliefWeighting && worldIdx > 0) {
+        // V8 Bayesian build sampling: Boltzmann likelihood over archetype consistency (avoids speed/HP violations)
+        const minPen = candidates[0].penalty;
+        const wts = candidates.map(c => Math.exp(-1.5 * Math.max(0, c.penalty - minPen)));
+        const wSum = wts.reduce((x, y) => x + y, 0) || 1;
+        let r = rng() * wSum;
+        picked = candidates[0];
+        for (let ci = 0; ci < candidates.length; ci++) {
+          r -= wts[ci];
+          if (r <= 0) {
+            picked = candidates[ci];
+            break;
+          }
+        }
+      } else {
+        // Legacy: World 0 uses best-matching build; extra worlds diversify across top-matching archetypes
+        const poolLen = Math.min(candidates.length, worldIdx === 0 ? 1 : Math.max(2, candidates.length));
+        picked = candidates[worldIdx === 0 ? 0 : Math.floor(rng() * poolLen)];
+      }
       const cfg = picked.cfg;
       if (obsMaxHp > 0) cfg.stats.hp = obsMaxHp;
       if (foeF?.resistance) cfg.resistance = cloneResistance(foeF.resistance);
+      if (beliefWeighting) cfg._beliefPenalty = picked.penalty;
       return cfg;
     }
     const title = TITLE_POOL[Math.floor(rng() * TITLE_POOL.length)];
@@ -935,10 +953,11 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
  * via `createBattle` so souls/traits/equipment are live and runnable.
  */
 export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options = {}) {
-  const numWorlds = Math.max(1, Math.min(8, Number(options.numWorlds ?? 2)));
+  const numWorlds = Math.max(1, Math.min(32, Number(options.numWorlds ?? 2)));
   const strictLiveFow = options.strictLiveFow !== false;
   const keepFoeAuras = Boolean(options.keepFoeAuras);
   const stateIsHydrated = Boolean(options.stateIsHydrated);
+  const beliefWeighting = Boolean(options.beliefWeighting);
   const challengerKnown = options.challengerKnown !== undefined
     ? Boolean(options.challengerKnown)
     : (state.challengerKnown !== undefined ? Boolean(state.challengerKnown) : !strictLiveFow);
@@ -963,10 +982,15 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
       ? liveView.uncertainties
       : (Array.isArray(state?.uncertainties) ? state.uncertainties : []));
   const worldPlans = splitUncertaintyWorlds(uncertainties, numWorlds);
+  const planLen = Math.max(1, worldPlans.length);
+  const planUseCount = new Array(planLen).fill(0);
+  for (let w = 0; w < numWorlds; w++) planUseCount[w % planLen] += 1;
 
   const worlds = [];
   for (let w = 0; w < numWorlds; w++) {
-    const plan = worldPlans[w];
+    const pIdx = w % planLen;
+    const plan = worldPlans[pIdx];
+    const planWeight = (plan?.weight ?? (1 / planLen)) / planUseCount[pIdx];
     const rng = mulberry32((baseSeed + w * 2654435761) >>> 0);
     const usedFoeIds = new Set();
     for (let k = 0; k < K; k++) {
@@ -977,13 +1001,18 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
     // Build opponent team configs (strict FOW for unrevealed bench + resampled builds for revealed slots)
     const foeCfgs = [];
     const foeMeta = [];
+    let worldBeliefPenalty = 0;
     for (let k = 0; k < K; k++) {
       const lf = foeTeam[k];
       const isActive = k === foeAct;
       const isRev = !strictLiveFow || isActive || Boolean(liveView?.revealed?.[k]);
       const isAlive = Boolean(lf && lf.hp > 0);
       if (isRev && lf) {
-        const cfg = sampleRevealedFoeConfig(lf, k, myTeam, liveView, ctx, rng, w);
+        const cfg = sampleRevealedFoeConfig(lf, k, myTeam, liveView, ctx, rng, w, beliefWeighting);
+        if (beliefWeighting && cfg._beliefPenalty != null) {
+          worldBeliefPenalty += Number(cfg._beliefPenalty);
+          delete cfg._beliefPenalty;
+        }
         foeCfgs.push(cfg);
         foeMeta.push({revealed: true, alive: isAlive, isActive, lf});
       } else {
@@ -992,6 +1021,9 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
         foeMeta.push({revealed: false, alive: sampled.alive, isActive: false, lf: null});
       }
     }
+    const worldWeight = beliefWeighting
+      ? planWeight * Math.exp(-0.75 * Math.min(8, worldBeliefPenalty))
+      : planWeight;
 
     const worldChallenger = pickWorldChallenger(w);
     let sim;
@@ -1186,7 +1218,7 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
     const selfLv = cloneLiveView(liveView);
     const foeLv = buildFoeLiveView(sim, liveView, sideIdx);
     const mem = sideIdx === 0 ? [selfLv, foeLv] : [foeLv, selfLv];
-    worlds.push({sim, mem, seed: sim.rng, weight: plan?.weight ?? (1 / numWorlds), worldline});
+    worlds.push({sim, mem, seed: sim.rng, weight: worldWeight, worldline});
   }
 
   return worlds;

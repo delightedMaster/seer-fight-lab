@@ -111,6 +111,158 @@ export function solveMatrix(matrix,iterations=2500){
   }
   return {a:polA,b:polB,value,lower,upper,gap:upper-lower};
 }
+
+// Reusable workspaces for solvePiKLMatrix (zero per-call TypedArray churn).
+let _pkCap = 0;
+let _pkMatCap = 0;
+let _pkUa = null;
+let _pkUb = null;
+let _pkSa = null;
+let _pkSb = null;
+let _pkA = null;
+let _pkB = null;
+let _pkLogPa = null;
+let _pkLogPb = null;
+let _pkMat = null;
+
+function ensurePiKLWorkspaces(n, m) {
+  const dim = n > m ? n : m;
+  if (dim > _pkCap) {
+    const cap = Math.max(16, dim);
+    _pkCap = cap;
+    _pkUa = new Float64Array(cap);
+    _pkUb = new Float64Array(cap);
+    _pkSa = new Float64Array(cap);
+    _pkSb = new Float64Array(cap);
+    _pkA = new Float64Array(cap);
+    _pkB = new Float64Array(cap);
+    _pkLogPa = new Float64Array(cap);
+    _pkLogPb = new Float64Array(cap);
+  }
+  const cells = n * m;
+  if (cells > _pkMatCap) {
+    _pkMatCap = Math.max(64, cells);
+    _pkMat = new Float64Array(_pkMatCap);
+  }
+}
+
+/**
+ * Solve KL-regularized zero-sum simultaneous game (`piKL-Hedge`, Bakhtin et al. ICLR 2021/2023):
+ *   max_{a in Delta_n} min_{b in Delta_m}  a^T Q b - lambdaA * KL(a || priorA) + lambdaB * KL(b || priorB)
+ * Uses linearly-weighted cumulative piKL-Hedge updates with exact softmax closed form.
+ */
+export function solvePiKLMatrix(matrix, priorA, priorB, lambdaA = 0.06, lambdaB = 0.06, iterations = 120) {
+  const n = matrix.length;
+  const m = matrix[0]?.length;
+  if (!n || !m) throw Error('策略收益矩阵无效');
+  const lamA = Math.max(1e-4, Number(lambdaA));
+  const lamB = Math.max(1e-4, Number(lambdaB));
+  const iters = Math.max(8, Math.min(2000, Math.floor(iterations)));
+  ensurePiKLWorkspaces(n, m);
+
+  const mat = _pkMat;
+  for (let i = 0; i < n; i++) {
+    const row = matrix[i];
+    const rowOff = i * m;
+    for (let j = 0; j < m; j++) {
+      const x = row[j];
+      mat[rowOff + j] = Number.isFinite(x) ? x : 0.5;
+    }
+  }
+
+  const uA = _pkUa, uB = _pkUb, sA = _pkSa, sB = _pkSb;
+  const a = _pkA, b = _pkB, logPA = _pkLogPa, logPB = _pkLogPb;
+  let sumPA = 0, sumPB = 0;
+  for (let i = 0; i < n; i++) {
+    const p = Math.max(1e-6, Number(priorA?.[i] ?? (1 / n)));
+    a[i] = p;
+    sumPA += p;
+  }
+  for (let i = 0; i < n; i++) {
+    a[i] /= sumPA;
+    logPA[i] = Math.log(Math.max(1e-6, a[i]));
+    uA[i] = 0;
+    sA[i] = 0;
+  }
+  for (let j = 0; j < m; j++) {
+    const p = Math.max(1e-6, Number(priorB?.[j] ?? (1 / m)));
+    b[j] = p;
+    sumPB += p;
+  }
+  for (let j = 0; j < m; j++) {
+    b[j] /= sumPB;
+    logPB[j] = Math.log(Math.max(1e-6, b[j]));
+    uB[j] = 0;
+    sB[j] = 0;
+  }
+
+  const invEta = 1.0;
+  let wSum = 0;
+  for (let t = 1; t <= iters; t++) {
+    for (let i = 0; i < n; i++) {
+      const rowOff = i * m;
+      let ev = 0;
+      for (let j = 0; j < m; j++) ev += mat[rowOff + j] * b[j];
+      uA[i] += ev;
+    }
+    for (let j = 0; j < m; j++) {
+      let evB = 0;
+      for (let i = 0; i < n; i++) evB += (1 - mat[i * m + j]) * a[i];
+      uB[j] += evB;
+    }
+
+    const wt = t;
+    wSum += wt;
+    for (let i = 0; i < n; i++) sA[i] += wt * a[i];
+    for (let j = 0; j < m; j++) sB[j] += wt * b[j];
+
+    const denomA = invEta + lamA * t;
+    const invDenomA = 1 / denomA;
+    let maxLA = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const l = (uA[i] + lamA * t * logPA[i]) * invDenomA;
+      a[i] = l;
+      if (l > maxLA) maxLA = l;
+    }
+    let eSumA = 0;
+    for (let i = 0; i < n; i++) {
+      const e = Math.exp(Math.max(-40, a[i] - maxLA));
+      a[i] = e;
+      eSumA += e;
+    }
+    for (let i = 0; i < n; i++) a[i] /= (eSumA || 1);
+
+    const denomB = invEta + lamB * t;
+    const invDenomB = 1 / denomB;
+    let maxLB = -Infinity;
+    for (let j = 0; j < m; j++) {
+      const l = (uB[j] + lamB * t * logPB[j]) * invDenomB;
+      b[j] = l;
+      if (l > maxLB) maxLB = l;
+    }
+    let eSumB = 0;
+    for (let j = 0; j < m; j++) {
+      const e = Math.exp(Math.max(-40, b[j] - maxLB));
+      b[j] = e;
+      eSumB += e;
+    }
+    for (let j = 0; j < m; j++) b[j] /= (eSumB || 1);
+  }
+
+  const polA = new Array(n);
+  const polB = new Array(m);
+  const invW = 1 / (wSum || 1);
+  for (let i = 0; i < n; i++) polA[i] = sA[i] * invW;
+  for (let j = 0; j < m; j++) polB[j] = sB[j] * invW;
+  let value = 0;
+  for (let i = 0; i < n; i++) {
+    const rowOff = i * m;
+    let rowDot = 0;
+    for (let j = 0; j < m; j++) rowDot += mat[rowOff + j] * polB[j];
+    value += polA[i] * rowDot;
+  }
+  return {a: polA, b: polB, value};
+}
 function rng(seed){let value=seed>>>0;return ()=>{value=(value+0x6D2B79F5)>>>0;let t=value;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
 function sample(probabilities,random){let r=random();for(let i=0;i<probabilities.length;i++){r-=probabilities[i];if(r<=0)return i;}return probabilities.length-1;}
 export function compactData(state,data){
