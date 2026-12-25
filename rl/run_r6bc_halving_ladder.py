@@ -60,8 +60,10 @@ def main() -> None:
     p.add_argument("--kl-coef", type=float, default=0.01)
     p.add_argument("--kl-refresh-every", type=int, default=80)
     p.add_argument("--sparring-rate", type=float, default=-1.0, help="<0 uses default (sports=0.50, wild=0.55)")
-    p.add_argument("--workers", type=int, default=32)
-    p.add_argument("--envs-per-worker", type=int, default=16)
+    p.add_argument("--workers", type=int, default=48)
+    p.add_argument("--envs-per-worker", type=int, default=11)
+    p.add_argument("--teacher-total", type=int, default=0)
+    p.add_argument("--teacher-d1-total", type=int, default=48)
     p.add_argument("--rollout-steps", type=int, default=128)
     p.add_argument("--minibatch", type=int, default=2048)
     p.add_argument("--grad-accum", type=int, default=2)
@@ -197,8 +199,8 @@ def main() -> None:
             "--league-opps", "4",
             "--shaping", "0.0",
             "--shaping-end-frac", "0.0",
-            "--teacher-per-worker", "1",
-            "--teacher-d1-per-worker", "1",
+            "--teacher-total", str(args.teacher_total),
+            "--teacher-d1-total", str(args.teacher_d1_total),
             "--peak-script-per-worker", "0",
             "--eval-interval", str(args.eval_interval),
             "--save-milestone-every", str(args.save_milestone_every),

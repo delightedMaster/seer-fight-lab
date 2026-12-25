@@ -3,7 +3,7 @@
   "capturedAt": "2026-12-11T14:20:00+08:00",
   "seasonTag": "1020261211",
   "samplePlayers": 75440,
-  "policy": "核心主力+陪练对手分层架构（2026-12-12竞技池：35只合法竞技核心 + 3只ban保留在核心位免日后迁移 = 38核心 / 29陪练，竞技采样自动跳过ban，限2≤2、限3≤3 + 3311/13311互斥）",
+  "policy": "核心主力+陪练对手分层架构（2026-12-25竞技池：37只合法竞技核心 + 3只ban保留在核心位免日后迁移 = 40核心 / 36陪练，竞技采样自动跳过ban，限2≤2、限3≤3 + 3311/13311互斥）",
   "exclusiveGroups": [
     [3311, 13311]
   ],
@@ -46,7 +46,7 @@
     { "rank": 36, "id": 4971, "name": "黄月英",           "limit": null,  "bp": 31724,  "winRate": 46.82, "soulId": "effectIcon:2172", "isAdv": 0, "tier": "限外", "batch": 7, "coreMoveIds": [38662, 29528, 29529, 38663, 38664] },
     { "rank": 37, "id": 13311,"name": "圣光灵神SP",       "limit": null,  "bp": 30086,  "winRate": 46.23, "soulId": "effectIcon:2162", "isAdv": 0, "tier": "限外", "batch": 5, "exclusiveGroup": "3311", "coreMoveIds": [38624, 29502, 29503, 38625, 38626] },
     { "rank": 38, "id": 4947, "name": "不灭战魂·盖亚",     "limit": null,  "bp": 0,      "winRate": 50.00, "soulId": "effectIcon:2147", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 8, "coreMoveIds": [38539, 29457, 29458, 38540, 38541] },
-    { "rank": 39, "id": 4661, "name": "无为觉者",         "limit": null,  "bp": 8332,   "winRate": 44.74, "soulId": "effectIcon:1862", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 8, "coreMoveIds": [37458, 28780, 28781, 37459, 37460] },
+    { "rank": 39, "id": 4661, "name": "无为觉者",         "limit": null,  "bp": 8332,   "winRate": 44.74, "soulId": "effectIcon:1862", "isAdv": 0, "tier": "限外", "batch": 8, "coreMoveIds": [37458, 28780, 28781, 37459, 37460] },
     { "rank": 40, "id": 4599, "name": "灵巢之主·索杰德尔", "limit": null,  "bp": 80890,  "winRate": 44.14, "soulId": "effectIcon:1805", "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 9, "coreMoveIds": [37083, 28583, 28584, 37087, 37088] },
     { "rank": 41, "id": 3414, "name": "混沌魔君索伦森",   "limit": null,  "bp": 25842,  "winRate": 44.06, "soulId": "effectIcon:728",  "isAdv": 0, "tier": "限外", "role": "sparring", "batch": 9, "coreMoveIds": [30992, 25604, 25605, 30994, 30995] },
     { "rank": 42, "id": 3613, "name": "芳馨·茉蕊儿",      "limit": null,  "bp": 34267,  "winRate": 45.65, "soulId": "effectIcon:1825", "isAdv": 1, "tier": "限外", "batch": 9, "coreMoveIds": [37193, 28646, 26131, 37194, 37195] },
@@ -56,7 +56,7 @@
     { "rank": 46, "id": 5000, "name": "圣灵谱尼",         "limit": "限2", "bp": 350000, "winRate": 65.05, "soulId": "effectIcon:753",  "isAdv": 0, "tier": "限2",  "batch": 10, "coreMoveIds": [31140, 25678, 31141, 25679, 31143] },
     { "rank": 47, "id": 3577, "name": "光之惩戒·英卡洛斯", "limit": "限3", "bp": 431503, "winRate": 59.01, "soulId": "effectIcon:881",  "isAdv": 0, "tier": "限3",  "batch": 10, "coreMoveIds": [31844, 26031, 26032, 31846, 31847] },
     { "rank": 48, "id": 3986, "name": "启灵元神",         "limit": "限3", "bp": 28000,  "winRate": 56.38, "soulId": "effectIcon:1246", "isAdv": 0, "tier": "限3",  "batch": 10, "coreMoveIds": [33889, 27020, 27021, 33893, 33894] },
-    { "rank": 49, "id": 3739, "name": "玛洛迪斯",         "limit": "限3", "bp": 32000,  "winRate": 60.51, "soulId": "effectIcon:1017", "isAdv": 0, "tier": "限3",  "role": "sparring", "batch": 10, "coreMoveIds": [32662, 26425, 29211, 32664, 32665] },
+    { "rank": 49, "id": 3739, "name": "玛洛迪斯",         "limit": "限3", "bp": 32000,  "winRate": 60.51, "soulId": "effectIcon:1017", "isAdv": 0, "tier": "限3",  "batch": 10, "coreMoveIds": [32662, 26425, 29211, 32664, 32665] },
     { "rank": 50, "id": 4808, "name": "讳迹·米修莉",      "limit": "限3", "bp": 24000,  "winRate": 50.80, "soulId": "effectIcon:1999", "isAdv": 0, "tier": "限3",  "batch": 10, "coreMoveIds": [38053, 29127, 29128, 38054, 38055] },
     { "rank": 51, "id": 4125, "name": "洪荒·列奥尼达",    "limit": "限3", "bp": 26000,  "winRate": 50.50, "soulId": "effectIcon:2051", "isAdv": 1, "tier": "限3",  "role": "sparring", "batch": 10, "coreMoveIds": [38247, 29253, 38248, 27344, 38249] },
     { "rank": 52, "id": 4004, "name": "圣光格劳瑞",       "limit": "限2", "bp": 33106,  "winRate": 51.81, "soulId": "effectIcon:2121", "isAdv": 1, "tier": "限2",  "role": "sparring", "batch": 10, "coreMoveIds": [38471, 29412, 27066, 38472, 38473] },

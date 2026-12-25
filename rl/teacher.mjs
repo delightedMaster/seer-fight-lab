@@ -944,7 +944,10 @@ function fastSecondPlyValue(childState, side, data, moveById, options = {}) {
       const next2 = stepBattle(childState, pair, data, (isLast && canInPlaceLast && !hasSwitch) ? inPlaceClone : undefined, stepOpts);
       const va = evaluateTransitionValueA(childState, pair, next2, data, moveById, options);
       const v = side === 0 ? va : 1 - va;
-      if (v < worst) worst = v;
+      if (v < worst) {
+        worst = v;
+        if (worst <= bestMin) break;
+      }
     }
     if (worst > bestMin) bestMin = worst;
   }

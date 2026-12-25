@@ -16,7 +16,7 @@ import {
   markObservedInitialEffects,
 } from '../../simulator/engine.mjs';
 import {isMoveStoneMoveId} from '../../simulator/equipment/index.mjs';
-import {AUTH_SIGN_EFFECT_OPS} from './protocol.mjs';
+import {AUTH_SIGN_EFFECT_OPS, reconcileTreeSeaOwner} from './protocol.mjs';
 import {findPetSlot, isActionFailed} from './normalize.mjs';
 
 export function buildSimFighterConfig(liveF, isSelf, ctx) {
@@ -131,7 +131,12 @@ export function createObservedReplaySim(state, sideIdx, ctx) {
       const sf = sim.teams[s][k];
       if (!lf || !sf) continue;
       sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
-      sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
+      sf.tempMaxHp = Math.max(0, Number(lf.tempMaxHp || 0));
+      const sideTree = state.treeSea?.[s];
+      if (sf.monsterId === 3739 && sideTree?.active && Number(sideTree.tempMaxHp || 0) > 0) {
+        reconcileTreeSeaOwner(sf, sideTree.tempMaxHp);
+      }
+      sf.hp = Math.max(0, Math.min(sf.maxHp + (sf.tempMaxHp || 0), Number(lf.hp ?? sf.maxHp)));
       if (lf.type) {
         if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
         sf.type = Number(lf.type);
@@ -256,6 +261,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
     endSnapshots[sIdx] = {
       hp: f.hp,
       maxHp: f.maxHp,
+      tempMaxHp: Math.max(0, Number(f.tempMaxHp || 0)),
       stages: f.stages,
       shield: f.shield,
       barrier: f.barrier,
@@ -273,6 +279,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
         ? {
             xinMarkTurns: state.sideState?.[sIdx]?.xinMarkTurns ?? 0,
             shenhun: state.sideState?.[sIdx]?.shenhun ? structuredClone(state.sideState[sIdx].shenhun) : null,
+            treeSea: state._serverTreeSea?.[sIdx] ? structuredClone(state._serverTreeSea[sIdx]) : null,
           }
         : null,
     };
@@ -298,6 +305,7 @@ export function syncReplayStateToLiveState(replaySim, state) {
       if (!lf || !sf) continue;
       const serverTs = lf._serverTs && Object.keys(lf._serverTs).length ? lf._serverTs : null;
       const clearedKeys = lf._serverClearedTraitKeys;
+      if (sf.tempMaxHp != null) lf.tempMaxHp = Math.max(0, Number(sf.tempMaxHp || 0));
       lf.traitState = sf.traitState ? structuredClone(sf.traitState) : {};
       if (clearedKeys && clearedKeys.size) {
         for (const ck of clearedKeys) delete lf.traitState[ck];
@@ -346,6 +354,21 @@ export function syncReplayStateToLiveState(replaySim, state) {
   }
   if (Array.isArray(replaySim.sideState)) {
     state.sideState = structuredClone(replaySim.sideState);
+  }
+  if (Array.isArray(replaySim.treeSea)) {
+    state.treeSea = replaySim.treeSea.map(ts => (ts?.active
+      ? {active: true, tempMaxHp: Math.max(0, Number(ts.tempMaxHp || 0)), ownerId: ts.ownerId ?? 3739}
+      : null));
+  }
+  if (Array.isArray(state._serverTreeSea)) {
+    state.treeSea ??= [null, null];
+    for (let s = 0; s < 2; s++) {
+      if (state._serverTreeSea[s] !== undefined) {
+        state.treeSea[s] = state._serverTreeSea[s] ? structuredClone(state._serverTreeSea[s]) : null;
+        const maluo = state.teams?.[s]?.find(m => m && m.monsterId === 3739);
+        if (maluo) reconcileTreeSeaOwner(maluo, state.treeSea[s]?.active ? state.treeSea[s].tempMaxHp : 0);
+      }
+    }
   }
   if (Array.isArray(replaySim.qilingBanished)) {
     state.qilingBanished = structuredClone(replaySim.qilingBanished);
@@ -402,7 +425,12 @@ export function hydrateSimState(live, ctx, seed) {
         sf.statuses = [];
       }
       sf.maxHp = Math.max(1, Number(lf.maxHp || sf.maxHp));
-      sf.hp = Math.max(0, Math.min(sf.maxHp, Number(lf.hp ?? sf.maxHp)));
+      sf.tempMaxHp = Math.max(0, Number(lf.tempMaxHp || 0));
+      const sideTree = liveState.treeSea?.[s];
+      if (sf.monsterId === 3739 && sideTree?.active && Number(sideTree.tempMaxHp || 0) > 0) {
+        reconcileTreeSeaOwner(sf, sideTree.tempMaxHp);
+      }
+      sf.hp = Math.max(0, Math.min(sf.maxHp + (sf.tempMaxHp || 0), Number(lf.hp ?? sf.maxHp)));
       if (lf.type) {
         if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
         sf.type = Number(lf.type);
@@ -460,6 +488,18 @@ export function hydrateSimState(live, ctx, seed) {
   sim.pendingSwitch = [...(liveState.pendingSwitch || [false, false])];
   if (Array.isArray(liveState.sideState)) {
     sim.sideState = structuredClone(liveState.sideState);
+  }
+  if (Array.isArray(liveState.treeSea)) {
+    sim.treeSea = liveState.treeSea.map((ts, s) => {
+      if (!ts?.active) return null;
+      const owner = sim.teams?.[s]?.find(m => m && m.monsterId === (ts.ownerId ?? 3739)) || null;
+      return {
+        active: true,
+        tempMaxHp: Math.max(0, Number(ts.tempMaxHp || owner?.tempMaxHp || 0)),
+        ownerId: ts.ownerId ?? 3739,
+        ...(owner ? {owner} : {}),
+      };
+    });
   }
   if (Array.isArray(liveState.qilingBanished)) {
     sim.qilingBanished = structuredClone(liveState.qilingBanished);
