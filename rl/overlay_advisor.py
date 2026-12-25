@@ -823,7 +823,7 @@ class OverlayHUD:
     ):
         enable_dpi_awareness()
         self.engine = engine
-        self.bp_advisor = bp_advisor if bp_advisor is not None else (LiveBPAdvisor() if enable_bp else None)
+        self.bp_advisor = bp_advisor if bp_advisor is not None else (LiveBPAdvisor(battle_engine=engine) if enable_bp else None)
         self.host = host
         self.port = port
         self.replay_path = replay_path
@@ -1892,6 +1892,7 @@ def main() -> None:
     bp_advisor = None if args.no_bp else LiveBPAdvisor(
         matrix_path=(args.bp_matrix or None),
         rule_mode=args.bp_rule,
+        battle_engine=engine,
     )
     summary = engine.model_summary()
     sp_upd = summary["models"].get("sports", {}).get("update")
