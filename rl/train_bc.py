@@ -17,15 +17,24 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from pathlib import Path
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from model import SeerEntityTransformer, load_checkpoint, load_state_dict_compat, save_checkpoint
+from model import (
+    SeerEntityTransformer,
+    can_torch_compile,
+    load_checkpoint,
+    load_state_dict_compat,
+    save_checkpoint,
+)
 
 
 def _parse_data_spec(spec: str) -> tuple[Path, int | None]:
@@ -171,6 +180,300 @@ def _infer_symmetric_value_weight(ep_arr: np.ndarray, ov_arr: np.ndarray, mode: 
     return vw
 
 
+def _infer_v8_aux_targets(
+    ep_arr: np.ndarray,
+    g_arr: np.ndarray,
+    ov_arr: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Derive exact per-episode `moves_left` and antisymmetric `alive_margin` from legacy `.npz` arrays.
+
+    Uses `global_feat[:, 0]` (round/50) and `global_feat[:, 7:11]` (selfAlive/K, foeAlive/K, selfHp/K, foeHp/K)
+    so legacy V7 datasets can immediately supervise V8 Margin & MLH heads alongside WDL/Uncertainty/AuxQ.
+    """
+    n = len(ep_arr)
+    ml = np.zeros((n,), dtype=np.float32)
+    margin = np.zeros((n,), dtype=np.float32)
+    if n == 0 or g_arr.shape[1] < 11:
+        return ml, margin
+
+    order = np.argsort(ep_arr, kind="mergesort")
+    sorted_eps = ep_arr[order]
+    boundaries = np.flatnonzero(np.diff(sorted_eps)) + 1
+    starts = np.concatenate(([0], boundaries))
+    ends = np.concatenate((boundaries, [n]))
+
+    for s, e in zip(starts, ends):
+        rows = order[s:e]
+        rounds = g_arr[rows, 0]
+        max_r = float(rounds.max())
+        ml[rows] = np.clip(max_r - rounds + 0.02, 0.0, 1.0)
+
+        ovs = ov_arr[rows]
+        pos = rows[ovs > 0.5]
+        neg = rows[ovs < -0.5]
+        if len(pos) > 0:
+            last_p = pos[int(np.argmax(g_arr[pos, 0]))]
+            m_pos = float(np.clip(0.6 * g_arr[last_p, 7] + 0.4 * g_arr[last_p, 9], 0.05, 1.0))
+            margin[pos] = m_pos
+            if len(neg) > 0:
+                margin[neg] = -m_pos
+        elif len(neg) > 0:
+            last_n = neg[int(np.argmax(g_arr[neg, 0]))]
+            m_neg = float(np.clip(0.6 * g_arr[last_n, 8] + 0.4 * g_arr[last_n, 10], 0.05, 1.0))
+            margin[neg] = -m_neg
+        else:
+            last_d = rows[int(np.argmax(rounds))]
+            m_d = float(
+                np.clip(
+                    0.6 * (g_arr[last_d, 7] - g_arr[last_d, 8]) + 0.4 * (g_arr[last_d, 9] - g_arr[last_d, 10]),
+                    -1.0,
+                    1.0,
+                )
+            )
+            margin[rows] = 0.0 if len(rows) >= 2 else m_d
+    return ml, margin
+
+
+def _build_wdl_targets(
+    tv: np.ndarray,
+    ov: np.ndarray,
+    *,
+    value_blend: float,
+    draw_width: float = 0.15,
+) -> np.ndarray:
+    """Build 3-class [P_loss, P_draw, P_win] targets whose expectation equals `value_blend*tv + (1-value_blend)*ov`."""
+    tv_c = np.clip(tv.astype(np.float64), -1.0, 1.0)
+    ov_c = np.clip(ov.astype(np.float64), -1.0, 1.0)
+    d0 = float(np.clip(draw_width, 0.0, 0.5))
+
+    p_draw_tv = d0 * (1.0 - tv_c * tv_c)
+    p_win_tv = np.clip(0.5 * (1.0 - p_draw_tv + tv_c), 0.0, 1.0)
+    p_loss_tv = np.clip(0.5 * (1.0 - p_draw_tv - tv_c), 0.0, 1.0)
+    tv_wdl = np.stack([p_loss_tv, p_draw_tv, p_win_tv], axis=-1)
+    tv_wdl /= np.maximum(tv_wdl.sum(axis=-1, keepdims=True), 1e-12)
+
+    ov_wdl = np.zeros_like(tv_wdl)
+    is_win = ov_c > 0.5
+    is_loss = ov_c < -0.5
+    is_draw = (~is_win) & (~is_loss)
+    ov_wdl[is_loss, 0] = 1.0
+    ov_wdl[is_draw, 1] = 1.0
+    ov_wdl[is_win, 2] = 1.0
+
+    b = float(np.clip(value_blend, 0.0, 1.0))
+    wdl = b * tv_wdl + (1.0 - b) * ov_wdl
+    wdl /= np.maximum(wdl.sum(axis=-1, keepdims=True), 1e-12)
+    return wdl.astype(np.float32)
+
+
+def _compute_psw_weights(
+    target_probs: np.ndarray,
+    raw_probs: np.ndarray,
+    mask: np.ndarray,
+    policy_weight: np.ndarray,
+    surprise_weight: float,
+) -> tuple[np.ndarray, float]:
+    """KataGo Policy Surprise Weighting: emphasize turns where search `target_probs` diverged from `raw_probs`."""
+    n = target_probs.shape[0]
+    sw = float(np.clip(surprise_weight, 0.0, 1.0))
+    if sw <= 0.0 or n == 0:
+        return np.ones((n,), dtype=np.float32), 0.0
+    tp = np.where(mask, np.maximum(target_probs.astype(np.float64), 0.0), 0.0)
+    tp /= np.maximum(tp.sum(axis=-1, keepdims=True), 1e-12)
+    rp = np.where(mask, np.maximum(raw_probs.astype(np.float64), 1e-4), 0.0)
+    rp /= np.maximum(rp.sum(axis=-1, keepdims=True), 1e-12)
+    kl = np.where(tp > 1e-9, tp * (np.log(np.maximum(tp, 1e-12)) - np.log(np.maximum(rp, 1e-12))), 0.0).sum(axis=-1)
+    kl = np.maximum(kl, 0.0)
+    active = policy_weight > 0.0
+    mean_kl = float(kl[active].mean()) if bool(active.any()) else float(kl.mean())
+    if mean_kl <= 1e-8:
+        return np.ones((n,), dtype=np.float32), 0.0
+    kl_norm = np.clip(kl / mean_kl, 0.1, 4.0)
+    w = (1.0 - sw) + sw * kl_norm
+    if bool(active.any()):
+        w /= max(1e-8, float(w[active].mean()))
+    return w.astype(np.float32), mean_kl
+
+
+def _run_val_l0_probe(
+    model: SeerEntityTransformer,
+    va_idx: np.ndarray,
+    data: dict[str, np.ndarray],
+    device: torch.device,
+    *,
+    batch_size: int = 1024,
+    use_amp: bool = False,
+) -> dict[str, Any]:
+    """Run inline L0 MCTS-readiness probe on the held-out validation split (matches `eval_mcts_probe.py`)."""
+    model.eval()
+    g = data["global_feat"][va_idx]
+    f = data["fighters"][va_idx]
+    fid = data["fighter_ids"][va_idx]
+    a = data["actions"][va_idx]
+    mid = data["move_ids"][va_idx]
+    mask = data["mask"][va_idx]
+    h = data["history"][va_idx] if "history" in data else None
+    hid = data["history_ids"][va_idx] if "history_ids" in data else None
+    vw = data["value_weight"][va_idx]
+    tv = data["teacher_value"][va_idx]
+    ov = data["outcome_value"][va_idx]
+    tp = data["target_probs"][va_idx]
+    pw = data["policy_weight"][va_idx] if "policy_weight" in data else np.ones(len(va_idx), dtype=np.float32)
+    rq = data["root_q"][va_idx] if "root_q" in data else None
+
+    N = len(va_idx)
+    A = mask.shape[1]
+    probs_out = np.zeros((N, A), dtype=np.float32)
+    vals_out = np.zeros((N,), dtype=np.float32)
+    unc_out = np.zeros((N,), dtype=np.float32) if model.use_v8_heads else None
+
+    with torch.no_grad():
+        for st in range(0, N, batch_size):
+            en = min(N, st + batch_size)
+            bg = torch.from_numpy(g[st:en]).to(device)
+            bf = torch.from_numpy(f[st:en]).to(device)
+            bfid = torch.from_numpy(fid[st:en]).to(device)
+            ba = torch.from_numpy(a[st:en]).to(device)
+            bmid = torch.from_numpy(mid[st:en]).to(device)
+            bm = torch.from_numpy(mask[st:en]).to(device)
+            bh = torch.from_numpy(h[st:en]).to(device) if h is not None else None
+            bhid = torch.from_numpy(hid[st:en]).to(device) if hid is not None else None
+            if use_amp:
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    out = model.forward_v8(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+            else:
+                out = model.forward_v8(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+            probs_out[st:en] = F.softmax(out["logits"].float(), dim=-1).cpu().numpy()
+            vals_out[st:en] = out["value"].float().cpu().numpy()
+            if unc_out is not None and "uncertainty" in out:
+                unc_out[st:en] = out["uncertainty"].float().cpu().numpy()
+
+    def _pearson(x: np.ndarray, y: np.ndarray) -> float:
+        if len(x) < 2:
+            return 0.0
+        sx, sy = float(np.std(x)), float(np.std(y))
+        if sx < 1e-12 or sy < 1e-12:
+            return 0.0
+        return float(np.corrcoef(x, y)[0, 1])
+
+    def _ece10(p_pred: np.ndarray, y_true: np.ndarray) -> float:
+        if len(p_pred) == 0:
+            return 0.0
+        edges = np.linspace(0.0, 1.0, 11)
+        ece = 0.0
+        nn_tot = float(len(p_pred))
+        for bi in range(10):
+            lo, hi = edges[bi], edges[bi + 1]
+            sel = (p_pred >= lo) & (p_pred <= hi) if bi == 9 else (p_pred >= lo) & (p_pred < hi)
+            cnt = int(sel.sum())
+            if cnt > 0:
+                ece += (cnt / nn_tot) * abs(float(p_pred[sel].mean()) - float(y_true[sel].mean()))
+        return float(ece)
+
+    sym = vw > 0.0
+    v_net = np.clip(vals_out[sym], -1.0, 1.0)
+    p_net = 0.5 * (v_net + 1.0)
+    v_mcts = np.clip(tv[sym], -1.0, 1.0)
+    z_out = np.clip(ov[sym], -1.0, 1.0)
+    y_z = 0.5 * (z_out + 1.0)
+    r_z = _pearson(v_net, z_out)
+    r_mcts = _pearson(v_net, v_mcts)
+    brier_z = float(np.mean((p_net - y_z) ** 2)) if len(p_net) else 0.0
+    ece_z = _ece10(p_net, y_z)
+    bias_z = float(np.mean(p_net - y_z)) if len(p_net) else 0.0
+    ext_m = (p_net >= 0.90) | (p_net <= 0.10)
+    ext_mae = float(np.mean(np.abs(p_net[ext_m] - y_z[ext_m]))) if int(ext_m.sum()) >= 10 else float("nan")
+    unc_r = (
+        _pearson(unc_out[sym], (p_net - y_z) ** 2)
+        if (unc_out is not None and len(p_net) >= 2)
+        else float("nan")
+    )
+
+    # Policy metrics on full-search multi-action states
+    pol_sel = (mask.sum(axis=-1) >= 2) & (pw > 0.0)
+    if not bool(pol_sel.any()):
+        pol_sel = mask.sum(axis=-1) >= 2
+    P = probs_out[pol_sel]
+    M = mask[pol_sel]
+    P = np.where(M, np.maximum(P, 0.0), 0.0)
+    P /= np.maximum(P.sum(axis=-1, keepdims=True), 1e-12)
+    ent = -np.where(P > 1e-12, P * np.log(np.maximum(P, 1e-12)), 0.0).sum(axis=-1)
+    H = float(ent.mean()) if len(ent) else 0.0
+    n_eff = float(np.exp(ent).mean()) if len(ent) else 0.0
+    max_p = float(P.max(axis=-1).mean()) if len(P) else 0.0
+
+    tp_s = tp[pol_sel]
+    best_a = np.argmax(tp_s, axis=-1)
+    ord_desc = np.argsort(-P, axis=-1)
+    rec6 = float((ord_desc[:, : min(6, A)] == best_a[:, None]).any(axis=-1).mean()) if len(P) else 0.0
+
+    ndcg6 = float("nan")
+    surp_p = float("nan")
+    if rq is not None and len(P) > 0:
+        rq_s = rq[pol_sel]
+        discounts = 1.0 / np.log2(np.arange(2, min(6, A) + 2, dtype=np.float64))
+        ndcg_vals: list[float] = []
+        surp_vals: list[float] = []
+        for i in range(len(P)):
+            val_q = np.isfinite(rq_s[i]) & M[i]
+            idx = np.flatnonzero(val_q)
+            if len(idx) < 2:
+                continue
+            q = rq_s[i, idx].astype(np.float64)
+            q_min, q_max = float(q.min()), float(q.max())
+            if q_max - q_min < 1e-5:
+                continue
+            rel = (q - q_min) / (q_max - q_min)
+            p_row = P[i, idx].astype(np.float64)
+            kk = min(6, len(idx))
+            dcg = float(np.sum(rel[np.argsort(-p_row)[:kk]] * discounts[:kk]))
+            idcg = float(np.sum(rel[np.argsort(-rel)[:kk]] * discounts[:kk]))
+            if idcg > 1e-12:
+                ndcg_vals.append(dcg / idcg)
+            q_best_idx = idx[int(np.argmax(q))]
+            nn_top1 = int(np.argmax(P[i]))
+            if q_best_idx != nn_top1 and (q_max - float(rq_s[i, nn_top1] if np.isfinite(rq_s[i, nn_top1]) else q_min)) >= 0.02:
+                surp_vals.append(float(P[i, q_best_idx]))
+        if ndcg_vals:
+            ndcg6 = float(np.mean(ndcg_vals))
+        if surp_vals:
+            surp_p = float(np.mean(surp_vals))
+
+    # Calibrated L0 sweet-spot status check
+    warns: list[str] = []
+    if H < 0.90:
+        warns.append(f"LOW_H({H:.2f})")
+    elif H > 1.70:
+        warns.append(f"HIGH_H({H:.2f})")
+    if rec6 < 0.980:
+        warns.append(f"LOW_REC6({rec6*100:.1f}%)")
+    if abs(bias_z) > 0.015:
+        warns.append(f"BIAS({bias_z:+.4f})")
+    if ece_z > 0.030:
+        warns.append(f"HIGH_ECE({ece_z:.4f})")
+    status = "GREEN" if not warns else ("YELLOW" if len(warns) == 1 else "RED")
+
+    return {
+        "status": status,
+        "warnings": warns,
+        "n_val": int(N),
+        "n_sym": int(sym.sum()),
+        "H": round(H, 4),
+        "N_eff": round(n_eff, 3),
+        "maxP": round(max_p, 4),
+        "Rec@6": round(rec6, 4),
+        "NDCG@6": round(ndcg6, 4) if math.isfinite(ndcg6) else None,
+        "SurpP": round(surp_p, 4) if math.isfinite(surp_p) else None,
+        "ECE_z": round(ece_z, 4),
+        "Bias_z": round(bias_z, 4),
+        "Brier_z": round(brier_z, 4),
+        "r_z": round(r_z, 4),
+        "r_mcts": round(r_mcts, 4),
+        "ExtMAE": round(ext_mae, 4) if math.isfinite(ext_mae) else None,
+        "Unc_r": round(unc_r, 4) if math.isfinite(unc_r) else None,
+    }
+
+
 def load_and_merge_datasets(
     paths: list[str],
     seed: int = 42,
@@ -205,6 +508,9 @@ def load_and_merge_datasets(
             "teacher_value",
             "outcome_value",
             "value_weight",
+            "policy_weight",
+            "moves_left",
+            "alive_margin",
             "episode_id",
         ]
     }
@@ -259,6 +565,13 @@ def load_and_merge_datasets(
             else:
                 vw_cur = vw_raw if vw_raw is not None else np.ones((n_cur,), dtype=np.float32)
 
+            pw_cur = _take("policy_weight", np.float32) if "policy_weight" in raw.files else np.ones((n_cur,), dtype=np.float32)
+            if "moves_left" in raw.files and "alive_margin" in raw.files:
+                ml_cur = _take("moves_left", np.float32)
+                margin_cur = _take("alive_margin", np.float32)
+            else:
+                ml_cur, margin_cur = _infer_v8_aux_targets(ep_cur, g_cur, ov_cur)
+
             arrays["global_feat"].append(g_cur)
             arrays["fighters"].append(_take("fighters", np.float32))
             arrays["fighter_ids"].append(fids)
@@ -270,6 +583,9 @@ def load_and_merge_datasets(
             arrays["teacher_value"].append(tv_cur)
             arrays["outcome_value"].append(ov_cur)
             arrays["value_weight"].append(vw_cur)
+            arrays["policy_weight"].append(pw_cur)
+            arrays["moves_left"].append(ml_cur)
+            arrays["alive_margin"].append(margin_cur)
             arrays["episode_id"].append(ep_shifted)
 
             if "history" in raw.files and "history_ids" in raw.files:
@@ -382,6 +698,15 @@ def main() -> None:
     p.add_argument("--value-blend", type=float, default=0.5, help="Weight on dense teacher_value vs exact outcome_value")
     p.add_argument("--confidence-weight-alpha", type=float, default=0.0, help="Exponent (>0) to weight clear top1-top2 gap targets higher than near-ties")
     p.add_argument("--anchor-kl", type=float, default=0.0, help="Optional KL(init_pi || pi) anchor penalty toward --init-ckpt")
+    # V8 MCTS-First Multi-Head & KataGo Policy Surprise Weighting (PSW) options
+    p.add_argument("--v8-heads", action="store_true", help="Enable V8 multi-head outputs (WDL + Margin + Uncertainty + MLH + Aux Q-Head)")
+    p.add_argument("--wdl-draw-width", type=float, default=0.15, help="Draw mass scale when converting dense teacher_value into soft 3-class WDL target")
+    p.add_argument("--wdl-ce-coef", type=float, default=1.0, help="Weight on 3-class WDL cross-entropy inside V8 value loss")
+    p.add_argument("--margin-coef", type=float, default=0.15, help="V8 terminal alive+HP margin head SmoothL1 loss weight")
+    p.add_argument("--unc-coef", type=float, default=0.10, help="V8 value uncertainty head MSE loss weight")
+    p.add_argument("--mlh-coef", type=float, default=0.10, help="V8 moves-left head (MLH) SmoothL1 loss weight")
+    p.add_argument("--q-aux-coef", type=float, default=0.25, help="V8 per-action auxiliary Q-head SmoothL1 loss weight (on valid root_q)")
+    p.add_argument("--surprise-weight", type=float, default=0.0, help="KataGo Policy Surprise Weighting mix in [0, 1] (V8 recommended: 0.5)")
     p.add_argument("--recompute-label-temp", type=float, default=0.0, help="If >0 and dataset has root_q+raw_probs, recompute target_probs offline as softmax(Q/T + w*log(p_prior))")
     p.add_argument("--recompute-label-prior-weight", type=float, default=0.40, help="Prior weight w used with --recompute-label-temp")
     p.add_argument("--recompute-prior-temp", type=float, default=2.0, help="Prior softening temperature used with --recompute-label-temp")
@@ -394,6 +719,7 @@ def main() -> None:
     p.add_argument("--val-frac", type=float, default=0.08)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-amp", action="store_true", help="Disable CUDA BF16 mixed-precision autocast")
+    p.add_argument("--no-compile", action="store_true", help="Disable CUDA torch.compile (Triton/Inductor) fusion")
     p.add_argument("--cpu", action="store_true")
     args = p.parse_args()
 
@@ -440,16 +766,30 @@ def main() -> None:
     tv_all = data["teacher_value"]
     ov_all = data["outcome_value"]
     vw_all = data["value_weight"]
+    pw_all = data["policy_weight"]
+    ml_all = data["moves_left"]
+    margin_all = data["alive_margin"]
     ep_all = data["episode_id"]
     h_all = data.get("history")
     hid_all = data.get("history_ids")
     has_hist = (h_all is not None) and (hid_all is not None)
+    rq_all = data.get("root_q")
+    rp_all = data.get("raw_probs")
+    has_rq = rq_all is not None
 
     N = g_all.shape[0]
     vw_active = vw_all > 0.0
     n_vw_active = int(vw_active.sum())
+    pw_active = pw_all > 0.0
+    n_pw_active = int(pw_active.sum())
     vw_sum_all = float(vw_all[vw_active].sum()) if n_vw_active > 0 else 1.0
     y_val_all = args.value_blend * tv_all + (1.0 - args.value_blend) * ov_all
+    wdl_all = _build_wdl_targets(tv_all, ov_all, value_blend=args.value_blend, draw_width=args.wdl_draw_width)
+    if args.surprise_weight > 0.0 and rp_all is not None:
+        psw_all, mean_surp_kl = _compute_psw_weights(tp_all, rp_all, m_all, pw_all, args.surprise_weight)
+    else:
+        psw_all = np.ones((N,), dtype=np.float32)
+        mean_surp_kl = 0.0
     mean_tv_act = float((tv_all[vw_active] * vw_all[vw_active]).sum() / vw_sum_all) if n_vw_active > 0 else 0.0
     mean_ov_act = float((ov_all[vw_active] * vw_all[vw_active]).sum() / vw_sum_all) if n_vw_active > 0 else 0.0
     mean_yv_act = float((y_val_all[vw_active] * vw_all[vw_active]).sum() / vw_sum_all) if n_vw_active > 0 else 0.0
@@ -464,12 +804,21 @@ def main() -> None:
     tr_idx = np.nonzero(~is_val)[0]
     va_idx = np.nonzero(is_val)[0]
 
+    # Peek at --init-ckpt before constructing model so existing V8 checkpoints stay V8 automatically
+    src_model = None
+    src_meta = None
+    if args.init_ckpt and Path(args.init_ckpt).exists():
+        src_model, src_meta = load_checkpoint(Path(args.init_ckpt), device)
+    use_v8_heads = bool(args.v8_heads) or bool(src_model is not None and src_model.use_v8_heads)
+
     print(
         f"[bc] Loaded {N:,} samples from {len(args.data)} file(s) in {time.perf_counter() - t0:.1f}s | "
-        f"train={len(tr_idx):,} val={len(va_idx):,} | dims={dims} | device={device} (amp_bf16={use_amp}, tf32={device.type == 'cuda'})\n"
+        f"train={len(tr_idx):,} val={len(va_idx):,} | dims={dims} | v8_heads={use_v8_heads} | "
+        f"device={device} (amp_bf16={use_amp}, tf32={device.type == 'cuda'})\n"
         f"[bc] Regularization: dropout={args.dropout}, wd={args.weight_decay}, "
         f"ls={args.label_smoothing}, temp={args.target_temp}, ent_bonus={args.ent_bonus}, "
-        f"obs_noise={args.obs_noise}, warmup={args.warmup_epochs} | "
+        f"obs_noise={args.obs_noise}, warmup={args.warmup_epochs}, psw={args.surprise_weight:.2f}(meanKL={mean_surp_kl:.3f}) | "
+        f"pol_active={n_pw_active:,}/{N:,} | "
         f"vf_active={n_vw_active:,}/{N:,} (wmean_tv={mean_tv_act:+.4f}, wmean_ov={mean_ov_act:+.4f}, wmean_y={mean_yv_act:+.4f}, blend={args.value_blend}, vf_coef={args.vf_coef})",
         flush=True,
     )
@@ -488,23 +837,31 @@ def main() -> None:
         use_history=has_hist,
         history_len=int(h_all.shape[1]) if has_hist else int(dims.get("history_len", 6)),
         history_dim=int(h_all.shape[2]) if has_hist else int(dims.get("history", 20)),
+        use_v8_heads=use_v8_heads,
     ).to(device)
 
     anchor_model = None
-    if args.init_ckpt and Path(args.init_ckpt).exists():
-        src_model, src_meta = load_checkpoint(Path(args.init_ckpt), device)
+    if src_model is not None:
         adapted = load_state_dict_compat(model, src_model.state_dict(), src_meta=src_meta, dst_meta=meta)
         print(f"[bc] Warm-started from {args.init_ckpt} (adapted={adapted})", flush=True)
         if args.anchor_kl > 0.0:
-            anchor_model = SeerEntityTransformer(**{**model.config, "dropout": 0.0}).to(device)
+            anchor_cfg = {**model.config, "dropout": 0.0, "use_v8_heads": bool(src_model.use_v8_heads)}
+            anchor_model = SeerEntityTransformer(**anchor_cfg).to(device)
             load_state_dict_compat(anchor_model, src_model.state_dict(), src_meta=src_meta, dst_meta=meta)
             anchor_model.eval()
             for _p in anchor_model.parameters():
                 _p.requires_grad_(False)
             print(f"[bc] Anchor KL enabled: coef={args.anchor_kl}", flush=True)
+        del src_model
 
     n_params = sum(x.numel() for x in model.parameters())
     print(f"[bc] SeerEntityTransformer params: {n_params:,}", flush=True)
+    if (not args.no_compile) and (not use_v8_heads) and can_torch_compile(device):
+        bc_bs = {args.batch_size, args.batch_size * 2}
+        ok_m = model.enable_compile(mode="default", static_batch_sizes=bc_bs)
+        ok_a = anchor_model.enable_compile(mode="default", static_batch_sizes={args.batch_size}) if anchor_model is not None else False
+        if ok_m or ok_a:
+            print(f"[bc] torch.compile enabled: model={ok_m} anchor={ok_a} (static B={sorted(bc_bs)})", flush=True)
 
     # Stage datasets directly on GPU when VRAM >= 10GB and N <= 450k (400k takes ~3.5GB); else stream from CPU
     gpu_vram_gb = (
@@ -524,7 +881,14 @@ def main() -> None:
     t_tp = torch.from_numpy(tp_all).to(store_dev)
     t_ta = torch.from_numpy(ta_all).to(store_dev)
     t_yv = torch.from_numpy(y_val_all).to(store_dev)
+    t_ov = torch.from_numpy(ov_all).to(store_dev)
     t_vw = torch.from_numpy(vw_all).to(store_dev)
+    t_pw = torch.from_numpy(pw_all).to(store_dev)
+    t_psw = torch.from_numpy(psw_all).to(store_dev)
+    t_wdl = torch.from_numpy(wdl_all).to(store_dev)
+    t_ml = torch.from_numpy(ml_all).to(store_dev)
+    t_margin = torch.from_numpy(margin_all).to(store_dev)
+    t_rq = torch.from_numpy(rq_all).to(store_dev) if has_rq and rq_all is not None else None
     t_h = torch.from_numpy(h_all).to(store_dev) if has_hist else None
     t_hid = torch.from_numpy(hid_all).to(store_dev) if has_hist else None
 
@@ -568,7 +932,9 @@ def main() -> None:
                 t_g[b], t_f[b], t_fid[b], t_a[b], t_mid[b], t_m[b],
                 t_h[b] if t_h is not None else None,
                 t_hid[b] if t_hid is not None else None,
-                t_tp[b], t_ta[b], t_yv[b], t_vw[b],
+                t_tp[b], t_ta[b], t_yv[b], t_ov[b], t_vw[b], t_pw[b], t_psw[b],
+                t_wdl[b], t_ml[b], t_margin[b],
+                t_rq[b] if t_rq is not None else None,
             )
         return (
             t_g[b].to(device, non_blocking=True),
@@ -582,7 +948,14 @@ def main() -> None:
             t_tp[b].to(device, non_blocking=True),
             t_ta[b].to(device, non_blocking=True),
             t_yv[b].to(device, non_blocking=True),
+            t_ov[b].to(device, non_blocking=True),
             t_vw[b].to(device, non_blocking=True),
+            t_pw[b].to(device, non_blocking=True),
+            t_psw[b].to(device, non_blocking=True),
+            t_wdl[b].to(device, non_blocking=True),
+            t_ml[b].to(device, non_blocking=True),
+            t_margin[b].to(device, non_blocking=True),
+            t_rq[b].to(device, non_blocking=True) if t_rq is not None else None,
         )
 
     def _scale_target_probs(btp: torch.Tensor, bm: torch.Tensor) -> torch.Tensor:
@@ -591,10 +964,68 @@ def main() -> None:
             return scaled / scaled.sum(dim=-1, keepdim=True).clamp(min=1e-8)
         return btp
 
+    def _compute_v8_aux_losses(
+        out: dict[str, torch.Tensor],
+        byv: torch.Tensor,
+        bov: torch.Tensor,
+        bvw: torch.Tensor,
+        bpw: torch.Tensor,
+        bwdl: torch.Tensor,
+        bml: torch.Tensor,
+        bmargin: torch.Tensor,
+        brq: torch.Tensor | None,
+        bm: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        val = out["value"]
+        vw_sum = bvw.sum()
+        zero = torch.zeros((), device=device, dtype=val.dtype)
+        mse_raw = ((val - byv).pow(2) * bvw).sum() / vw_sum.clamp(min=1e-12)
+        mse_loss = torch.where(vw_sum > 0.0, mse_raw, zero)
+        if not use_v8_heads:
+            return mse_loss, zero, zero, zero, zero, zero
+
+        wdl_log_p = F.log_softmax(out["wdl_logits"], dim=-1)
+        wdl_ce_per = -(bwdl * wdl_log_p.clamp(min=-30.0)).sum(dim=-1)
+        wdl_ce_raw = (wdl_ce_per * bvw).sum() / vw_sum.clamp(min=1e-12)
+        wdl_ce = torch.where(vw_sum > 0.0, wdl_ce_raw, zero)
+        vf_loss = args.wdl_ce_coef * wdl_ce + 0.5 * mse_loss
+
+        margin_per = F.smooth_l1_loss(out["margin"], bmargin, reduction="none", beta=0.2)
+        margin_raw = (margin_per * bvw).sum() / vw_sum.clamp(min=1e-12)
+        margin_loss = torch.where(vw_sum > 0.0, margin_raw, zero)
+
+        # Uncertainty target: Brier-scale squared error ((v.detach() - outcome)/2)^2 in [0, 1]
+        unc_target = ((val.detach() - bov) * 0.5).pow(2).clamp(0.0, 1.0)
+        unc_raw = ((out["uncertainty"] - unc_target).pow(2) * bvw).sum() / vw_sum.clamp(min=1e-12)
+        unc_loss = torch.where(vw_sum > 0.0, unc_raw, zero)
+
+        mlh_per = F.smooth_l1_loss(out["moves_left"], bml, reduction="none", beta=0.1)
+        mlh_raw = (mlh_per * bvw).sum() / vw_sum.clamp(min=1e-12)
+        mlh_loss = torch.where(vw_sum > 0.0, mlh_raw, zero)
+
+        if brq is not None and args.q_aux_coef > 0.0:
+            q_valid = torch.isfinite(brq) & bm & (bpw.unsqueeze(-1) > 0.0)
+            q_cnt = q_valid.float().sum()
+            q_target = torch.where(q_valid, (2.0 * brq - 1.0).clamp(-1.0, 1.0), torch.zeros_like(out["q_pred"]))
+            q_err = F.smooth_l1_loss(out["q_pred"], q_target, reduction="none", beta=0.2)
+            q_raw = (q_err * q_valid.float()).sum() / q_cnt.clamp(min=1e-12)
+            q_aux_loss = torch.where(q_cnt > 0.0, q_raw, zero)
+        else:
+            q_aux_loss = zero
+
+        return vf_loss, wdl_ce, margin_loss, unc_loss, mlh_loss, q_aux_loss
+
     def eval_split(idx_t: torch.Tensor) -> dict[str, float]:
         model.eval()
         tot_pol = torch.zeros((), dtype=torch.float64, device=device)
+        tot_pw = torch.zeros((), dtype=torch.float64, device=device)
         tot_vf = torch.zeros((), dtype=torch.float64, device=device)
+        tot_wdl = torch.zeros((), dtype=torch.float64, device=device)
+        tot_margin = torch.zeros((), dtype=torch.float64, device=device)
+        tot_unc = torch.zeros((), dtype=torch.float64, device=device)
+        tot_mlh = torch.zeros((), dtype=torch.float64, device=device)
+        tot_qaux = torch.zeros((), dtype=torch.float64, device=device)
+        tot_qcnt = torch.zeros((), dtype=torch.float64, device=device)
         tot_vw = torch.zeros((), dtype=torch.float64, device=device)
         tot_acc = torch.zeros((), dtype=torch.float64, device=device)
         tot_top2 = torch.zeros((), dtype=torch.float64, device=device)
@@ -603,33 +1034,69 @@ def main() -> None:
         with torch.no_grad():
             for s in range(0, n_tot, args.batch_size * 2):
                 b = idx_t[s : s + args.batch_size * 2]
-                bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bvw = fetch_batch(b)
+                bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bov, bvw, bpw, _bpsw, bwdl, bml, bmargin, brq = fetch_batch(b)
                 if use_amp:
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                        logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                        out = model.forward_v8(bg, bf, bfid, ba, bmid, bm, bh, bhid)
                 else:
-                    logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                    out = model.forward_v8(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                logits = out["logits"]
+                val = out["value"]
                 log_p = F.log_softmax(logits, dim=-1)
                 probs = log_p.exp()
                 target_p = _scale_target_probs(btp, bm)
-                tot_ent += (-(probs * log_p.clamp(min=-30.0)).sum(dim=-1)).double().sum()
-                tot_pol += (-(target_p * log_p.clamp(min=-30.0)).sum(dim=-1)).double().sum()
-                tot_vf += (((val - byv).pow(2) * bvw).double()).sum()
+                pw_f = bpw.double()
+                tot_ent += (-(probs * log_p.clamp(min=-30.0)).sum(dim=-1).double() * pw_f).sum()
+                tot_pol += (-(target_p * log_p.clamp(min=-30.0)).sum(dim=-1).double() * pw_f).sum()
+                tot_pw += pw_f.sum()
                 pred1 = logits.argmax(dim=-1)
-                tot_acc += (pred1 == bta).double().sum()
+                tot_acc += ((pred1 == bta).double() * pw_f).sum()
                 top2 = logits.topk(min(2, logits.shape[-1]), dim=-1).indices
-                tot_top2 += (top2 == bta.unsqueeze(-1)).any(dim=-1).double().sum()
-                tot_vw += bvw.double().sum()
-        pol_v, vf_v, vw_v, acc_v, acc2_v, ent_v = torch.stack(
-            [tot_pol, tot_vf, tot_vw, tot_acc, tot_top2, tot_ent]
+                tot_top2 += ((top2 == bta.unsqueeze(-1)).any(dim=-1).double() * pw_f).sum()
+
+                vw_f = bvw.double()
+                tot_vw += vw_f.sum()
+                if use_v8_heads:
+                    wdl_log_p = F.log_softmax(out["wdl_logits"], dim=-1)
+                    wdl_ce_per = -(bwdl * wdl_log_p.clamp(min=-30.0)).sum(dim=-1).double()
+                    mse_per = (val - byv).pow(2).double()
+                    tot_wdl += (wdl_ce_per * vw_f).sum()
+                    tot_vf += ((args.wdl_ce_coef * wdl_ce_per + 0.5 * mse_per) * vw_f).sum()
+                    tot_margin += (F.smooth_l1_loss(out["margin"], bmargin, reduction="none", beta=0.2).double() * vw_f).sum()
+                    unc_t = ((val - bov) * 0.5).pow(2).clamp(0.0, 1.0)
+                    tot_unc += ((out["uncertainty"] - unc_t).pow(2).double() * vw_f).sum()
+                    tot_mlh += (F.smooth_l1_loss(out["moves_left"], bml, reduction="none", beta=0.1).double() * vw_f).sum()
+                    if brq is not None:
+                        qv = torch.isfinite(brq) & bm & (bpw.unsqueeze(-1) > 0.0)
+                        qt = torch.where(qv, (2.0 * brq - 1.0).clamp(-1.0, 1.0), torch.zeros_like(out["q_pred"]))
+                        qe = F.smooth_l1_loss(out["q_pred"], qt, reduction="none", beta=0.2).double()
+                        tot_qaux += (qe * qv.double()).sum()
+                        tot_qcnt += qv.double().sum()
+                else:
+                    tot_vf += (((val - byv).pow(2) * bvw).double()).sum()
+        vals_cpu = torch.stack(
+            [
+                tot_pol, tot_pw, tot_vf, tot_wdl, tot_margin, tot_unc,
+                tot_mlh, tot_qaux, tot_qcnt, tot_vw, tot_acc, tot_top2, tot_ent,
+            ]
         ).cpu().tolist()
-        return {
-            "pol_loss": pol_v / n_tot,
-            "vf_loss": vf_v / max(1.0, vw_v),
-            "top1_acc": acc_v / n_tot,
-            "top2_acc": acc2_v / n_tot,
-            "entropy": ent_v / n_tot,
+        pol_v, pw_v, vf_v, wdl_v, margin_v, unc_v, mlh_v, qaux_v, qcnt_v, vw_v, acc_v, acc2_v, ent_v = vals_cpu
+        pw_d = max(1e-6, pw_v)
+        vw_d = max(1.0, vw_v)
+        res = {
+            "pol_loss": pol_v / pw_d,
+            "vf_loss": vf_v / vw_d,
+            "top1_acc": acc_v / pw_d,
+            "top2_acc": acc2_v / pw_d,
+            "entropy": ent_v / pw_d,
         }
+        if use_v8_heads:
+            res["wdl_ce"] = wdl_v / vw_d
+            res["margin_loss"] = margin_v / vw_d
+            res["unc_loss"] = unc_v / vw_d
+            res["mlh_loss"] = mlh_v / vw_d
+            res["q_aux_loss"] = qaux_v / max(1.0, qcnt_v)
+        return res
 
     best_val_loss = float("inf")
     best_epoch = 0
@@ -644,11 +1111,12 @@ def main() -> None:
         tr_pol_t = torch.zeros((), dtype=torch.float64, device=device)
         tr_vf_t = torch.zeros((), dtype=torch.float64, device=device)
         tr_acc_t = torch.zeros((), dtype=torch.float64, device=device)
+        tr_pw_t = torch.zeros((), dtype=torch.float64, device=device)
         n_tr = perm.numel()
 
         for s in range(0, n_tr, args.batch_size):
             b = perm[s : s + args.batch_size]
-            bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bvw = fetch_batch(b)
+            bg, bf, bfid, ba, bmid, bm, bh, bhid, btp, bta, byv, bov, bvw, bpw, bpsw, bwdl, bml, bmargin, brq = fetch_batch(b)
 
             if args.obs_noise > 0.0:
                 bg = bg + torch.randn_like(bg) * args.obs_noise
@@ -665,21 +1133,29 @@ def main() -> None:
 
             if use_amp:
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                    logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                    out = model.forward_v8(bg, bf, bfid, ba, bmid, bm, bh, bhid)
             else:
-                logits, val = model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+                out = model.forward_v8(bg, bf, bfid, ba, bmid, bm, bh, bhid)
+            logits = out["logits"]
             log_p = F.log_softmax(logits, dim=-1)
             probs = log_p.exp()
             pol_per_sample = -(target_p * log_p.clamp(min=-30.0)).sum(dim=-1)
+            eff_pw = bpw * bpsw
             if args.confidence_weight_alpha > 0.0:
                 tp_top2 = torch.topk(target_p, k=min(2, target_p.shape[-1]), dim=-1).values
                 gap = (tp_top2[:, 0] - tp_top2[:, 1]) if tp_top2.shape[-1] >= 2 else tp_top2[:, 0]
                 cw = (gap / 0.25).clamp(min=0.25, max=2.0).pow(args.confidence_weight_alpha)
                 cw = cw / cw.mean().clamp(min=1e-6)
-                pol_loss = (pol_per_sample * cw).mean()
-            else:
-                pol_loss = pol_per_sample.mean()
-            ent = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1).mean()
+                eff_pw = eff_pw * cw
+            pw_sum = eff_pw.sum()
+            pol_raw = (pol_per_sample * eff_pw).sum() / pw_sum.clamp(min=1e-12)
+            pol_loss = torch.where(pw_sum > 0.0, pol_raw, torch.zeros((), device=device, dtype=pol_raw.dtype))
+
+            ent_per = -(probs * log_p.clamp(min=-30.0)).sum(dim=-1)
+            bpw_sum = bpw.sum()
+            ent_raw = (ent_per * bpw).sum() / bpw_sum.clamp(min=1e-12)
+            ent = torch.where(bpw_sum > 0.0, ent_raw, ent_per.mean())
+
             kl_anchor = torch.zeros((), device=device, dtype=pol_loss.dtype)
             if anchor_model is not None and args.anchor_kl > 0.0:
                 with torch.no_grad():
@@ -690,11 +1166,26 @@ def main() -> None:
                         a_logits, _ = anchor_model(bg, bf, bfid, ba, bmid, bm, bh, bhid)
                     a_log_p = F.log_softmax(a_logits, dim=-1)
                     a_probs = a_log_p.exp()
-                kl_anchor = (a_probs * (a_log_p.clamp(min=-30.0) - log_p.clamp(min=-30.0))).sum(dim=-1).mean()
-            vw_sum = bvw.sum()
-            vf_raw = ((val - byv).pow(2) * bvw).sum() / vw_sum.clamp(min=1e-12)
-            vf_loss = torch.where(vw_sum > 0.0, vf_raw, torch.zeros((), device=device, dtype=vf_raw.dtype))
-            loss = pol_loss + args.vf_coef * vf_loss - args.ent_bonus * ent + args.anchor_kl * kl_anchor
+                kl_per = (a_probs * (a_log_p.clamp(min=-30.0) - log_p.clamp(min=-30.0))).sum(dim=-1)
+                kl_anchor = torch.where(bpw_sum > 0.0, (kl_per * bpw).sum() / bpw_sum.clamp(min=1e-12), kl_per.mean())
+
+            vf_loss, _wdl_ce, margin_loss, unc_loss, mlh_loss, q_aux_loss = _compute_v8_aux_losses(
+                out, byv, bov, bvw, bpw, bwdl, bml, bmargin, brq, bm
+            )
+            loss = (
+                pol_loss
+                + args.vf_coef * vf_loss
+                - args.ent_bonus * ent
+                + args.anchor_kl * kl_anchor
+            )
+            if use_v8_heads:
+                loss = (
+                    loss
+                    + args.margin_coef * margin_loss
+                    + args.unc_coef * unc_loss
+                    + args.mlh_coef * mlh_loss
+                    + args.q_aux_coef * q_aux_loss
+                )
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -702,15 +1193,24 @@ def main() -> None:
             optimizer.step()
 
             bs = b.numel()
-            tr_pol_t += pol_loss.detach().double() * bs
+            tr_pol_t += pol_loss.detach().double() * bpw.double().sum()
+            tr_pw_t += bpw.double().sum()
             tr_vf_t += vf_loss.detach().double() * bs
-            tr_acc_t += (logits.detach().argmax(dim=-1) == bta).double().sum()
+            tr_acc_t += ((logits.detach().argmax(dim=-1) == bta).double() * bpw.double()).sum()
 
-        tr_pol, tr_vf, tr_acc = torch.stack([tr_pol_t, tr_vf_t, tr_acc_t]).cpu().tolist()
+        tr_pol, tr_pw, tr_vf, tr_acc = torch.stack([tr_pol_t, tr_pw_t, tr_vf_t, tr_acc_t]).cpu().tolist()
+        tr_pw_d = max(1e-6, tr_pw)
 
         scheduler.step()
         va = eval_split(va_idx_t)
         va_total = va["pol_loss"] + args.vf_coef * va["vf_loss"]
+        if use_v8_heads:
+            va_total += (
+                args.margin_coef * va["margin_loss"]
+                + args.unc_coef * va["unc_loss"]
+                + args.mlh_coef * va["mlh_loss"]
+                + args.q_aux_coef * va["q_aux_loss"]
+            )
         improved = va_total < best_val_loss - 1e-4
         if improved:
             best_val_loss = va_total
@@ -722,10 +1222,16 @@ def main() -> None:
             no_improve += 1
 
         if epoch == 1 or epoch % 3 == 0 or improved or epoch == args.epochs:
+            v8_str = (
+                f" wdl={va['wdl_ce']:.3f} mg={va['margin_loss']:.3f} unc={va['unc_loss']:.4f} "
+                f"mlh={va['mlh_loss']:.3f} q={va['q_aux_loss']:.3f}"
+                if use_v8_heads
+                else ""
+            )
             print(
                 f"epoch {epoch:2d}/{args.epochs} (lr={optimizer.param_groups[0]['lr']:.1e}) | "
-                f"tr_pol={tr_pol/n_tr:.4f} tr_acc={tr_acc/n_tr*100:5.1f}% | "
-                f"va_pol={va['pol_loss']:.4f} va_vf={va['vf_loss']:.4f} va_ent={va['entropy']:.2f} "
+                f"tr_pol={tr_pol/tr_pw_d:.4f} tr_acc={tr_acc/tr_pw_d*100:5.1f}% | "
+                f"va_pol={va['pol_loss']:.4f} va_vf={va['vf_loss']:.4f}{v8_str} va_ent={va['entropy']:.2f} "
                 f"va_top1={va['top1_acc']*100:5.1f}% va_top2={va['top2_acc']*100:5.1f}%"
                 + (" *" if improved else ""),
                 flush=True,
@@ -741,6 +1247,22 @@ def main() -> None:
     export_cfg["dropout"] = float(args.save_dropout)
     export_model = SeerEntityTransformer(**export_cfg)
     export_model.load_state_dict(best_state)
+
+    # Automatic L0 MCTS-Readiness Probe on held-out validation split
+    export_model_dev = export_model.to(device)
+    l0_probe = _run_val_l0_probe(
+        export_model_dev, va_idx, data, device, batch_size=args.batch_size * 2, use_amp=use_amp
+    )
+    export_model = export_model_dev.cpu()
+    print(
+        f"[bc] L0 MCTS-Readiness [{l0_probe['status']}] (n_val={l0_probe['n_val']}, sym={l0_probe['n_sym']}) | "
+        f"H={l0_probe['H']:.3f} N_eff={l0_probe['N_eff']:.2f} maxP={l0_probe['maxP']:.3f} "
+        f"Rec@6={l0_probe['Rec@6']*100:.1f}% NDCG@6={l0_probe['NDCG@6']} SurpP={l0_probe['SurpP']} | "
+        f"ECE_z={l0_probe['ECE_z']:.4f} Bias={l0_probe['Bias_z']:+.4f} Brier_z={l0_probe['Brier_z']:.4f} "
+        f"r_z={l0_probe['r_z']:.3f} ExtMAE={l0_probe['ExtMAE']} Unc_r={l0_probe['Unc_r']}"
+        + (f" | warns={l0_probe['warnings']}" if l0_probe["warnings"] else ""),
+        flush=True,
+    )
 
     out_path = Path(args.out)
     save_checkpoint(
@@ -760,6 +1282,16 @@ def main() -> None:
                 "datasets": meta.get("merged_sources", args.data),
                 "num_samples": N,
                 "best_epoch": best_epoch,
+                "v8_heads": use_v8_heads,
+                "v8_config": {
+                    "wdl_draw_width": args.wdl_draw_width,
+                    "wdl_ce_coef": args.wdl_ce_coef,
+                    "margin_coef": args.margin_coef,
+                    "unc_coef": args.unc_coef,
+                    "mlh_coef": args.mlh_coef,
+                    "q_aux_coef": args.q_aux_coef,
+                    "surprise_weight": args.surprise_weight,
+                } if use_v8_heads or args.surprise_weight > 0.0 else None,
                 "regularization": {
                     "dropout": args.dropout,
                     "weight_decay": args.weight_decay,
@@ -769,6 +1301,7 @@ def main() -> None:
                     "obs_noise": args.obs_noise,
                 },
                 "val_metrics": best_metrics,
+                "l0_probe": l0_probe,
                 "elapsed_s": round(time.perf_counter() - t_train, 2),
             },
         },
