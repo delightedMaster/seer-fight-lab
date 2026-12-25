@@ -491,18 +491,9 @@ class NeuralMatchupModel(MatchupModel):
             teams_a, teams_b, self._net_ids, self._net_feats, self._net_mode, emb_cache=self._emb_cache
         )
 
-    def best_lead(self, team_a: Sequence[int], team_b: Sequence[int]) -> tuple[int, list[tuple[int, float]]]:
-        L = self.bp_net.eval_lead_matrix(team_a, team_b, self._net_ids, self._net_feats, self._net_mode)
-        ranked: list[tuple[int, float]] = []
-        for pos, idx in enumerate(team_a):
-            row = L[pos]
-            avg_mu = float(row.mean())
-            worst_mu = float(row.min())
-            aff = LEAD_AFFINITY_BY_ID.get(int(self.roster[idx]["id"]), 0.0)
-            lead_score = 0.65 * avg_mu + 0.35 * worst_mu + aff
-            ranked.append((int(idx), lead_score))
-        ranked.sort(key=lambda x: x[1], reverse=True)
-        return ranked[0][0], ranked
+    # Note: intentionally inherit `MatchupModel.best_lead()` (real 1v1 matchup-sensitive
+    # lead selection against enemy's 6 pets) because the factored team Set-Transformer
+    # encodes teams independently and is nearly rank-1 on Turn-1 lead-vs-lead matchups.
 
 
 def format_slot_lineup(roster: list[dict], ordered_team: Sequence[int]) -> str:
