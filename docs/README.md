@@ -15,7 +15,7 @@ docs/
 │   ├── glossary/              # 术语一览 一～十（11 篇）
 │   ├── suits/                 # 巅峰核心套装机制时点（2 篇）
 │   └── monsters/              # 75 只巅峰核心精灵魂印/技能时点详解（15 篇思维导图转录 + 60 篇解包/攻略补齐）
-├── design/                    # 精灵接入、测试规范与 V8/规则架构设计文档（5 篇）
+├── design/                    # 精灵接入、测试规范与 V8/V9/规则架构设计文档（6 篇）
 ├── research/                  # 战斗机制核对与社区项目对比调研（2 篇）
 ├── mindmaps/                  # 原始高清思维导图 .webp 图片（30 张）
 ├── screenshots/               # 模拟器界面截图（4 张）
@@ -37,6 +37,7 @@ docs/
 
 ## 2. 模拟器与策略架构设计（`design/`）
 
+- [V9-Zero 纯博弈路线与 Pure-Nash MCTS 飞轮执行手册](design/v9-zero-flywheel-playbook.md) — V9 从零纯自博弈 5M 实证、飞轮触发门槛、Pure-Nash 无偏采样 + 5-Head 联合蒸馏 + 轻量 R-NaD 闭环规范
 - [V8 架构设计：专为 MCTS 适配的神经网络与 5 秒级深搜体系](design/v8-mcts-first-architecture.md) — V8 MCTS-First 路线蓝图、业界论文与开源经验综述、WDL/Uncertainty 模型升级、6–8 核/全核双档方案、三层漏斗评测（L0/L1/L2+SPRT）与前置实证数据
 - [新精灵接入技术指南（Batch 15+）](design/adding-new-spirit.md) — 基于内核注册表接入新精灵的端到端流程、代码模板、门禁与踩坑清单
 - [项目精简测试规范](design/testing-policy.md) — 保留的最小核心门禁、禁止再编写的冗余测试清单与精简要求
