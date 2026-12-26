@@ -1016,8 +1016,11 @@ def train(args: argparse.Namespace) -> None:
         for e, m in zip(envs, mixes):
             rates = _build_env_sparring_rates(m, args.pool_mode, args.sparring_rate, has_sparring)
             tot_spar_envs += sum(1 for r in rates if r > 0.0)
+            sp_set_e = set(int(i) for i in m["sp_indices"])
+            orc1_mask_e = [1 if i in sp_set_e else 0 for i in range(int(m["B"]))] if use_priv_critic else None
             e.set_pool_config(
                 env_sparring_rates=rates,
+                env_orc1_mask=orc1_mask_e,
                 pool_mode=args.pool_mode,
                 sparring_max=args.sparring_max,
             )
@@ -1372,11 +1375,14 @@ def train(args: argparse.Namespace) -> None:
                     Bh = m["B"]
                     n_sp_h = m["n_sp"]
                     sp_arr = m["sp_idx_arr"]
-                    step_obs = concat_obs([obs0_h, obs1_h.select(sp_arr)]) if n_sp_h > 0 else obs0_h
-                    buf_decided[h][t] = step_obs.need_action.astype(np.float32)
+                    buf_decided[h][t, :Bh] = obs0_h.need_action
+                    if n_sp_h > 0:
+                        buf_decided[h][t, Bh:] = obs1_h.need_action[sp_arr]
 
                     row_start = half_row_offs[h] + t * half_cols[h]
-                    step_obs_t = model.copy_obs_into(step_obs, gpu_obs_buf, row_start, device)
+                    step_obs_t = model.copy_obs_pair_into(
+                        obs0_h, obs1_h if n_sp_h > 0 else None, sp_arr if n_sp_h > 0 else None, gpu_obs_buf, row_start, device
+                    )
                     act_all, logp_all, val_all, _ = model.act_tensors(
                         step_obs_t, deterministic=False, use_amp=use_amp, return_probs=False
                     )
@@ -1384,8 +1390,9 @@ def train(args: argparse.Namespace) -> None:
                         orc_pair = orc_states[h]
                         assert orc_pair is not None
                         orc0_h, orc1_h = orc_pair
-                        step_orc = concat_obs([orc0_h, orc1_h.select(sp_arr)]) if n_sp_h > 0 else orc0_h
-                        step_orc_t = priv_critic.copy_obs_into(step_orc, gpu_orc_buf, row_start, device)
+                        step_orc_t = priv_critic.copy_obs_pair_into(
+                            orc0_h, orc1_h if n_sp_h > 0 else None, sp_arr if n_sp_h > 0 else None, gpu_orc_buf, row_start, device
+                        )
                         val_all = priv_critic.value_only_tensors(step_orc_t, use_amp=use_amp)
                     buf_act_t[h][t] = act_all
                     buf_logp_t[h][t] = logp_all

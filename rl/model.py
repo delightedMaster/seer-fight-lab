@@ -641,6 +641,25 @@ class SeerEntityTransformer(nn.Module):
                 views.extend([h_v, hid_v])
         return tuple(views)
 
+    def copy_obs_pair_into(
+        self,
+        obs0: ObsBatch,
+        obs1: ObsBatch | None,
+        sp_idx_arr: np.ndarray | None,
+        dst: tuple[torch.Tensor, ...],
+        start: int,
+        device: torch.device,
+    ) -> tuple[torch.Tensor, ...]:
+        """Zero-concat copy of `obs0` and optional `obs1[sp_idx_arr]` directly into `dst[start:start+B+n_sp]`."""
+        B0 = int(obs0.global_feat.shape[0])
+        self.copy_obs_into(obs0, dst, start, device)
+        n_sp = int(len(sp_idx_arr)) if (obs1 is not None and sp_idx_arr is not None) else 0
+        if n_sp > 0:
+            assert obs1 is not None and sp_idx_arr is not None
+            self.copy_obs_into(obs1.select(sp_idx_arr), dst, start + B0, device)
+        end = start + B0 + n_sp
+        return tuple(t[start:end] for t in dst)
+
     @torch.no_grad()
     def act_tensors(
         self,

@@ -406,14 +406,20 @@ class SeerVecEnv:
         self,
         *,
         env_sparring_rates: list[float] | np.ndarray | None = None,
+        env_orc1_mask: list[int] | np.ndarray | None = None,
         pool_mode: str | None = None,
         sparring_rate: float | None = None,
         sparring_max: int | None = None,
     ) -> None:
-        """Update pool sampling config (including per-env sparring rates) across all workers."""
+        """Update pool sampling config (including per-env sparring rates & oracle-side1 mask) across all workers."""
         rates_list = (
             [float(x) for x in env_sparring_rates]
             if env_sparring_rates is not None
+            else None
+        )
+        orc1_list = (
+            [1 if int(x) else 0 for x in env_orc1_mask]
+            if env_orc1_mask is not None
             else None
         )
         if pool_mode is not None:
@@ -435,6 +441,10 @@ class SeerVecEnv:
                 s = w_idx * self.envs_per_worker
                 e = s + self.envs_per_worker
                 payload["env_sparring_rates"] = rates_list[s:e]
+            if orc1_list is not None:
+                s = w_idx * self.envs_per_worker
+                e = s + self.envs_per_worker
+                payload["env_orc1_mask"] = orc1_list[s:e]
             self.workers[w_idx].call(payload)
 
         list(self.pool.map(_cfg, range(self.num_workers)))

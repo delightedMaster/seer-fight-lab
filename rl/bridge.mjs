@@ -176,6 +176,7 @@ const peakMemories = Array.from({length: NUM_ENVS}, () => createPeakScriptMemory
 let activePoolMode = POOL_MODE;
 let activeSparringMax = SPARRING_MAX;
 const envSparringRates = new Float64Array(NUM_ENVS).fill(SPARRING_RATE);
+const envOrc1Mask = new Uint8Array(NUM_ENVS).fill(1);
 
 // Optional real-ladder opponent team pool (`--real-teams-file` + `--real-teams-rate`)
 const rosterIndexById = new Map(roster.map((r, i) => [Number(r.id), i]));
@@ -934,6 +935,11 @@ rl.on('line', async (line) => {
           envSparringRates[i] = Math.max(0, Math.min(1, Number(req.env_sparring_rates[i]) || 0));
         }
       }
+      if (Array.isArray(req.env_orc1_mask)) {
+        for (let i = 0; i < Math.min(NUM_ENVS, req.env_orc1_mask.length); i++) {
+          envOrc1Mask[i] = req.env_orc1_mask[i] ? 1 : 0;
+        }
+      }
       sendResponse({
         ok: true,
         pool_mode: activePoolMode,
@@ -1253,10 +1259,10 @@ rl.on('line', async (line) => {
           if (PRIVILEGED_OBS) {
             if (OBS_MODE === 'live') {
               encodeOracleFromLiveInto(finalState, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, i, lv0);
-              encodeOracleFromLiveInto(finalState, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, i, lv1);
+              if (envOrc1Mask[i]) encodeOracleFromLiveInto(finalState, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, i, lv1);
             } else {
               encodeObservationInto(finalState, 0, oracleEncCtx, bin.oracleObs0, i, lv0);
-              encodeObservationInto(finalState, 1, oracleEncCtx, bin.oracleObs1, i, lv1);
+              if (envOrc1Mask[i]) encodeObservationInto(finalState, 1, oracleEncCtx, bin.oracleObs1, i, lv1);
             }
           }
           bin.rewards0[i] = r0;

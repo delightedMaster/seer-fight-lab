@@ -463,6 +463,26 @@ function getFighterKitBits(moves, moveById, data, metaById) {
   return bits;
 }
 
+// Untouched bench fighter 183-dim cache (keyed by fighter object; bit-identical to full encode).
+const _benchFighterObsCache = new WeakMap();
+
+function isCleanUntouchedBenchFighter(f, isActive, castCnt) {
+  if (!f || isActive || castCnt !== 0 || f._enteredBattle) return false;
+  if (f.monsterId === 4840) return false;
+  if (f.hp !== f.maxHp || f.tempMaxHp || f.shield || f.barrier) return false;
+  if ((f.effects && f.effects.length > 0) || (f.statuses && f.statuses.length > 0)) return false;
+  if (f.traitState) return false;
+  if (
+    f.attackImmuneHits || f.attackImmuneTurns ||
+    f.attackDamageImmuneHits || f.attackDamageImmuneTurns ||
+    f.mustCritHits || f.mustCritTurns ||
+    f.turnsOnField || f.lastAttackTaken
+  ) return false;
+  const st = f.stages;
+  if (st && (st.atk || st.def || st.spAtk || st.spDef || st.accuracy || st.spd)) return false;
+  return true;
+}
+
 function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = null) {
   const preZeroed = Boolean(opts?.preZeroed);
   if (!preZeroed) vec.fill(0, base, base + FIGHTER_DIM);
@@ -481,6 +501,40 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
     if (suitId === 'chenxi_zhixing') vec[base + 64] = 1;
     else if (suitId === 'yingyi_caijue') vec[base + 65] = 1;
     return;
+  }
+
+  const castCnt = opts?.castCount ?? 0;
+  const cleanBench = (isSelf || !liveMode) && isCleanUntouchedBenchFighter(f, isActive, castCnt);
+  const benchSlotKey = isSelf ? (liveMode ? 0 : 1) : 2;
+  if (cleanBench) {
+    const slots = _benchFighterObsCache.get(f);
+    const cached = slots ? slots[benchSlotKey] : null;
+    if (
+      cached
+      && cached.hp === f.hp
+      && cached.maxHp === f.maxHp
+      && cached.type === f.type
+    ) {
+      vec.set(cached.vec, base);
+      // Re-evaluate dynamic plugin channels [175..182] in case state-dependent plugin hooks change
+      _spiritObsCtx.state = opts?.state ?? null;
+      _spiritObsCtx.side = opts?.side ?? -1;
+      _spiritObsCtx.isSelf = isSelf;
+      _spiritObsCtx.isActive = false;
+      _spiritObsCtx.liveMode = liveMode;
+      vec[base + 175] = 0; vec[base + 176] = 0; vec[base + 177] = 0;
+      vec[base + 179] = 0; vec[base + 180] = 0; vec[base + 181] = 0; vec[base + 182] = 0;
+      if (observeSpiritPlugin(f, _spiritObsCtx, _spiritObsOut)) {
+        if (_spiritObsOut.reviveAvailable) vec[base + 175] = clamp(_spiritObsOut.reviveAvailable, 0, 1);
+        if (_spiritObsOut.reflectActive) vec[base + 176] = clamp(_spiritObsOut.reflectActive, 0, 1);
+        if (_spiritObsOut.storedCounterDmg) vec[base + 177] = clamp(_spiritObsOut.storedCounterDmg, 0, 1);
+        if (_spiritObsOut.s0) vec[base + 179] = clamp(_spiritObsOut.s0, -1, 1);
+        if (_spiritObsOut.s1) vec[base + 180] = clamp(_spiritObsOut.s1, -1, 1);
+        if (_spiritObsOut.s2) vec[base + 181] = clamp(_spiritObsOut.s2, -1, 1);
+        if (_spiritObsOut.s3) vec[base + 182] = clamp(_spiritObsOut.s3, -1, 1);
+      }
+      return;
+    }
   }
 
   const activeOrSelf = isSelf || isActive;
@@ -837,6 +891,22 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   // Iterate only keys present on `ts` via `encodeTraitStateInto` (typically 0..3 iterations vs 55 hash lookups).
   const ts = f.traitState;
   if (ts) encodeTraitStateInto(f, ts, activeOrSelf, vec, base);
+
+  if (cleanBench) {
+    const snap = new Float32Array(FIGHTER_DIM);
+    snap.set(vec.subarray(base, base + FIGHTER_DIM));
+    let slots = _benchFighterObsCache.get(f);
+    if (!slots) {
+      slots = [null, null, null];
+      _benchFighterObsCache.set(f, slots);
+    }
+    slots[benchSlotKey] = {
+      hp: f.hp,
+      maxHp: f.maxHp,
+      type: f.type,
+      vec: snap,
+    };
+  }
 }
 
 function hasAnyPosStage(stages) {
