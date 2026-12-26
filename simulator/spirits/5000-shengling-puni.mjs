@@ -230,6 +230,15 @@ export const shenglingPuni5000 = defineSpirit({
   compilerPriority: 200,
   soulTextIncludes: ['虚无：', '轮回', '圣洁', '永恒：'],
   families: ['meta-puni-5000'],
+
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.reviveAvailable = ts?.puniSamsaraUsed ? 0 : 1;
+    out.s0 = (ts?.puniXuwu ?? 0) > 0 ? 1 : 0;
+    out.s1 = Math.min(1, (ts?.puni1240Charges ?? 0) / 3);
+    out.s2 = ts?.puniAlwaysFirstRound === r ? 1 : 0;
+  },
   assumptions: [
     '圣灵谱尼（753）：虚无受攻伤后免疫下1次技能伤害（含攻击与属性伤害）；元素登场消回合，成功则敌下1次技能无效；能量战阶末附自身已损体力50%粉伤（boss有效）；生命战阶末回1/4最大体力并随机2个未满PP技回1PP（boss有效）；轮回首次于对手出手回合受致死伤保留并于回合末恢复体力/PP/能力至选招后状态；永恒回合初体力高于敌则必先；圣洁免疫异常与弱化（boss有效）',
   ],

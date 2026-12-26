@@ -40,6 +40,8 @@ class SearchConfig:
     depth2_top_b: int = 2      # MCTS branching factor at depth >= 2 (foe)
     c_puct_root: float = 1.15
     c_puct: float = 0.85
+    dirichlet_alpha: float = 0.0
+    dirichlet_eps: float = 0.0
     fpu_reduction: float = 0.04
     fpu_dynamic: bool = False  # KataGo dynamic FPU: fpu_reduction * sqrt(visited_prior_mass)
     depth_discount: float = 1.0  # Mild per-ply shrink toward 0.5 (e.g. 0.992 breaks endgame loops)
@@ -202,10 +204,34 @@ class SearchConfig:
                 time_budget_ms=4500.0,
                 parallel_workers=6,
             )
+        elif key in ("pure_nash", "v9_zero", "zero"):
+            # V9-Zero Pure Game-Theoretic Unpruned Simultaneous-Move Nash MCTS:
+            # Zero root/depth-1 prior pruning (all 13 legal actions eligible), zero prior/risk mixing,
+            # pure Nash equilibrium target, optional Dirichlet noise for Stage 2 self-play exploration.
+            cfg = cls(
+                mode="mcts", preset_name="pure_nash",
+                num_worlds=6, top_a=13, top_b=13,
+                simulations=1200, wave_size=24, max_depth=6,
+                internal_top_a=13, internal_top_b=13,
+                depth2_top_a=6, depth2_top_b=6,
+                c_puct_root=1.0, c_puct=1.0,
+                dirichlet_alpha=0.30, dirichlet_eps=0.25,
+                fpu_reduction=0.04, fpu_dynamic=True,
+                depth_discount=1.0,
+                pikl_lambda=0.0,
+                depth1_equilibrium=True,
+                weighted_world_sched=True,
+                belief_weighting=True,
+                prior_weight=0.0, prior_temp=1.0,
+                label_temp=0.05, label_prior_weight=0.0,
+                temp=0.05, nash_weight=1.0, risk_weight=0.0,
+                time_budget_ms=60000.0,
+                parallel_workers=1,
+            )
         else:
             raise ValueError(
                 f"Unknown search preset: {preset!r} "
-                "(expected off/1ply_wide/mcts_fast/mcts/1ply/2ply/2ply_wide/mcts_deep/mcts_parallel/mcts_v8/mcts_v8_parallel)"
+                "(expected off/1ply_wide/mcts_fast/mcts/1ply/2ply/2ply_wide/mcts_deep/mcts_parallel/mcts_v8/mcts_v8_parallel/pure_nash)"
             )
         if num_worlds is not None and num_worlds > 0:
             cfg.num_worlds = int(num_worlds)
@@ -236,6 +262,8 @@ class SearchConfig:
             "depth2TopB": int(self.depth2_top_b),
             "cPuctRoot": float(self.c_puct_root),
             "cPuct": float(self.c_puct),
+            "dirichletAlpha": float(self.dirichlet_alpha),
+            "dirichletEps": float(self.dirichlet_eps),
             "fpuReduction": float(self.fpu_reduction),
             "fpuDynamic": bool(self.fpu_dynamic),
             "depthDiscount": float(self.depth_discount),

@@ -70,6 +70,11 @@ export const shengjiaGaia3056 = defineSpirit({
   assumptions: [GAIA_410_ASSUMPTION],
   compilerPriority: 200,
 
+  observe(f, _ctx, out) {
+    out.reflectActive = (f.level ?? 100) >= 100 ? 1 : 0;
+    out.s0 = f.traitState?.['flag:gaiaActed'] ? 1 : 0;
+  },
+
   primitives: {
     // 圣甲·盖亚 (410): 死亡时反弹当回合所受技能伤害的真伤，若击杀对手则恢复 1 点体力
     gaiaDeathReflect(_node, ctx) {

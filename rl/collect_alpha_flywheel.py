@@ -319,6 +319,7 @@ def main() -> None:
     p.add_argument("--envs-per-worker", type=int, default=4)
     p.add_argument("--team-size", type=int, default=6)
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--obs-style", type=str, default="legacy", choices=["legacy", "pure"])
     p.add_argument("--build-mode", type=str, default="resist_only", choices=["fixed", "random", "resist_only"])
     p.add_argument("--build-profile", type=str, default="")
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"])
@@ -393,6 +394,7 @@ def main() -> None:
         build_mode=args.build_mode,
         build_profile=profile_arg,
         obs_mode="live",
+        obs_style=args.obs_style,
         pool_mode=args.pool_mode,
         pool_file=args.pool_file,
         sparring_rate=0.0,

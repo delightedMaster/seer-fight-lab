@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -277,6 +278,82 @@ def evaluate_vs_bot(
     }
 
 
+@torch.no_grad()
+def evaluate_vs_model(
+    challenger: SeerEntityTransformer,
+    defender: SeerEntityTransformer,
+    env: SeerVecEnv,
+    device: torch.device,
+    episodes: int = 64,
+    seed: int = 2026,
+) -> dict[str, float]:
+    """Mirrored zero-bot self-play evaluation: every pair (T1, T2, s) is mirrored as (T2, T1, s)."""
+    challenger.eval()
+    defender.eval()
+    n_pairs = max(1, int(episodes) // 2)
+    rng = np.random.default_rng(seed)
+    a_pool = list(env.core_indices) if (env.pool_mode != "all" and env.core_indices) else list(range(len(env.roster)))
+    teams: list[list[list[int]]] = []
+    seeds: list[int] = []
+    for k in range(n_pairs):
+        t1 = _sample_legal_team(rng, env.roster, env.team_size, env.rule_mode, allowed_indices=a_pool)
+        t2 = _sample_legal_team(rng, env.roster, env.team_size, env.rule_mode, allowed_indices=a_pool)
+        s = int(40000 + k * 7)
+        teams.append([t1, t2])
+        seeds.append(s)
+        teams.append([t2, t1])
+        seeds.append(s)
+    total_ep = len(teams)
+    max_steps = 20 if env.lead_1v1 else (12 if env.team_size <= 1 else env.team_size * 24 + 20)
+    use_amp = device.type == "cuda"
+    wins = losses = draws = 0
+    idx = 0
+    while idx < total_ep:
+        active = min(env.num_envs, total_ep - idx)
+        batch_teams = teams[idx : idx + active]
+        batch_seeds = seeds[idx : idx + active]
+        while len(batch_teams) < env.num_envs:
+            batch_teams.append(batch_teams[0])
+            batch_seeds.append(batch_seeds[0])
+        obs0, obs1 = env.reset(teams=batch_teams, seeds=batch_seeds)
+        done_mask = np.zeros(active, dtype=bool)
+        for _ in range(max_steps):
+            if done_mask.all():
+                break
+            act0 = challenger.act_only(obs0, device, deterministic=True, use_amp=use_amp)
+            act1 = defender.act_only(obs1, device, deterministic=True, use_amp=use_amp)
+            obs0, obs1, _, _, dones, outcomes = env.step(
+                act0.cpu().numpy(), actions1=act1.cpu().numpy(), shaping=0.0, auto_reset=False
+            )
+            for k in range(active):
+                if not done_mask[k] and dones[k]:
+                    done_mask[k] = True
+                    if outcomes[k] == "A":
+                        wins += 1
+                    elif outcomes[k] == "B":
+                        losses += 1
+                    else:
+                        draws += 1
+        for k in range(active):
+            if not done_mask[k]:
+                draws += 1
+        idx += active
+    total = max(1, wins + losses + draws)
+    challenger.train()
+    return {
+        "win_rate": wins / total,
+        "loss_rate": losses / total,
+        "draw_rate": draws / total,
+        "score": (wins + 0.5 * draws) / total,
+        "games": total,
+    }
+
+
+def _elo_delta(score: float) -> float:
+    s = min(0.999, max(0.001, float(score)))
+    return -400.0 * math.log10(1.0 / s - 1.0)
+
+
 def concat_obs(obs_list: list[ObsBatch]) -> ObsBatch:
     has_hist = all(o.history is not None and o.history_ids is not None for o in obs_list)
     return ObsBatch(
@@ -438,11 +515,14 @@ def _build_env_mix(
     n_t_total: int,
     n_td1_total: int,
     n_pk_total: int,
+    *,
+    pure_selfplay: bool = False,
+    sp_frac: float = 0.70,
 ) -> dict:
     B = num_workers * epw
-    n_t_tot = max(0, min(B, int(n_t_total)))
-    n_td1_tot = max(0, min(B - n_t_tot, int(n_td1_total)))
-    n_pk_tot = max(0, min(B - n_t_tot - n_td1_tot, int(n_pk_total)))
+    n_t_tot = 0 if pure_selfplay else max(0, min(B, int(n_t_total)))
+    n_td1_tot = 0 if pure_selfplay else max(0, min(B - n_t_tot, int(n_td1_total)))
+    n_pk_tot = 0 if pure_selfplay else max(0, min(B - n_t_tot - n_td1_tot, int(n_pk_total)))
     use_node_teacher = (n_t_tot + n_td1_tot + n_pk_tot) > 0
 
     sp_indices: list[int] = []
@@ -452,7 +532,16 @@ def _build_env_mix(
     node_bot1: list[str] = ["random"] * B
     node_bot_mask = np.zeros(B, dtype=np.bool_)
 
-    if use_node_teacher:
+    if pure_selfplay:
+        frac = max(0.0, min(1.0, float(sp_frac)))
+        sp_w = max(1, min(epw, int(round(epw * frac)))) if frac > 0.0 else 0
+        for w in range(num_workers):
+            base = w * epw
+            for pos in range(sp_w):
+                sp_indices.append(base + pos)
+            for pos in range(sp_w, epw):
+                pfsp_indices.append(base + pos)
+    elif use_node_teacher:
         # Load-balanced disjoint placement: assign heavy 2-ply `teacher` (weight 2.2) first,
         # then 1-ply `teacher_d1` (weight 1.0) onto the least-loaded workers so workers don't
         # stack both 2-ply and 1-ply serially when `num_workers > n_t_tot`.
@@ -571,40 +660,55 @@ def run_eval_only_worker(args: argparse.Namespace) -> None:
         build_mode=args.build_mode,
         build_profile=args.build_profile,
         obs_mode=args.obs_mode,
+        obs_style=args.obs_style,
+        lead_1v1=args.lead_1v1,
+        lead_1v1_max_rounds=args.lead_1v1_max_rounds,
         pool_mode=args.pool_mode,
         pool_file=args.pool_file,
         sparring_rate=0.0,
         sparring_max=args.sparring_max,
     ) as eval_env:
-        ev_rand = evaluate_vs_bot(model, eval_env, device, "random", episodes=eval_episodes)
-        ev_greed = evaluate_vs_bot(model, eval_env, device, "greedy", episodes=eval_episodes)
-        ev_heur = evaluate_vs_bot(model, eval_env, device, "heuristic", episodes=eval_episodes)
-        eval_dict: dict[str, dict[str, float]] = {
-            "random": ev_rand,
-            "greedy": ev_greed,
-            "heuristic": ev_heur,
-        }
-        if args.eval_teacher > 0:
-            eval_dict["teacher"] = evaluate_vs_bot(model, eval_env, device, "teacher", episodes=args.eval_teacher)
-        if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
-            eval_dict["sparring"] = evaluate_vs_bot(
-                model,
-                eval_env,
-                device,
-                args.eval_sparring_bot,
-                episodes=args.eval_sparring,
-                core_only=True,
-                opp_sparring_rate=1.0,
-                sparring_max=args.sparring_max,
-            )
-
-    combo = _compute_eval_combo(eval_dict, include_teacher=(args.eval_teacher > 0))
+        if args.pure_selfplay:
+            eval_dict = {}
+            opp_path = Path(args.eval_opp_ckpt) if args.eval_opp_ckpt else None
+            if opp_path is not None and opp_path.exists():
+                opp_model, _ = load_checkpoint(opp_path, device)
+                eval_dict["vs_best"] = evaluate_vs_model(model, opp_model, eval_env, device, episodes=eval_episodes, seed=202612)
+                combo = float(eval_dict["vs_best"]["score"])
+            else:
+                eval_dict["vs_best"] = {"win_rate": 1.0, "loss_rate": 0.0, "draw_rate": 0.0, "score": 1.0, "games": 0}
+                combo = 1.0
+        else:
+            ev_rand = evaluate_vs_bot(model, eval_env, device, "random", episodes=eval_episodes)
+            ev_greed = evaluate_vs_bot(model, eval_env, device, "greedy", episodes=eval_episodes)
+            ev_heur = evaluate_vs_bot(model, eval_env, device, "heuristic", episodes=eval_episodes)
+            eval_dict = {
+                "random": ev_rand,
+                "greedy": ev_greed,
+                "heuristic": ev_heur,
+            }
+            if args.eval_teacher > 0:
+                eval_dict["teacher"] = evaluate_vs_bot(model, eval_env, device, "teacher", episodes=args.eval_teacher)
+            if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
+                eval_dict["sparring"] = evaluate_vs_bot(
+                    model,
+                    eval_env,
+                    device,
+                    args.eval_sparring_bot,
+                    episodes=args.eval_sparring,
+                    core_only=True,
+                    opp_sparring_rate=1.0,
+                    sparring_max=args.sparring_max,
+                )
+            combo = _compute_eval_combo(eval_dict, include_teacher=(args.eval_teacher > 0))
     payload = {
         "update": int(meta.get("update", 0)),
         "total_steps": int(meta.get("total_steps", 0)),
+        "total_games": int(meta.get("total_games", 0)),
         "ckpt": str(ckpt_path),
         "eval": eval_dict,
         "combo": float(combo),
+        "pure_selfplay": bool(args.pure_selfplay),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
     if args.eval_result_json:
@@ -640,8 +744,12 @@ def train(args: argparse.Namespace) -> None:
     rollout_steps = args.rollout_steps if args.rollout_steps is not None else (64 if team_size > 1 else 32)
     gamma = args.gamma if args.gamma is not None else (0.995 if team_size > 1 else 0.99)
     gae_lambda = args.gae_lambda if args.gae_lambda is not None else (0.97 if team_size > 1 else 0.95)
-    shaping_start = args.shaping if args.shaping is not None else (0.6 if team_size > 1 else 0.3)
-    shaping_end_frac = max(0.0, min(1.0, args.shaping_end_frac))
+    shaping_start = (
+        args.shaping
+        if args.shaping is not None
+        else (0.0 if args.pure_selfplay else (0.6 if team_size > 1 else 0.3))
+    )
+    shaping_end_frac = 0.0 if shaping_start == 0.0 else max(0.0, min(1.0, args.shaping_end_frac))
     eval_episodes = args.eval_episodes if args.eval_episodes > 0 else (98 if team_size == 1 else 48)
     use_double_buffer = bool(args.double_buffer and args.workers >= 4)
     use_priv_critic = bool(args.privileged_critic and args.obs_mode == "live")
@@ -672,6 +780,9 @@ def train(args: argparse.Namespace) -> None:
                     build_mode=args.build_mode,
                     build_profile=args.build_profile,
                     obs_mode=args.obs_mode,
+                    obs_style=args.obs_style,
+                    lead_1v1=args.lead_1v1,
+                    lead_1v1_max_rounds=args.lead_1v1_max_rounds,
                     pool_mode=args.pool_mode,
                     pool_file=args.pool_file,
                     sparring_rate=0.0,
@@ -688,6 +799,9 @@ def train(args: argparse.Namespace) -> None:
                 build_mode=args.build_mode,
                 build_profile=args.build_profile,
                 obs_mode=args.obs_mode,
+                obs_style=args.obs_style,
+                lead_1v1=args.lead_1v1,
+                lead_1v1_max_rounds=args.lead_1v1_max_rounds,
                 pool_mode=args.pool_mode,
                 pool_file=args.pool_file,
                 sparring_rate=0.0,
@@ -733,7 +847,7 @@ def train(args: argparse.Namespace) -> None:
         else:
             dim_ff = args.d_model * 4
 
-        use_v8_heads = bool(res_model is not None and res_model.use_v8_heads)
+        use_v8_heads = bool(args.use_v8_heads or (res_model is not None and res_model.use_v8_heads))
         model = SeerEntityTransformer(
             global_dim=dims["global"],
             fighter_dim=dims["fighter"],
@@ -763,6 +877,8 @@ def train(args: argparse.Namespace) -> None:
         start_update = 1
         best_score = -1.0
         total_steps = 0
+        total_games = 0
+        selfplay_elo = 1000.0
         if args.resume:
             assert res_model is not None
             adapted = load_state_dict_compat(model, res_model.state_dict(), src_meta=res_meta, dst_meta=env0.info)
@@ -771,18 +887,21 @@ def train(args: argparse.Namespace) -> None:
             if not args.reset_update:
                 start_update = int(res_meta.get("update", 0)) + 1
                 total_steps = int(res_meta.get("total_steps", 0))
+                if not args.reset_games:
+                    total_games = int(res_meta.get("total_games", 0))
+                selfplay_elo = float(res_meta.get("selfplay_elo", 1000.0))
                 ev_prev = res_meta.get("eval", {})
-                if ev_prev:
+                if ev_prev and not args.pure_selfplay:
                     best_score = _compute_eval_combo(ev_prev, include_teacher=(args.eval_teacher > 0))
             print(
                 f"[seer-rl] Resumed from {args.resume} at update={start_update - 1} "
-                f"(steps={total_steps:,}, prev_best={best_score*100:.1f}%, "
-                f"kl_coef={args.kl_coef}, kl_refresh={args.kl_refresh_every})",
+                f"(steps={total_steps:,}, games={total_games:,}, prev_best={best_score*100:.1f}%, "
+                f"kl_coef={args.kl_coef}, rnad_eta={args.rnad_eta}, kl_refresh={args.kl_refresh_every})",
                 flush=True,
             )
 
         anchor_model = None
-        if args.kl_coef > 0.0:
+        if args.kl_coef > 0.0 or args.rnad_eta > 0.0:
             anchor_model = SeerEntityTransformer(**model.config).to(device)
             anchor_model.load_state_dict({k: v.detach().clone() for k, v in model.state_dict().items()})
             anchor_model.eval()
@@ -885,7 +1004,11 @@ def train(args: argparse.Namespace) -> None:
         pk_splits = _split_count(pk_all)
 
         mixes = [
-            _build_env_mix(e.num_workers, epw, nt, ntd1, npk)
+            _build_env_mix(
+                e.num_workers, epw, nt, ntd1, npk,
+                pure_selfplay=bool(args.pure_selfplay),
+                sp_frac=float(args.sp_frac),
+            )
             for e, nt, ntd1, npk in zip(envs, t_splits, td1_splits, pk_splits)
         ]
         has_sparring = len(env0.sparring_indices) > 0
@@ -905,7 +1028,16 @@ def train(args: argparse.Namespace) -> None:
                 f"(SP envs strictly Core vs Core)",
                 flush=True,
             )
-        if (t_all + td1_all + pk_all) > 0:
+        if args.pure_selfplay:
+            tot_sp = sum(len(m["sp_indices"]) for m in mixes)
+            tot_pfsp = sum(len(m["pfsp_indices"]) for m in mixes)
+            print(
+                f"[seer-rl] PURE SELF-PLAY ({total_B} envs, obs_style={args.obs_style}, lead_1v1={args.lead_1v1}, "
+                f"v8_heads={use_v8_heads}, rnad_eta={args.rnad_eta}, target_ent={args.target_ent}, target_games={args.target_games:,}): "
+                f"SP={tot_sp} ({tot_sp/total_B*100:.1f}%), PFSP={tot_pfsp} ({tot_pfsp/total_B*100:.1f}%), bots=0",
+                flush=True,
+            )
+        elif (t_all + td1_all + pk_all) > 0:
             tot_sp = sum(len(m["sp_indices"]) for m in mixes)
             tot_pfsp = sum(len(m["pfsp_indices"]) for m in mixes)
             tot_t = sum(m["n_teacher"] for m in mixes)
@@ -1006,7 +1138,11 @@ def train(args: argparse.Namespace) -> None:
             m = {
                 "update": upd,
                 "total_steps": steps,
+                "total_games": total_games,
+                "selfplay_elo": round(selfplay_elo, 1),
                 "team_size": team_size,
+                "obs_style": args.obs_style,
+                "lead_1v1": bool(args.lead_1v1),
                 "pool_mode": args.pool_mode,
                 "sparring_rate": float(args.sparring_rate),
                 "core_ids": [int(env0.roster[i]["id"]) for i in env0.core_indices],
@@ -1020,7 +1156,7 @@ def train(args: argparse.Namespace) -> None:
             return m
 
         def _poll_async_eval(wait: bool = False) -> None:
-            nonlocal eval_proc, eval_pending_info, best_score
+            nonlocal eval_proc, eval_pending_info, best_score, selfplay_elo
             if eval_proc is None:
                 return
             rc = eval_proc.wait() if wait else eval_proc.poll()
@@ -1046,22 +1182,41 @@ def train(args: argparse.Namespace) -> None:
                 ev_upd = int(res.get("update", info["update"]))
                 ev_steps = int(res.get("total_steps", info["total_steps"]))
                 ev_dt = float(res.get("elapsed_s", 0.0))
-                is_best = combo > best_score
-                tag = " *NEW BEST*" if is_best else ""
-                print(
-                    f"[async-eval upd {ev_upd:4d}] {_format_eval_str(eval_dict)} | "
-                    f"combo={combo*100:5.1f}% ({ev_dt:.1f}s){tag}",
-                    flush=True,
-                )
-                if is_best:
-                    best_score = combo
-                    ev_model, _ = load_checkpoint(ckpt_path, torch.device("cpu"))
-                    best_meta = _base_meta(ev_upd, ev_steps, eval_dict=eval_dict)
-                    save_checkpoint(ckpt_dir / f"best{suffix}.pt", ev_model, best_meta)
-                    try:
-                        export_onnx(ev_model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
-                    except Exception as exc:
-                        print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
+                if args.pure_selfplay:
+                    vb = eval_dict.get("vs_best", {})
+                    best_exists = (ckpt_dir / f"best{suffix}.pt").exists()
+                    is_best = (not best_exists) or (combo > 0.52)
+                    if is_best and best_exists and vb.get("games", 0) > 0:
+                        selfplay_elo += _elo_delta(combo)
+                    tag = f" *NEW BEST* (Elo={selfplay_elo:.0f})" if is_best else f" (Elo={selfplay_elo:.0f})"
+                    print(
+                        f"[async-eval upd {ev_upd:4d}] vsBest={combo*100:5.1f}% "
+                        f"(W{vb.get('win_rate',0)*100:.0f}/D{vb.get('draw_rate',0)*100:.0f}/L{vb.get('loss_rate',0)*100:.0f}, "
+                        f"g={vb.get('games',0)}) ({ev_dt:.1f}s){tag}",
+                        flush=True,
+                    )
+                    if is_best:
+                        best_score = combo
+                        ev_model, _ = load_checkpoint(ckpt_path, torch.device("cpu"))
+                        best_meta = _base_meta(ev_upd, ev_steps, eval_dict=eval_dict)
+                        save_checkpoint(ckpt_dir / f"best{suffix}.pt", ev_model, best_meta)
+                else:
+                    is_best = combo > best_score
+                    tag = " *NEW BEST*" if is_best else ""
+                    print(
+                        f"[async-eval upd {ev_upd:4d}] {_format_eval_str(eval_dict)} | "
+                        f"combo={combo*100:5.1f}% ({ev_dt:.1f}s){tag}",
+                        flush=True,
+                    )
+                    if is_best:
+                        best_score = combo
+                        ev_model, _ = load_checkpoint(ckpt_path, torch.device("cpu"))
+                        best_meta = _base_meta(ev_upd, ev_steps, eval_dict=eval_dict)
+                        save_checkpoint(ckpt_dir / f"best{suffix}.pt", ev_model, best_meta)
+                        try:
+                            export_onnx(ev_model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
+                        except Exception as exc:
+                            print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
             except Exception as exc:
                 print(f"[seer-rl] [async-eval] Failed reading result: {exc}", flush=True)
 
@@ -1085,6 +1240,7 @@ def train(args: argparse.Namespace) -> None:
                 "--rule-mode", str(args.rule_mode),
                 "--build-mode", str(args.build_mode),
                 "--obs-mode", str(args.obs_mode),
+                "--obs-style", str(args.obs_style),
                 "--pool-mode", str(args.pool_mode),
                 "--sparring-rate", str(args.sparring_rate),
                 "--sparring-max", str(args.sparring_max),
@@ -1094,6 +1250,13 @@ def train(args: argparse.Namespace) -> None:
                 "--eval-sparring-bot", str(args.eval_sparring_bot),
                 "--eval-workers", str(args.eval_workers),
             ]
+            if args.lead_1v1:
+                cmd.extend(["--lead-1v1", "--lead-1v1-max-rounds", str(args.lead_1v1_max_rounds)])
+            if args.pure_selfplay:
+                cmd.append("--pure-selfplay")
+                best_p = ckpt_dir / f"best{suffix}.pt"
+                if best_p.exists():
+                    cmd.extend(["--eval-opp-ckpt", str(best_p)])
             if args.build_profile:
                 cmd.extend(["--build-profile", str(args.build_profile)])
             if args.pool_file:
@@ -1106,11 +1269,15 @@ def train(args: argparse.Namespace) -> None:
                 "res_path": str(pending_json),
             }
 
+        cur_ent_coef = float(args.ent_coef)
         for update in range(start_update, args.updates + 1):
             progress = (update - 1) / max(1, args.updates)
             frac = 1.0 - progress
             lr_now = float(args.lr) if args.const_lr else args.lr * (0.2 + 0.8 * frac)
-            ent_coef = float(args.ent_coef) if args.const_ent else args.ent_coef * (0.3 + 0.7 * frac)
+            if args.target_ent > 0.0:
+                ent_coef = cur_ent_coef
+            else:
+                ent_coef = float(args.ent_coef) if args.const_ent else args.ent_coef * (0.3 + 0.7 * frac)
             if shaping_end_frac > 0.0 and progress < shaping_end_frac:
                 shaping_now = shaping_start * (1.0 - progress / shaping_end_frac)
             else:
@@ -1159,6 +1326,8 @@ def train(args: argparse.Namespace) -> None:
                 orc0_next: ObsBatch | None = None,
                 orc1_next: ObsBatch | None = None,
             ) -> None:
+                nonlocal total_games
+                total_games += int(dones.sum())
                 obs_states[h] = (obs0_next, obs1_next)
                 if orc0_next is not None and orc1_next is not None:
                     orc_states[h] = (orc0_next, orc1_next)
@@ -1293,6 +1462,43 @@ def train(args: argparse.Namespace) -> None:
                 w_cnt, l_cnt, d_cnt = pfsp_stats[m_i]
                 league.update_wr(snap_idx, w_cnt, l_cnt, d_cnt)
 
+            flat_act = torch.cat([buf_act_t[h].reshape(-1) for h in range(n_halves)], dim=0)
+            flat_logp = torch.cat([buf_logp_t[h].reshape(-1) for h in range(n_halves)], dim=0)
+            N = int(flat_act.shape[0])
+
+            # True R-NaD zero-sum reward transformation on symmetric self-play envs (`--rnad-eta > 0`)
+            if args.rnad_eta > 0.0 and anchor_model is not None:
+                eta = float(args.rnad_eta)
+                reg_logp_act = torch.empty((N,), dtype=torch.float32, device=device)
+                with torch.no_grad():
+                    for start in range(0, N, args.minibatch):
+                        en = min(N, start + args.minibatch)
+                        mb_t = tuple(x[start:en] for x in gpu_obs_buf)
+                        if use_amp and device.type == "cuda":
+                            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                                reg_logits, _ = anchor_model(*mb_t)
+                        else:
+                            reg_logits, _ = anchor_model(*mb_t)
+                        reg_lp = torch.log_softmax(reg_logits.float(), dim=-1)
+                        reg_logp_act[start:en] = reg_lp.gather(1, flat_act[start:en].unsqueeze(1)).squeeze(1)
+                reg_lp_np = reg_logp_act.cpu().numpy()
+                for h in range(n_halves):
+                    m = mixes[h]
+                    n_sp_h = m["n_sp"]
+                    if n_sp_h <= 0:
+                        continue
+                    Bh = m["B"]
+                    sp_arr = m["sp_idx_arr"]
+                    hc = half_cols[h]
+                    off_h = half_row_offs[h]
+                    logp_h = buf_logp_t[h].cpu().numpy()
+                    reg_h = reg_lp_np[off_h : off_h + T * hc].reshape(T, hc)
+                    dec_h = buf_decided[h]
+                    d0 = dec_h[:, sp_arr] * np.clip(logp_h[:, sp_arr] - reg_h[:, sp_arr], -6.0, 6.0)
+                    d1 = dec_h[:, Bh:] * np.clip(logp_h[:, Bh:] - reg_h[:, Bh:], -6.0, 6.0)
+                    buf_rew[h][:, sp_arr] += eta * (d1 - d0)
+                    buf_rew[h][:, Bh:] += eta * (d0 - d1)
+
             adv_flat_list: list[np.ndarray] = []
             ret_flat_list: list[np.ndarray] = []
             with torch.no_grad():
@@ -1334,9 +1540,6 @@ def train(args: argparse.Namespace) -> None:
                     adv_flat_list.append(adv_h.reshape(-1))
                     ret_flat_list.append(ret_h.reshape(-1))
 
-            flat_act = torch.cat([buf_act_t[h].reshape(-1) for h in range(n_halves)], dim=0)
-            flat_logp = torch.cat([buf_logp_t[h].reshape(-1) for h in range(n_halves)], dim=0)
-            N = int(flat_act.shape[0])
             nb = device.type == "cuda"
             flat_adv = torch.from_numpy(np.concatenate(adv_flat_list, axis=0)).to(
                 device=device, dtype=torch.float32, non_blocking=nb
@@ -1491,6 +1694,15 @@ def train(args: argparse.Namespace) -> None:
             mean_ent = (ent_sum / max(1, mb_count)).item()
             mean_kl = (kl_sum / max(1, mb_count)).item()
 
+            if args.target_ent > 0.0:
+                cur_ent_coef = float(
+                    np.clip(
+                        cur_ent_coef * math.exp(args.target_ent_lr * (args.target_ent - mean_ent)),
+                        args.ent_coef_min,
+                        args.ent_coef_max,
+                    )
+                )
+
             if args.league_pin_every > 0 and update % args.league_pin_every == 0:
                 league.add(model.state_dict(), pinned=True, tag=f"upd{update}")
             elif args.snapshot_interval > 0 and update % args.snapshot_interval == 0:
@@ -1535,57 +1747,102 @@ def train(args: argparse.Namespace) -> None:
                         _launch_async_eval(update, total_steps, eval_target_model)
                     else:
                         ev_tag = "eval=busy(skip)"
+                    ec_str = f" ec={ent_coef:.4f}" if args.target_ent > 0.0 else ""
                     print(
-                        f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) | "
-                        f"shp={shaping_now:.2f} ent={mean_ent:.2f} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
+                        f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) games={total_games:8d} | "
+                        f"shp={shaping_now:.2f} ent={mean_ent:.2f}{ec_str} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
                         f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R | {ev_tag}",
                         flush=True,
                     )
                 else:
                     assert eval_env is not None
-                    ev_rand = evaluate_vs_bot(eval_target_model, eval_env, device, "random", episodes=eval_episodes)
-                    ev_greed = evaluate_vs_bot(eval_target_model, eval_env, device, "greedy", episodes=eval_episodes)
-                    ev_heur = evaluate_vs_bot(eval_target_model, eval_env, device, "heuristic", episodes=eval_episodes)
-                    eval_dict = {"random": ev_rand, "greedy": ev_greed, "heuristic": ev_heur}
-                    if args.eval_teacher > 0:
-                        eval_dict["teacher"] = evaluate_vs_bot(
-                            eval_target_model, eval_env, device, "teacher", episodes=args.eval_teacher
+                    ec_str = f" ec={ent_coef:.4f}" if args.target_ent > 0.0 else ""
+                    if args.pure_selfplay:
+                        best_p = ckpt_dir / f"best{suffix}.pt"
+                        if best_p.exists():
+                            def_m, _ = load_checkpoint(best_p, device)
+                            vb = evaluate_vs_model(eval_target_model, def_m, eval_env, device, episodes=eval_episodes, seed=202612)
+                            combo = float(vb["score"])
+                            is_best = combo > 0.52
+                            if is_best:
+                                selfplay_elo += _elo_delta(combo)
+                        else:
+                            vb = {"win_rate": 1.0, "loss_rate": 0.0, "draw_rate": 0.0, "score": 1.0, "games": 0}
+                            combo = 1.0
+                            is_best = True
+                        eval_dict = {"vs_best": vb}
+                        print(
+                            f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) games={total_games:8d} | "
+                            f"vsBest={combo*100:5.1f}% (Elo={selfplay_elo:.0f}) | "
+                            f"ent={mean_ent:.2f}{ec_str} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
+                            f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R",
+                            flush=True,
                         )
-                    if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
-                        eval_dict["sparring"] = evaluate_vs_bot(
-                            eval_target_model,
-                            eval_env,
-                            device,
-                            args.eval_sparring_bot,
-                            episodes=args.eval_sparring,
-                            core_only=True,
-                            opp_sparring_rate=1.0,
-                            sparring_max=args.sparring_max,
+                        meta = _base_meta(update, total_steps, eval_dict=eval_dict)
+                        save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
+                        if is_milestone_upd:
+                            save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
+                        _save_aux_checkpoints(meta, is_milestone_upd)
+                        if is_best:
+                            best_score = combo
+                            save_checkpoint(best_p, eval_target_model, meta)
+                    else:
+                        ev_rand = evaluate_vs_bot(eval_target_model, eval_env, device, "random", episodes=eval_episodes)
+                        ev_greed = evaluate_vs_bot(eval_target_model, eval_env, device, "greedy", episodes=eval_episodes)
+                        ev_heur = evaluate_vs_bot(eval_target_model, eval_env, device, "heuristic", episodes=eval_episodes)
+                        eval_dict = {"random": ev_rand, "greedy": ev_greed, "heuristic": ev_heur}
+                        if args.eval_teacher > 0:
+                            eval_dict["teacher"] = evaluate_vs_bot(
+                                eval_target_model, eval_env, device, "teacher", episodes=args.eval_teacher
+                            )
+                        if args.eval_sparring > 0 and len(eval_env.sparring_indices) > 0:
+                            eval_dict["sparring"] = evaluate_vs_bot(
+                                eval_target_model,
+                                eval_env,
+                                device,
+                                args.eval_sparring_bot,
+                                episodes=args.eval_sparring,
+                                core_only=True,
+                                opp_sparring_rate=1.0,
+                                sparring_max=args.sparring_max,
+                            )
+                        combo = _compute_eval_combo(eval_dict, include_teacher=(args.eval_teacher > 0))
+                        print(
+                            f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) | "
+                            f"{_format_eval_str(eval_dict)} | "
+                            f"shp={shaping_now:.2f} ent={mean_ent:.2f}{ec_str} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
+                            f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R",
+                            flush=True,
                         )
-                    combo = _compute_eval_combo(eval_dict, include_teacher=(args.eval_teacher > 0))
-                    print(
-                        f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) | "
-                        f"{_format_eval_str(eval_dict)} | "
-                        f"shp={shaping_now:.2f} ent={mean_ent:.2f} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
-                        f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R",
-                        flush=True,
-                    )
-                    meta = _base_meta(update, total_steps, eval_dict=eval_dict)
-                    save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
-                    if is_milestone_upd:
-                        save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
-                    _save_aux_checkpoints(meta, is_milestone_upd)
-                    if combo > best_score:
-                        best_score = combo
-                        save_checkpoint(ckpt_dir / f"best{suffix}.pt", eval_target_model, meta)
-                        try:
-                            export_onnx(eval_target_model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
-                        except Exception as exc:
-                            print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
+                        meta = _base_meta(update, total_steps, eval_dict=eval_dict)
+                        save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
+                        if is_milestone_upd:
+                            save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
+                        _save_aux_checkpoints(meta, is_milestone_upd)
+                        if combo > best_score:
+                            best_score = combo
+                            save_checkpoint(ckpt_dir / f"best{suffix}.pt", eval_target_model, meta)
+                            try:
+                                export_onnx(eval_target_model, ckpt_dir / f"policy{suffix}.onnx", team_size=team_size)
+                            except Exception as exc:
+                                print(f"[seer-rl] Skipping ONNX export ({type(exc).__name__}: {exc})", flush=True)
             elif is_milestone_upd:
                 meta = _base_meta(update, total_steps)
                 save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
                 _save_aux_checkpoints(meta, True)
+
+            if (ckpt_dir / "EARLY_STOP").exists() or (args.target_games > 0 and total_games >= args.target_games):
+                reason = "EARLY_STOP" if (ckpt_dir / "EARLY_STOP").exists() else f"target_games={args.target_games:,}"
+                meta = _base_meta(update, total_steps)
+                save_checkpoint(ckpt_dir / f"latest{suffix}.pt", model, meta)
+                save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
+                _save_aux_checkpoints(meta, True)
+                print(
+                    f"[seer-rl] Stopping cleanly ({reason}) at upd {update}/{args.updates} "
+                    f"(games={total_games:,}, ent={mean_ent:.3f}); saved checkpoints.",
+                    flush=True,
+                )
+                break
 
         if args.async_eval and eval_proc is not None:
             print("[seer-rl] Waiting for final background evaluation to finish...", flush=True)
@@ -1612,6 +1869,20 @@ def main() -> None:
     p.add_argument("--build-mode", type=str, default="random", choices=["fixed", "random", "resist_only"], help="fixed preset, random full build sampling, or resist_only (fixed EV/mintmark + co-evolved resistance/suit/title)")
     p.add_argument("--build-profile", type=str, default=None, help="Optional JSON path with outer co-evolution build weights")
     p.add_argument("--obs-mode", type=str, default="live", choices=["live", "full"], help="Observation visibility: live (real PvP Fog-of-War) or full")
+    p.add_argument("--obs-style", type=str, default="legacy", choices=["legacy", "pure"], help="Feature style: pure strips handcrafted damage/KO/switch-score previews while keeping exact type effectiveness & STAB")
+    p.add_argument("--lead-1v1", action="store_true", help="6-pet full teams with voluntary switching masked out; battle ends immediately on first lead faint (fast warmup)")
+    p.add_argument("--lead-1v1-max-rounds", type=int, default=15, help="Max rounds per lead-1v1 warmup battle")
+    p.add_argument("--use-v8-heads", action="store_true", help="Initialize V8 5-head architecture (WDL 3-class value + aux heads) from scratch")
+    p.add_argument("--pure-selfplay", action="store_true", help="100%% pure game-theoretic self-play: zero static bots, zero shaping by default, mirrored self-play Elo eval")
+    p.add_argument("--sp-frac", type=float, default=0.70, help="Fraction of current symmetric self-play envs under --pure-selfplay (remainder is PFSP historical league)")
+    p.add_argument("--target-ent", type=float, default=0.0, help="Adaptive target policy entropy (SAC-style auto-tuning of ent_coef; e.g. 0.85 for 1v1, 1.25 for 6v6; 0=off)")
+    p.add_argument("--target-ent-lr", type=float, default=0.15, help="Multiplicative log-step rate for adaptive target entropy")
+    p.add_argument("--ent-coef-min", type=float, default=0.001, help="Lower clamp for adaptive ent_coef")
+    p.add_argument("--ent-coef-max", type=float, default=0.08, help="Upper clamp for adaptive ent_coef")
+    p.add_argument("--rnad-eta", type=float, default=0.0, help="True R-NaD zero-sum reward transformation weight on symmetric self-play envs (0=off; e.g. 0.03)")
+    p.add_argument("--target-games", type=int, default=0, help="Stop cleanly once total completed games reaches this count (0=use --updates only)")
+    p.add_argument("--reset-games", action="store_true", help="Reset total_games counter to 0 when resuming")
+    p.add_argument("--eval-opp-ckpt", type=str, default=None, help="Internal: opponent checkpoint for pure-selfplay async eval")
     p.add_argument("--pool-mode", type=str, default="core_vs_sparring", choices=["core_vs_sparring", "core", "all"], help="Roster pool split: core_vs_sparring (Side A core, Side B injects sparring), core (both core), or all")
     p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles (auto-loads simulator/wild-pool.json in wild mode if present)")
     p.add_argument("--sparring-rate", type=float, default=0.0, help="Probability (0..1) of injecting sparring opponents on Side B in non-SP envs (0=pure core)")

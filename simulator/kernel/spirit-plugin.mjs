@@ -92,6 +92,8 @@ export function defineSpirit(spec) {
     events: spec.events ?? null,
     sideEffects: spec.sideEffects ?? null,
     specOps: spec.specOps ?? null,
+    observe: typeof spec.observe === 'function' ? spec.observe : null,
+    previewMoveDamage: typeof spec.previewMoveDamage === 'function' ? spec.previewMoveDamage : null,
     meta: spec.meta && typeof spec.meta === 'object' ? Object.freeze({ ...spec.meta }) : EMPTY_META,
   });
 }
@@ -319,6 +321,43 @@ export function getSpiritPlugin(id) {
  */
 export function getSpiritPluginMeta(id) {
   return PLUGINS.get(Number(id))?.plugin?.meta ?? EMPTY_META;
+}
+
+/**
+ * Populate reusable semantic observation buffer `out` via the spirit plugin's `observe(fighter, ctx, out)` hook.
+ * Zero-allocation on the RL/MCTS hot path. Returns `true` if a plugin handler ran.
+ *
+ * `out` fields (all normalized scalars, reset to 0 before calling the plugin):
+ *   - `reviveAvailable`  [0..1]: 1 if a once-per-battle rebirth/endure/sub-takeover is still unused
+ *   - `reflectActive`    [0..1]: active hit/death damage reflection intensity (e.g. 1.0 true-dmg, 0.7 percent-dmg)
+ *   - `storedCounterDmg` [0..1]: accumulated blocked/taken counter-damage charge ratio
+ *   - `s0..s3`          [-1..1]: up to 4 spirit-owned normalized state channels conditioned on `monsterId`
+ */
+export function observeSpiritPlugin(fighter, ctx, out) {
+  out.reviveAvailable = 0;
+  out.reflectActive = 0;
+  out.storedCounterDmg = 0;
+  out.s0 = 0;
+  out.s1 = 0;
+  out.s2 = 0;
+  out.s3 = 0;
+  if (!fighter) return false;
+  const plugin = PLUGINS.get(Number(fighter.monsterId))?.plugin;
+  if (!plugin?.observe) return false;
+  plugin.observe(fighter, ctx, out);
+  return true;
+}
+
+/**
+ * Optional simulator-owned move damage preview hook for spirit-specific conditional damage
+ * (e.g. stored blocked-damage release or stance-dependent 0-red/pink conversion).
+ * Mutates `prevOut` (`{ dmg, afterShield }`) in place and returns `true` if handled.
+ */
+export function previewSpiritMoveDamage(self, target, moveMeta, ctx, prevOut) {
+  if (!self) return false;
+  const plugin = PLUGINS.get(Number(self.monsterId))?.plugin;
+  if (!plugin?.previewMoveDamage) return false;
+  return Boolean(plugin.previewMoveDamage(self, target, moveMeta, ctx, prevOut));
 }
 
 /**

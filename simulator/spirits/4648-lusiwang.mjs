@@ -192,6 +192,11 @@ export const lusiwang4648 = defineSpirit({
   assumptions: [LUSIWANG_1848_ASSUMPTION],
   passives: [{ op: 'mustCrit', chancePercent: 100 }],
 
+  observe(f, _ctx, out) {
+    out.reviveAvailable = f.traitState?.lusiwangReviveUsed ? 0 : 1;
+    out.reflectActive = f.traitState?.['lusiwang:starSea']?.a === 1 ? 0.5 : 0;
+  },
+
   state: {
     stay: ['lusiwang:starSea'],
   },

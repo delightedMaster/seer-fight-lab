@@ -550,6 +550,10 @@ export const maluodisi3739 = defineSpirit({
   soulId: 'effectIcon:1017',
   coreMoveIds: [29211, 32665, 32662, 26425, 32664],
   compilerPriority: 200,
+
+  observe(f, _ctx, out) {
+    out.reviveAvailable = f.traitState?.maluoRebirthChecked ? 0 : 1;
+  },
   soulMatch: (text) => (
     typeof text === 'string'
     && (text.includes('自身死亡后50%的概率重生一次') || text.includes('苍茫树海'))

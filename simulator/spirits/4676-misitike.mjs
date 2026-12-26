@@ -98,6 +98,13 @@ export const misitike4676 = defineSpirit({
   families: ['meta-mystic-1878'],
   assumptions: [MYSTIC_1878_ASSUMPTION],
 
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.s0 = ts?.['mystic:foeNoSkill']?.b === r ? 1 : 0;
+    out.s1 = ts?.['mystic:halfDmgRound']?.b === r ? 1 : 0;
+  },
+
   rules: {
     [RULE_CHANNELS.BLOCKS_ATTACK_SIDE_DEBUFF]: {
       priority: 50,

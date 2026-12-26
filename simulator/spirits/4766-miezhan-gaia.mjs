@@ -137,6 +137,32 @@ export const miezhanGaia4766 = defineSpirit({
   assumptions: [GAIA_1967_ASSUMPTION],
   compilerPriority: 200,
 
+  observe(f, _ctx, out) {
+    const wd = getWudao(f);
+    out.reflectActive = wd?.reversed ? 0.7 : 0;
+    const blocked = wd?.blockedDmg ?? 0;
+    const cap = Math.max(1, (f.maxHp ?? 1000) * 1.5);
+    out.storedCounterDmg = blocked > 0 ? Math.min(1, blocked / cap) : 0;
+    const totR = f.traitState?.['wudao:totalRounds']?.n ?? (f.turnsOnField ?? 0);
+    out.s0 = Math.max(0, Math.min(1, (10 - totR) * 0.1));
+    out.s1 = (wd?.buffNext ?? 0) > 0 ? 1 : 0;
+  },
+
+  previewMoveDamage(self, target, moveMeta, _ctx, prevOut) {
+    if (moveMeta?.id === 37910) {
+      const blocked = getWudao(self)?.blockedDmg ?? 0;
+      if (blocked > 0) {
+        const rawFix = Math.min(blocked, Math.floor((self.maxHp ?? 1000) * 1.5));
+        const fixRes = target?.resistance?.fixedPct ?? 35;
+        const bonus = Math.floor(rawFix * (1 - fixRes / 100));
+        prevOut.dmg += bonus;
+        prevOut.afterShield += bonus;
+        return true;
+      }
+    }
+    return false;
+  },
+
   rules: {
     [RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK]: {
       priority: 10,

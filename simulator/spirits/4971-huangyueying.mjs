@@ -301,6 +301,14 @@ export const huangyueying4971 = defineSpirit({
   coreMoveIds: [38662, 29528, 29529, 38663, 38664],
   soulTextIncludes: ['洞天机', '循天机'],
   families: ['meta-huangyueying-2172'],
+
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    out.s0 = Math.min(1, (ts?.['yueying:biantianji']?.n ?? 0) * 0.2);
+    const ss = ctx?.side != null ? ctx.state?.sideState?.[ctx.side] : null;
+    const xun = Array.isArray(ss?.xuntianjiStatusIds) ? ss.xuntianjiStatusIds.length : (ss?.xuntianjiStatusId != null ? 1 : 0);
+    out.s1 = Math.min(1, xun * 0.25);
+  },
   assumptions: [
     '黄月英（2172）：登场若上回合己方攻伤被免疫则2回合封敌攻击技，否则消敌强化/护盾/护罩/异常并按项得洞天机+1回合封敌属性技；己方负先制或弱化受攻-50%；敌方正先制或强化战阶末回1/3体力；存活于队则敌登场按攻击技系别数得天机(上限7)；战阶前动态记录循天机全部异常并在黄月英在场期间令双方免疫直到下场；非同系免当回合攻伤、非本系害怕；洞天机穿透敌最低PP攻技，变天机令己最高PP攻技响应天机',
   ],

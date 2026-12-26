@@ -62,6 +62,9 @@ const SPARRING_RATE = Math.max(0, Math.min(1, getArg('--sparring-rate', 0)));
 const SPARRING_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--sparring-max', 2))));
 const BUILD_MODE = normalizeBuildMode(getStrArg('--build-mode', 'fixed')); // 'fixed', 'random', or 'resist_only' (lock EV/mintmark, evolve resistance/suit/title)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
+const OBS_STYLE = getStrArg('--obs-style', 'legacy') === 'pure' ? 'pure' : 'legacy'; // 'pure' strips handcrafted dmg/KO/switch-score heuristics
+const LEAD_1V1 = args.includes('--lead-1v1'); // 6-pet full teams, disable voluntary switch, first lead faint ends game
+const LEAD_1V1_MAX_ROUNDS = Math.max(2, Math.floor(getArg('--lead-1v1-max-rounds', 15)));
 const PRIVILEGED_OBS = args.includes('--privileged-obs');
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
 const POOL_FILE = getStrArg('--pool-file', '');
@@ -116,6 +119,8 @@ const encCtx = {
   publicMoveIdsByMonster,
   teamSize: TEAM_SIZE,
   obsMode: OBS_MODE,
+  obsStyle: OBS_STYLE,
+  disableSwitch: LEAD_1V1,
 };
 const oracleEncCtx = {
   ...encCtx,
@@ -572,6 +577,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
         buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null, randB),
       ],
     }, data);
+    if (LEAD_1V1) state.maxRounds = LEAD_1V1_MAX_ROUNDS;
     envs[idx] = state;
     envMeta[idx] = {teamAIdx, teamBIdx, seed: s};
     liveMemories[idx] = createLiveMemory(state);
@@ -875,6 +881,8 @@ rl.on('line', async (line) => {
         sparring_indices: sparringIndices,
         build_mode: BUILD_MODE,
         obs_mode: OBS_MODE,
+        obs_style: OBS_STYLE,
+        lead_1v1: LEAD_1V1,
         privileged_obs: PRIVILEGED_OBS,
         check_limitations: CHECK_LIMITATIONS,
         roster_limitations: rosterLimitations,
@@ -1210,6 +1218,14 @@ rl.on('line', async (line) => {
         const eng1 = actionIndexToEngine(st, 1, a1);
         const preSnap = capturePreStepSnapshot(st, [eng0, eng1], data, moveById);
         const next = stepBattle(st, [eng0, eng1], data, inPlaceClone, {silent: true});
+
+        if (LEAD_1V1 && TEAM_SIZE > 1 && !next.result) {
+          const alive0 = teamAliveCount(next, 0);
+          const alive1 = teamAliveCount(next, 1);
+          if (alive0 < TEAM_SIZE || alive1 < TEAM_SIZE) {
+            next.result = alive0 > alive1 ? 'A' : (alive1 > alive0 ? 'B' : 'draw');
+          }
+        }
 
         const done = Boolean(next.result);
         const outcome = next.result ?? null;

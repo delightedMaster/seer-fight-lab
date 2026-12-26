@@ -227,6 +227,16 @@ export const tianxundao3847 = defineSpirit({
   coreMoveIds: [33205, 29011, 26687, 33207, 38455],
   soulTextIncludes: '100%的百分比伤害且100%令对手疲惫',
   families: ['meta-hundi-1620'],
+
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.reflectActive = 0.7;
+    out.s0 = ts?.['hundi:lowHitBoost']?.b === r ? 1 : 0;
+    out.s1 = Math.min(1, (ts?.['hundi:zhouhai']?.n ?? 0) * 0.25);
+    out.s2 = Math.min(1, (ts?.['yanjiu:bonusDmg']?.n ?? 0) / 300);
+    out.s3 = ts?.['hundi:foeStatusDrain']?.b === r ? 1 : 0;
+  },
   assumptions: [
     '魂帝·天循道（1620）：回合初对手异常则当回合命中吸 1/3 体力；受攻伤 >300 消回合 + 100% 百分比弹伤 + 100% 疲惫（阵亡前亦触发），<300（含 0 伤/闪避/未命中）则下回合先 +1 且攻击伤害通用加算提升 100%；联动咽咎尸骸（2526）开局/登场召唤、致死伤害全能力 +50 及 6 异常消耗秒杀；咒骸魂契（2284）于额外行动节点触发非粉/非真伤系别伤害（被控亦发）。',
   ],

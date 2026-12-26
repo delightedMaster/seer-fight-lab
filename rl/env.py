@@ -209,6 +209,9 @@ class _NodeWorker:
         build_mode: str = "fixed",
         build_profile: str | None = None,
         obs_mode: str = "live",
+        obs_style: str = "legacy",
+        lead_1v1: bool = False,
+        lead_1v1_max_rounds: int = 15,
         pool_mode: str = "core_vs_sparring",
         pool_file: str | None = None,
         sparring_rate: float = 0.0,
@@ -223,6 +226,9 @@ class _NodeWorker:
         self.team_size = team_size
         self.rule_mode = rule_mode
         self.obs_mode = obs_mode
+        self.obs_style = str(obs_style)
+        self.lead_1v1 = bool(lead_1v1)
+        self.lead_1v1_max_rounds = int(lead_1v1_max_rounds)
         self.pool_mode = pool_mode
         self.sparring_rate = float(sparring_rate)
         self.sparring_max = int(sparring_max)
@@ -236,10 +242,13 @@ class _NodeWorker:
             "--rule-mode", str(rule_mode),
             "--build-mode", str(build_mode),
             "--obs-mode", str(obs_mode),
+            "--obs-style", str(obs_style),
             "--pool-mode", str(pool_mode),
             "--sparring-rate", str(float(sparring_rate)),
             "--sparring-max", str(int(sparring_max)),
         ]
+        if lead_1v1:
+            cmd.extend(["--lead-1v1", "--lead-1v1-max-rounds", str(int(lead_1v1_max_rounds))])
         if binary:
             cmd.append("--binary")
         if privileged_obs:
@@ -330,6 +339,9 @@ class SeerVecEnv:
         build_mode: str = "fixed",
         build_profile: str | None = None,
         obs_mode: str = "live",
+        obs_style: str = "legacy",
+        lead_1v1: bool = False,
+        lead_1v1_max_rounds: int = 15,
         pool_mode: str = "core_vs_sparring",
         pool_file: str | None = None,
         sparring_rate: float = 0.0,
@@ -346,6 +358,9 @@ class SeerVecEnv:
         self.rule_mode = rule_mode
         self.build_mode = build_mode
         self.obs_mode = obs_mode
+        self.obs_style = str(obs_style)
+        self.lead_1v1 = bool(lead_1v1)
+        self.lead_1v1_max_rounds = int(lead_1v1_max_rounds)
         self.pool_mode = pool_mode
         self.pool_file = pool_file
         self.sparring_rate = float(sparring_rate)
@@ -363,6 +378,9 @@ class SeerVecEnv:
                 build_mode=build_mode,
                 build_profile=build_profile,
                 obs_mode=obs_mode,
+                obs_style=obs_style,
+                lead_1v1=lead_1v1,
+                lead_1v1_max_rounds=lead_1v1_max_rounds,
                 pool_mode=pool_mode,
                 pool_file=pool_file,
                 sparring_rate=sparring_rate,

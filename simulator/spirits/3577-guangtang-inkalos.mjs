@@ -145,6 +145,15 @@ export const guangtang3577 = defineSpirit({
     stay: ['gtBlessAtkHits', 'gtFoeStatusBlockRound', 'gtNextCritRound', 'gtBlessArmedRound'],
   },
 
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.reviveAvailable = ts?.gtBlessUsed ? 0 : 1;
+    out.s0 = ts?.gtNextCritRound === r ? 1 : 0;
+    out.s1 = ts?.gtFoeStatusBlockRound === r ? 1 : 0;
+    out.s2 = Math.min(1, (ts?.gtBlessAtkHits ?? 0) * 0.5);
+  },
+
   rules: {
     [RULE_CHANNELS.BLOCKS_STAT_DOWN]: {
       priority: 90,
