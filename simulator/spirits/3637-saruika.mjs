@@ -40,6 +40,10 @@ export const saruikaPlugin = defineSpirit({
   coreMoveIds: [32175, 26194, 26195, 32177, 32178],
   families: ['meta-saruika'],
 
+  observe(_f, _ctx, out) {
+    out.reflectActive = 0.5;
+  },
+
   primitives: {
     saruikaTurnStart(_node, ctx) {
       if (ctx.approx || !isPvpBattle(ctx.state) || ctx.self.hp <= 0) return false;

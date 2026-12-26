@@ -128,6 +128,13 @@ export const qiaolienide3524 = defineSpirit({
   assumptions: [QIAOLIENIDE_2005_ASSUMPTION],
   compilerPriority: 200,
 
+  observe(f, _ctx, out) {
+    const ts = f.traitState;
+    out.s0 = (ts?.['qiao:critGuard']?.n ?? 0) > 0 ? 1 : 0;
+    out.s1 = Math.min(1, (ts?.['qiao:halfCharges']?.n ?? 0) / 3);
+    out.s2 = (ts?.['qiao:endEvolve']?.a ?? 0) === 1 ? 1 : 0;
+  },
+
   soulRules: [
     { op: 'qiaolienideNimingPassive' },
     { hook: 'onEntry', if: [{ op: 'affectedBoss', value: 0 }], then: [{ op: 'qiaolienideEntry' }] },

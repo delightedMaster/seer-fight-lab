@@ -42,16 +42,16 @@ test('rl/bridge.mjs (1v1) loads READY roster, enforces sports pool, and runs hig
     assert.equal(info.obs_mode, 'live');
     assert.ok(info.roster.length >= 12, `expected >=12 READY monsters, got ${info.roster.length}`);
     assert.deepEqual(info.dims, {
-      global: 46, fighter: 173, action: 34, num_fighters: 2, num_actions: 7,
+      global: 48, fighter: 183, action: 34, num_fighters: 2, num_actions: 7,
       history_len: 6, history: 20, history_ids: 4,
     });
 
     const reset = await bridge.send({cmd: 'reset_batch'});
     assert.equal(reset.ok, true);
     assert.equal(reset.obs0.length, 16);
-    assert.equal(reset.obs0[0].global.length, 46);
+    assert.equal(reset.obs0[0].global.length, 48);
     assert.equal(reset.obs0[0].fighters.length, 2);
-    assert.equal(reset.obs0[0].fighters[0].length, 173);
+    assert.equal(reset.obs0[0].fighters[0].length, 183);
     assert.equal(reset.obs0[0].history.length, 6);
     assert.equal(reset.obs0[0].history[0].length, 20);
     assert.equal(reset.obs0[0].actions.length, 7);
@@ -91,7 +91,7 @@ test('rl/bridge.mjs (6v6) encodes 12 fighter tokens + 13 actions (with switching
     assert.equal(info.ok, true);
     assert.equal(info.team_size, 6);
     assert.deepEqual(info.dims, {
-      global: 46, fighter: 173, action: 34, num_fighters: 12, num_actions: 13,
+      global: 48, fighter: 183, action: 34, num_fighters: 12, num_actions: 13,
       history_len: 6, history: 20, history_ids: 4,
     });
 
@@ -460,7 +460,7 @@ test('rl/encoder.mjs + live-memory.mjs enforce real Seer Peak 6v6 Fog-of-War & l
   assert.ok(obsAfterRace.fighters[0][83] > 0, 'precise immStatusTurns encoded at fighter index 83');
 
   // 5. H=6 History tokens & enemy revealed-move semantics + cast count (indices 112..121) + visible buffs (122..162) + extended statuses (163..170)
-  assert.equal(FIGHTER_DIM, 173, 'FIGHTER_DIM expanded to 173 (+wuwei:guali, +maluoRebirthChecked)');
+  assert.equal(FIGHTER_DIM, 183, 'FIGHTER_DIM expanded to 183 (+controlTurns/restricted, +universal plugin semantic slots)');
   assert.equal(obsAfterRace.history.length, 6, 'H=6 history window');
   assert.equal(obsAfterRace.history[0].length, 20, 'HISTORY_DIM = 20 (+mySkillFailed, +foeSkillFailed)');
   assert.equal(obsAfterRace.history_ids[0].length, 4, 'HISTORY_ID_DIM = 4');
@@ -1044,7 +1044,7 @@ test('rl/encoder.mjs encodes every STATUS_DEFS abnormal status (1..39) including
 
   const baseline = encodeObservation(mkState(), 0, {data, moveById, monsterById, monsterVocab, moveVocab, obsMode: 'live'});
   assert.equal(baseline.fighters[0].length, FIGHTER_DIM);
-  assert.equal(FIGHTER_DIM, 173);
+  assert.equal(FIGHTER_DIM, 183);
 
   for (const idStr of Object.keys(STATUS_DEFS)) {
     const sid = Number(idStr);
@@ -1193,4 +1193,106 @@ test('observation backfill parity: cache type, _battleHasSigns, forced death-swi
   const elemCtx = createTranslatorContext();
   translateLiveSnapshot({...bElem, result: null, _live: {trigger: 'turn_end', turn: 2}}, elemCtx, {side: 'player', obsMode: 'live'});
   assert.equal(elemCtx._lastLive.state.teams[0][0].type, 90, 'end-of-turn btl_elemtype must not be overwritten by earlier skill a.pet_type');
+});
+
+test('rl/encoder.mjs universal controlTurnsRem, simulator-plugin observe/preview hooks, and FOW safety', async () => {
+  const {encodeObservation, GLOBAL_DIM, FIGHTER_DIM} = await import('./encoder.mjs');
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {createLiveMemory} = await import('./live-memory.mjs');
+  const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+  const rosterById = new Map(roster.map(r => [r.id, r]));
+  const encCtx = {data, moveById, monsterById, monsterVocab, moveVocab, teamSize: 2, obsMode: 'live'};
+
+  assert.equal(GLOBAL_DIM, 48);
+  assert.equal(FIGHTER_DIM, 183);
+
+  // 1. Control remaining turns [173] & restricted/switchBlock [174]
+  const stCtrl = createBattle({
+    seed: 101,
+    teams: [
+      [structuredClone(rosterById.get(4766).config), structuredClone(rosterById.get(3056).config)],
+      [structuredClone(rosterById.get(4950).config), structuredClone(rosterById.get(3311).config)],
+    ],
+  }, data);
+  const lvCtrl = createLiveMemory(stCtrl, 'live')[0];
+  stCtrl.fighters[0].statuses = [{id: 6, turns: 1}]; // 疲惫 1 回合
+  let o = encodeObservation(stCtrl, 0, encCtx, lvCtrl);
+  assert.ok(Math.abs(o.fighters[0][173] - 0.25) < 1e-6, '1-turn control -> 0.25');
+  assert.equal(o.fighters[0][174], 0, 'non-restricted control -> 0');
+  stCtrl.fighters[0].statuses = [{id: 6, turns: 3}];
+  o = encodeObservation(stCtrl, 0, encCtx, lvCtrl);
+  assert.ok(Math.abs(o.fighters[0][173] - 0.75) < 1e-6, '3-turn control -> 0.75');
+  stCtrl.fighters[0].statuses = [{id: 17, turns: 2}]; // 瘫痪 (restricted)
+  o = encodeObservation(stCtrl, 0, encCtx, lvCtrl);
+  assert.ok(Math.abs(o.fighters[0][173] - 0.5) < 1e-6, '2-turn restricted control -> 0.5');
+  assert.equal(o.fighters[0][174], 1, 'restricted control -> 1');
+
+  // Unseen opponent bench (slot 1 = 3311) must NOT leak reviveAvailable/slots in live FOW mode
+  assert.equal(o.fighters[3][175], 0, 'unseen foe bench must not leak reviveAvailable');
+  assert.equal(o.fighters[3][176], 0, 'unseen foe bench must not leak reflectActive');
+  // Self bench 3056 (slot 1) MUST expose reflectActive = 1
+  assert.equal(o.fighters[1][176], 1, 'self bench 3056 must expose reflectActive = 1');
+
+  // 2. 4950 帝皇之戎: 钺主位 vs 御主位 (reflectActive, reviveAvailable, s0, 38567 0-red preview, counter:lianzhu)
+  const stRong = createBattle({
+    seed: 202,
+    teams: [
+      [structuredClone(rosterById.get(4950).config), structuredClone(rosterById.get(3847).config)],
+      [structuredClone(rosterById.get(4946).config), structuredClone(rosterById.get(3056).config)],
+    ],
+  }, data);
+  const lvRong = createLiveMemory(stRong, 'live')[0];
+  stRong.fighters[0].traitState = {'dihuang:role': {k: 'counter', a: 1, p: 100, l: 0, b: 0, e: 0, n: 0}};
+  const oYue = encodeObservation(stRong, 0, encCtx, lvRong);
+  stRong.fighters[0].traitState = {
+    'dihuang:role': {k: 'counter', a: 1, p: 100, l: 0, b: 0, e: 0, n: 1},
+    'dihuang:dmgAcc': {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 150},
+  };
+  stRong.fighters[1].traitState = {'counter:lianzhu': {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 2}};
+  const oYu = encodeObservation(stRong, 0, encCtx, lvRong);
+  assert.equal(oYue.fighters[0][176], 0, '4950 钺主位 reflectActive = 0');
+  assert.equal(oYue.fighters[0][179], -1, '4950 钺主位 s0 = -1');
+  assert.equal(oYue.fighters[0][175], 1, '4950 副位存活 reviveAvailable = 1');
+  assert.equal(oYu.fighters[0][176], 1, '4950 御主位 reflectActive = 1');
+  assert.equal(oYu.fighters[0][179], 1, '4950 御主位 s0 = +1');
+  assert.ok(Math.abs(oYu.fighters[0][177] - 0.5) < 1e-6, '4950 御主位 dmgAcc=150 -> storedCounterDmg=0.5');
+  assert.ok(Math.abs(oYu.fighters[2][178] - 0.5) < 1e-6, 'foe 2层连诛 -> foeDebuffMark=0.5');
+  const m38567Idx = stRong.fighters[0].moves.findIndex(m => m.id === 38567);
+  assert.ok(m38567Idx >= 0);
+  assert.ok(oYue.actions[m38567Idx][15] > 0, '4950 钺主位 钺·破夜黎明 previews >0 damage');
+  assert.equal(oYu.actions[m38567Idx][15], 0, '4950 御主位无讨 钺·破夜黎明 previews 0 damage');
+
+  // 3. 4766 灭战神决·盖亚: wudao:state.l storedCounterDmg & 37910 战·日月逆行 damage preview
+  const stMie = createBattle({
+    seed: 303,
+    teams: [
+      [structuredClone(rosterById.get(4766).config), structuredClone(rosterById.get(3311).config)],
+      [structuredClone(rosterById.get(4946).config), structuredClone(rosterById.get(3516).config)],
+    ],
+  }, data);
+  const lvMie = createLiveMemory(stMie, 'live')[0];
+  stMie.fighters[0].traitState = {'wudao:state': {k: 'counter', a: 1, p: 0, l: 0, b: 0, e: 0, n: 1}};
+  const oMie0 = encodeObservation(stMie, 0, encCtx, lvMie);
+  stMie.fighters[0].traitState = {'wudao:state': {k: 'counter', a: 1, p: 0, l: 1500, b: 0, e: 0, n: 1}};
+  const oMie1500 = encodeObservation(stMie, 0, encCtx, lvMie);
+  assert.equal(oMie0.fighters[0][177], 0, '4766 blockedDmg=0 -> storedCounterDmg=0');
+  assert.ok(oMie1500.fighters[0][177] > 0.7, '4766 blockedDmg=1500 -> storedCounterDmg > 0.7');
+  const m37910Idx = stMie.fighters[0].moves.findIndex(m => m.id === 37910);
+  assert.ok(m37910Idx >= 0);
+  assert.ok(
+    oMie1500.actions[m37910Idx][15] > oMie0.actions[m37910Idx][15] + 0.5,
+    '4766 战·日月逆行 action damage preview must reflect stored blockedDmg feedback',
+  );
+
+  // 4. 3311 圣光灵神 reviveAvailable & global nextShield/nextBarrier [46..47]
+  assert.equal(oMie0.fighters[1][175], 1, '3311 unused rebirth -> reviveAvailable = 1');
+  stMie.teams[0][1].traitState = {'once:lingshenRebirth': {k: 'mark', a: 1, p: 0, l: 1, b: 1, e: 0}};
+  stMie.sideState[0].nextShield = 600;
+  stMie.sideState[1].nextBarrier = 400;
+  const oReb = encodeObservation(stMie, 0, encCtx, lvMie);
+  assert.equal(oReb.fighters[1][175], 0, '3311 spent rebirth -> reviveAvailable = 0');
+  assert.ok(Math.abs(oReb.global[46] - 0.6) < 1e-6, 'self nextShield=600 -> global[46]=0.6');
+  assert.ok(Math.abs(oReb.global[47] - 0.4) < 1e-6, 'foe nextBarrier=400 -> global[47]=0.4');
 });

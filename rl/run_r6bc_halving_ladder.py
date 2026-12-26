@@ -266,6 +266,11 @@ def main() -> None:
             log(f"Running sync hook: {args.sync_hook}")
             subprocess.run(args.sync_hook, shell=True, check=False)
 
+        if (save_dir / "EARLY_STOP").exists():
+            log(f"EARLY_STOP detected in {save_dir} after Stage {i+1}; stopping remaining PPO stages cleanly.")
+            state["early_stopped"] = True
+            break
+
     state["status"] = "DONE"
     state["finished_at"] = ts()
     state_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -195,6 +195,11 @@ def run_single_round(
     r_tag = f"r{round_num}"
     prev_tag = f"r{round_num - 1}"
     round_seed = int(args.seed) + (round_num - 2) * 1000
+    v8_round_ckpt_fast = out_dir / f"v8_{r_tag}_sports_bc_6v6.pt"
+    sum_path_fast = out_dir / f"v8_{r_tag}_sports_summary.json"
+    if v8_round_ckpt_fast.exists() and sum_path_fast.exists():
+        log(f"[{r_tag.upper()}] Round already complete ({v8_round_ckpt_fast.name} & {sum_path_fast.name} exist) -> skipping")
+        return v8_round_ckpt_fast
 
     for req in (seed_ckpt, profile):
         if not req.exists():
@@ -288,7 +293,7 @@ def run_single_round(
     ppo_l0_json = out_dir / "l0_probe_ppo_sweetspot.json"
     if not ppo_champ.exists():
         cands: list[tuple[str, Path]] = []
-        for u in (150, 200, 250, 300, 350, 400):
+        for u in (50, 100, 150, 200, 250, 300, 350, 400):
             for prefix in ("upd", "ema_upd"):
                 cp = ppo_dir / f"{prefix}{u:04d}_6v6.pt"
                 if cp.exists():
@@ -567,7 +572,7 @@ def main() -> None:
     p.add_argument(
         "--loop-until",
         type=str,
-        default="2026-12-26 12:00:00",
+        default="2026-12-26 18:00:00",
         help="After each round finishes, if local time < loop-until, continue to next round (R3, R4, ...). Empty disables loop.",
     )
     p.add_argument("--max-rounds", type=int, default=10)
@@ -648,6 +653,19 @@ def main() -> None:
             ),
             encoding="utf-8",
         )
+
+        # Allow live deadline extension via `<base_out_dir>/loop_until.txt` without restarting
+        override_file = base_out_dir / "loop_until.txt"
+        if override_file.exists():
+            try:
+                raw_ov = override_file.read_text(encoding="utf-8").strip()
+                if raw_ov:
+                    ov_dt = datetime.strptime(raw_ov, "%Y-%m-%d %H:%M:%S")
+                    if deadline != ov_dt:
+                        log(f"Updated loop deadline from {override_file.name}: {deadline} -> {ov_dt}")
+                        deadline = ov_dt
+            except Exception as exc:
+                log(f"Warning: failed parsing {override_file}: {exc}")
 
         if deadline is None:
             break

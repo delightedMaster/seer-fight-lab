@@ -895,7 +895,7 @@ class TranslateTests(unittest.TestCase):
 
         self0 = live_t1["obs"]["fighters"][0]
         foe0 = live_t1["obs"]["fighters"][2]
-        self.assertEqual(len(self0), 173)
+        self.assertEqual(len(self0), 183)
         self.assertAlmostEqual(self0[156], 1.0, places=5)       # Sign 45 拥君之盾
         self.assertAlmostEqual(self0[157], 1.0, places=5)       # Sign 46 绝缘之罩
         self.assertAlmostEqual(self0[159], 1.0, places=5)       # Sign 141 曝
@@ -992,7 +992,7 @@ class TranslateTests(unittest.TestCase):
             t3 = tr.encode_live({**battle, "turns": battle["turns"][:3], "_live": {"trigger": "turn_end", "turn": 3}}, side="player", obs_mode="live")
 
         g1 = t1["obs"]["global"]
-        self.assertEqual(len(g1), 46)
+        self.assertEqual(len(g1), 48)
         self.assertAlmostEqual(g1[42], 251 / 420, places=4)         # self treeSea strength
         self.assertAlmostEqual(g1[43], 251 / 420, places=4)         # foe treeSea strength
         self.assertAlmostEqual(g1[44], 151 / 251, places=4)         # self remaining pool (1349-1198)/251

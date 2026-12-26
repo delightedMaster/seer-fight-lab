@@ -124,6 +124,11 @@ export const shengguangLingshen3311 = defineSpirit({
   // 注意：counter:shentu / counter:shentuMax / once:lingshenRebirth 均需跨切换保留，不入 state.stay
   state: {},
 
+  observe(f, _ctx, out) {
+    out.reviveAvailable = f.traitState?.['once:lingshenRebirth']?.a === 1 ? 0 : 1;
+    out.s0 = (f.traitState?.['buff:lingshenPower2']?.l ?? 0) > 0 ? 1 : 0;
+  },
+
   rules: {
     // S4-2: 神灵系期间双向禁止主动切换精灵
     [RULE_CHANNELS.BLOCKS_SWITCH]: {

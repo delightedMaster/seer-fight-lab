@@ -11,16 +11,17 @@ import {
   characteristicHardnessMul, characteristicOffenseMul, characteristicAccuracyMul,
 } from '../simulator/equipment/index.mjs';
 import {
-  hasOverclock, hasSubjugated, hasStatusImmunity,
+  STATUS_DEFS, hasOverclock, hasSubjugated, hasStatusImmunity,
 } from '../simulator/statuses.mjs';
+import {observeSpiritPlugin, previewSpiritMoveDamage} from '../simulator/kernel/index.mjs';
 import {shentuLayers} from '../simulator/spirits/3311-shengguang-lingshen.mjs';
 import {wuweiGualiLayers} from '../simulator/spirits/4661-wuwei.mjs';
 import {wuzhuTurns, weiqieTurns} from '../simulator/spirits/4800-wujishengwu.mjs';
 import {getPublicNeutralStats, HISTORY_LEN, slotPairKey} from './live-memory.mjs';
 
 export {HISTORY_LEN};
-export const GLOBAL_DIM = 46;
-export const FIGHTER_DIM = 173;
+export const GLOBAL_DIM = 48;
+export const FIGHTER_DIM = 183;
 export const ACTION_DIM = 34;
 export const HISTORY_DIM = 20;
 export const HISTORY_ID_DIM = 4;
@@ -184,9 +185,21 @@ export function isTurnHealAura(e) {
   return false;
 }
 
-// Module-level reusable opts objects for encodeFighterInto (zero per-call allocation)
+// Module-level reusable opts & scratch buffers for encodeFighterInto (zero per-call allocation)
+const _spiritObsCtx = {state: null, side: -1, isSelf: false, isActive: false, liveMode: true};
+const _spiritObsOut = {
+  reviveAvailable: 0,
+  reflectActive: 0,
+  storedCounterDmg: 0,
+  s0: 0,
+  s1: 0,
+  s2: 0,
+  s3: 0,
+};
 const _selfFighterOpts = {
   obsMode: 'live',
+  state: null,
+  side: 0,
   monsterById: null,
   moveById: null,
   metaById: null,
@@ -196,6 +209,8 @@ const _selfFighterOpts = {
 };
 const _foeFighterOpts = {
   obsMode: 'live',
+  state: null,
+  side: 1,
   monsterById: null,
   moveById: null,
   metaById: null,
@@ -540,6 +555,8 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   let hasWuzhu = false;
   let weiqieT = 0;
   let hasWeiqie = false;
+  let hasSwitchBlock = false;
+  let hasMysticEntrySeal = false;
 
   if (fx && fx.length) {
     for (let i = 0; i < fx.length; i++) {
@@ -563,6 +580,8 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
           if (op === 'dihuangTao') hasDihuangTao = true;
           if (!hasWuzhu && op === 'wuzhu') { hasWuzhu = true; wuzhuT = turns ?? 0; }
           if (!hasWeiqie && op === 'weiqie') { hasWeiqie = true; weiqieT = turns ?? 0; }
+          if (op === 'switchBlock') hasSwitchBlock = true;
+          if (op === 'blockAttackStatusAndStatDown') hasMysticEntrySeal = true;
         }
         if (op === 'immuneStatusCharges') chargeImm += (spec.left ?? 0);
         if (turns > 0 && op === 'moonNight' && moonTurns === 0) moonTurns = turns;
@@ -634,13 +653,21 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
   if (chargeImm > 0) vec[base + 23] = clamp(chargeImm / 3, 0, 1);
   if (moonTurns > 0) vec[base + 27] = clamp(moonTurns * 0.2, 0, 1);
 
-  // Single-pass scan over statuses: fills [28..55], [90..92], and [163..170]
+  // Single-pass scan over statuses: fills [28..55], [90..92], [163..170], and universal control turns [173..174]
   const statuses = activeOrSelf ? f.statuses : null;
+  let maxCtrlTurns = 0;
+  let hasRestrictedCtrl = hasSwitchBlock;
   if (statuses && statuses.length) {
     for (let i = 0; i < statuses.length; i++) {
       const s = statuses[i];
       const sid = s.id;
       const t = s.turns;
+      const def = STATUS_DEFS[sid];
+      if (def?.control) {
+        const ct = t == null ? 1 : (t > 0 ? t : 0);
+        if (ct > maxCtrlTurns) maxCtrlTurns = ct;
+      }
+      if (def?.blocksSwitch || def?.restricted) hasRestrictedCtrl = true;
       if (sid >= 1 && sid <= MAX_STATUS_ID) {
         vec[base + 28 + sid - 1] = t == null ? 1 : clamp(t * 0.25, 0.2, 1);
       } else if (sid === 29) {
@@ -656,6 +683,33 @@ function encodeFighterInto(f, isSelf, isActive, activeFoe, vec, base, opts = nul
         }
       }
     }
+  }
+  if (maxCtrlTurns > 0) vec[base + 173] = clamp(maxCtrlTurns * 0.25, 0, 1);
+  if (activeOrSelf && hasRestrictedCtrl) vec[base + 174] = 1;
+
+  // Universal simulator-plugin-driven state channels [175..182] (zero spirit-ID hardcoding in encoder)
+  _spiritObsCtx.state = opts?.state ?? null;
+  _spiritObsCtx.side = opts?.side ?? -1;
+  _spiritObsCtx.isSelf = isSelf;
+  _spiritObsCtx.isActive = isActive;
+  _spiritObsCtx.liveMode = liveMode;
+  if (observeSpiritPlugin(f, _spiritObsCtx, _spiritObsOut)) {
+    if (_spiritObsOut.reviveAvailable) vec[base + 175] = clamp(_spiritObsOut.reviveAvailable, 0, 1);
+    if (_spiritObsOut.reflectActive) vec[base + 176] = clamp(_spiritObsOut.reflectActive, 0, 1);
+    if (_spiritObsOut.storedCounterDmg) vec[base + 177] = clamp(_spiritObsOut.storedCounterDmg, 0, 1);
+    if (_spiritObsOut.s0) vec[base + 179] = clamp(_spiritObsOut.s0, -1, 1);
+    if (_spiritObsOut.s1) vec[base + 180] = clamp(_spiritObsOut.s1, -1, 1);
+    if (_spiritObsOut.s2) vec[base + 181] = clamp(_spiritObsOut.s2, -1, 1);
+    if (_spiritObsOut.s3) vec[base + 182] = clamp(_spiritObsOut.s3, -1, 1);
+  }
+  // Cross-spirit target suppression/penalty mark [178] (连诛 / 入魅 / 登场封属压制)
+  if (activeOrSelf) {
+    let debuffMark = 0;
+    const lianzhu = f.traitState?.['counter:lianzhu']?.n ?? 0;
+    if (lianzhu > 0) debuffMark = clamp(lianzhu * 0.25, 0, 1);
+    if (hasMysticEntrySeal && debuffMark < 0.5) debuffMark = 0.5;
+    if (f.traitState?.mxCharmed) debuffMark = 1;
+    if (debuffMark > 0) vec[base + 178] = debuffMark;
   }
 
   // Exclusive soul / field state [56..63] (traitState parts filled in `if (ts)` below)
@@ -1229,6 +1283,7 @@ function encodeActionsSection(
   selfSpd, foeSpdRef, obsSpeedRel, isLive,
   data, moveVocab, moveById, metaById,
   views, envIdx, preZeroed, reuseMaskFromViews, copySlotsFromLiveViews,
+  isPure = false, disableSwitch = false,
 ) {
   const mOut = views.mask;
   const mBase = envIdx * numActions;
@@ -1252,6 +1307,14 @@ function encodeActionsSection(
     }
   } else {
     fillLegalActionMask(state, side, K, mOut, mBase, _scratchRegSlots);
+    if (disableSwitch && state.phase !== 'switch') {
+      let anyLegal = false;
+      for (let a = 0; a < 7 && a < numActions; a++) {
+        if (mOut[mBase + a]) anyLegal = true;
+      }
+      for (let a = 7; a < numActions; a++) mOut[mBase + a] = 0;
+      if (!anyLegal && numActions > 5) mOut[mBase + 5] = 1;
+    }
   }
 
   // Bulk-zero the entire action slice in 1 contiguous SIMD memset when not preZeroed
@@ -1379,49 +1442,61 @@ function encodeActionsSection(
         if (slot.pp <= 1) aOut[aBase + 12] = 1;
 
         let pDmg = 0, pAfter = 0, pFactor = 1, pStab = 1;
-        if ((cat === 1 || cat === 2) && !selfSubjugated) {
-          const atkVal = cat === 1
-            ? (selfAtk < 0 ? (selfAtk = attackStat(self, 'atk', previewFoe, false, state)) : selfAtk)
-            : (selfSpAtk < 0 ? (selfSpAtk = attackStat(self, 'spAtk', previewFoe, false, state)) : selfSpAtk);
-          let defVal;
-          if (cat === 1) {
-            if (foeStatCanCache && !(self.effects?.length)) {
-              defVal = cachedFoeDef < 0 ? (cachedFoeDef = defenseStat(previewFoe, 'def', false, self, false, 0, foeStateArg)) : cachedFoeDef;
+        if (isPure) {
+          // Pure zero-prior mode: keep ONLY exact type-chart effectiveness & STAB; skip all approx damage/KO/speed heuristics!
+          if ((cat === 1 || cat === 2) && !selfSubjugated) {
+            const effectiveMoveType = (self.type === 223 && (seFlags & (SE_2603 | SE_2468))) ? 223 : meta.type;
+            pFactor = effectiveness(effectiveMoveType, foe.type, data);
+            pStab = stabMultiplier(self.type, effectiveMoveType, data);
+          }
+          aOut[aBase + 13] = clamp(pFactor * 0.25, 0, 1);
+          if (pStab > 1) aOut[aBase + 14] = 1;
+        } else {
+          if ((cat === 1 || cat === 2) && !selfSubjugated) {
+            const atkVal = cat === 1
+              ? (selfAtk < 0 ? (selfAtk = attackStat(self, 'atk', previewFoe, false, state)) : selfAtk)
+              : (selfSpAtk < 0 ? (selfSpAtk = attackStat(self, 'spAtk', previewFoe, false, state)) : selfSpAtk);
+            let defVal;
+            if (cat === 1) {
+              if (foeStatCanCache && !(self.effects?.length)) {
+                defVal = cachedFoeDef < 0 ? (cachedFoeDef = defenseStat(previewFoe, 'def', false, self, false, 0, foeStateArg)) : cachedFoeDef;
+              } else {
+                defVal = selfDefVsFoe < 0 ? (selfDefVsFoe = defenseStat(previewFoe, 'def', false, self, false, 0, foeStateArg)) : selfDefVsFoe;
+              }
             } else {
-              defVal = selfDefVsFoe < 0 ? (selfDefVsFoe = defenseStat(previewFoe, 'def', false, self, false, 0, foeStateArg)) : selfDefVsFoe;
+              if (foeStatCanCache && !(self.effects?.length)) {
+                defVal = cachedFoeSpDef < 0 ? (cachedFoeSpDef = defenseStat(previewFoe, 'spDef', false, self, false, 0, foeStateArg)) : cachedFoeSpDef;
+              } else {
+                defVal = selfSpDefVsFoe < 0 ? (selfSpDefVsFoe = defenseStat(previewFoe, 'spDef', false, self, false, 0, foeStateArg)) : selfSpDefVsFoe;
+              }
             }
-          } else {
-            if (foeStatCanCache && !(self.effects?.length)) {
-              defVal = cachedFoeSpDef < 0 ? (cachedFoeSpDef = defenseStat(previewFoe, 'spDef', false, self, false, 0, foeStateArg)) : cachedFoeSpDef;
-            } else {
-              defVal = selfSpDefVsFoe < 0 ? (selfSpDefVsFoe = defenseStat(previewFoe, 'spDef', false, self, false, 0, foeStateArg)) : selfSpDefVsFoe;
+            previewDamageFast(
+              self, previewFoe, meta, data, slot,
+              atkVal, defVal, selfAtkBaseMult, foeDefBaseMult, foeDialGuard, foeHardMul,
+              cat === 1 ? selfOff1 : selfOff2,
+              selfPosStage, selfWeiyue, selfXingliSh,
+              _tmpPrev,
+            );
+            previewSpiritMoveDamage(self, previewFoe, meta, state, _tmpPrev);
+            pDmg = _tmpPrev.dmg;
+            pAfter = _tmpPrev.afterShield;
+            pFactor = _tmpPrev.factor;
+            pStab = _tmpPrev.stab;
+            if (slot.pp > 0) {
+              if (pFactor > selfBestOffFactor) selfBestOffFactor = pFactor;
+              if (pDmg > selfBestCandDmg) selfBestCandDmg = pDmg;
             }
           }
-          previewDamageFast(
-            self, previewFoe, meta, data, slot,
-            atkVal, defVal, selfAtkBaseMult, foeDefBaseMult, foeDialGuard, foeHardMul,
-            cat === 1 ? selfOff1 : selfOff2,
-            selfPosStage, selfWeiyue, selfXingliSh,
-            _tmpPrev,
-          );
-          pDmg = _tmpPrev.dmg;
-          pAfter = _tmpPrev.afterShield;
-          pFactor = _tmpPrev.factor;
-          pStab = _tmpPrev.stab;
-          if (slot.pp > 0) {
-            if (pFactor > selfBestOffFactor) selfBestOffFactor = pFactor;
-            if (pDmg > selfBestCandDmg) selfBestCandDmg = pDmg;
-          }
+          const totalDmg = pDmg + gemBonusDmg;
+          const totalAfterShield = pAfter + gemBonusDmg;
+          aOut[aBase + 13] = clamp(pFactor * 0.25, 0, 1);
+          if (pStab > 1) aOut[aBase + 14] = 1;
+          aOut[aBase + 15] = clamp(totalDmg / foeHpDenom, 0, 2);
+          aOut[aBase + 16] = clamp(totalDmg / foeMaxHpDenom, 0, 2);
+          aOut[aBase + 17] = clamp(totalAfterShield / foeHpDenom, 0, 2);
+          if (totalAfterShield >= foe.hp && totalDmg > 0) aOut[aBase + 18] = 1;
+          aOut[aBase + 19] = effPrio > 0 ? 1 : (obsSpeedRel > 0 ? 0.5 : (selfSpd > foeSpdRef ? 0.25 : 0));
         }
-        const totalDmg = pDmg + gemBonusDmg;
-        const totalAfterShield = pAfter + gemBonusDmg;
-        aOut[aBase + 13] = clamp(pFactor * 0.25, 0, 1);
-        if (pStab > 1) aOut[aBase + 14] = 1;
-        aOut[aBase + 15] = clamp(totalDmg / foeHpDenom, 0, 2);
-        aOut[aBase + 16] = clamp(totalDmg / foeMaxHpDenom, 0, 2);
-        aOut[aBase + 17] = clamp(totalAfterShield / foeHpDenom, 0, 2);
-        if (totalAfterShield >= foe.hp && totalDmg > 0) aOut[aBase + 18] = 1;
-        aOut[aBase + 19] = effPrio > 0 ? 1 : (obsSpeedRel > 0 ? 0.5 : (selfSpd > foeSpdRef ? 0.25 : 0));
 
         const bits = meta.tagBits | gemTagBits;
         if (bits) {
@@ -1437,16 +1512,18 @@ function encodeActionsSection(
           if (bits & 64) aOut[aBase + 26] = 1;
           if (bits & 128) aOut[aBase + 27] = 1;
           if (bits & 256) aOut[aBase + 28] = 1;
-          if (b0 && foeHasEffects) aOut[aBase + 29] = 1;
-          if (b1 && foeHasPosStage) aOut[aBase + 30] = 1;
-          if (b2 && !foeStatusImm) aOut[aBase + 31] = 1;
+          if (!isPure) {
+            if (b0 && foeHasEffects) aOut[aBase + 29] = 1;
+            if (b1 && foeHasPosStage) aOut[aBase + 30] = 1;
+            if (b2 && !foeStatusImm) aOut[aBase + 31] = 1;
+          }
         }
       }
     } else if (a === 5) {
       aOut[aBase + 4] = 1;
       const missing = self.maxHp > self.hp ? self.maxHp - self.hp : 0;
       aOut[aBase + 15] = clamp((missing < 250 ? missing : 250) / (self.maxHp > 1 ? self.maxHp : 1), 0, 1);
-      if (self.hp < self.maxHp * 0.4) aOut[aBase + 16] = 1;
+      if (!isPure && self.hp < self.maxHp * 0.4) aOut[aBase + 16] = 1;
     } else if (a === 6) {
       aOut[aBase + 5] = 1;
       let zeroCount = 0, lowCount = 0;
@@ -1465,131 +1542,143 @@ function encodeActionsSection(
       aOut[aBase + 32] = 1;
       if (state.phase === 'switch') aOut[aBase + 33] = 1;
       if (cand && cand.hp > 0) {
-        let bestOffFactor = 1;
-        let bestCandDmg = 0;
         const cMoves = cand.moves;
         const cLen = cMoves.length;
         let ppSum = 0;
-
-        if (k === selfAct) {
-          // Reuse already-computed attack previews from slots 0..4!
-          bestOffFactor = selfBestOffFactor;
-          bestCandDmg = selfBestCandDmg;
+        if (isPure) {
+          // Pure zero-prior mode: objective candidate HP/slot/PP only (zero switch damage/KO/safe-switch heuristics!)
           for (let i = 0; i < cLen; i++) {
             const meta = getMoveMetaById(cMoves[i].id, moveById, data, metaById);
             ppSum += cMoves[i].pp / (meta ? meta.maxPp : 5);
           }
+          const ppAvg = ppSum / (cLen > 1 ? cLen : 1);
+          aOut[aBase + 7] = clamp(cand.hp / (cand.maxHp > 1 ? cand.maxHp : 1), 0, 1);
+          aOut[aBase + 10] = k / (K > 2 ? K - 1 : 1);
+          aOut[aBase + 11] = clamp(ppAvg, 0, 1);
         } else {
-          const candSubjugated = hasSubjugated(cand);
-          let candAtk = -1, candSpAtk = -1;
-          let candBaseMult = -1, candOff1 = 1, candOff2 = 1, candPosStage = false, candWeiyue = false, candXingliSh = false;
-          const candHasFx = Boolean(cand.effects?.length);
-          let localFoeDef = -1, localFoeSpDef = -1;
-          for (let i = 0; i < cLen; i++) {
-            const slot = cMoves[i];
-            const meta = getMoveMetaById(slot.id, moveById, data, metaById);
-            ppSum += slot.pp / (meta ? meta.maxPp : 5);
-            if (!meta || slot.pp <= 0 || candSubjugated) continue;
-            const cat = meta.cat;
-            if (cat !== 1 && cat !== 2) continue;
-            if (candBaseMult < 0) {
-              candBaseMult = computeAttackerBaseMult(cand);
-              candOff1 = fastOffenseMul1(cand);
-              candOff2 = fastOffenseMul2(cand);
-              candPosStage = hasAnyPosStage(cand.stages);
-              candWeiyue = cand.monsterId === 4510 && cand.traitState?.['weiyue:yongjun']?.a === 1;
-              candXingliSh = cand.monsterId === 4840 && (cand.shield ?? 0) > 0;
-            }
-            const atkVal = cat === 1
-              ? (candAtk < 0 ? (candAtk = attackStat(cand, 'atk', previewFoe, false, state)) : candAtk)
-              : (candSpAtk < 0 ? (candSpAtk = attackStat(cand, 'spAtk', previewFoe, false, state)) : candSpAtk);
-            let defVal;
-            if (cat === 1) {
-              if (foeStatCanCache && !candHasFx) {
-                defVal = cachedFoeDef < 0 ? (cachedFoeDef = defenseStat(previewFoe, 'def', false, cand, false, 0, foeStateArg)) : cachedFoeDef;
-              } else {
-                defVal = localFoeDef < 0 ? (localFoeDef = defenseStat(previewFoe, 'def', false, cand, false, 0, foeStateArg)) : localFoeDef;
-              }
-            } else {
-              if (foeStatCanCache && !candHasFx) {
-                defVal = cachedFoeSpDef < 0 ? (cachedFoeSpDef = defenseStat(previewFoe, 'spDef', false, cand, false, 0, foeStateArg)) : cachedFoeSpDef;
-              } else {
-                defVal = localFoeSpDef < 0 ? (localFoeSpDef = defenseStat(previewFoe, 'spDef', false, cand, false, 0, foeStateArg)) : localFoeSpDef;
-              }
-            }
-            previewDamageFast(
-              cand, previewFoe, meta, data, slot,
-              atkVal, defVal, candBaseMult, foeDefBaseMult, foeDialGuard, foeHardMul,
-              cat === 1 ? candOff1 : candOff2,
-              candPosStage, candWeiyue, candXingliSh,
-              _tmpPrev,
-            );
-            if (_tmpPrev.factor > bestOffFactor) bestOffFactor = _tmpPrev.factor;
-            if (_tmpPrev.dmg > bestCandDmg) bestCandDmg = _tmpPrev.dmg;
-          }
-        }
+          let bestOffFactor = 1;
+          let bestCandDmg = 0;
 
-        // Foe attacking candidate (uses pre-filtered _scratchFoeAtkMoves + cached foeAtk/foeSpAtk!)
-        let worstDefFactor = 1;
-        let worstFoeDmg = 0;
-        if (!foeSubjugated) {
-          if (foeAtkMoveCount < 0) {
-            foeAtkMoveCount = resolveFoeAttackMoves(previewFoe, moveById, data, metaById);
-          }
-          if (foeAtkMoveCount > 0) {
-            const candDefBaseMult = computeDefenderBaseMult(cand);
-            const candDialGuard = (cand.traitState?.['star:dialGuard']?.l ?? 0) > 0;
-            const candHardMul = fastHardnessMul(cand);
+          if (k === selfAct) {
+            // Reuse already-computed attack previews from slots 0..4!
+            bestOffFactor = selfBestOffFactor;
+            bestCandDmg = selfBestCandDmg;
+            for (let i = 0; i < cLen; i++) {
+              const meta = getMoveMetaById(cMoves[i].id, moveById, data, metaById);
+              ppSum += cMoves[i].pp / (meta ? meta.maxPp : 5);
+            }
+          } else {
+            const candSubjugated = hasSubjugated(cand);
+            let candAtk = -1, candSpAtk = -1;
+            let candBaseMult = -1, candOff1 = 1, candOff2 = 1, candPosStage = false, candWeiyue = false, candXingliSh = false;
             const candHasFx = Boolean(cand.effects?.length);
-            let candDef = -1, candSpDef = -1;
-            let localFoeAtk = -1, localFoeSpAtk = -1;
-            for (let i = 0; i < foeAtkMoveCount; i++) {
-              const meta = _scratchFoeAtkMoves[i];
-              const slot = _scratchFoeAtkSlots[i];
+            let localFoeDef = -1, localFoeSpDef = -1;
+            for (let i = 0; i < cLen; i++) {
+              const slot = cMoves[i];
+              const meta = getMoveMetaById(slot.id, moveById, data, metaById);
+              ppSum += slot.pp / (meta ? meta.maxPp : 5);
+              if (!meta || slot.pp <= 0 || candSubjugated) continue;
               const cat = meta.cat;
-              let atkVal;
+              if (cat !== 1 && cat !== 2) continue;
+              if (candBaseMult < 0) {
+                candBaseMult = computeAttackerBaseMult(cand);
+                candOff1 = fastOffenseMul1(cand);
+                candOff2 = fastOffenseMul2(cand);
+                candPosStage = hasAnyPosStage(cand.stages);
+                candWeiyue = cand.monsterId === 4510 && cand.traitState?.['weiyue:yongjun']?.a === 1;
+                candXingliSh = cand.monsterId === 4840 && (cand.shield ?? 0) > 0;
+              }
+              const atkVal = cat === 1
+                ? (candAtk < 0 ? (candAtk = attackStat(cand, 'atk', previewFoe, false, state)) : candAtk)
+                : (candSpAtk < 0 ? (candSpAtk = attackStat(cand, 'spAtk', previewFoe, false, state)) : candSpAtk);
+              let defVal;
               if (cat === 1) {
                 if (foeStatCanCache && !candHasFx) {
-                  atkVal = cachedFoeAtk < 0 ? (cachedFoeAtk = attackStat(previewFoe, 'atk', cand, false, foeStateArg)) : cachedFoeAtk;
+                  defVal = cachedFoeDef < 0 ? (cachedFoeDef = defenseStat(previewFoe, 'def', false, cand, false, 0, foeStateArg)) : cachedFoeDef;
                 } else {
-                  atkVal = localFoeAtk < 0 ? (localFoeAtk = attackStat(previewFoe, 'atk', cand, false, foeStateArg)) : localFoeAtk;
+                  defVal = localFoeDef < 0 ? (localFoeDef = defenseStat(previewFoe, 'def', false, cand, false, 0, foeStateArg)) : localFoeDef;
                 }
               } else {
                 if (foeStatCanCache && !candHasFx) {
-                  atkVal = cachedFoeSpAtk < 0 ? (cachedFoeSpAtk = attackStat(previewFoe, 'spAtk', cand, false, foeStateArg)) : cachedFoeSpAtk;
+                  defVal = cachedFoeSpDef < 0 ? (cachedFoeSpDef = defenseStat(previewFoe, 'spDef', false, cand, false, 0, foeStateArg)) : cachedFoeSpDef;
                 } else {
-                  atkVal = localFoeSpAtk < 0 ? (localFoeSpAtk = attackStat(previewFoe, 'spAtk', cand, false, foeStateArg)) : localFoeSpAtk;
+                  defVal = localFoeSpDef < 0 ? (localFoeSpDef = defenseStat(previewFoe, 'spDef', false, cand, false, 0, foeStateArg)) : localFoeSpDef;
                 }
               }
-              const defVal = cat === 1
-                ? (candDef < 0 ? (candDef = defenseStat(cand, 'def', false, previewFoe, false, 0, state)) : candDef)
-                : (candSpDef < 0 ? (candSpDef = defenseStat(cand, 'spDef', false, previewFoe, false, 0, state)) : candSpDef);
               previewDamageFast(
-                previewFoe, cand, meta, data, slot,
-                atkVal, defVal, foeAtkBaseMult, candDefBaseMult, candDialGuard, candHardMul,
-                cat === 1 ? foeOff1 : foeOff2,
-                foePosStage, foeWeiyue, foeXingliSh,
+                cand, previewFoe, meta, data, slot,
+                atkVal, defVal, candBaseMult, foeDefBaseMult, foeDialGuard, foeHardMul,
+                cat === 1 ? candOff1 : candOff2,
+                candPosStage, candWeiyue, candXingliSh,
                 _tmpPrev,
               );
-              if (_tmpPrev.factor > worstDefFactor) worstDefFactor = _tmpPrev.factor;
-              if (_tmpPrev.dmg > worstFoeDmg) worstFoeDmg = _tmpPrev.dmg;
+              if (_tmpPrev.factor > bestOffFactor) bestOffFactor = _tmpPrev.factor;
+              if (_tmpPrev.dmg > bestCandDmg) bestCandDmg = _tmpPrev.dmg;
             }
           }
-        }
 
-        const ppAvg = ppSum / (cLen > 1 ? cLen : 1);
-        aOut[aBase + 7] = clamp(cand.hp / (cand.maxHp > 1 ? cand.maxHp : 1), 0, 1);
-        if (cand.stats.spd > foeSpdRef) aOut[aBase + 8] = 1;
-        aOut[aBase + 9] = clamp(cand.stats.spd / (foeSpdRef > 1 ? foeSpdRef : 1) - 1, -1, 1);
-        aOut[aBase + 10] = k / (K > 2 ? K - 1 : 1);
-        aOut[aBase + 11] = clamp(ppAvg, 0, 1);
-        aOut[aBase + 13] = clamp(bestOffFactor * 0.25, 0, 1);
-        aOut[aBase + 14] = clamp(worstDefFactor * 0.25, 0, 1);
-        aOut[aBase + 15] = clamp(bestCandDmg / foeHpDenom, 0, 2);
-        aOut[aBase + 16] = clamp(worstFoeDmg / (cand.hp > 1 ? cand.hp : 1), 0, 2);
-        if (bestCandDmg >= foe.hp && bestCandDmg > 0) aOut[aBase + 17] = 1;
-        if (worstFoeDmg < cand.hp * 0.5) aOut[aBase + 18] = 1;
-        if (foeHasPosStage) aOut[aBase + 19] = 1;
+          // Foe attacking candidate (uses pre-filtered _scratchFoeAtkMoves + cached foeAtk/foeSpAtk!)
+          let worstDefFactor = 1;
+          let worstFoeDmg = 0;
+          if (!foeSubjugated) {
+            if (foeAtkMoveCount < 0) {
+              foeAtkMoveCount = resolveFoeAttackMoves(previewFoe, moveById, data, metaById);
+            }
+            if (foeAtkMoveCount > 0) {
+              const candDefBaseMult = computeDefenderBaseMult(cand);
+              const candDialGuard = (cand.traitState?.['star:dialGuard']?.l ?? 0) > 0;
+              const candHardMul = fastHardnessMul(cand);
+              const candHasFx = Boolean(cand.effects?.length);
+              let candDef = -1, candSpDef = -1;
+              let localFoeAtk = -1, localFoeSpAtk = -1;
+              for (let i = 0; i < foeAtkMoveCount; i++) {
+                const meta = _scratchFoeAtkMoves[i];
+                const slot = _scratchFoeAtkSlots[i];
+                const cat = meta.cat;
+                let atkVal;
+                if (cat === 1) {
+                  if (foeStatCanCache && !candHasFx) {
+                    atkVal = cachedFoeAtk < 0 ? (cachedFoeAtk = attackStat(previewFoe, 'atk', cand, false, foeStateArg)) : cachedFoeAtk;
+                  } else {
+                    atkVal = localFoeAtk < 0 ? (localFoeAtk = attackStat(previewFoe, 'atk', cand, false, foeStateArg)) : localFoeAtk;
+                  }
+                } else {
+                  if (foeStatCanCache && !candHasFx) {
+                    atkVal = cachedFoeSpAtk < 0 ? (cachedFoeSpAtk = attackStat(previewFoe, 'spAtk', cand, false, foeStateArg)) : cachedFoeSpAtk;
+                  } else {
+                    atkVal = localFoeSpAtk < 0 ? (localFoeSpAtk = attackStat(previewFoe, 'spAtk', cand, false, foeStateArg)) : localFoeSpAtk;
+                  }
+                }
+                const defVal = cat === 1
+                  ? (candDef < 0 ? (candDef = defenseStat(cand, 'def', false, previewFoe, false, 0, state)) : candDef)
+                  : (candSpDef < 0 ? (candSpDef = defenseStat(cand, 'spDef', false, previewFoe, false, 0, state)) : candSpDef);
+                previewDamageFast(
+                  previewFoe, cand, meta, data, slot,
+                  atkVal, defVal, foeAtkBaseMult, candDefBaseMult, candDialGuard, candHardMul,
+                  cat === 1 ? foeOff1 : foeOff2,
+                  foePosStage, foeWeiyue, foeXingliSh,
+                  _tmpPrev,
+                );
+                if (_tmpPrev.factor > worstDefFactor) worstDefFactor = _tmpPrev.factor;
+                if (_tmpPrev.dmg > worstFoeDmg) worstFoeDmg = _tmpPrev.dmg;
+              }
+            }
+          }
+
+          const ppAvg = ppSum / (cLen > 1 ? cLen : 1);
+          aOut[aBase + 7] = clamp(cand.hp / (cand.maxHp > 1 ? cand.maxHp : 1), 0, 1);
+          if (cand.stats.spd > foeSpdRef) aOut[aBase + 8] = 1;
+          aOut[aBase + 9] = clamp(cand.stats.spd / (foeSpdRef > 1 ? foeSpdRef : 1) - 1, -1, 1);
+          aOut[aBase + 10] = k / (K > 2 ? K - 1 : 1);
+          aOut[aBase + 11] = clamp(ppAvg, 0, 1);
+          aOut[aBase + 13] = clamp(bestOffFactor * 0.25, 0, 1);
+          aOut[aBase + 14] = clamp(worstDefFactor * 0.25, 0, 1);
+          aOut[aBase + 15] = clamp(bestCandDmg / foeHpDenom, 0, 2);
+          aOut[aBase + 16] = clamp(worstFoeDmg / (cand.hp > 1 ? cand.hp : 1), 0, 2);
+          if (bestCandDmg >= foe.hp && bestCandDmg > 0) aOut[aBase + 17] = 1;
+          if (worstFoeDmg < cand.hp * 0.5) aOut[aBase + 18] = 1;
+          if (foeHasPosStage) aOut[aBase + 19] = 1;
+        }
       }
     }
   }
@@ -1631,7 +1720,7 @@ function canCopySelfFighterLiveToOracle(f, isActive) {
 export function encodeObservationInto(
   state,
   side,
-  {data, monsterVocab, moveVocab, moveById, monsterById = null, publicMoveIdsByMonster = null, teamSize = null, obsMode = 'live'},
+  {data, monsterVocab, moveVocab, moveById, monsterById = null, publicMoveIdsByMonster = null, teamSize = null, obsMode = 'live', obsStyle = 'legacy', disableSwitch = false},
   views,
   envIdx,
   liveView = null,
@@ -1823,6 +1912,11 @@ export function encodeObservationInto(
     gOut[gBase + 43] = 0;
     gOut[gBase + 45] = 0;
   }
+  // Next-entry inherited shield/barrier [46..47] (e.g. 4676 神觉·米斯迪克自爆传盾)
+  const selfNextBuf = (selfSs?.nextShield ?? 0) + (selfSs?.nextBarrier ?? 0);
+  const foeNextBuf = (foeSs?.nextShield ?? 0) + (foeSs?.nextBarrier ?? 0);
+  gOut[gBase + 46] = selfNextBuf > 0 ? clamp(selfNextBuf * 0.001, 0, 2) : 0;
+  gOut[gBase + 47] = foeNextBuf > 0 ? clamp(foeNextBuf * 0.001, 0, 2) : 0;
 
   // 2. Fighter tokens [2*K, FIGHTER_DIM] + fighter_ids [2*K]
   const preZeroed = Boolean(views._preZeroed);
@@ -1833,6 +1927,8 @@ export function encodeObservationInto(
   if (!preZeroed) fOut.fill(0, fBase, fBase + numFighters * FIGHTER_DIM);
 
   _selfFighterOpts.obsMode = obsMode;
+  _selfFighterOpts.state = state;
+  _selfFighterOpts.side = side;
   _selfFighterOpts.monsterById = monMap;
   _selfFighterOpts.moveById = moveById;
   _selfFighterOpts.metaById = metaById;
@@ -1847,6 +1943,8 @@ export function encodeObservationInto(
   }
 
   _foeFighterOpts.obsMode = obsMode;
+  _foeFighterOpts.state = state;
+  _foeFighterOpts.side = 1 - side;
   _foeFighterOpts.monsterById = monMap;
   _foeFighterOpts.moveById = moveById;
   _foeFighterOpts.metaById = metaById;
@@ -1874,6 +1972,7 @@ export function encodeObservationInto(
     selfSpd, foeSpdRef, obsSpeedRel, isLive,
     data, moveVocab, moveById, metaById,
     views, envIdx, preZeroed, null, null,
+    obsStyle === 'pure', Boolean(disableSwitch),
   );
 
   // 4. Recent-turn History tokens [HISTORY_LEN, HISTORY_DIM] + history_ids [HISTORY_LEN, 4]
@@ -1992,6 +2091,8 @@ export function encodeOracleFromLiveInto(
   fIdOut.set(liveViews.fighterIds.subarray(fIdBase, fIdBase + K), fIdBase);
 
   _selfFighterOpts.obsMode = 'oracle';
+  _selfFighterOpts.state = state;
+  _selfFighterOpts.side = side;
   _selfFighterOpts.monsterById = monsterById;
   _selfFighterOpts.moveById = moveById;
   _selfFighterOpts.metaById = metaById;
@@ -2010,6 +2111,8 @@ export function encodeOracleFromLiveInto(
   }
 
   _foeFighterOpts.obsMode = 'oracle';
+  _foeFighterOpts.state = state;
+  _foeFighterOpts.side = 1 - side;
   _foeFighterOpts.monsterById = monsterById;
   _foeFighterOpts.moveById = moveById;
   _foeFighterOpts.metaById = metaById;
@@ -2038,6 +2141,7 @@ export function encodeOracleFromLiveInto(
     selfSpd, foeSpdRef, obsSpeedRel, false,
     data, moveVocab, moveById, metaById,
     oracleViews, envIdx, preZeroed, liveViews, liveViews,
+    oracleCtx?.obsStyle === 'pure', Boolean(oracleCtx?.disableSwitch),
   );
 
   // 4. Copy history, historyIds, and needAction directly from liveViews (100% identical!)

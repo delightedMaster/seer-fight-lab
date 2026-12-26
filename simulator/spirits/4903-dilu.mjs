@@ -100,6 +100,15 @@ export const dilu4903 = defineSpirit({
   soulId: 'effectIcon:2090',
   coreMoveIds: [38391, 29351, 29352, 38392, 38393],
   families: ['meta-dilu-2090'],
+
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.s0 = Math.min(1, (ts?.['dilu:entries']?.n ?? 0) / 6);
+    out.s1 = Math.min(1, (ts?.['dilu:triggers']?.n ?? 0) / 6);
+    out.s2 = ts?.['dilu:highDmg']?.b === r ? 1 : 0;
+    out.s3 = ts?.['dilu:lowHp']?.b === r ? 1 : 0;
+  },
   assumptions: [
     '帝录天锋（2090）：按出场次数依次叠加 1~6 阶 2 回合登场增益（含第 6 阶固/粉伤 +30%，触发满 6 次锁登场、回合初未降弱可突破）；高血回合初降攻速（未触发重触登场+解异），低血先+1威力翻倍与0伤反吸；攻伤>300吸1/3，否则回合末特攻速度+1。',
   ],

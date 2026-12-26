@@ -58,10 +58,12 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
   const maxDepth = Math.max(2, Math.min(10, Number(options.maxDepth ?? 5)));
   const topA = Math.max(2, Math.min(13, Number(options.topA ?? 5)));
   const topB = Math.max(2, Math.min(13, Number(options.topB ?? 4)));
-  const internalTopA = Math.max(2, Math.min(8, Number(options.internalTopA ?? 3)));
-  const internalTopB = Math.max(2, Math.min(8, Number(options.internalTopB ?? 3)));
+  const internalTopA = Math.max(2, Math.min(13, Number(options.internalTopA ?? 3)));
+  const internalTopB = Math.max(2, Math.min(13, Number(options.internalTopB ?? 3)));
   const depth2TopA = Math.max(2, Math.min(internalTopA, Number(options.depth2TopA ?? 2)));
   const depth2TopB = Math.max(2, Math.min(internalTopB, Number(options.depth2TopB ?? 2)));
+  const dirichletAlpha = Math.max(0.0, Number(options.dirichletAlpha ?? 0.0));
+  const dirichletEps = clamp(Number(options.dirichletEps ?? 0.0), 0.0, 0.75);
   const cPuctRoot = Number(options.cPuctRoot ?? 0.65);
   const cPuct = Number(options.cPuct ?? 0.85);
   const fpuReduction = Number(options.fpuReduction ?? 0.04);
@@ -277,6 +279,27 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
     return out;
   }
 
+  function sampleGamma(alpha) {
+    if (alpha < 1) {
+      const u = Math.max(1e-12, rng());
+      return sampleGamma(alpha + 1) * Math.pow(u, 1 / alpha);
+    }
+    const d = alpha - 1 / 3;
+    const c = 1 / Math.sqrt(9 * d);
+    for (let it = 0; it < 32; it++) {
+      const u1 = Math.max(1e-12, rng());
+      const u2 = rng();
+      const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      const v = 1 + c * z;
+      if (v <= 0) continue;
+      const v3 = v * v * v;
+      const u = rng();
+      if (u < 1 - 0.0331 * z * z * z * z) return d * v3;
+      if (Math.log(Math.max(1e-12, u)) < 0.5 * z * z + d * (1 - v3 + Math.log(v3))) return d * v3;
+    }
+    return d;
+  }
+
   function normalizePriors(cands, rawProbs, isRoot, tempOverride = priorTemp) {
     const n = cands.length;
     if (n <= 1) return [1.0];
@@ -291,8 +314,24 @@ export function createMctsSearchSession(state, liveView, sideIdx, ctx, helpers, 
       out[i] = v;
       sum += v;
     }
-    if (sum <= 0) return new Array(n).fill(1 / n);
-    for (let i = 0; i < n; i++) out[i] /= sum;
+    if (sum <= 0) {
+      for (let i = 0; i < n; i++) out[i] = 1 / n;
+    } else {
+      for (let i = 0; i < n; i++) out[i] /= sum;
+    }
+    if (isRoot && dirichletAlpha > 0 && dirichletEps > 0) {
+      const noise = new Array(n);
+      let nSum = 0;
+      for (let i = 0; i < n; i++) {
+        noise[i] = sampleGamma(dirichletAlpha);
+        nSum += noise[i];
+      }
+      if (nSum > 0) {
+        for (let i = 0; i < n; i++) {
+          out[i] = (1 - dirichletEps) * out[i] + dirichletEps * (noise[i] / nSum);
+        }
+      }
+    }
     return out;
   }
 

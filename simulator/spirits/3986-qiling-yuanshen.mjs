@@ -370,6 +370,14 @@ export const qilingYuanshen3986 = defineSpirit({
   compilerPriority: 200,
   soulTextIncludes: ['神殇：', '神印：', '神启：'],
   families: ['meta-qiling-3986'],
+
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.s0 = Math.min(1, (ts?.qilingSacredMarks ?? 0) / 3);
+    out.s1 = Math.min(1, (ts?.qilingShenqiShield ?? 0) / Math.max(1, f.maxHp ?? 1000));
+    out.s2 = ts?.qilingShenqiImmuneRound === r ? 1 : 0;
+  },
   assumptions: [
     '启灵元神（1246）：神殇回合初创造神秘结界；神印背包中敌主动切宠登场附1层神印；神谕背包中己方不在场精灵体力<1/2时不会下降；神照背包中己方首发首次登场获自身最大体力30%护盾（boss有效）；神启回合初体力>1/2当回合免控免弱，<1/2获最大体力30%护盾（boss有效）',
   ],

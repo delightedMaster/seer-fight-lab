@@ -406,6 +406,14 @@ export const kongyuan4586 = defineSpirit({
   families: ['meta-kongyuan-4586'],
   assumptions: [KONGYUAN_1791_ASSUMPTION],
 
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    const r = ctx?.state?.round ?? -1;
+    out.s0 = Math.min(1, (ts?.kongyuanJieStacks ?? 0) * 0.2);
+    out.s1 = ts?.kongyuanEndureRound === r ? 1 : 0;
+    out.s2 = ts?.kongyuanImmStatusRound === r ? 1 : 0;
+  },
+
   rules: {
     [RULE_CHANNELS.BLOCKS_STATUS]: {
       priority: 120,

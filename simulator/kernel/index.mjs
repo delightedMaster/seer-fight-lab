@@ -61,6 +61,8 @@ export {
   unregisterSpiritPlugin,
   getSpiritPlugin,
   getSpiritPluginMeta,
+  observeSpiritPlugin,
+  previewSpiritMoveDamage,
   listSpiritPlugins,
 } from './spirit-plugin.mjs';
 

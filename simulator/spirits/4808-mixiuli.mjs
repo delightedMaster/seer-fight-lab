@@ -260,6 +260,13 @@ export const mixiuli4808 = defineSpirit({
   compilerPriority: 200,
   soulTextIncludes: ['吸取对手最大体力的50%', '入魅'],
   families: ['meta-mixiuli-4808'],
+
+  observe(f, _ctx, out) {
+    const ts = f.traitState;
+    out.s0 = Math.min(1, (ts?.mxDecayCount ?? 0) / 3);
+    out.s1 = Math.min(1, (ts?.mxFoeAtkCount ?? 0) / 3);
+    out.s2 = Math.min(1, (ts?.mxFoeAttrCount ?? 0) / 3);
+  },
   assumptions: [
     '讳迹·米修莉（1999）：登场攻技先+3且用后吸敌50%最大体力（按实际伤害回血），每回合末递减1先制与10%吸取换回240体（最多3次），递减前攻技命中时（伤害前）消回合成功令敌流血；回合初体力<敌则属技先+1且回合末全技回1+敌属技数PP，>敌则攻技先+1且增伤20%×(1+敌攻技数)；未击败时敌流血则附入魅否则下回合必中',
   ],

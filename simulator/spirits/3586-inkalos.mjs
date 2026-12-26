@@ -82,6 +82,12 @@ export const inkalos3586 = defineSpirit({
   compilerPriority: 200,
   meta: { onKoRebirthOnly: true, skipOneHpLethalProbe: true },
 
+  observe(f, _ctx, out) {
+    const ts = f.traitState;
+    const used = ts?.['once:inkalosBlessing']?.a === 1 || ts?.['inkalos:blessingUsed']?.a === 1;
+    out.reviveAvailable = used ? 0 : 1;
+  },
+
   // 注意：resist:extraPct / once:inkalosBlessing / inkalos:blessingUsed / inkalos:blessingRound 需跨切换保留
   state: {},
 

@@ -256,6 +256,30 @@ export const dihuangzhirong4950 = defineSpirit({
     stay: ['dihuang:dmgAcc'],
   },
 
+  observe(f, _ctx, out) {
+    const role = dihuangRole(f);
+    const subDead = isSubDead(f);
+    out.reviveAvailable = subDead ? 0 : 1;
+    out.reflectActive = role === 1 ? 1 : 0;
+    const acc = f.traitState?.['dihuang:dmgAcc']?.n ?? 0;
+    out.storedCounterDmg = (role === 1 && !subDead && acc > 0) ? Math.min(1, acc / 300) : 0;
+    out.s0 = role === 1 ? 1 : -1;
+    out.s1 = subDead ? 1 : 0;
+    out.s2 = Math.min(1, (f.traitState?.['dihuang:entries']?.n ?? 0) * 0.25);
+    out.s3 = f.traitState?.['dihuang:xhYou']?.a === 1 ? 1 : 0;
+  },
+
+  previewMoveDamage(self, target, moveMeta, _ctx, prevOut) {
+    if (moveMeta?.id === 38567 && dihuangRole(self) === 1) {
+      const pctRes = target?.resistance?.percentPct ?? 35;
+      const pink = hasTao(target) ? Math.floor((target?.maxHp ?? 0) * 0.5 * (1 - pctRes / 100)) : 0;
+      prevOut.dmg = pink;
+      prevOut.afterShield = pink;
+      return true;
+    }
+    return false;
+  },
+
   rules: {
     [RULE_CHANNELS.BLOCKS_STATUS]: {
       priority: 30,
