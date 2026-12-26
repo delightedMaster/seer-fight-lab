@@ -23,14 +23,18 @@ def _align4(n: int) -> int:
 
 def _read_exact(stream: Any, n: int) -> bytearray:
     buf = bytearray(n)
-    mv = memoryview(buf)
+    _read_exact_into(stream, memoryview(buf))
+    return buf
+
+
+def _read_exact_into(stream: Any, mv: memoryview) -> None:
+    n = len(mv)
     pos = 0
     while pos < n:
         got = stream.readinto(mv[pos:])
         if not got:
             raise EOFError(f"Unexpected EOF from Node RL bridge ({pos}/{n} bytes)")
         pos += got
-    return buf
 
 
 @dataclass
@@ -314,6 +318,8 @@ class _NodeWorker:
                 bufsize=1,
             )
         assert self.proc.stdin is not None and self.proc.stdout is not None
+        self._len_buf = bytearray(4)
+        self._rx_buf = bytearray()
 
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.binary:
@@ -331,18 +337,25 @@ class _NodeWorker:
             raise RuntimeError(f"Node RL bridge error: {data.get('error')}")
         return data
 
-    def call_bin(self, payload: dict[str, Any]) -> tuple[dict[str, Any], bytearray | None]:
+    def call_bin(self, payload: dict[str, Any]) -> tuple[dict[str, Any], memoryview | None]:
         assert self.proc.stdin is not None and self.proc.stdout is not None
         req = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
         self.proc.stdin.write(req)
         self.proc.stdin.flush()
         try:
-            len_buf = _read_exact(self.proc.stdout, 4)
-            (hdr_len,) = _U32_STRUCT.unpack_from(len_buf, 0)
+            _read_exact_into(self.proc.stdout, memoryview(self._len_buf))
+            (hdr_len,) = _U32_STRUCT.unpack_from(self._len_buf, 0)
             hdr_bytes = _read_exact(self.proc.stdout, hdr_len)
             hdr = json.loads(hdr_bytes)
             bin_len = int(hdr.get("bin", 0))
-            bin_buf = _read_exact(self.proc.stdout, bin_len) if bin_len > 0 else None
+            if bin_len > 0:
+                if len(self._rx_buf) < bin_len:
+                    self._rx_buf = bytearray(bin_len)
+                bin_mv = memoryview(self._rx_buf)[:bin_len]
+                _read_exact_into(self.proc.stdout, bin_mv)
+                bin_buf: memoryview | None = bin_mv
+            else:
+                bin_buf = None
         except EOFError as exc:
             err = self.proc.stderr.read().decode("utf-8", errors="replace") if self.proc.stderr else ""
             raise RuntimeError(f"Node RL bridge exited unexpectedly ({exc}):\n{err}") from exc

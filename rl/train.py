@@ -1058,7 +1058,7 @@ def train(args: argparse.Namespace) -> None:
                 flush=True,
             )
 
-        use_compile = (not args.no_compile) and (not use_v8_heads) and can_torch_compile(device)
+        use_compile = (not args.no_compile) and can_torch_compile(device)
         rollout_bs_set = {m["B"] + m["n_sp"] for m in mixes}
         opp_bs_set = {
             len(m["pfsp_idx_arr"][i::n_opp_models])
@@ -1081,10 +1081,10 @@ def train(args: argparse.Namespace) -> None:
             if opp_bs_set:
                 opp_ok = 0
                 for om in opp_models:
-                    if om.enable_compile(mode="reduce-overhead", static_batch_sizes=opp_bs_set):
+                    if om.enable_compile(mode="default", static_batch_sizes=opp_bs_set):
                         opp_ok += 1
                 if opp_ok > 0:
-                    compiled_parts.append(f"oppsx{opp_ok}(cg,B={sorted(opp_bs_set)})")
+                    compiled_parts.append(f"oppsx{opp_ok}(B={sorted(opp_bs_set)})")
             if compiled_parts:
                 print(f"[seer-rl] torch.compile enabled: {', '.join(compiled_parts)}", flush=True)
 
@@ -1848,6 +1848,18 @@ def train(args: argparse.Namespace) -> None:
                 meta = _base_meta(update, total_steps)
                 save_checkpoint(ckpt_dir / f"upd{update:04d}{suffix}.pt", model, meta)
                 _save_aux_checkpoints(meta, True)
+            elif update % 5 == 0:
+                elapsed = time.perf_counter() - t_start
+                sps = session_steps / max(1e-6, elapsed)
+                kl_str = f" kl={mean_kl:.3f}" if use_kl else ""
+                pvf_str = f" pvf={mean_pvf:.3f}" if use_priv_critic else ""
+                ec_str = f" ec={ent_coef:.4f}" if args.target_ent > 0.0 else ""
+                print(
+                    f"upd {update:4d}/{args.updates} | steps={total_steps:8d} ({sps:5.0f}/s) games={total_games:8d} | "
+                    f"shp={shaping_now:.2f} ent={mean_ent:.2f}{ec_str} vf={mean_vf:.3f}{pvf_str}{kl_str} | "
+                    f"league={len(league.pinned_snaps)}P+{len(league.recent_snaps)}R",
+                    flush=True,
+                )
 
             if (ckpt_dir / "EARLY_STOP").exists() or (args.target_games > 0 and total_games >= args.target_games):
                 reason = "EARLY_STOP" if (ckpt_dir / "EARLY_STOP").exists() else f"target_games={args.target_games:,}"
