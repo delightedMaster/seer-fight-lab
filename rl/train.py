@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -1058,6 +1059,55 @@ def train(args: argparse.Namespace) -> None:
                 flush=True,
             )
 
+        use_async_rollout = bool(args.async_rollout and device.type == "cuda")
+        critic_epochs = (
+            min(args.ppo_epochs, max(1, int(args.critic_epochs)))
+            if int(args.critic_epochs) > 0
+            else int(args.ppo_epochs)
+        )
+        rollout_model: SeerEntityTransformer = model
+        rollout_priv_critic: SeerEntityTransformer | None = priv_critic
+        r_model_params: list[torch.Tensor] = []
+        m_params_for_rollout: list[torch.Tensor] = []
+        r_model_bufs: list[torch.Tensor] = []
+        m_bufs_for_rollout: list[torch.Tensor] = []
+        r_priv_params: list[torch.Tensor] = []
+        p_params_for_rollout: list[torch.Tensor] = []
+        r_priv_bufs: list[torch.Tensor] = []
+        p_bufs_for_rollout: list[torch.Tensor] = []
+        if use_async_rollout:
+            rollout_model = SeerEntityTransformer(**model.config).to(device)
+            rollout_model.load_state_dict({k: v.detach().clone() for k, v in model.state_dict().items()})
+            rollout_model.eval()
+            for p_r in rollout_model.parameters():
+                p_r.requires_grad_(False)
+            r_model_params = list(rollout_model.parameters())
+            m_params_for_rollout = list(model.parameters())
+            r_model_bufs = list(rollout_model.buffers())
+            m_bufs_for_rollout = list(model.buffers())
+            if use_priv_critic and priv_critic is not None:
+                rollout_priv_critic = SeerEntityTransformer(**priv_critic.config).to(device)
+                rollout_priv_critic.load_state_dict({k: v.detach().clone() for k, v in priv_critic.state_dict().items()})
+                rollout_priv_critic.eval()
+                for p_rp in rollout_priv_critic.parameters():
+                    p_rp.requires_grad_(False)
+                r_priv_params = list(rollout_priv_critic.parameters())
+                p_params_for_rollout = list(priv_critic.parameters())
+                r_priv_bufs = list(rollout_priv_critic.buffers())
+                p_bufs_for_rollout = list(priv_critic.buffers())
+
+        def _sync_rollout_weights() -> None:
+            if not use_async_rollout:
+                return
+            with torch.no_grad():
+                torch._foreach_copy_(r_model_params, m_params_for_rollout)
+                for b_r, b_m in zip(r_model_bufs, m_bufs_for_rollout):
+                    b_r.copy_(b_m)
+                if r_priv_params:
+                    torch._foreach_copy_(r_priv_params, p_params_for_rollout)
+                    for b_r, b_p in zip(r_priv_bufs, p_bufs_for_rollout):
+                        b_r.copy_(b_p)
+
         use_compile = (not args.no_compile) and can_torch_compile(device)
         rollout_bs_set = {m["B"] + m["n_sp"] for m in mixes}
         opp_bs_set = {
@@ -1068,13 +1118,27 @@ def train(args: argparse.Namespace) -> None:
         }
         if use_compile:
             compiled_parts: list[str] = []
-            if model.enable_compile(mode="default", static_batch_sizes={args.minibatch, *rollout_bs_set}):
-                compiled_parts.append(f"actor(B={sorted({args.minibatch, *rollout_bs_set})})")
-            if priv_critic is not None:
-                if priv_critic.enable_compile(
-                    mode="default", static_batch_sizes={args.minibatch, *rollout_bs_set}, value_only=True
+            if use_async_rollout:
+                if model.enable_compile(mode="default", static_batch_sizes={args.minibatch}):
+                    compiled_parts.append(f"actor_train(B=[{args.minibatch}])")
+                if rollout_model.enable_compile(mode="default", static_batch_sizes=rollout_bs_set):
+                    compiled_parts.append(f"actor_roll(B={sorted(rollout_bs_set)})")
+                if priv_critic is not None and priv_critic.enable_compile(
+                    mode="default", static_batch_sizes={args.minibatch}, value_only=True
                 ):
-                    compiled_parts.append(f"priv_critic(val,B={sorted({args.minibatch, *rollout_bs_set})})")
+                    compiled_parts.append(f"priv_train(val,B=[{args.minibatch}])")
+                if rollout_priv_critic is not None and rollout_priv_critic.enable_compile(
+                    mode="default", static_batch_sizes=rollout_bs_set, value_only=True
+                ):
+                    compiled_parts.append(f"priv_roll(val,B={sorted(rollout_bs_set)})")
+            else:
+                if model.enable_compile(mode="default", static_batch_sizes={args.minibatch, *rollout_bs_set}):
+                    compiled_parts.append(f"actor(B={sorted({args.minibatch, *rollout_bs_set})})")
+                if priv_critic is not None:
+                    if priv_critic.enable_compile(
+                        mode="default", static_batch_sizes={args.minibatch, *rollout_bs_set}, value_only=True
+                    ):
+                        compiled_parts.append(f"priv_critic(val,B={sorted({args.minibatch, *rollout_bs_set})})")
             if anchor_model is not None:
                 if anchor_model.enable_compile(mode="default", static_batch_sizes={args.minibatch}):
                     compiled_parts.append(f"anchor(B=[{args.minibatch}])")
@@ -1086,7 +1150,17 @@ def train(args: argparse.Namespace) -> None:
                 if opp_ok > 0:
                     compiled_parts.append(f"oppsx{opp_ok}(B={sorted(opp_bs_set)})")
             if compiled_parts:
-                print(f"[seer-rl] torch.compile enabled: {', '.join(compiled_parts)}", flush=True)
+                print(
+                    f"[seer-rl] torch.compile enabled: {', '.join(compiled_parts)} "
+                    f"(async_rollout={use_async_rollout}, critic_epochs={critic_epochs}/{args.ppo_epochs})",
+                    flush=True,
+                )
+        elif use_async_rollout or critic_epochs != args.ppo_epochs:
+            print(
+                f"[seer-rl] pipeline config: async_rollout={use_async_rollout}, "
+                f"critic_epochs={critic_epochs}/{args.ppo_epochs}",
+                flush=True,
+            )
 
         obs_states: list[tuple[ObsBatch, ObsBatch]] = []
         orc_states: list[tuple[ObsBatch, ObsBatch] | None] = []
@@ -1125,14 +1199,18 @@ def train(args: argparse.Namespace) -> None:
             _off_acc += T_cfg * hc
         total_rollout_rows = _off_acc
         rollout_obs_dtype = torch.float16 if (env0.fp16_obs and use_amp and device.type == "cuda") else torch.float32
-        gpu_obs_buf = model.alloc_obs_buffers(
-            total_rollout_rows,
-            device,
-            num_fighters=int(dims["num_fighters"]),
-            num_actions=int(dims["num_actions"]),
-            obs_dtype=rollout_obs_dtype,
-        )
-        gpu_orc_buf = (
+        n_rollout_slots = 2 if use_async_rollout else 1
+        gpu_obs_slots = [
+            model.alloc_obs_buffers(
+                total_rollout_rows,
+                device,
+                num_fighters=int(dims["num_fighters"]),
+                num_actions=int(dims["num_actions"]),
+                obs_dtype=rollout_obs_dtype,
+            )
+            for _ in range(n_rollout_slots)
+        ]
+        gpu_orc_slots: list[tuple[torch.Tensor, ...] | None] = [
             priv_critic.alloc_obs_buffers(
                 total_rollout_rows,
                 device,
@@ -1142,7 +1220,35 @@ def train(args: argparse.Namespace) -> None:
             )
             if (use_priv_critic and priv_critic is not None)
             else None
-        )
+            for _ in range(n_rollout_slots)
+        ]
+        buf_act_slots = [
+            [torch.empty((T_cfg, cols), dtype=torch.long, device=device) for cols in half_cols]
+            for _ in range(n_rollout_slots)
+        ]
+        buf_logp_slots = [
+            [torch.empty((T_cfg, cols), dtype=torch.float32, device=device) for cols in half_cols]
+            for _ in range(n_rollout_slots)
+        ]
+        buf_val_slots = [
+            [torch.empty((T_cfg, cols), dtype=torch.float32, device=device) for cols in half_cols]
+            for _ in range(n_rollout_slots)
+        ]
+        buf_rew_slots = [
+            [np.zeros((T_cfg, cols), dtype=np.float32) for cols in half_cols]
+            for _ in range(n_rollout_slots)
+        ]
+        buf_done_slots = [
+            [np.zeros((T_cfg, cols), dtype=np.float32) for cols in half_cols]
+            for _ in range(n_rollout_slots)
+        ]
+        buf_decided_slots = [
+            [np.zeros((T_cfg, cols), dtype=np.float32) for cols in half_cols]
+            for _ in range(n_rollout_slots)
+        ]
+        rollout_stream = torch.cuda.Stream(device=device) if use_async_rollout else None
+        rollout_executor = ThreadPoolExecutor(max_workers=1) if use_async_rollout else None
+        pending_rollout_fut: Future | None = None
         ema_params_cache = list(ema_model.parameters()) if ema_model is not None else []
         model_params_cache = list(model.parameters()) if ema_model is not None else []
         ema_bufs_cache = list(ema_model.buffers()) if ema_model is not None else []
@@ -1283,50 +1389,41 @@ def train(args: argparse.Namespace) -> None:
                 "res_path": str(pending_json),
             }
 
-        cur_ent_coef = float(args.ent_coef)
-        for update in range(start_update, args.updates + 1):
-            progress = (update - 1) / max(1, args.updates)
-            frac = 1.0 - progress
-            lr_now = float(args.lr) if args.const_lr else args.lr * (0.2 + 0.8 * frac)
-            if args.target_ent > 0.0:
-                ent_coef = cur_ent_coef
-            else:
-                ent_coef = float(args.ent_coef) if args.const_ent else args.ent_coef * (0.3 + 0.7 * frac)
-            if shaping_end_frac > 0.0 and progress < shaping_end_frac:
-                shaping_now = shaping_start * (1.0 - progress / shaping_end_frac)
-            else:
-                shaping_now = 0.0
-            for pg in optimizer.param_groups:
-                pg["lr"] = lr_now
-            if critic_optimizer is not None:
-                for pg in critic_optimizer.param_groups:
-                    pg["lr"] = lr_now
+        def _shaping_for_update(upd_idx: int) -> float:
+            prog = (upd_idx - 1) / max(1, args.updates)
+            if shaping_end_frac > 0.0 and prog < shaping_end_frac:
+                return shaping_start * (1.0 - prog / shaping_end_frac)
+            return 0.0
 
-            sampled_snaps = league.sample_indices(n_opp_models)
-            n_active_opps = len(sampled_snaps)
-            for m_i, snap_idx in enumerate(sampled_snaps):
+        def _prepare_rollout_opps() -> tuple[list[int], list[list[np.ndarray]]]:
+            snaps = league.sample_indices(n_opp_models)
+            n_act_opps = len(snaps)
+            for m_i, snap_idx in enumerate(snaps):
                 opp_models[m_i].load_state_dict(league.get_snapshot(snap_idx))
-            pfsp_stats = [[0, 0, 0] for _ in range(n_active_opps)]
-            pfsp_groups_per_half: list[list[np.ndarray]] = [
-                [m["pfsp_idx_arr"][i::n_active_opps] for i in range(n_active_opps)]
+            groups = [
+                [m["pfsp_idx_arr"][i::n_act_opps] for i in range(n_act_opps)]
                 for m in mixes
             ]
+            return snaps, groups
 
+        def _collect_rollout(
+            slot: int,
+            shaping_val: float,
+            snaps: list[int],
+            pfsp_groups_per_half: list[list[np.ndarray]],
+            wait_event: Any | None = None,
+        ) -> dict[str, Any]:
             T = rollout_steps
-            buf_act_t: list[torch.Tensor] = []
-            buf_logp_t: list[torch.Tensor] = []
-            buf_val_t: list[torch.Tensor] = []
-            buf_rew: list[np.ndarray] = []
-            buf_done: list[np.ndarray] = []
-            buf_decided: list[np.ndarray] = []
-            for h in range(n_halves):
-                cols = half_cols[h]
-                buf_act_t.append(torch.empty((T, cols), dtype=torch.long, device=device))
-                buf_logp_t.append(torch.empty((T, cols), dtype=torch.float32, device=device))
-                buf_val_t.append(torch.empty((T, cols), dtype=torch.float32, device=device))
-                buf_rew.append(np.zeros((T, cols), dtype=np.float32))
-                buf_done.append(np.zeros((T, cols), dtype=np.float32))
-                buf_decided.append(np.zeros((T, cols), dtype=np.float32))
+            slot_obs = gpu_obs_slots[slot]
+            slot_orc = gpu_orc_slots[slot]
+            slot_act = buf_act_slots[slot]
+            slot_logp = buf_logp_slots[slot]
+            slot_val = buf_val_slots[slot]
+            slot_rew = buf_rew_slots[slot]
+            slot_done = buf_done_slots[slot]
+            slot_decided = buf_decided_slots[slot]
+            pfsp_stats = [[0, 0, 0] for _ in range(len(snaps))]
+            games_delta = 0
 
             def _record_step_result(
                 h: int,
@@ -1340,19 +1437,19 @@ def train(args: argparse.Namespace) -> None:
                 orc0_next: ObsBatch | None = None,
                 orc1_next: ObsBatch | None = None,
             ) -> None:
-                nonlocal total_games
-                total_games += int(dones.sum())
+                nonlocal games_delta
+                games_delta += int(dones.sum())
                 obs_states[h] = (obs0_next, obs1_next)
                 if orc0_next is not None and orc1_next is not None:
                     orc_states[h] = (orc0_next, orc1_next)
                 m = mixes[h]
                 Bh = m["B"]
-                buf_rew[h][step_t, :Bh] = r0
-                buf_done[h][step_t, :Bh] = dones.astype(np.float32)
+                slot_rew[h][step_t, :Bh] = r0
+                slot_done[h][step_t, :Bh] = dones.astype(np.float32)
                 if m["n_sp"] > 0:
                     sp_arr = m["sp_idx_arr"]
-                    buf_rew[h][step_t, Bh:] = r1[sp_arr]
-                    buf_done[h][step_t, Bh:] = dones[sp_arr].astype(np.float32)
+                    slot_rew[h][step_t, Bh:] = r1[sp_arr]
+                    slot_done[h][step_t, Bh:] = dones[sp_arr].astype(np.float32)
                 for m_i, grp in enumerate(pfsp_groups_per_half[h]):
                     if len(grp) == 0:
                         continue
@@ -1366,119 +1463,238 @@ def train(args: argparse.Namespace) -> None:
                             else:
                                 st[2] += 1
 
-            pending_handles: list = [None] * n_halves
-            model.eval()
-            if priv_critic is not None:
-                priv_critic.eval()
-            for t in range(T):
-                for h in range(n_halves):
-                    if pending_handles[h] is not None:
-                        if use_priv_critic:
-                            o0_n, o1_n, c0_n, c1_n, r0_n, r1_n, d_n, out_n = envs[h].step_wait_privileged(pending_handles[h])
-                            _record_step_result(h, t - 1, o0_n, o1_n, r0_n, r1_n, d_n, out_n, c0_n, c1_n)
+            def _run_body() -> tuple[list[np.ndarray], Any | None]:
+                if wait_event is not None and rollout_stream is not None:
+                    rollout_stream.wait_event(wait_event)
+                pending_handles: list = [None] * n_halves
+                rollout_model.eval()
+                if rollout_priv_critic is not None:
+                    rollout_priv_critic.eval()
+                with torch.no_grad():
+                    for t in range(T):
+                        for h in range(n_halves):
+                            if pending_handles[h] is not None:
+                                if use_priv_critic:
+                                    o0_n, o1_n, c0_n, c1_n, r0_n, r1_n, d_n, out_n = envs[h].step_wait_privileged(pending_handles[h])
+                                    _record_step_result(h, t - 1, o0_n, o1_n, r0_n, r1_n, d_n, out_n, c0_n, c1_n)
+                                else:
+                                    res_tuple = envs[h].step_wait(pending_handles[h])
+                                    _record_step_result(h, t - 1, *res_tuple)
+                                pending_handles[h] = None
+
+                            obs0_h, obs1_h = obs_states[h]
+                            m = mixes[h]
+                            Bh = m["B"]
+                            n_sp_h = m["n_sp"]
+                            sp_arr = m["sp_idx_arr"]
+                            slot_decided[h][t, :Bh] = obs0_h.need_action
+                            if n_sp_h > 0:
+                                slot_decided[h][t, Bh:] = obs1_h.need_action[sp_arr]
+
+                            row_start = half_row_offs[h] + t * half_cols[h]
+                            step_obs_t = rollout_model.copy_obs_pair_into(
+                                obs0_h, obs1_h if n_sp_h > 0 else None, sp_arr if n_sp_h > 0 else None, slot_obs, row_start, device
+                            )
+                            act_all, logp_all, val_all, _ = rollout_model.act_tensors(
+                                step_obs_t, deterministic=False, use_amp=use_amp, return_probs=False
+                            )
+                            if use_priv_critic and rollout_priv_critic is not None and slot_orc is not None:
+                                orc_pair = orc_states[h]
+                                assert orc_pair is not None
+                                orc0_h, orc1_h = orc_pair
+                                step_orc_t = rollout_priv_critic.copy_obs_pair_into(
+                                    orc0_h, orc1_h if n_sp_h > 0 else None, sp_arr if n_sp_h > 0 else None, slot_orc, row_start, device
+                                )
+                                val_all = rollout_priv_critic.value_only_tensors(step_orc_t, use_amp=use_amp)
+                            slot_act[h][t] = act_all
+                            slot_logp[h][t] = logp_all
+                            slot_val[h][t] = val_all
+
+                            # Queue all PFSP opponent forwards on GPU before performing ONE single fused D2H sync!
+                            pfsp_gpu_acts: list[tuple[np.ndarray, torch.Tensor]] = []
+                            for m_i, grp in enumerate(pfsp_groups_per_half[h]):
+                                if len(grp) == 0:
+                                    continue
+                                pfsp_obs = obs1_h.select(grp)
+                                pfsp_act_t = opp_models[m_i].act_only(
+                                    pfsp_obs, device, deterministic=False, use_amp=use_amp
+                                )
+                                pfsp_gpu_acts.append((grp, pfsp_act_t))
+
+                            # Prepare CPU curriculum actions while GPU kernels are in flight
+                            fast_curr_acts = (
+                                _pick_curriculum_actions_batch(obs1_h.select(m["fast_curr_idx_arr"]), m["fast_curr_bots"])
+                                if len(m["fast_curr_idx_arr"]) > 0
+                                else None
+                            )
+
+                            if pfsp_gpu_acts:
+                                fused_acts_np = torch.cat(
+                                    [act_all] + [t_a for _, t_a in pfsp_gpu_acts], dim=0
+                                ).cpu().numpy()
+                            else:
+                                fused_acts_np = act_all.cpu().numpy()
+
+                            n_act_all = int(act_all.shape[0])
+                            actions0 = fused_acts_np[:Bh]
+                            actions1_arr = np.zeros(Bh, dtype=np.int64)
+                            if n_sp_h > 0:
+                                actions1_arr[sp_arr] = fused_acts_np[Bh:n_act_all]
+                            off_pfsp = n_act_all
+                            for grp, _ in pfsp_gpu_acts:
+                                g_len = len(grp)
+                                actions1_arr[grp] = fused_acts_np[off_pfsp : off_pfsp + g_len]
+                                off_pfsp += g_len
+
+                            if fast_curr_acts is not None:
+                                actions1_arr[m["fast_curr_idx_arr"]] = fast_curr_acts
+
+                            step_buf_slots[h] ^= 1
+                            cur_out = step_buf_rings[h][step_buf_slots[h]]
+                            step_fn = envs[h].step_async_privileged if use_priv_critic else envs[h].step_async
+                            if m["has_node_bots"]:
+                                node_mask = m["node_bot_mask"]
+                                actions1_send: np.ndarray | list[int | None] = [
+                                    None if node_mask[i] else int(actions1_arr[i]) for i in range(Bh)
+                                ]
+                                pending_handles[h] = step_fn(
+                                    actions0, actions1=actions1_send, bot1=m["node_bot1"], shaping=shaping_val, gamma=gamma, out=cur_out
+                                )
+                            else:
+                                pending_handles[h] = step_fn(
+                                    actions0, actions1=actions1_arr, shaping=shaping_val, gamma=gamma, out=cur_out
+                                )
+
+                    for h in range(n_halves):
+                        if pending_handles[h] is not None:
+                            if use_priv_critic:
+                                o0_n, o1_n, c0_n, c1_n, r0_n, r1_n, d_n, out_n = envs[h].step_wait_privileged(pending_handles[h])
+                                _record_step_result(h, T - 1, o0_n, o1_n, r0_n, r1_n, d_n, out_n, c0_n, c1_n)
+                            else:
+                                res_tuple = envs[h].step_wait(pending_handles[h])
+                                _record_step_result(h, T - 1, *res_tuple)
+                            pending_handles[h] = None
+
+                    next_vals: list[np.ndarray] = []
+                    for h in range(n_halves):
+                        m = mixes[h]
+                        if use_priv_critic and rollout_priv_critic is not None:
+                            orc_pair = orc_states[h]
+                            assert orc_pair is not None
+                            orc0_h, orc1_h = orc_pair
+                            next_val_obs = (
+                                concat_obs([orc0_h, orc1_h.select(m["sp_idx_arr"])])
+                                if m["n_sp"] > 0
+                                else orc0_h
+                            )
+                            nv_t = rollout_priv_critic.value_only(next_val_obs, device, use_amp=use_amp)
                         else:
-                            res_tuple = envs[h].step_wait(pending_handles[h])
-                            _record_step_result(h, t - 1, *res_tuple)
-                        pending_handles[h] = None
+                            obs0_h, obs1_h = obs_states[h]
+                            next_val_obs = (
+                                concat_obs([obs0_h, obs1_h.select(m["sp_idx_arr"])])
+                                if m["n_sp"] > 0
+                                else obs0_h
+                            )
+                            nv_t = rollout_model.value_only(next_val_obs, device, use_amp=use_amp)
+                        next_vals.append(nv_t.cpu().numpy())
 
-                    obs0_h, obs1_h = obs_states[h]
-                    m = mixes[h]
-                    Bh = m["B"]
-                    n_sp_h = m["n_sp"]
-                    sp_arr = m["sp_idx_arr"]
-                    buf_decided[h][t, :Bh] = obs0_h.need_action
-                    if n_sp_h > 0:
-                        buf_decided[h][t, Bh:] = obs1_h.need_action[sp_arr]
+                ready_ev = None
+                if rollout_stream is not None:
+                    ready_ev = torch.cuda.Event()
+                    ready_ev.record(rollout_stream)
+                return next_vals, ready_ev
 
-                    row_start = half_row_offs[h] + t * half_cols[h]
-                    step_obs_t = model.copy_obs_pair_into(
-                        obs0_h, obs1_h if n_sp_h > 0 else None, sp_arr if n_sp_h > 0 else None, gpu_obs_buf, row_start, device
-                    )
-                    act_all, logp_all, val_all, _ = model.act_tensors(
-                        step_obs_t, deterministic=False, use_amp=use_amp, return_probs=False
-                    )
-                    if use_priv_critic and priv_critic is not None and gpu_orc_buf is not None:
-                        orc_pair = orc_states[h]
-                        assert orc_pair is not None
-                        orc0_h, orc1_h = orc_pair
-                        step_orc_t = priv_critic.copy_obs_pair_into(
-                            orc0_h, orc1_h if n_sp_h > 0 else None, sp_arr if n_sp_h > 0 else None, gpu_orc_buf, row_start, device
-                        )
-                        val_all = priv_critic.value_only_tensors(step_orc_t, use_amp=use_amp)
-                    buf_act_t[h][t] = act_all
-                    buf_logp_t[h][t] = logp_all
-                    buf_val_t[h][t] = val_all
+            if rollout_stream is not None:
+                with torch.cuda.stream(rollout_stream):
+                    next_vals, ready_ev = _run_body()
+            else:
+                next_vals, ready_ev = _run_body()
+            return {
+                "slot": slot,
+                "snaps": snaps,
+                "pfsp_stats": pfsp_stats,
+                "games_delta": games_delta,
+                "next_vals": next_vals,
+                "ready_event": ready_ev,
+            }
 
-                    # Queue all PFSP opponent forwards on GPU before performing ONE single fused D2H sync!
-                    pfsp_gpu_acts: list[tuple[np.ndarray, torch.Tensor]] = []
-                    for m_i, grp in enumerate(pfsp_groups_per_half[h]):
-                        if len(grp) == 0:
-                            continue
-                        pfsp_obs = obs1_h.select(grp)
-                        pfsp_act_t = opp_models[m_i].act_only(
-                            pfsp_obs, device, deterministic=False, use_amp=use_amp
-                        )
-                        pfsp_gpu_acts.append((grp, pfsp_act_t))
+        cur_ent_coef = float(args.ent_coef)
+        cur_slot = 0
+        for update in range(start_update, args.updates + 1):
+            progress = (update - 1) / max(1, args.updates)
+            frac = 1.0 - progress
+            lr_now = float(args.lr) if args.const_lr else args.lr * (0.2 + 0.8 * frac)
+            if args.target_ent > 0.0:
+                ent_coef = cur_ent_coef
+            else:
+                ent_coef = float(args.ent_coef) if args.const_ent else args.ent_coef * (0.3 + 0.7 * frac)
+            shaping_now = _shaping_for_update(update)
+            for pg in optimizer.param_groups:
+                pg["lr"] = lr_now
+            if critic_optimizer is not None:
+                for pg in critic_optimizer.param_groups:
+                    pg["lr"] = lr_now
 
-                    # Prepare CPU curriculum actions while GPU kernels are in flight
-                    fast_curr_acts = (
-                        _pick_curriculum_actions_batch(obs1_h.select(m["fast_curr_idx_arr"]), m["fast_curr_bots"])
-                        if len(m["fast_curr_idx_arr"]) > 0
-                        else None
-                    )
+            T = rollout_steps
+            if pending_rollout_fut is not None:
+                batch = pending_rollout_fut.result()
+                pending_rollout_fut = None
+            else:
+                _sync_rollout_weights()
+                snaps_now, groups_now = _prepare_rollout_opps()
+                w_ev = None
+                if rollout_stream is not None:
+                    w_ev = torch.cuda.Event()
+                    w_ev.record(torch.cuda.current_stream(device))
+                batch = _collect_rollout(cur_slot, shaping_now, snaps_now, groups_now, wait_event=w_ev)
 
-                    if pfsp_gpu_acts:
-                        fused_acts_np = torch.cat(
-                            [act_all] + [t_a for _, t_a in pfsp_gpu_acts], dim=0
-                        ).cpu().numpy()
-                    else:
-                        fused_acts_np = act_all.cpu().numpy()
+            if batch["ready_event"] is not None:
+                torch.cuda.current_stream(device).wait_event(batch["ready_event"])
 
-                    n_act_all = int(act_all.shape[0])
-                    actions0 = fused_acts_np[:Bh]
-                    actions1_arr = np.zeros(Bh, dtype=np.int64)
-                    if n_sp_h > 0:
-                        actions1_arr[sp_arr] = fused_acts_np[Bh:n_act_all]
-                    off_pfsp = n_act_all
-                    for grp, _ in pfsp_gpu_acts:
-                        g_len = len(grp)
-                        actions1_arr[grp] = fused_acts_np[off_pfsp : off_pfsp + g_len]
-                        off_pfsp += g_len
+            slot_cur = int(batch["slot"])
+            gpu_obs_buf = gpu_obs_slots[slot_cur]
+            gpu_orc_buf = gpu_orc_slots[slot_cur]
+            buf_act_t = buf_act_slots[slot_cur]
+            buf_logp_t = buf_logp_slots[slot_cur]
+            buf_val_t = buf_val_slots[slot_cur]
+            buf_rew = buf_rew_slots[slot_cur]
+            buf_done = buf_done_slots[slot_cur]
+            buf_decided = buf_decided_slots[slot_cur]
+            next_val_list: list[np.ndarray] = batch["next_vals"]
 
-                    if fast_curr_acts is not None:
-                        actions1_arr[m["fast_curr_idx_arr"]] = fast_curr_acts
-
-                    step_buf_slots[h] ^= 1
-                    cur_out = step_buf_rings[h][step_buf_slots[h]]
-                    step_fn = envs[h].step_async_privileged if use_priv_critic else envs[h].step_async
-                    if m["has_node_bots"]:
-                        node_mask = m["node_bot_mask"]
-                        actions1_send: np.ndarray | list[int | None] = [
-                            None if node_mask[i] else int(actions1_arr[i]) for i in range(Bh)
-                        ]
-                        pending_handles[h] = step_fn(
-                            actions0, actions1=actions1_send, bot1=m["node_bot1"], shaping=shaping_now, gamma=gamma, out=cur_out
-                        )
-                    else:
-                        pending_handles[h] = step_fn(
-                            actions0, actions1=actions1_arr, shaping=shaping_now, gamma=gamma, out=cur_out
-                        )
-
-            for h in range(n_halves):
-                if pending_handles[h] is not None:
-                    if use_priv_critic:
-                        o0_n, o1_n, c0_n, c1_n, r0_n, r1_n, d_n, out_n = envs[h].step_wait_privileged(pending_handles[h])
-                        _record_step_result(h, T - 1, o0_n, o1_n, r0_n, r1_n, d_n, out_n, c0_n, c1_n)
-                    else:
-                        res_tuple = envs[h].step_wait(pending_handles[h])
-                        _record_step_result(h, T - 1, *res_tuple)
-                    pending_handles[h] = None
-
+            total_games += int(batch["games_delta"])
             total_steps += T * total_B
             session_steps += T * total_B
-            for m_i, snap_idx in enumerate(sampled_snaps):
-                w_cnt, l_cnt, d_cnt = pfsp_stats[m_i]
+            for m_i, snap_idx in enumerate(batch["snaps"]):
+                w_cnt, l_cnt, d_cnt = batch["pfsp_stats"][m_i]
                 league.update_wr(snap_idx, w_cnt, l_cnt, d_cnt)
+
+            will_stop_after_upd = (ckpt_dir / "EARLY_STOP").exists() or (
+                args.target_games > 0 and total_games >= args.target_games
+            )
+            # Overlap next rollout (slot_cur ^ 1) concurrently with this PPO update once start_update warmed all graphs!
+            if (
+                use_async_rollout
+                and rollout_executor is not None
+                and rollout_stream is not None
+                and update > start_update
+                and update < args.updates
+                and not will_stop_after_upd
+            ):
+                _sync_rollout_weights()
+                snaps_next, groups_next = _prepare_rollout_opps()
+                w_ev_next = torch.cuda.Event()
+                w_ev_next.record(torch.cuda.current_stream(device))
+                next_slot = slot_cur ^ 1
+                pending_rollout_fut = rollout_executor.submit(
+                    _collect_rollout,
+                    next_slot,
+                    _shaping_for_update(update + 1),
+                    snaps_next,
+                    groups_next,
+                    w_ev_next,
+                )
+                cur_slot = next_slot
 
             flat_act = torch.cat([buf_act_t[h].reshape(-1) for h in range(n_halves)], dim=0)
             flat_logp = torch.cat([buf_logp_t[h].reshape(-1) for h in range(n_halves)], dim=0)
@@ -1519,44 +1735,21 @@ def train(args: argparse.Namespace) -> None:
 
             adv_flat_list: list[np.ndarray] = []
             ret_flat_list: list[np.ndarray] = []
-            with torch.no_grad():
-                for h in range(n_halves):
-                    m = mixes[h]
-                    if use_priv_critic and priv_critic is not None:
-                        orc_pair = orc_states[h]
-                        assert orc_pair is not None
-                        orc0_h, orc1_h = orc_pair
-                        next_val_obs = (
-                            concat_obs([orc0_h, orc1_h.select(m["sp_idx_arr"])])
-                            if m["n_sp"] > 0
-                            else orc0_h
-                        )
-                        next_val_t = priv_critic.value_only(
-                            next_val_obs, device, use_amp=use_amp
-                        )
-                    else:
-                        obs0_h, obs1_h = obs_states[h]
-                        next_val_obs = (
-                            concat_obs([obs0_h, obs1_h.select(m["sp_idx_arr"])])
-                            if m["n_sp"] > 0
-                            else obs0_h
-                        )
-                        next_val_t = model.value_only(
-                            next_val_obs, device, use_amp=use_amp
-                        )
-                    next_val = next_val_t.cpu().numpy()
-                    buf_val = buf_val_t[h].cpu().numpy()
-                    adv_h = np.zeros_like(buf_rew[h])
-                    last_gae = np.zeros(m["B"] + m["n_sp"], dtype=np.float32)
-                    for t in reversed(range(T)):
-                        non_term = 1.0 - buf_done[h][t]
-                        nv = next_val if t == T - 1 else buf_val[t + 1]
-                        delta = buf_rew[h][t] + gamma * nv * non_term - buf_val[t]
-                        last_gae = delta + gamma * gae_lambda * non_term * last_gae
-                        adv_h[t] = last_gae
-                    ret_h = adv_h + buf_val
-                    adv_flat_list.append(adv_h.reshape(-1))
-                    ret_flat_list.append(ret_h.reshape(-1))
+            for h in range(n_halves):
+                m = mixes[h]
+                next_val = next_val_list[h]
+                buf_val = buf_val_t[h].cpu().numpy()
+                adv_h = np.zeros_like(buf_rew[h])
+                last_gae = np.zeros(m["B"] + m["n_sp"], dtype=np.float32)
+                for t in reversed(range(T)):
+                    non_term = 1.0 - buf_done[h][t]
+                    nv = next_val if t == T - 1 else buf_val[t + 1]
+                    delta = buf_rew[h][t] + gamma * nv * non_term - buf_val[t]
+                    last_gae = delta + gamma * gae_lambda * non_term * last_gae
+                    adv_h[t] = last_gae
+                ret_h = adv_h + buf_val
+                adv_flat_list.append(adv_h.reshape(-1))
+                ret_flat_list.append(ret_h.reshape(-1))
 
             nb = device.type == "cuda"
             flat_adv = torch.from_numpy(np.concatenate(adv_flat_list, axis=0)).to(
@@ -1611,6 +1804,18 @@ def train(args: argparse.Namespace) -> None:
             ent_sum = torch.zeros((), device=device)
             kl_sum = torch.zeros((), device=device)
             mb_count = 0
+            pvf_mb_count = 0
+            cached_priv_val: torch.Tensor | None = (
+                torch.empty((N,), dtype=torch.float32, device=device)
+                if (
+                    priv_critic is not None
+                    and critic_optimizer is not None
+                    and all_orc_tensors is not None
+                    and critic_epochs < args.ppo_epochs
+                    and live_val_distill > 0.0
+                )
+                else None
+            )
 
             def _update_ema() -> None:
                 if ema_model is None:
@@ -1621,11 +1826,17 @@ def train(args: argparse.Namespace) -> None:
                         b_e.copy_(b_c)
 
             for _epoch in range(args.ppo_epochs):
+                run_critic_epoch = (
+                    priv_critic is not None
+                    and critic_optimizer is not None
+                    and all_orc_tensors is not None
+                    and _epoch < critic_epochs
+                )
                 perm = valid_idx[torch.randperm(n_valid, device=device)]
                 starts = list(range(0, n_valid, args.minibatch))
                 n_mbs = len(starts)
                 optimizer.zero_grad(set_to_none=True)
-                if critic_optimizer is not None:
+                if run_critic_epoch and critic_optimizer is not None:
                     critic_optimizer.zero_grad(set_to_none=True)
                 for mb_idx, start in enumerate(starts):
                     mb = perm[start : start + args.minibatch]
@@ -1635,7 +1846,8 @@ def train(args: argparse.Namespace) -> None:
                     accum_div = float(min(grad_accum, rem_in_epoch))
 
                     priv_val_detached: torch.Tensor | None = None
-                    if priv_critic is not None and critic_optimizer is not None and all_orc_tensors is not None:
+                    if run_critic_epoch:
+                        assert priv_critic is not None and critic_optimizer is not None and all_orc_tensors is not None
                         mb_orc_tensors = tuple(x[mb] for x in all_orc_tensors)
                         if use_amp and device.type == "cuda":
                             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
@@ -1650,7 +1862,12 @@ def train(args: argparse.Namespace) -> None:
                             pvf_loss = 0.5 * (((priv_val - mb_ret) ** 2) * mb_dec).sum() / denom
                         (pvf_loss / accum_div).backward()
                         pvf_loss_sum += pvf_loss.detach()
+                        pvf_mb_count += 1
                         priv_val_detached = priv_val.detach()
+                        if cached_priv_val is not None:
+                            cached_priv_val[mb] = priv_val_detached
+                    elif cached_priv_val is not None:
+                        priv_val_detached = cached_priv_val[mb]
 
                     if use_kl:
                         new_logp, entropy, new_val, cur_logp = model.evaluate_actions(
@@ -1700,7 +1917,7 @@ def train(args: argparse.Namespace) -> None:
                         optimizer.step()
                         optimizer.zero_grad(set_to_none=True)
                         _update_ema()
-                        if priv_critic is not None and critic_optimizer is not None:
+                        if run_critic_epoch and priv_critic is not None and critic_optimizer is not None:
                             nn.utils.clip_grad_norm_(priv_critic.parameters(), 0.5)
                             critic_optimizer.step()
                             critic_optimizer.zero_grad(set_to_none=True)
@@ -1708,7 +1925,7 @@ def train(args: argparse.Namespace) -> None:
                     ent_sum += ent.detach()
                     mb_count += 1
             mean_vf = (vf_loss_sum / max(1, mb_count)).item()
-            mean_pvf = (pvf_loss_sum / max(1, mb_count)).item()
+            mean_pvf = (pvf_loss_sum / max(1, pvf_mb_count)).item()
             mean_ent = (ent_sum / max(1, mb_count)).item()
             mean_kl = (kl_sum / max(1, mb_count)).item()
 
@@ -1880,6 +2097,13 @@ def train(args: argparse.Namespace) -> None:
 
         print(f"[seer-rl] Done ({team_size}v{team_size})! Best composite score={best_score*100:.1f}%, saved to {ckpt_dir}")
     finally:
+        if "pending_rollout_fut" in locals() and pending_rollout_fut is not None:
+            try:
+                pending_rollout_fut.result()
+            except Exception:
+                pass
+        if "rollout_executor" in locals() and rollout_executor is not None:
+            rollout_executor.shutdown(wait=True)
         if eval_proc is not None and eval_proc.poll() is None:
             try:
                 eval_proc.terminate()
@@ -1922,6 +2146,7 @@ def main() -> None:
     p.add_argument("--rollout-steps", type=int, default=None, help="Rollout length (default: 64 for team battles, 32 for 1v1)")
     p.add_argument("--updates", type=int, default=60)
     p.add_argument("--ppo-epochs", type=int, default=4)
+    p.add_argument("--critic-epochs", type=int, default=0, help="PPO epochs for Privileged Critic (0=match --ppo-epochs; e.g. 1 halves oracle critic backward time while reusing cached distillation targets)")
     p.add_argument("--minibatch", type=int, default=256)
     p.add_argument("--grad-accum", type=int, default=1, help="Gradient accumulation steps across minibatches (effective batch = minibatch * grad_accum)")
     p.add_argument("--privileged-critic", action="store_true", help="Asymmetric Actor-Critic: train a separate oracle-observation Privileged Critic for low-variance GAE while keeping Actor strictly live FOW")
@@ -1964,6 +2189,7 @@ def main() -> None:
     p.add_argument("--kl-coef", type=float, default=0.0, help="KL regularization weight toward anchor policy")
     p.add_argument("--kl-refresh-every", type=int, default=0, help="R-NaD moving KL: refresh anchor policy to current weights every N updates (0=fixed anchor)")
     p.add_argument("--double-buffer", action="store_true", help="Overlap Node CPU stepping and GPU rollout inference via A/B double buffering")
+    p.add_argument("--async-rollout", action="store_true", help="1-step pipelined overlap: collect rollout k+1 on a dedicated CUDA stream concurrently while GPU runs PPO update k")
     p.add_argument("--async-eval", action="store_true", help="Run periodic bot/teacher evaluations in a non-blocking background CPU subprocess")
     p.add_argument("--eval-workers", type=int, default=4, help="Number of Node workers for --async-eval background evaluator")
     p.add_argument("--eval-only-ckpt", type=str, default=None, help="Internal: evaluate a single checkpoint on CPU and write JSON result")
