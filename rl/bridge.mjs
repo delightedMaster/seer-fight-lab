@@ -63,6 +63,8 @@ const SPARRING_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--sparring-max',
 const BUILD_MODE = normalizeBuildMode(getStrArg('--build-mode', 'fixed')); // 'fixed', 'random', or 'resist_only' (lock EV/mintmark, evolve resistance/suit/title)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
 const OBS_STYLE = getStrArg('--obs-style', 'legacy') === 'pure' ? 'pure' : 'legacy'; // 'pure' strips handcrafted dmg/KO/switch-score heuristics
+const OBS_STYLE_0 = getStrArg('--obs-style-0', OBS_STYLE) === 'pure' ? 'pure' : 'legacy';
+const OBS_STYLE_1 = getStrArg('--obs-style-1', OBS_STYLE) === 'pure' ? 'pure' : 'legacy';
 const LEAD_1V1 = args.includes('--lead-1v1'); // 6-pet full teams, disable voluntary switch, first lead faint ends game
 const LEAD_1V1_MAX_ROUNDS = Math.max(2, Math.floor(getArg('--lead-1v1-max-rounds', 15)));
 const FP16_OBS = args.includes('--fp16-obs') && typeof Float16Array === 'function';
@@ -122,11 +124,21 @@ const encCtx = {
   publicMoveIdsByMonster,
   teamSize: TEAM_SIZE,
   obsMode: OBS_MODE,
-  obsStyle: OBS_STYLE,
+  obsStyle: OBS_STYLE_0,
   disableSwitch: LEAD_1V1,
 };
-const oracleEncCtx = {
+const encCtx0 = encCtx;
+const encCtx1 = OBS_STYLE_1 === OBS_STYLE_0 ? encCtx : {
   ...encCtx,
+  obsStyle: OBS_STYLE_1,
+};
+const oracleEncCtx = {
+  ...encCtx0,
+  obsMode: 'oracle',
+};
+const oracleEncCtx0 = oracleEncCtx;
+const oracleEncCtx1 = OBS_STYLE_1 === OBS_STYLE_0 ? oracleEncCtx : {
+  ...encCtx1,
   obsMode: 'oracle',
 };
 
@@ -615,16 +627,16 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
 function packObs(state, idx) {
   const mem = liveMemories[idx];
   return [
-    encodeObservation(state, 0, encCtx, mem?.[0] ?? null),
-    encodeObservation(state, 1, encCtx, mem?.[1] ?? null),
+    encodeObservation(state, 0, encCtx0, mem?.[0] ?? null),
+    encodeObservation(state, 1, encCtx1, mem?.[1] ?? null),
   ];
 }
 
 function packOracleObs(state, idx) {
   const mem = liveMemories[idx];
   return [
-    encodeObservation(state, 0, oracleEncCtx, mem?.[0] ?? null),
-    encodeObservation(state, 1, oracleEncCtx, mem?.[1] ?? null),
+    encodeObservation(state, 0, oracleEncCtx0, mem?.[0] ?? null),
+    encodeObservation(state, 1, oracleEncCtx1, mem?.[1] ?? null),
   ];
 }
 
@@ -888,6 +900,8 @@ rl.on('line', async (line) => {
         build_mode: BUILD_MODE,
         obs_mode: OBS_MODE,
         obs_style: OBS_STYLE,
+        obs_style_0: OBS_STYLE_0,
+        obs_style_1: OBS_STYLE_1,
         lead_1v1: LEAD_1V1,
         fp16_obs: FP16_OBS,
         privileged_obs: PRIVILEGED_OBS,
@@ -970,15 +984,15 @@ rl.on('line', async (line) => {
           const st = resetOne(idx, specs?.[k] ?? null, seeds?.[k] ?? null, builds?.[k] ?? null);
           const lv0 = liveMemories[idx]?.[0] ?? null;
           const lv1 = liveMemories[idx]?.[1] ?? null;
-          encodeObservationInto(st, 0, encCtx, bin.obs0, k, lv0);
-          encodeObservationInto(st, 1, encCtx, bin.obs1, k, lv1);
+          encodeObservationInto(st, 0, encCtx0, bin.obs0, k, lv0);
+          encodeObservationInto(st, 1, encCtx1, bin.obs1, k, lv1);
           if (PRIVILEGED_OBS) {
             if (OBS_MODE === 'live') {
-              encodeOracleFromLiveInto(st, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, k, lv0);
-              encodeOracleFromLiveInto(st, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, k, lv1);
+              encodeOracleFromLiveInto(st, 0, oracleEncCtx0, bin.obs0, bin.oracleObs0, k, lv0);
+              encodeOracleFromLiveInto(st, 1, oracleEncCtx1, bin.obs1, bin.oracleObs1, k, lv1);
             } else {
-              encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, lv0);
-              encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, lv1);
+              encodeObservationInto(st, 0, oracleEncCtx0, bin.oracleObs0, k, lv0);
+              encodeObservationInto(st, 1, oracleEncCtx1, bin.oracleObs1, k, lv1);
             }
           }
         }
@@ -1036,15 +1050,15 @@ rl.on('line', async (line) => {
           const st = hydrateOne(k, snapshots[k], seeds[k] ?? null);
           const lv0 = liveMemories[k]?.[0] ?? null;
           const lv1 = liveMemories[k]?.[1] ?? null;
-          encodeObservationInto(st, 0, encCtx, bin.obs0, k, lv0);
-          encodeObservationInto(st, 1, encCtx, bin.obs1, k, lv1);
+          encodeObservationInto(st, 0, encCtx0, bin.obs0, k, lv0);
+          encodeObservationInto(st, 1, encCtx1, bin.obs1, k, lv1);
           if (PRIVILEGED_OBS) {
             if (OBS_MODE === 'live') {
-              encodeOracleFromLiveInto(st, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, k, lv0);
-              encodeOracleFromLiveInto(st, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, k, lv1);
+              encodeOracleFromLiveInto(st, 0, oracleEncCtx0, bin.obs0, bin.oracleObs0, k, lv0);
+              encodeOracleFromLiveInto(st, 1, oracleEncCtx1, bin.obs1, bin.oracleObs1, k, lv1);
             } else {
-              encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, k, lv0);
-              encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, k, lv1);
+              encodeObservationInto(st, 0, oracleEncCtx0, bin.oracleObs0, k, lv0);
+              encodeObservationInto(st, 1, oracleEncCtx1, bin.oracleObs1, k, lv1);
             }
           }
         }
@@ -1143,15 +1157,15 @@ rl.on('line', async (line) => {
           if (BINARY_MODE) {
             const lv0 = liveMemories[i]?.[0] ?? null;
             const lv1 = liveMemories[i]?.[1] ?? null;
-            encodeObservationInto(st, 0, encCtx, bin.obs0, i, lv0);
-            encodeObservationInto(st, 1, encCtx, bin.obs1, i, lv1);
+            encodeObservationInto(st, 0, encCtx0, bin.obs0, i, lv0);
+            encodeObservationInto(st, 1, encCtx1, bin.obs1, i, lv1);
             if (PRIVILEGED_OBS) {
               if (OBS_MODE === 'live') {
-                encodeOracleFromLiveInto(st, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, i, lv0);
-                encodeOracleFromLiveInto(st, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, i, lv1);
+                encodeOracleFromLiveInto(st, 0, oracleEncCtx0, bin.obs0, bin.oracleObs0, i, lv0);
+                encodeOracleFromLiveInto(st, 1, oracleEncCtx1, bin.obs1, bin.oracleObs1, i, lv1);
               } else {
-                encodeObservationInto(st, 0, oracleEncCtx, bin.oracleObs0, i, lv0);
-                encodeObservationInto(st, 1, oracleEncCtx, bin.oracleObs1, i, lv1);
+                encodeObservationInto(st, 0, oracleEncCtx0, bin.oracleObs0, i, lv0);
+                encodeObservationInto(st, 1, oracleEncCtx1, bin.oracleObs1, i, lv1);
               }
             }
             bin.rewards0[i] = 0;
@@ -1263,15 +1277,15 @@ rl.on('line', async (line) => {
         if (BINARY_MODE) {
           const lv0 = liveMemories[i]?.[0] ?? null;
           const lv1 = liveMemories[i]?.[1] ?? null;
-          encodeObservationInto(finalState, 0, encCtx, bin.obs0, i, lv0);
-          encodeObservationInto(finalState, 1, encCtx, bin.obs1, i, lv1);
+          encodeObservationInto(finalState, 0, encCtx0, bin.obs0, i, lv0);
+          encodeObservationInto(finalState, 1, encCtx1, bin.obs1, i, lv1);
           if (PRIVILEGED_OBS) {
             if (OBS_MODE === 'live') {
-              encodeOracleFromLiveInto(finalState, 0, oracleEncCtx, bin.obs0, bin.oracleObs0, i, lv0);
-              if (envOrc1Mask[i]) encodeOracleFromLiveInto(finalState, 1, oracleEncCtx, bin.obs1, bin.oracleObs1, i, lv1);
+              encodeOracleFromLiveInto(finalState, 0, oracleEncCtx0, bin.obs0, bin.oracleObs0, i, lv0);
+              if (envOrc1Mask[i]) encodeOracleFromLiveInto(finalState, 1, oracleEncCtx1, bin.obs1, bin.oracleObs1, i, lv1);
             } else {
-              encodeObservationInto(finalState, 0, oracleEncCtx, bin.oracleObs0, i, lv0);
-              if (envOrc1Mask[i]) encodeObservationInto(finalState, 1, oracleEncCtx, bin.oracleObs1, i, lv1);
+              encodeObservationInto(finalState, 0, oracleEncCtx0, bin.oracleObs0, i, lv0);
+              if (envOrc1Mask[i]) encodeObservationInto(finalState, 1, oracleEncCtx1, bin.oracleObs1, i, lv1);
             }
           }
           bin.rewards0[i] = r0;
@@ -1415,7 +1429,7 @@ rl.on('line', async (line) => {
       const session = createSearchSession(st, lv, side, searchCtx, {
         ...(req.options || {}),
         obsMode: OBS_MODE,
-        encCtx,
+        encCtx: side === 0 ? encCtx0 : encCtx1,
         binaryWave: useBinaryWave,
         packedObs: useBinaryWave,
         stateIsHydrated: true,
