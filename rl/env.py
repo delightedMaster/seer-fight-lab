@@ -245,6 +245,8 @@ class _NodeWorker:
         build_profile: str | None = None,
         obs_mode: str = "live",
         obs_style: str = "legacy",
+        obs_style_0: str | None = None,
+        obs_style_1: str | None = None,
         lead_1v1: bool = False,
         lead_1v1_max_rounds: int = 15,
         pool_mode: str = "core_vs_sparring",
@@ -263,6 +265,8 @@ class _NodeWorker:
         self.rule_mode = rule_mode
         self.obs_mode = obs_mode
         self.obs_style = str(obs_style)
+        self.obs_style_0 = str(obs_style_0) if obs_style_0 else self.obs_style
+        self.obs_style_1 = str(obs_style_1) if obs_style_1 else self.obs_style
         self.lead_1v1 = bool(lead_1v1)
         self.lead_1v1_max_rounds = int(lead_1v1_max_rounds)
         self.pool_mode = pool_mode
@@ -283,6 +287,10 @@ class _NodeWorker:
             "--sparring-rate", str(float(sparring_rate)),
             "--sparring-max", str(int(sparring_max)),
         ]
+        if obs_style_0:
+            cmd.extend(["--obs-style-0", str(obs_style_0)])
+        if obs_style_1:
+            cmd.extend(["--obs-style-1", str(obs_style_1)])
         if lead_1v1:
             cmd.extend(["--lead-1v1", "--lead-1v1-max-rounds", str(int(lead_1v1_max_rounds))])
         if binary:
@@ -387,6 +395,8 @@ class SeerVecEnv:
         build_profile: str | None = None,
         obs_mode: str = "live",
         obs_style: str = "legacy",
+        obs_style_0: str | None = None,
+        obs_style_1: str | None = None,
         lead_1v1: bool = False,
         lead_1v1_max_rounds: int = 15,
         pool_mode: str = "core_vs_sparring",
@@ -407,6 +417,8 @@ class SeerVecEnv:
         self.build_mode = build_mode
         self.obs_mode = obs_mode
         self.obs_style = str(obs_style)
+        self.obs_style_0 = str(obs_style_0) if obs_style_0 else self.obs_style
+        self.obs_style_1 = str(obs_style_1) if obs_style_1 else self.obs_style
         self.lead_1v1 = bool(lead_1v1)
         self.lead_1v1_max_rounds = int(lead_1v1_max_rounds)
         self.pool_mode = pool_mode
@@ -428,6 +440,8 @@ class SeerVecEnv:
                 build_profile=build_profile,
                 obs_mode=obs_mode,
                 obs_style=obs_style,
+                obs_style_0=obs_style_0,
+                obs_style_1=obs_style_1,
                 lead_1v1=lead_1v1,
                 lead_1v1_max_rounds=lead_1v1_max_rounds,
                 pool_mode=pool_mode,
