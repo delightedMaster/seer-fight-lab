@@ -1208,7 +1208,76 @@ export function canApplyStageChange(fighter, delta) {
   return !fighter.effects.some(e => e.id === 47 && e.turns > 0);
 }
 
+const _fighterTemplateCache = new WeakMap();
+
+function getFighterTemplateCache(data) {
+  let m = _fighterTemplateCache.get(data);
+  if (!m) { m = new WeakMap(); _fighterTemplateCache.set(data, m); }
+  return m;
+}
+
+function instantiateFighterFromTemplate(tpl) {
+  const mLen = tpl.moves.length;
+  const moves = new Array(mLen);
+  for (let i = 0; i < mLen; i++) moves[i] = {...tpl.moves[i]};
+  const out = {
+    monsterId: tpl.monsterId,
+    name: tpl.name,
+    type: tpl.type,
+    experimental: tpl.experimental,
+    level: tpl.level,
+    stats: {...tpl.stats},
+    hp: tpl.hp,
+    maxHp: tpl.maxHp,
+    stages: {atk: 0, def: 0, spAtk: 0, spDef: 0, accuracy: 0, spd: 0},
+    moves,
+    effects: [],
+    statuses: [],
+    shield: 0,
+    barrier: 0,
+    attackImmuneHits: 0,
+    attackImmuneTurns: 0,
+    attackDamageImmuneHits: 0,
+    attackDamageImmuneTurns: 0,
+    mustCritHits: 0,
+    mustCritTurns: 0,
+    critResist: tpl.critResist,
+    lastAttackTakenRound: null,
+  };
+  if (tpl.resistance !== undefined) out.resistance = tpl.resistance;
+  if (tpl.characteristic !== undefined) out.characteristic = tpl.characteristic;
+  if (tpl.soul !== undefined) out.soul = tpl.soul;
+  if (tpl.traits !== undefined) out.traits = tpl.traits;
+  if (tpl.highAtk !== undefined) out.highAtk = tpl.highAtk;
+  if (tpl.equipment !== undefined) out.equipment = tpl.equipment;
+  if (tpl.gender !== undefined) out.gender = tpl.gender;
+  if (tpl.isAdv !== undefined) out.isAdv = tpl.isAdv;
+  return out;
+}
+
 function fighter(config,data,mode) {
+  const cacheable = Boolean(config && typeof config === 'object' && data && (data.moves?.length ?? 0) > 100 && !config.traits && !config.effectIconIds);
+  if (cacheable) {
+    const cMap = getFighterTemplateCache(data);
+    const rec = cMap.get(config);
+    if (
+      rec
+      && rec.mode === mode
+      && rec.monsterId === config.monsterId
+      && rec.level === config.level
+      && rec.critResist === config.critResist
+      && rec.stats === config.stats
+      && rec.moveIds === config.moveIds
+      && rec.equipment === config.equipment
+      && rec.resistance === config.resistance
+      && rec.soul === config.soul
+      && rec.characteristic === config.characteristic
+      && rec.gender === config.gender
+      && rec.isAdv === config.isAdv
+    ) {
+      return instantiateFighterFromTemplate(rec.tpl);
+    }
+  }
   if(!isPlayableMonsterId(config.monsterId)) throw Error('仅支持序号 1–5000 的精灵（含圣灵谱尼与白名单 SP 形态）');
   const monster=getMonsterById(data, config.monsterId);
   if(!monster) throw Error('精灵不存在');
@@ -1333,6 +1402,24 @@ function fighter(config,data,mode) {
   if(config.isAdv!=null){
     if(config.isAdv!==0&&config.isAdv!==1) throw Error('isAdv 无效');
     fighterState.isAdv=config.isAdv;
+  }
+  if (cacheable) {
+    getFighterTemplateCache(data).set(config, {
+      mode,
+      monsterId: config.monsterId,
+      level: config.level,
+      critResist: config.critResist,
+      stats: config.stats,
+      moveIds: config.moveIds,
+      equipment: config.equipment,
+      resistance: config.resistance,
+      soul: config.soul,
+      characteristic: config.characteristic,
+      gender: config.gender,
+      isAdv: config.isAdv,
+      tpl: fighterState,
+    });
+    return instantiateFighterFromTemplate(fighterState);
   }
   return fighterState;
 }
