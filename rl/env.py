@@ -46,7 +46,13 @@ class ObsBatch:
     history_ids: np.ndarray | None = None  # [B, H, 4] int64
 
     @staticmethod
-    def empty(batch_size: int, dims: dict[str, int]) -> "ObsBatch":
+    def empty(
+        batch_size: int,
+        dims: dict[str, int],
+        *,
+        fp16: bool = False,
+        pin_memory: bool = False,
+    ) -> "ObsBatch":
         g = dims["global"]
         f = dims["num_fighters"]
         fd = dims["fighter"]
@@ -55,15 +61,35 @@ class ObsBatch:
         h = int(dims.get("history_len", 0))
         hd = int(dims.get("history", 0))
         hid = int(dims.get("history_ids", 4))
+        f_dt = np.float16 if fp16 else np.float32
+        if pin_memory:
+            import torch
+
+            tf_dt = torch.float16 if fp16 else torch.float32
+
+            def _alloc(shape: tuple[int, ...], t_dt: Any) -> np.ndarray:
+                return torch.empty(shape, dtype=t_dt, pin_memory=True).numpy()
+
+            return ObsBatch(
+                global_feat=_alloc((batch_size, g), tf_dt),
+                fighters=_alloc((batch_size, f, fd), tf_dt),
+                fighter_ids=_alloc((batch_size, f), torch.int64),
+                actions=_alloc((batch_size, a, ad), tf_dt),
+                move_ids=_alloc((batch_size, a), torch.int64),
+                mask=_alloc((batch_size, a), torch.bool),
+                need_action=np.empty((batch_size,), dtype=np.bool_),
+                history=_alloc((batch_size, h, hd), tf_dt) if h > 0 and hd > 0 else None,
+                history_ids=_alloc((batch_size, h, hid), torch.int64) if h > 0 and hd > 0 else None,
+            )
         return ObsBatch(
-            global_feat=np.empty((batch_size, g), dtype=np.float32),
-            fighters=np.empty((batch_size, f, fd), dtype=np.float32),
+            global_feat=np.empty((batch_size, g), dtype=f_dt),
+            fighters=np.empty((batch_size, f, fd), dtype=f_dt),
             fighter_ids=np.empty((batch_size, f), dtype=np.int64),
-            actions=np.empty((batch_size, a, ad), dtype=np.float32),
+            actions=np.empty((batch_size, a, ad), dtype=f_dt),
             move_ids=np.empty((batch_size, a), dtype=np.int64),
             mask=np.empty((batch_size, a), dtype=np.bool_),
             need_action=np.empty((batch_size,), dtype=np.bool_),
-            history=np.empty((batch_size, h, hd), dtype=np.float32) if h > 0 and hd > 0 else None,
+            history=np.empty((batch_size, h, hd), dtype=f_dt) if h > 0 and hd > 0 else None,
             history_ids=np.empty((batch_size, h, hid), dtype=np.int64) if h > 0 and hd > 0 else None,
         )
 
@@ -110,6 +136,11 @@ class ObsBatch:
 
     def select(self, indices: np.ndarray | list[int]) -> "ObsBatch":
         idx = np.asarray(indices, dtype=np.intp)
+        if idx.ndim == 1 and len(idx) > 0:
+            st = int(idx[0])
+            en = int(idx[-1]) + 1
+            if st >= 0 and (en - st) == len(idx) and (len(idx) == 1 or bool(np.all(idx[1:] == idx[:-1] + 1))):
+                return self.slice(st, en)
         return ObsBatch(
             global_feat=self.global_feat[idx],
             fighters=self.fighters[idx],
@@ -153,6 +184,8 @@ def _unpack_obs_block_into(
     dims: dict[str, int],
     dst: ObsBatch,
     dst_start: int,
+    *,
+    fp16: bool = False,
 ) -> int:
     g = dims["global"]
     f = dims["num_fighters"]
@@ -160,22 +193,21 @@ def _unpack_obs_block_into(
     a = dims["num_actions"]
     ad = dims["action"]
     s, e = dst_start, dst_start + n
+    f_dt = "<f2" if fp16 else "<f4"
+    f_sz = 2 if fp16 else 4
 
-    sz = n * g * 4
-    dst.global_feat[s:e] = np.frombuffer(buf, dtype="<f4", count=n * g, offset=off).reshape(n, g)
-    off += sz
+    dst.global_feat[s:e] = np.frombuffer(buf, dtype=f_dt, count=n * g, offset=off).reshape(n, g)
+    off += _align4(n * g * f_sz)
 
-    sz = n * f * fd * 4
-    dst.fighters[s:e] = np.frombuffer(buf, dtype="<f4", count=n * f * fd, offset=off).reshape(n, f, fd)
-    off += sz
+    dst.fighters[s:e] = np.frombuffer(buf, dtype=f_dt, count=n * f * fd, offset=off).reshape(n, f, fd)
+    off += _align4(n * f * fd * f_sz)
 
     sz = n * f * 4
     dst.fighter_ids[s:e] = np.frombuffer(buf, dtype="<i4", count=n * f, offset=off).reshape(n, f)
     off += sz
 
-    sz = n * a * ad * 4
-    dst.actions[s:e] = np.frombuffer(buf, dtype="<f4", count=n * a * ad, offset=off).reshape(n, a, ad)
-    off += sz
+    dst.actions[s:e] = np.frombuffer(buf, dtype=f_dt, count=n * a * ad, offset=off).reshape(n, a, ad)
+    off += _align4(n * a * ad * f_sz)
 
     sz = n * a * 4
     dst.move_ids[s:e] = np.frombuffer(buf, dtype="<i4", count=n * a, offset=off).reshape(n, a)
@@ -191,9 +223,8 @@ def _unpack_obs_block_into(
     hd = int(dims.get("history", 0))
     hid = int(dims.get("history_ids", 4))
     if h > 0 and hd > 0 and dst.history is not None and dst.history_ids is not None:
-        sz = n * h * hd * 4
-        dst.history[s:e] = np.frombuffer(buf, dtype="<f4", count=n * h * hd, offset=off).reshape(n, h, hd)
-        off += sz
+        dst.history[s:e] = np.frombuffer(buf, dtype=f_dt, count=n * h * hd, offset=off).reshape(n, h, hd)
+        off += _align4(n * h * hd * f_sz)
         sz = n * h * hid * 4
         dst.history_ids[s:e] = np.frombuffer(buf, dtype="<i4", count=n * h * hid, offset=off).reshape(n, h, hid)
         off += sz
@@ -221,6 +252,7 @@ class _NodeWorker:
         node_bin: str = "node",
         binary: bool = True,
         privileged_obs: bool = False,
+        fp16_obs: bool = False,
     ):
         self.envs_per_worker = envs_per_worker
         self.team_size = team_size
@@ -251,6 +283,8 @@ class _NodeWorker:
             cmd.extend(["--lead-1v1", "--lead-1v1-max-rounds", str(int(lead_1v1_max_rounds))])
         if binary:
             cmd.append("--binary")
+        if fp16_obs:
+            cmd.append("--fp16-obs")
         if privileged_obs:
             cmd.append("--privileged-obs")
         if build_profile:
@@ -351,6 +385,7 @@ class SeerVecEnv:
         node_bin: str = "node",
         binary: bool = True,
         privileged_obs: bool = False,
+        fp16_obs: bool = False,
     ):
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
@@ -369,6 +404,7 @@ class SeerVecEnv:
         self.real_teams_rate = float(real_teams_rate)
         self.binary = binary
         self.privileged_obs = bool(privileged_obs)
+        self.fp16_obs = bool(fp16_obs)
         self.num_envs = num_workers * envs_per_worker
         self.workers = [
             _NodeWorker(
@@ -390,11 +426,13 @@ class SeerVecEnv:
                 node_bin=node_bin,
                 binary=binary,
                 privileged_obs=privileged_obs,
+                fp16_obs=fp16_obs,
             )
             for _ in range(num_workers)
         ]
         self.pool = ThreadPoolExecutor(max_workers=num_workers)
         self.info = self.workers[0].call({"cmd": "info"})
+        self.fp16_obs = bool(self.info.get("fp16_obs", False))
         self.dims = self.info["dims"]
         self.roster = self.info["roster"]
         self.core_indices: list[int] = [int(i) for i in self.info.get("core_indices", range(len(self.roster)))]
@@ -476,8 +514,8 @@ class SeerVecEnv:
             obs1 = [o for r in results for o in r["obs1"]]
             return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
 
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        obs0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
 
         def _run_bin(w_idx: int) -> None:
             s = w_idx * self.envs_per_worker
@@ -495,8 +533,8 @@ class SeerVecEnv:
             assert bin_buf is not None
             n = int(hdr["n"])
             mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s, fp16=self.fp16_obs)
+            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s, fp16=self.fp16_obs)
 
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1
@@ -527,8 +565,8 @@ class SeerVecEnv:
             obs1 = [o for r in results for o in r["obs1"]]
             return ObsBatch.from_list(obs0), ObsBatch.from_list(obs1)
 
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        obs0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
 
         def _run_bin(w_idx: int) -> None:
             s = w_idx * self.envs_per_worker
@@ -544,8 +582,8 @@ class SeerVecEnv:
             assert bin_buf is not None
             n = int(hdr["n"])
             mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s, fp16=self.fp16_obs)
+            _unpack_obs_block_into(mv, off, n, self.dims, obs1, s, fp16=self.fp16_obs)
 
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1
@@ -581,10 +619,10 @@ class SeerVecEnv:
             orc1 = ObsBatch.from_list([o for r in results for o in r["oracle_obs1"]])
             return obs0, obs1, orc0, orc1
 
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
-        orc0 = ObsBatch.empty(self.num_envs, self.dims)
-        orc1 = ObsBatch.empty(self.num_envs, self.dims)
+        obs0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+        orc0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+        orc1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
 
         def _run_bin(w_idx: int) -> None:
             s = w_idx * self.envs_per_worker
@@ -602,21 +640,23 @@ class SeerVecEnv:
             assert bin_buf is not None
             n = int(hdr["n"])
             mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
-            off = _unpack_obs_block_into(mv, off, n, self.dims, orc0, s)
-            _unpack_obs_block_into(mv, off, n, self.dims, orc1, s)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s, fp16=self.fp16_obs)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s, fp16=self.fp16_obs)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, orc0, s, fp16=self.fp16_obs)
+            _unpack_obs_block_into(mv, off, n, self.dims, orc1, s, fp16=self.fp16_obs)
 
         list(self.pool.map(_run_bin, range(self.num_workers)))
         return obs0, obs1, orc0, orc1
 
     def alloc_step_buffers(
         self,
+        *,
+        pin_memory: bool = False,
     ) -> tuple[ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Pre-allocate reusable output buffers for `step_async(..., out=...)`."""
         return (
-            ObsBatch.empty(self.num_envs, self.dims),
-            ObsBatch.empty(self.num_envs, self.dims),
+            ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs, pin_memory=pin_memory),
+            ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs, pin_memory=pin_memory),
             np.empty((self.num_envs,), dtype=np.float32),
             np.empty((self.num_envs,), dtype=np.float32),
             np.empty((self.num_envs,), dtype=np.bool_),
@@ -625,13 +665,15 @@ class SeerVecEnv:
 
     def alloc_step_buffers_privileged(
         self,
+        *,
+        pin_memory: bool = False,
     ) -> tuple[ObsBatch, ObsBatch, ObsBatch, ObsBatch, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Pre-allocate reusable output buffers for `step_async_privileged(..., out=...)`."""
         return (
-            ObsBatch.empty(self.num_envs, self.dims),
-            ObsBatch.empty(self.num_envs, self.dims),
-            ObsBatch.empty(self.num_envs, self.dims),
-            ObsBatch.empty(self.num_envs, self.dims),
+            ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs, pin_memory=pin_memory),
+            ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs, pin_memory=pin_memory),
+            ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs, pin_memory=pin_memory),
+            ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs, pin_memory=pin_memory),
             np.empty((self.num_envs,), dtype=np.float32),
             np.empty((self.num_envs,), dtype=np.float32),
             np.empty((self.num_envs,), dtype=np.bool_),
@@ -658,8 +700,8 @@ class SeerVecEnv:
         if out is not None:
             obs0, obs1, r0, r1, dones, outcome_codes = out
         else:
-            obs0 = ObsBatch.empty(self.num_envs, self.dims)
-            obs1 = ObsBatch.empty(self.num_envs, self.dims)
+            obs0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+            obs1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
             r0 = np.empty((self.num_envs,), dtype=np.float32)
             r1 = np.empty((self.num_envs,), dtype=np.float32)
             dones = np.empty((self.num_envs,), dtype=np.bool_)
@@ -689,8 +731,8 @@ class SeerVecEnv:
             assert bin_buf is not None
             n = int(hdr["n"])
             mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s, fp16=self.fp16_obs)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s, fp16=self.fp16_obs)
             r0[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
             off += n * 4
             r1[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
@@ -732,10 +774,10 @@ class SeerVecEnv:
         if out is not None:
             obs0, obs1, orc0, orc1, r0, r1, dones, outcome_codes = out
         else:
-            obs0 = ObsBatch.empty(self.num_envs, self.dims)
-            obs1 = ObsBatch.empty(self.num_envs, self.dims)
-            orc0 = ObsBatch.empty(self.num_envs, self.dims)
-            orc1 = ObsBatch.empty(self.num_envs, self.dims)
+            obs0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+            obs1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+            orc0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+            orc1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
             r0 = np.empty((self.num_envs,), dtype=np.float32)
             r1 = np.empty((self.num_envs,), dtype=np.float32)
             dones = np.empty((self.num_envs,), dtype=np.bool_)
@@ -765,8 +807,8 @@ class SeerVecEnv:
             assert bin_buf is not None
             n = int(hdr["n"])
             mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s, fp16=self.fp16_obs)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s, fp16=self.fp16_obs)
             r0[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
             off += n * 4
             r1[s:e] = np.frombuffer(mv, dtype="<f4", count=n, offset=off)
@@ -775,8 +817,9 @@ class SeerVecEnv:
             off += _align4(n)
             outcome_codes[s:e] = np.frombuffer(mv, dtype=np.uint8, count=n, offset=off)
             off += _align4(n)
-            off = _unpack_obs_block_into(mv, off, n, self.dims, orc0, s)
-            _unpack_obs_block_into(mv, off, n, self.dims, orc1, s)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, orc0, s, fp16=self.fp16_obs)
+            if hdr.get("has_orc1", True):
+                _unpack_obs_block_into(mv, off, n, self.dims, orc1, s, fp16=self.fp16_obs)
 
         futs = [self.pool.submit(_run_bin, w_idx) for w_idx in range(self.num_workers)]
         return futs, obs0, obs1, orc0, orc1, r0, r1, dones, outcome_codes
@@ -909,8 +952,8 @@ class SeerVecEnv:
                 "act1": np.asarray([x for r in results for x in r["act1"]], dtype=np.int64),
             }
 
-        obs0 = ObsBatch.empty(self.num_envs, self.dims)
-        obs1 = ObsBatch.empty(self.num_envs, self.dims)
+        obs0 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
+        obs1 = ObsBatch.empty(self.num_envs, self.dims, fp16=self.fp16_obs)
         dones = np.empty((self.num_envs,), dtype=np.bool_)
         outcome_codes = np.empty((self.num_envs,), dtype=np.uint8)
         n_act = self.dims["num_actions"]
@@ -930,8 +973,8 @@ class SeerVecEnv:
             assert bin_buf is not None
             n = int(hdr["n"])
             mv = memoryview(bin_buf)
-            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s)
-            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s)
+            off = _unpack_obs_block_into(mv, 0, n, self.dims, obs0, s, fp16=self.fp16_obs)
+            off = _unpack_obs_block_into(mv, off, n, self.dims, obs1, s, fp16=self.fp16_obs)
             off += n * 8  # skip rewards0, rewards1
             dones[s:e] = np.frombuffer(mv, dtype=np.bool_, count=n, offset=off)
             off += _align4(n)
