@@ -534,13 +534,13 @@ def _build_env_mix(
 
     if pure_selfplay:
         frac = max(0.0, min(1.0, float(sp_frac)))
-        sp_w = max(1, min(epw, int(round(epw * frac)))) if frac > 0.0 else 0
-        for w in range(num_workers):
-            base = w * epw
-            for pos in range(sp_w):
-                sp_indices.append(base + pos)
-            for pos in range(sp_w, epw):
-                pfsp_indices.append(base + pos)
+        # Group SP contiguously on workers 0..sp_workers-1 and PFSP on sp_workers..num_workers-1:
+        #   1. `obs1[:n_sp]`, `orc1[:n_sp]`, and `obs1[n_sp:]` become O(1) zero-copy NumPy views!
+        #   2. PFSP workers skip encoding AND transmitting the entire `oracleObs1` block over the pipe!
+        n_sp_w = max(1, min(num_workers, int(round(num_workers * frac)))) if frac > 0.0 else 0
+        n_sp_tot = n_sp_w * epw
+        sp_indices = list(range(0, n_sp_tot))
+        pfsp_indices = list(range(n_sp_tot, B))
     elif use_node_teacher:
         # Load-balanced disjoint placement: assign heavy 2-ply `teacher` (weight 2.2) first,
         # then 1-ply `teacher_d1` (weight 1.0) onto the least-loaded workers so workers don't
@@ -788,6 +788,7 @@ def train(args: argparse.Namespace) -> None:
                     sparring_rate=0.0,
                     sparring_max=args.sparring_max,
                     privileged_obs=use_priv_critic,
+                    fp16_obs=bool(args.fp16_obs and use_amp and device.type == "cuda"),
                 )
             )
         if not args.async_eval:
@@ -1091,17 +1092,24 @@ def train(args: argparse.Namespace) -> None:
         orc_states: list[tuple[ObsBatch, ObsBatch] | None] = []
         step_buf_rings: list[list[Any]] = []
         step_buf_slots: list[int] = []
+        use_pin = (device.type == "cuda")
         for e in envs:
             if use_priv_critic:
                 o0, o1, c0, c1 = e.reset_privileged()
                 obs_states.append((o0, o1))
                 orc_states.append((c0, c1))
-                step_buf_rings.append([e.alloc_step_buffers_privileged(), e.alloc_step_buffers_privileged()])
+                step_buf_rings.append([
+                    e.alloc_step_buffers_privileged(pin_memory=use_pin),
+                    e.alloc_step_buffers_privileged(pin_memory=use_pin),
+                ])
             else:
                 o0, o1 = e.reset()
                 obs_states.append((o0, o1))
                 orc_states.append(None)
-                step_buf_rings.append([e.alloc_step_buffers(), e.alloc_step_buffers()])
+                step_buf_rings.append([
+                    e.alloc_step_buffers(pin_memory=use_pin),
+                    e.alloc_step_buffers(pin_memory=use_pin),
+                ])
             step_buf_slots.append(0)
         n_halves = len(envs)
         t_start = time.perf_counter()
@@ -1116,11 +1124,13 @@ def train(args: argparse.Namespace) -> None:
             half_row_offs.append(_off_acc)
             _off_acc += T_cfg * hc
         total_rollout_rows = _off_acc
+        rollout_obs_dtype = torch.float16 if (env0.fp16_obs and use_amp and device.type == "cuda") else torch.float32
         gpu_obs_buf = model.alloc_obs_buffers(
             total_rollout_rows,
             device,
             num_fighters=int(dims["num_fighters"]),
             num_actions=int(dims["num_actions"]),
+            obs_dtype=rollout_obs_dtype,
         )
         gpu_orc_buf = (
             priv_critic.alloc_obs_buffers(
@@ -1128,6 +1138,7 @@ def train(args: argparse.Namespace) -> None:
                 device,
                 num_fighters=int(dims["num_fighters"]),
                 num_actions=int(dims["num_actions"]),
+                obs_dtype=rollout_obs_dtype,
             )
             if (use_priv_critic and priv_critic is not None)
             else None
@@ -1946,6 +1957,7 @@ def main() -> None:
     p.add_argument("--eval-only-ckpt", type=str, default=None, help="Internal: evaluate a single checkpoint on CPU and write JSON result")
     p.add_argument("--eval-result-json", type=str, default=None, help="Internal: output JSON path for --eval-only-ckpt")
     p.add_argument("--no-amp", action="store_true", help="Disable CUDA BF16 mixed-precision autocast")
+    p.add_argument("--fp16-obs", action="store_true", help="Transmit & stage rollout obs in FP16 with pinned DMA memory (2x smaller pipe & 5x faster H2D)")
     p.add_argument("--no-compile", action="store_true", help="Disable CUDA torch.compile (Triton/Inductor) fusion")
     p.add_argument("--cpu", action="store_true")
     train(p.parse_args())

@@ -508,17 +508,21 @@ class SeerEntityTransformer(nn.Module):
         device: torch.device,
         *,
         pin_memory: bool = False,
+        keep_fp16: bool = False,
     ) -> tuple[torch.Tensor, ...]:
         nb = device.type == "cuda"
         use_pin = bool(pin_memory and nb)
 
         def _h2d(arr: np.ndarray, dtype: torch.dtype) -> torch.Tensor:
             t = torch.from_numpy(arr)
-            if t.dtype != dtype:
-                t = t.to(dtype=dtype)
-            if use_pin:
+            if use_pin and not t.is_pinned():
                 t = t.pin_memory()
-            return t.to(device=device, non_blocking=nb)
+            if t.dtype == dtype:
+                return t.to(device=device, non_blocking=nb)
+            if nb and t.is_floating_point() and dtype.is_floating_point:
+                g = t.to(device=device, non_blocking=True)
+                return g if (keep_fp16 and t.dtype == torch.float16) else g.to(dtype=dtype)
+            return t.to(dtype=dtype).to(device=device, non_blocking=nb)
 
         g_np = obs.global_feat
         g_exp = int(self.config["global_dim"])
@@ -564,21 +568,22 @@ class SeerEntityTransformer(nn.Module):
         *,
         num_fighters: int,
         num_actions: int,
+        obs_dtype: torch.dtype = torch.float32,
     ) -> tuple[torch.Tensor, ...]:
         """Pre-allocate persistent rollout observation tensors directly on `device`."""
         cfg = self.config
         base: tuple[torch.Tensor, ...] = (
-            torch.empty((n, int(cfg["global_dim"])), dtype=torch.float32, device=device),
-            torch.empty((n, int(num_fighters), int(cfg["fighter_dim"])), dtype=torch.float32, device=device),
+            torch.empty((n, int(cfg["global_dim"])), dtype=obs_dtype, device=device),
+            torch.empty((n, int(num_fighters), int(cfg["fighter_dim"])), dtype=obs_dtype, device=device),
             torch.empty((n, int(num_fighters)), dtype=torch.long, device=device),
-            torch.empty((n, int(num_actions), int(cfg["action_dim"])), dtype=torch.float32, device=device),
+            torch.empty((n, int(num_actions), int(cfg["action_dim"])), dtype=obs_dtype, device=device),
             torch.empty((n, int(num_actions)), dtype=torch.long, device=device),
             torch.empty((n, int(num_actions)), dtype=torch.bool, device=device),
         )
         if not self.use_history:
             return base
         return base + (
-            torch.empty((n, self.history_len, self.history_dim), dtype=torch.float32, device=device),
+            torch.empty((n, self.history_len, self.history_dim), dtype=obs_dtype, device=device),
             torch.empty((n, self.history_len, 4), dtype=torch.long, device=device),
         )
 
@@ -597,18 +602,21 @@ class SeerEntityTransformer(nn.Module):
         def _copy(dst_t: torch.Tensor, arr: np.ndarray, dtype: torch.dtype) -> torch.Tensor:
             view = dst_t[start:end]
             src = torch.from_numpy(arr)
-            if src.dtype != dtype:
-                src = src.to(dtype=dtype)
+            if src.dtype != view.dtype:
+                # Only cast on CPU when dtype differs; when fp16->fp16 or fp32->fp32, zero CPU copy!
+                if src.dtype != dtype:
+                    src = src.to(dtype=dtype)
             view.copy_(src, non_blocking=nb)
             return view
 
+        f_dt = dst[0].dtype
         g_np = obs.global_feat
         g_exp = int(self.config["global_dim"])
         if g_np.shape[-1] != g_exp:
             if g_np.shape[-1] > g_exp:
                 g_np = np.ascontiguousarray(g_np[..., :g_exp])
             else:
-                pad = np.zeros((*g_np.shape[:-1], g_exp), dtype=np.float32)
+                pad = np.zeros((*g_np.shape[:-1], g_exp), dtype=g_np.dtype)
                 pad[..., : g_np.shape[-1]] = g_np
                 g_np = pad
         f_np = obs.fighters
@@ -617,21 +625,21 @@ class SeerEntityTransformer(nn.Module):
             if f_np.shape[-1] > f_exp:
                 f_np = np.ascontiguousarray(f_np[..., :f_exp])
             else:
-                pad = np.zeros((*f_np.shape[:-1], f_exp), dtype=np.float32)
+                pad = np.zeros((*f_np.shape[:-1], f_exp), dtype=f_np.dtype)
                 pad[..., : f_np.shape[-1]] = f_np
                 f_np = pad
 
         views: list[torch.Tensor] = [
-            _copy(dst[0], g_np, torch.float32),
-            _copy(dst[1], f_np, torch.float32),
+            _copy(dst[0], g_np, f_dt),
+            _copy(dst[1], f_np, f_dt),
             _copy(dst[2], obs.fighter_ids, torch.long),
-            _copy(dst[3], obs.actions, torch.float32),
+            _copy(dst[3], obs.actions, f_dt),
             _copy(dst[4], obs.move_ids, torch.long),
             _copy(dst[5], obs.mask, torch.bool),
         ]
         if self.use_history:
             if obs.history is not None and obs.history_ids is not None:
-                views.append(_copy(dst[6], obs.history, torch.float32))
+                views.append(_copy(dst[6], obs.history, f_dt))
                 views.append(_copy(dst[7], obs.history_ids, torch.long))
             else:
                 h_v = dst[6][start:end]
@@ -689,7 +697,7 @@ class SeerEntityTransformer(nn.Module):
         use_amp: bool = False,
         return_probs: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
-        tensors = self.obs_to_tensors(obs, device)
+        tensors = self.obs_to_tensors(obs, device, keep_fp16=(use_amp and device.type == "cuda"))
         return self.act_tensors(
             tensors, deterministic=deterministic, use_amp=use_amp, return_probs=return_probs
         )
@@ -720,7 +728,7 @@ class SeerEntityTransformer(nn.Module):
         use_amp: bool = False,
     ) -> torch.Tensor:
         """Fast action-only forward pass (skips log_prob & probs for opponent/eval policies)."""
-        tensors = self.obs_to_tensors(obs, device)
+        tensors = self.obs_to_tensors(obs, device, keep_fp16=(use_amp and device.type == "cuda"))
         return self.act_only_tensors(tensors, deterministic=deterministic, use_amp=use_amp)
 
     @torch.no_grad()
@@ -743,7 +751,7 @@ class SeerEntityTransformer(nn.Module):
         use_amp: bool = False,
     ) -> torch.Tensor:
         """Fast value-only forward pass (skips policy_head & Categorical for Privileged Critic)."""
-        tensors = self.obs_to_tensors(obs, device)
+        tensors = self.obs_to_tensors(obs, device, keep_fp16=(use_amp and device.type == "cuda"))
         return self.value_only_tensors(tensors, use_amp=use_amp)
 
     def evaluate_actions(

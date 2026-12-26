@@ -65,6 +65,9 @@ const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; /
 const OBS_STYLE = getStrArg('--obs-style', 'legacy') === 'pure' ? 'pure' : 'legacy'; // 'pure' strips handcrafted dmg/KO/switch-score heuristics
 const LEAD_1V1 = args.includes('--lead-1v1'); // 6-pet full teams, disable voluntary switch, first lead faint ends game
 const LEAD_1V1_MAX_ROUNDS = Math.max(2, Math.floor(getArg('--lead-1v1-max-rounds', 15)));
+const FP16_OBS = args.includes('--fp16-obs') && typeof Float16Array === 'function';
+const OBS_FLOAT_BYTES = FP16_OBS ? 2 : 4;
+const ObsFloatArray = FP16_OBS ? Float16Array : Float32Array;
 const PRIVILEGED_OBS = args.includes('--privileged-obs');
 const BUILD_PROFILE_PATH = getStrArg('--build-profile', '');
 const POOL_FILE = getStrArg('--pool-file', '');
@@ -177,6 +180,7 @@ let activePoolMode = POOL_MODE;
 let activeSparringMax = SPARRING_MAX;
 const envSparringRates = new Float64Array(NUM_ENVS).fill(SPARRING_RATE);
 const envOrc1Mask = new Uint8Array(NUM_ENVS).fill(1);
+let anyOrc1Active = true;
 
 // Optional real-ladder opponent team pool (`--real-teams-file` + `--real-teams-rate`)
 const rosterIndexById = new Map(roster.map((r, i) => [Number(r.id), i]));
@@ -628,36 +632,36 @@ const align4 = (n) => (n + 3) & ~3;
 
 function obsBlockByteSize(n) {
   let off = 0;
-  off += n * GLOBAL_DIM * 4;
-  off += n * NUM_FIGHTERS * FIGHTER_DIM * 4;
+  off += align4(n * GLOBAL_DIM * OBS_FLOAT_BYTES);
+  off += align4(n * NUM_FIGHTERS * FIGHTER_DIM * OBS_FLOAT_BYTES);
   off += n * NUM_FIGHTERS * 4;
-  off += n * NUM_ACTIONS * ACTION_DIM * 4;
+  off += align4(n * NUM_ACTIONS * ACTION_DIM * OBS_FLOAT_BYTES);
   off += n * NUM_ACTIONS * 4;
   off += align4(n * NUM_ACTIONS);
   off += align4(n);
-  off += n * HISTORY_LEN * HISTORY_DIM * 4;
+  off += align4(n * HISTORY_LEN * HISTORY_DIM * OBS_FLOAT_BYTES);
   off += n * HISTORY_LEN * HISTORY_ID_DIM * 4;
   return off;
 }
 
 function bindObsBlock(ab, byteOff, n) {
   let off = byteOff;
-  const global = new Float32Array(ab, off, n * GLOBAL_DIM);
-  off += n * GLOBAL_DIM * 4;
-  const fighters = new Float32Array(ab, off, n * NUM_FIGHTERS * FIGHTER_DIM);
-  off += n * NUM_FIGHTERS * FIGHTER_DIM * 4;
+  const global = new ObsFloatArray(ab, off, n * GLOBAL_DIM);
+  off += align4(n * GLOBAL_DIM * OBS_FLOAT_BYTES);
+  const fighters = new ObsFloatArray(ab, off, n * NUM_FIGHTERS * FIGHTER_DIM);
+  off += align4(n * NUM_FIGHTERS * FIGHTER_DIM * OBS_FLOAT_BYTES);
   const fighterIds = new Int32Array(ab, off, n * NUM_FIGHTERS);
   off += n * NUM_FIGHTERS * 4;
-  const actions = new Float32Array(ab, off, n * NUM_ACTIONS * ACTION_DIM);
-  off += n * NUM_ACTIONS * ACTION_DIM * 4;
+  const actions = new ObsFloatArray(ab, off, n * NUM_ACTIONS * ACTION_DIM);
+  off += align4(n * NUM_ACTIONS * ACTION_DIM * OBS_FLOAT_BYTES);
   const moveIds = new Int32Array(ab, off, n * NUM_ACTIONS);
   off += n * NUM_ACTIONS * 4;
   const mask = new Uint8Array(ab, off, n * NUM_ACTIONS);
   off += align4(n * NUM_ACTIONS);
   const needAction = new Uint8Array(ab, off, n);
   off += align4(n);
-  const history = new Float32Array(ab, off, n * HISTORY_LEN * HISTORY_DIM);
-  off += n * HISTORY_LEN * HISTORY_DIM * 4;
+  const history = new ObsFloatArray(ab, off, n * HISTORY_LEN * HISTORY_DIM);
+  off += align4(n * HISTORY_LEN * HISTORY_DIM * OBS_FLOAT_BYTES);
   const historyIds = new Int32Array(ab, off, n * HISTORY_LEN * HISTORY_ID_DIM);
   off += n * HISTORY_LEN * HISTORY_ID_DIM * 4;
   return {views: {global, fighters, fighterIds, actions, moveIds, mask, needAction, history, historyIds}, nextOff: off};
@@ -725,6 +729,7 @@ function getStepBinBuf(n, returnPolicies) {
     const bo1 = bindObsBlock(ab, bo0.nextOff, n);
     rec.oracleObs0 = bo0.views;
     rec.oracleObs1 = bo1.views;
+    rec.noOrc1Bytes = bo0.nextOff;
   }
   cachedStepBuf = rec;
   return rec;
@@ -884,6 +889,7 @@ rl.on('line', async (line) => {
         obs_mode: OBS_MODE,
         obs_style: OBS_STYLE,
         lead_1v1: LEAD_1V1,
+        fp16_obs: FP16_OBS,
         privileged_obs: PRIVILEGED_OBS,
         check_limitations: CHECK_LIMITATIONS,
         roster_limitations: rosterLimitations,
@@ -936,8 +942,11 @@ rl.on('line', async (line) => {
         }
       }
       if (Array.isArray(req.env_orc1_mask)) {
+        anyOrc1Active = false;
         for (let i = 0; i < Math.min(NUM_ENVS, req.env_orc1_mask.length); i++) {
-          envOrc1Mask[i] = req.env_orc1_mask[i] ? 1 : 0;
+          const v = req.env_orc1_mask[i] ? 1 : 0;
+          envOrc1Mask[i] = v;
+          if (v) anyOrc1Active = true;
         }
       }
       sendResponse({
@@ -1286,7 +1295,9 @@ rl.on('line', async (line) => {
       }
 
       if (BINARY_MODE) {
-        sendResponse({ok: true, n: NUM_ENVS, has_pol: returnPolicies, has_oracle: PRIVILEGED_OBS}, bin.buf);
+        const sendOrc1 = PRIVILEGED_OBS && anyOrc1Active;
+        const outBuf = (PRIVILEGED_OBS && !sendOrc1 && bin.noOrc1Bytes) ? bin.buf.subarray(0, bin.noOrc1Bytes) : bin.buf;
+        sendResponse({ok: true, n: NUM_ENVS, has_pol: returnPolicies, has_oracle: PRIVILEGED_OBS, has_orc1: sendOrc1}, outBuf);
         return;
       }
       const resp = {ok: true, obs0, obs1, rewards0, rewards1, dones, outcomes};
