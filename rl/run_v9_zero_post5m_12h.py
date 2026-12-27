@@ -166,6 +166,7 @@ def main() -> None:
     p.add_argument("--out-dir", type=str, default=str(DEFAULT_OUT_DIR))
     p.add_argument("--v8-ckpt", type=str, default=str(DEFAULT_V8_CHAMP))
     p.add_argument("--hours", type=float, default=12.0, help="Extended self-play duration after 5M milestone (hours)")
+    p.add_argument("--until", type=str, default="", help="Optional exact wall-clock deadline 'YYYY-MM-DD HH:MM:SS' (overrides --hours)")
     p.add_argument("--block-games", type=int, default=1_500_000, help="Games per self-play chunk between 2-group arena evaluations")
     p.add_argument("--nn-games", type=int, default=200)
     p.add_argument("--mcts-games", type=int, default=64)
@@ -230,11 +231,18 @@ def main() -> None:
         )
         _record_result(r5, s0b2_done)
 
-    # 3. Unconditional 12-hour extended pure self-play R-NaD loop
+    # 3. Unconditional extended pure self-play R-NaD loop
     ext_start = time.time()
-    deadline = ext_start + args.hours * 3600.0
-    deadline_str = (datetime.now() + timedelta(hours=args.hours)).strftime("%Y-%m-%d %H:%M:%S")
-    log(f"Starting unconditional {args.hours:.1f}h extended R-NaD self-play (deadline: {deadline_str})", master_log)
+    if args.until:
+        deadline_dt = datetime.strptime(args.until.strip(), "%Y-%m-%d %H:%M:%S")
+        deadline = deadline_dt.timestamp()
+        deadline_str = deadline_dt.strftime("%Y-%m-%d %H:%M:%S")
+        eff_hours = max(0.0, (deadline - ext_start) / 3600.0)
+    else:
+        deadline = ext_start + args.hours * 3600.0
+        deadline_str = (datetime.now() + timedelta(hours=args.hours)).strftime("%Y-%m-%d %H:%M:%S")
+        eff_hours = args.hours
+    log(f"Starting unconditional {eff_hours:.2f}h extended R-NaD self-play (deadline: {deadline_str})", master_log)
 
     block_idx = 0
     early_stop_file = s0b2_dir / "EARLY_STOP"

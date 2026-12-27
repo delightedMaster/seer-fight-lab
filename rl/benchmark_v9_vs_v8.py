@@ -156,6 +156,9 @@ def run_mcts_group(
     build_mode: str,
     preset_a: str,
     preset_b: str,
+    prior_temp_a: float | None,
+    prior_temp_b: float | None,
+    no_dirichlet: bool,
     worlds: int,
     sims: int,
     depth: int,
@@ -168,6 +171,13 @@ def run_mcts_group(
     t0 = time.perf_counter()
     cfg_a = build_cfg(preset_a, worlds, sims, depth)
     cfg_b = build_cfg(preset_b, worlds, sims, depth)
+    if prior_temp_a is not None and prior_temp_a > 0:
+        cfg_a.prior_temp = float(prior_temp_a)
+    if prior_temp_b is not None and prior_temp_b > 0:
+        cfg_b.prior_temp = float(prior_temp_b)
+    if no_dirichlet:
+        cfg_a.dirichlet_eps = 0.0
+        cfg_b.dirichlet_eps = 0.0
     opts_a = cfg_a.to_js_options(sim_trust=1.0)
     opts_b = cfg_b.to_js_options(sim_trust=1.0)
     env_kwargs: dict[str, Any] = dict(
@@ -314,6 +324,9 @@ def main() -> None:
     p.add_argument("--mcts-games", type=int, default=64)
     p.add_argument("--preset-a", type=str, default="v8_clean")
     p.add_argument("--preset-b", type=str, default="v8_clean")
+    p.add_argument("--prior-temp-a", type=float, default=0.0, help="Override prior_temp for Side A (0=keep preset default)")
+    p.add_argument("--prior-temp-b", type=float, default=0.0, help="Override prior_temp for Side B (0=keep preset default)")
+    p.add_argument("--no-dirichlet", action="store_true", help="Disable root Dirichlet noise during evaluation")
     p.add_argument("--worlds", type=int, default=6)
     p.add_argument("--sims", type=int, default=600)
     p.add_argument("--depth", type=int, default=6)
@@ -372,6 +385,9 @@ def main() -> None:
             games=args.mcts_games, rule_mode=args.rule_mode,
             pool_mode=args.pool_mode, build_mode=args.build_mode,
             preset_a=args.preset_a, preset_b=args.preset_b,
+            prior_temp_a=(args.prior_temp_a if args.prior_temp_a > 0 else None),
+            prior_temp_b=(args.prior_temp_b if args.prior_temp_b > 0 else None),
+            no_dirichlet=bool(args.no_dirichlet),
             worlds=args.worlds, sims=args.sims, depth=args.depth,
             seed=args.seed + 1000, workers=args.mcts_workers, envs_per_worker=args.mcts_envs_per_worker,
             device=device, use_bf16=use_bf16,
