@@ -1296,3 +1296,156 @@ test('rl/encoder.mjs universal controlTurnsRem, simulator-plugin observe/preview
   assert.ok(Math.abs(oReb.global[46] - 0.6) < 1e-6, 'self nextShield=600 -> global[46]=0.6');
   assert.ok(Math.abs(oReb.global[47] - 0.4) < 1e-6, 'foe nextBarrier=400 -> global[47]=0.4');
 });
+
+test('observed-replay regressions: star:dialGuard decays, puniXuwu & 1343 convertAttackDamage consume on hit', async () => {
+  const {loadData} = await import('../simulator/data.mjs');
+  const {createBattle, replayObservedTurn} = await import('../simulator/engine.mjs');
+  const {loadReadyRoster} = await import('./roster.mjs');
+  const data = loadData();
+  const {roster} = loadReadyRoster(data);
+  const rosterById = new Map(roster.map(r => [r.id, r]));
+
+  // 1) 4677 星辰万象·天启星魂 star:dialGuard (1-turn 99% guard) must expire at end of next observed turn
+  const stStar = createBattle({
+    seed: 401,
+    teams: [
+      [structuredClone(rosterById.get(4677).config)],
+      [structuredClone(rosterById.get(4766).config)],
+    ],
+  }, data);
+  stStar.fighters[0].traitState = {
+    ...(stStar.fighters[0].traitState || {}),
+    'star:dialGuard': {k: 'counter', a: 1, p: 0, l: 1, b: 1, e: 0},
+  };
+  replayObservedTurn(stStar, {
+    round: 2,
+    skills: [{side: 1, moveId: 29045, damage: 0}],
+  }, data);
+  assert.equal(stStar.fighters[0].traitState['star:dialGuard']?.a, 0, 'star:dialGuard must expire after 1 observed round');
+  assert.equal(stStar.fighters[0].traitState['star:dialGuard']?.l, 0, 'star:dialGuard remaining turns must drop to 0');
+
+  // 2) 5000 圣灵谱尼 puniXuwu: taking >0 red damage arms puniXuwu=1, then next observed 0-damage attack consumes it back to 0
+  const stPuni = createBattle({
+    seed: 402,
+    teams: [
+      [structuredClone(rosterById.get(5000).config)],
+      [structuredClone(rosterById.get(4676).config)],
+    ],
+  }, data);
+  stPuni.fighters[0].traitState = {...(stPuni.fighters[0].traitState || {}), puniXuwu: 0};
+  replayObservedTurn(stPuni, {
+    round: 2,
+    skills: [{side: 1, moveId: 37511, damage: 300}],
+  }, data);
+  assert.equal(stPuni.fighters[0].traitState.puniXuwu, 1, 'taking >0 red damage arms puniXuwu=1 for the next hit');
+  replayObservedTurn(stPuni, {
+    round: 3,
+    skills: [{side: 1, moveId: 37511, damage: 0}],
+  }, data);
+  assert.equal(stPuni.fighters[0].traitState.puniXuwu, 0, 'puniXuwu must be consumed to 0 on observed 0-damage block');
+
+  // 3) 4950 帝皇之戎 1343 convertAttackDamage (hits:1) must be consumed when attacked in observed replay
+  const stDh = createBattle({
+    seed: 403,
+    teams: [
+      [structuredClone(rosterById.get(4950).config)],
+      [structuredClone(rosterById.get(3432).config)],
+    ],
+  }, data);
+  stDh.fighters[0].effects.push({id: 1343, kind: 'turn', turns: null, hits: 1, spec: {op: 'convertAttackDamage'}});
+  replayObservedTurn(stDh, {
+    round: 2,
+    skills: [{side: 1, moveId: 38553, damage: 0}],
+  }, data);
+  assert.equal(
+    stDh.fighters[0].effects.some(e => e.id === 1343),
+    false,
+    'hits=1 convertAttackDamage (1343) must be consumed on observed attack hit',
+  );
+});
+
+test('6v6 seasonal pool overrides (ban/unban/limit2/limit3) and focus-spirit warmup oversampling + live anneal', async () => {
+  const os = await import('node:os');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {loadReadyRoster, sampleMatchupTeams, isLegalSelection} = await import('./roster.mjs');
+
+  // 1) Seasonal pool override: release current bans (e.g. 3311/3684/4186), ban 3 others (4950/5000/3291), adjust limit2/limit3
+  const tmpPool = path.join(os.tmpdir(), `seer_season_pool_test_${Date.now()}.json`);
+  try {
+    fs.writeFileSync(tmpPool, JSON.stringify({
+      defaultRole: 'core',
+      unban: [3311, 13311, 4186],
+      ban: [4950, 5000, 3291],
+      limit2: [3311, 4971],
+      limit3: [4258],
+    }), 'utf8');
+
+    const loaded = loadReadyRoster(null, {ruleMode: 'sports', poolFile: tmpPool});
+    const byId = new Map(loaded.roster.map((r, i) => [r.id, {r, i}]));
+    assert.equal(byId.get(4950)?.r.limit, 'ban', 'override ban must mark 4950 as ban');
+    assert.equal(byId.get(5000)?.r.limit, 'ban', 'override ban must mark 5000 as ban');
+    assert.equal(byId.get(3291)?.r.limit, 'ban', 'override ban must mark 3291 as ban');
+    assert.equal(byId.get(3311)?.r.limit, '限2', 'limit2 overrides unban to 限2');
+    assert.equal(byId.get(4971)?.r.limit, '限2', 'limit2 override must mark 4971 as 限2');
+    assert.equal(byId.get(4258)?.r.limit, '限3', 'limit3 override must mark 4258 as 限3');
+
+    const focusIds = [3311, 13311, 4186, 4950]; // 4950 is banned and must be filtered out automatically!
+    const focusIndices = focusIds.map(id => byId.get(id)?.i).filter(i => i != null);
+    let seed = 20261228;
+    const rng = () => {
+      seed = (seed + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    let focusHits = 0;
+    let leadFocusHits = 0;
+    const N = 120;
+    for (let k = 0; k < N; k++) {
+      const [ta, tb] = sampleMatchupTeams(loaded.roster, 6, {
+        poolMode: 'all',
+        ruleMode: 'sports',
+        rand: rng,
+        exclusiveGroups: loaded.exclusiveGroups,
+        focusIndices,
+        focusRate: 1.0,
+        focusMaxPerTeam: 2,
+      });
+      for (const team of [ta, tb]) {
+        const entries = team.map(i => loaded.roster[i]);
+        assert.equal(isLegalSelection(entries, 'sports', loaded.exclusiveGroups), true, 'focus-injected team must stay legal under sports 限2/限3 & bans');
+        const ids = entries.map(e => e.id);
+        assert.equal(ids.includes(4950) || ids.includes(5000) || ids.includes(3291), false, 'banned IDs must never be sampled');
+        const nF = ids.filter(id => id === 3311 || id === 13311 || id === 4186).length;
+        assert.ok(nF >= 1, 'at focusRate=1.0 every team must include >=1 legal focus spirit');
+        if (nF >= 1) focusHits++;
+        if (ids[0] === 3311 || ids[0] === 13311 || ids[0] === 4186) leadFocusHits++;
+      }
+    }
+    assert.equal(focusHits, N * 2);
+    assert.ok(leadFocusHits > 10 && leadFocusHits < N * 2 - 10, `focus spirits must shuffle across lead and bench (leadHits=${leadFocusHits})`);
+
+    // 2) Live bridge IPC verification: startup --focus-ids/--focus-rate + live set_pool_config anneal to 0.0
+    const worker = startBridge(4, 6, [
+      '--rule-mode', 'sports',
+      '--pool-mode', 'all', '--pool-file', tmpPool,
+      '--focus-ids', '3311,13311,4186,4950', '--focus-rate', '0.65', '--focus-max', '2',
+    ]);
+    try {
+      const info = await worker.send({cmd: 'info'});
+      assert.equal(info.ok, true);
+      assert.deepEqual(info.focus_ids.sort((a, b) => a - b), [3311, 4186, 13311], 'bridge must filter banned 4950 from focus_ids');
+      assert.ok(Math.abs(info.focus_rate - 0.65) < 1e-6);
+      assert.equal(info.focus_max, 2);
+      const upd = await worker.send({cmd: 'set_pool_config', focus_rate: 0.0});
+      assert.equal(upd.ok, true);
+      assert.equal(upd.focus_rate, 0.0, 'set_pool_config must anneal focus_rate cleanly to 0.0');
+    } finally {
+      worker.close();
+    }
+  } finally {
+    if (fs.existsSync(tmpPool)) fs.unlinkSync(tmpPool);
+  }
+});

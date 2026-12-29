@@ -47,6 +47,13 @@ def elo_diff(score: float) -> float:
 
 
 @torch.no_grad()
+def _detect_obs_style(ckpt_path: Path) -> str:
+    raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    meta = raw.get("meta") or {}
+    st = str(meta.get("obs_style") or "legacy").strip().lower()
+    return st if st in ("pure", "legacy") else "legacy"
+
+
 def benchmark_single_turn_cpu_latency(
     ckpt_path: Path,
     rule_mode: str,
@@ -55,6 +62,7 @@ def benchmark_single_turn_cpu_latency(
 ) -> dict[str, dict[str, float]]:
     """Measure 100% honest isolated single-turn CPU latency (1 worker, 1 env)."""
     device = torch.device("cpu")
+    obs_style = _detect_obs_style(ckpt_path)
     results: dict[str, dict[str, float]] = {}
 
     with SeerVecEnv(
@@ -64,6 +72,8 @@ def benchmark_single_turn_cpu_latency(
         rule_mode=rule_mode,
         build_mode="random",
         obs_mode="live",
+        obs_style=obs_style,
+        pool_mode="all",
     ) as env:
         model, _ = load_compat_model(ckpt_path, env.dims, device, env_info=env.info)
         core_idx = env.core_indices or list(range(len(env.roster)))
@@ -293,6 +303,7 @@ def benchmark_mirrored_winrate(
 ) -> dict[str, Any]:
     """Play mirrored 6v6 live-FOW matches: Side 0 (`Model + Search`) vs Side 1 (`Pure Model` or bot)."""
     device = torch.device("cpu")
+    obs_style = _detect_obs_style(ckpt_path)
     wins = losses = draws = 0
     total_applied = 0
     total_changed = 0
@@ -305,6 +316,8 @@ def benchmark_mirrored_winrate(
         rule_mode=rule_mode,
         build_mode="random",
         obs_mode="live",
+        obs_style=obs_style,
+        pool_mode="all",
     ) as env:
         model, _ = load_compat_model(ckpt_path, env.dims, device, env_info=env.info)
         core_idx = env.core_indices or list(range(len(env.roster)))
@@ -398,7 +411,7 @@ def benchmark_mirrored_winrate(
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Benchmark CPU latency & 6v6 win-rate gain of online tree search")
-    p.add_argument("--ckpt", default=str(RL_DIR / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt"))
+    p.add_argument("--ckpt", default=str(RL_DIR / "checkpoints_v9_zero" / "sports" / "v9_zero_allcore_ext_15p9m_6v6.pt"))
     p.add_argument("--rule-mode", default="sports", choices=["sports", "wild"])
     p.add_argument("--latency-turns", type=int, default=20)
     p.add_argument("--games", type=int, default=40, help="Even number of mirrored 6v6 games")

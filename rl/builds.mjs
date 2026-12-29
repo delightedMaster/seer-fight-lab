@@ -458,7 +458,7 @@ export const ALLOWED_ARCHETYPES_BY_ID = Object.freeze({
   4125: Object.freeze(['atk_hp_hp']),                                       // 洪荒·列奥尼达进阶（标准攻体三体：三渊α）
   4004: Object.freeze(['atk_spd']),                                         // 圣光格劳瑞进阶（标准攻速三速：三巅α）
   4444: Object.freeze(['atk_hp_hp']),                                       // 百罗鬼帝（标准攻体三体：三渊α）
-  4258: Object.freeze(['atk_spd']),                                         // 环·源进阶（标准攻速三速：三绝α）
+  4258: Object.freeze(['atk_hp_hp']),                                       // 环·源进阶（标准攻体三体：三鸿α，保守高体）
   4644: Object.freeze(['atk_hp_hp']),                                       // 克雷弗德（标准攻体三体：三渊α）
   4921: Object.freeze(['atk_hp_hp']),                                       // 天堂极龙兽（标准攻体三体：三渊α）
   4468: Object.freeze(['atk_spd']),                                         // 始皇帝·嬴政（标准攻速三速：三绝α）

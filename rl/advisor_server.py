@@ -176,6 +176,21 @@ def main() -> None:
     )
     p.add_argument("--search-worlds", type=int, default=0)
     p.add_argument("--search-budget-ms", type=float, default=0.0)
+    p.add_argument("--bp-net", default="", help="Optional path to custom BP-Net checkpoint")
+    p.add_argument("--lead-mode", default="1ply", choices=["turn0", "1ply", "1ply_mcts"])
+    p.add_argument(
+        "--verify-pick-teams",
+        dest="verify_pick_teams",
+        action="store_true",
+        default=True,
+        help="Enable Battle-Model full-6v6 Pick-6 verification (default: on)",
+    )
+    p.add_argument(
+        "--no-verify-pick-teams",
+        dest="verify_pick_teams",
+        action="store_false",
+        help="Disable Battle-Model full-6v6 Pick-6 verification",
+    )
     p.add_argument("--no-bp", action="store_true")
     args = p.parse_args()
 
@@ -192,7 +207,13 @@ def main() -> None:
         rule_mode=args.rule_mode,
         search_config=search_cfg,
     )
-    bp_advisor = None if args.no_bp else LiveBPAdvisor(rule_mode=args.rule_mode, battle_engine=engine)
+    bp_advisor = None if args.no_bp else LiveBPAdvisor(
+        rule_mode=args.rule_mode,
+        bp_net_path=(args.bp_net or None),
+        battle_engine=engine,
+        lead_mode=args.lead_mode,
+        verify_pick_teams=bool(args.verify_pick_teams),
+    )
     server = AdvisorTcpServer((args.host, args.port), engine, bp_advisor=bp_advisor)
     summary = engine.model_summary()
     print(

@@ -42,14 +42,26 @@ def build_monster_feature_row(
     is_lead: bool = False,
     rule_mode: str = "sports",
     valid: bool = True,
+    pure_selfplay: bool = False,
 ) -> list[float]:
     if not valid:
         return [0.0] * BP_FEAT_DIM
+    is_wild = 1.0 if str(rule_mode).lower() == "wild" else 0.0
+    if pure_selfplay:
+        return [
+            1.0,
+            1.0 if in_vocab else 0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0 if is_lead else 0.0,
+            is_wild,
+        ]
     wr_c = max(-1.5, min(1.5, (float(meta_wr) - 0.50) * 4.0))
     ban_c = max(-1.0, min(1.5, (float(ban_share) - 0.25) * 2.0))
     is_l2 = 1.0 if limit == "限2" else 0.0
     is_l3 = 1.0 if limit == "限3" else 0.0
-    is_wild = 1.0 if str(rule_mode).lower() == "wild" else 0.0
     return [
         1.0,
         1.0 if in_vocab else 0.0,
@@ -63,7 +75,14 @@ def build_monster_feature_row(
 
 
 class BPSetTransformer(nn.Module):
-    """Permutation-invariant Set-Transformer + strictly antisymmetric pairwise head."""
+    """Permutation-invariant Set-Transformer + strictly antisymmetric pairwise head.
+
+    When `main_effect_residual=True`, decomposes the team win-logit into:
+        logit(A, B) = (main(A) - main(B)) + res_antisym(r_A, r_B)
+    where `main(T)` is a strictly additive per-monster strength sum (immune to OOD
+    combinatorial spikes), `r_T` uses mean+attention pooling (no adversarial max-pool),
+    and the residual synergy/counter logit is L2-regularized during training.
+    """
 
     def __init__(
         self,
@@ -74,6 +93,7 @@ class BPSetTransformer(nn.Module):
         num_layers: int = 2,
         ff_dim: int = 256,
         dropout: float = 0.12,
+        main_effect_residual: bool = False,
     ):
         super().__init__()
         self.vocab_size = int(vocab_size)
@@ -82,6 +102,7 @@ class BPSetTransformer(nn.Module):
         self.nhead = int(nhead)
         self.num_layers = int(num_layers)
         self.ff_dim = int(ff_dim)
+        self.main_effect_residual = bool(main_effect_residual)
 
         self.mon_emb = nn.Embedding(self.vocab_size + 1, d_model, padding_idx=0)
         self.feat_proj = nn.Sequential(
@@ -105,25 +126,53 @@ class BPSetTransformer(nn.Module):
         self.enc_norm = nn.LayerNorm(d_model)
 
         self.attn_score = nn.Linear(d_model, 1)
-        self.pool_proj = nn.Sequential(
-            nn.Linear(d_model * 3, d_model),
-            nn.LayerNorm(d_model),
-            nn.GELU(),
-        )
 
-        # Strictly skew-symmetric bilinear counter matrix S = 0.5 * (W - W^T)
-        self.skew_weight = nn.Parameter(torch.empty(d_model, d_model))
-        nn.init.normal_(self.skew_weight, std=1.0 / math.sqrt(d_model))
+        if self.main_effect_residual:
+            res_dim = d_model - 1
+            self.res_dim = res_dim
+            # Additive per-monster main-effect strength (+ optional lead bonus + OOV feature fallback)
+            self.main_id_weight = nn.Embedding(self.vocab_size + 1, 1, padding_idx=0)
+            self.main_lead_weight = nn.Embedding(self.vocab_size + 1, 1, padding_idx=0)
+            self.main_feat_linear = nn.Linear(feat_dim, 1, bias=False)
+            nn.init.zeros_(self.main_id_weight.weight)
+            nn.init.zeros_(self.main_lead_weight.weight)
+            nn.init.zeros_(self.main_feat_linear.weight)
 
-        # Antisymmetric pairwise MLP: 0.5 * (f(a,b) - f(b,a))
-        self.pair_mlp = nn.Sequential(
-            nn.Linear(d_model * 4, d_model),
-            nn.GELU(),
-            nn.Dropout(dropout),
-            nn.Linear(d_model, d_model // 2),
-            nn.GELU(),
-            nn.Linear(d_model // 2, 1),
-        )
+            # Mean + attention pool only (drops max-pool to prevent OOD coordinate-ascent spikes)
+            self.pool_proj = nn.Sequential(
+                nn.Linear(d_model * 2, res_dim),
+                nn.LayerNorm(res_dim),
+                nn.Tanh(),
+            )
+            self.skew_weight = nn.Parameter(torch.empty(res_dim, res_dim))
+            nn.init.normal_(self.skew_weight, std=0.25 / math.sqrt(res_dim))
+            self.pair_mlp = nn.Sequential(
+                nn.Linear(res_dim * 4, d_model // 2),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(d_model // 2, 1),
+            )
+            self.res_logit_scale = nn.Parameter(torch.tensor(0.35))
+        else:
+            self.res_dim = d_model
+            self.pool_proj = nn.Sequential(
+                nn.Linear(d_model * 3, d_model),
+                nn.LayerNorm(d_model),
+                nn.GELU(),
+            )
+            # Strictly skew-symmetric bilinear counter matrix S = 0.5 * (W - W^T)
+            self.skew_weight = nn.Parameter(torch.empty(d_model, d_model))
+            nn.init.normal_(self.skew_weight, std=1.0 / math.sqrt(d_model))
+
+            # Antisymmetric pairwise MLP: 0.5 * (f(a,b) - f(b,a))
+            self.pair_mlp = nn.Sequential(
+                nn.Linear(d_model * 4, d_model),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(d_model, d_model // 2),
+                nn.GELU(),
+                nn.Linear(d_model // 2, 1),
+            )
 
     def encode_teams(
         self,
@@ -139,7 +188,8 @@ class BPSetTransformer(nn.Module):
             valid = valid.clone()
             valid[all_pad, 0] = True
 
-        x = self.mon_emb(team_ids.clamp(0, self.vocab_size)) + self.feat_proj(team_feats)
+        clamped_ids = team_ids.clamp(0, self.vocab_size)
+        x = self.mon_emb(clamped_ids) + self.feat_proj(team_feats)
         x = x + self.mode_emb(rule_mode.clamp(0, 1)).unsqueeze(1)
         x = self.in_norm(x)
 
@@ -150,32 +200,73 @@ class BPSetTransformer(nn.Module):
         vf = valid.float().unsqueeze(-1)  # (B, K, 1)
         h_mean = (h * vf).sum(dim=1) / vf.sum(dim=1).clamp(min=1.0)
 
-        # Masked max pool
-        h_masked_max = h.masked_fill(pad_mask.unsqueeze(-1), -1e4)
-        h_max = h_masked_max.max(dim=1).values
-
         # Masked learned attention pool
         attn_logits = self.attn_score(h).squeeze(-1).masked_fill(pad_mask, -1e4)
         attn_w = F.softmax(attn_logits, dim=-1).unsqueeze(-1)
         h_attn = (h * attn_w).sum(dim=1)
 
+        if self.main_effect_residual:
+            is_lead = team_feats[..., 6:7]  # (B, K, 1)
+            tok_main = (
+                self.main_id_weight(clamped_ids)
+                + self.main_lead_weight(clamped_ids) * is_lead
+                + self.main_feat_linear(team_feats)
+            )
+            main_sum = (tok_main * vf).sum(dim=1)  # (B, 1)
+            res_emb = self.pool_proj(torch.cat([h_mean, h_attn], dim=-1))  # (B, D-1)
+            return torch.cat([main_sum, res_emb], dim=-1)
+
+        # Legacy mode: mean + max + attn pool
+        h_masked_max = h.masked_fill(pad_mask.unsqueeze(-1), -1e4)
+        h_max = h_masked_max.max(dim=1).values
         return self.pool_proj(torch.cat([h_mean, h_max, h_attn], dim=-1))
 
-    def score_embeddings(self, z_a: torch.Tensor, z_b: torch.Tensor) -> torch.Tensor:
-        """Strictly antisymmetric win-logit for paired team embeddings (B, D) vs (B, D)."""
+    def score_embeddings_decomposed(self, z_a: torch.Tensor, z_b: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return `(main_logit, residual_logit)` both strictly antisymmetric."""
+        if self.main_effect_residual:
+            main_diff = z_a[:, 0] - z_b[:, 0]
+            ra, rb = z_a[:, 1:], z_b[:, 1:]
+            skew = 0.5 * (self.skew_weight - self.skew_weight.T)
+            bi = ((ra @ skew) * rb).sum(dim=-1)
+            prod = ra * rb
+            diff = ra - rb
+            f_ab = self.pair_mlp(torch.cat([ra, rb, diff, prod], dim=-1)).squeeze(-1)
+            f_ba = self.pair_mlp(torch.cat([rb, ra, -diff, prod], dim=-1)).squeeze(-1)
+            res = self.res_logit_scale * (0.5 * (f_ab - f_ba) + bi)
+            return main_diff, res
         skew = 0.5 * (self.skew_weight - self.skew_weight.T)
         bi = ((z_a @ skew) * z_b).sum(dim=-1)
-
         prod = z_a * z_b
         diff = z_a - z_b
         f_ab = self.pair_mlp(torch.cat([z_a, z_b, diff, prod], dim=-1)).squeeze(-1)
         f_ba = self.pair_mlp(torch.cat([z_b, z_a, -diff, prod], dim=-1)).squeeze(-1)
-        return 0.5 * (f_ab - f_ba) + bi
+        return torch.zeros_like(bi), 0.5 * (f_ab - f_ba) + bi
+
+    def score_embeddings(self, z_a: torch.Tensor, z_b: torch.Tensor) -> torch.Tensor:
+        """Strictly antisymmetric win-logit for paired team embeddings (B, D) vs (B, D)."""
+        main_diff, res = self.score_embeddings_decomposed(z_a, z_b)
+        return main_diff + res
 
     def score_matrix(self, z_a: torch.Tensor, z_b: torch.Tensor) -> torch.Tensor:
         """Vectorized antisymmetric win-probability matrix (Ra, Rb) for all pairs (z_a[i], z_b[j])."""
-        Ra, D = z_a.shape
+        Ra = z_a.shape[0]
         Rb = z_b.shape[0]
+        if self.main_effect_residual:
+            main_mat = z_a[:, 0:1] - z_b[:, 0:1].T  # (Ra, Rb)
+            ra, rb = z_a[:, 1:], z_b[:, 1:]
+            D = ra.shape[1]
+            skew = 0.5 * (self.skew_weight - self.skew_weight.T)
+            bi = (ra @ skew) @ rb.T
+            za_exp = ra.unsqueeze(1).expand(Ra, Rb, D).reshape(Ra * Rb, D)
+            zb_exp = rb.unsqueeze(0).expand(Ra, Rb, D).reshape(Ra * Rb, D)
+            prod = za_exp * zb_exp
+            diff = za_exp - zb_exp
+            f_ab = self.pair_mlp(torch.cat([za_exp, zb_exp, diff, prod], dim=-1)).view(Ra, Rb)
+            f_ba = self.pair_mlp(torch.cat([zb_exp, za_exp, -diff, prod], dim=-1)).view(Ra, Rb)
+            logits = main_mat + self.res_logit_scale * (0.5 * (f_ab - f_ba) + bi)
+            return torch.sigmoid(logits)
+
+        D = z_a.shape[1]
         skew = 0.5 * (self.skew_weight - self.skew_weight.T)
         bi = (z_a @ skew) @ z_b.T  # (Ra, Rb)
 
@@ -222,6 +313,7 @@ class BPNetEvaluator:
         raw_vocab = blob.get("id_to_vocab") or {}
         self.id_to_vocab: dict[int, int] = {int(k): int(v) for k, v in raw_vocab.items()}
         self.vocab_size = int(cfg.get("vocab_size", max(self.id_to_vocab.values(), default=1)))
+        self.pure_selfplay: bool = bool(cfg.get("pure_selfplay", False))
 
         self.model = BPSetTransformer(
             vocab_size=self.vocab_size,
@@ -231,6 +323,7 @@ class BPNetEvaluator:
             num_layers=int(cfg.get("num_layers", 2)),
             ff_dim=int(cfg.get("ff_dim", 256)),
             dropout=0.0,
+            main_effect_residual=bool(cfg.get("main_effect_residual", False)),
         )
         self.model.load_state_dict(blob["state_dict"], strict=True)
         self.model.to(self.device)
@@ -267,6 +360,7 @@ class BPNetEvaluator:
                 is_lead=False,
                 rule_mode=rule_mode,
                 valid=True,
+                pure_selfplay=self.pure_selfplay,
             )
         return ids, feats, mode_int
 

@@ -47,6 +47,7 @@ import {hasBafangZhenwudi} from '../simulator/spirits/4995-xuanwu.mjs';
 import {isDuelImmobilized} from '../simulator/spirits/4911-aiouliya.mjs';
 import {isWuweiSoul} from '../simulator/spirits/4661-wuwei.mjs';
 import {weiyueApplyDefOverride} from '../simulator/spirits/4510-weiyue.mjs';
+import {reconcileDihuangRoleStats} from '../simulator/spirits/4950-dihuangzhirong.mjs';
 import {solveMatrix} from '../simulator/strategy.mjs';
 import {
   GLOBAL_DIM,
@@ -683,8 +684,10 @@ function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worl
   const suitId = foeF?.equipment?.suit?.id ?? null;
 
   // If monster is in canonical roster, sample a real Peak build archetype consistent with speedRel
+  // Use 'core' role (unlocked archetypes) so live MCTS infers enemy builds from observed maxHp/speedRel
+  // across all 76 spirits instead of locking former sparring spirits to a single fixed archetype.
   if (entry && mon) {
-    const allowed = allowedArchetypesFor(monId, entry);
+    const allowed = allowedArchetypesFor(monId, 'core');
     let chosenArch = allowed[0];
     if (allowed.length > 1) {
       // Score each archetype against speedRel & observed maxHp
@@ -832,11 +835,17 @@ const PERSISTENT_ONCE_TRAIT_KEYS = [
   'maluoRebirthChecked',
   'kongyuanBlasphemy',
   'lusiwangReviveUsed',
+  'dihuang:subDead',
+  'dihuang:starEmperorJoined',
 ];
 
 // Server-visible per-fighter traitState keys that persist when a revealed fighter switches to bench.
 const PERSISTENT_BENCH_TRAIT_KEYS = new Set([
   'xy:form',
+  'dihuang:role',
+  'dihuang:entries',
+  'dihuang:xhYou',
+  'counter:lianzhu',
   'counter:devilCurse',
   'counter:fengxie',
   'counter:liuhunGu',
@@ -897,6 +906,7 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
   const benchRevealed = !strictLiveFow || Boolean(liveView?.revealed?.[slotIdx]);
   if (lf.traitState && Object.keys(lf.traitState).length) {
     if (!isActive) {
+      const prevDihuangRole = sf.traitState?.['dihuang:role'] ? {...sf.traitState['dihuang:role']} : null;
       for (const [k, v] of Object.entries(lf.traitState)) {
         const keepOnce = PERSISTENT_ONCE_TRAIT_KEYS.includes(k) || k.startsWith('once:');
         const keepBench = benchRevealed && PERSISTENT_BENCH_TRAIT_KEYS.has(k);
@@ -905,6 +915,7 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
           sf.traitState[k] = structuredClone(v);
         }
       }
+      reconcileDihuangRoleStats(sf, prevDihuangRole);
     }
   }
   if (!isActive) return;
@@ -936,7 +947,9 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
     }
   }
   if (lf.traitState && Object.keys(lf.traitState).length) {
+    const prevDihuangRole = sf.traitState?.['dihuang:role'] ? {...sf.traitState['dihuang:role']} : null;
     sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
+    reconcileDihuangRoleStats(sf, prevDihuangRole);
   }
   if (lf.resistance) {
     sf.resistance = cloneResistance(lf.resistance);
@@ -1149,7 +1162,9 @@ export function sampleDeterminizedWorlds(state, liveView, sideIdx, ctx, options 
           sf.effects = [...base, ...lf.effects.map(ef => ({...ef}))];
         }
         if (lf.traitState && Object.keys(lf.traitState).length) {
+          const prevDihuangRole = sf.traitState?.['dihuang:role'] ? {...sf.traitState['dihuang:role']} : null;
           sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
+          reconcileDihuangRoleStats(sf, prevDihuangRole);
         }
         if (Array.isArray(lf.moves) && lf.moves.length) {
           const liveById = new Map(lf.moves.map(m => [Number(m.id), m]));

@@ -527,41 +527,7 @@
             38567,
             38568
           ],
-          "reason": "baseline"
-        },
-        {
-          "id": "slot2_jixie_s",
-          "stoneKey": "jixie_s",
-          "replacedSlot": 2,
-          "replacedMoveId": 29467,
-          "stoneMoveId": 903001,
-          "moveIds": [
-            38566,
-            29466,
-            903001,
-            38567,
-            38568
-          ],
-          "dWr": 0,
-          "dCounterWr": -0.0526,
-          "reason": "top_overall"
-        },
-        {
-          "id": "slot2_shenmi_s",
-          "stoneKey": "shenmi_s",
-          "replacedSlot": 2,
-          "replacedMoveId": 29467,
-          "stoneMoveId": 907001,
-          "moveIds": [
-            38566,
-            29466,
-            907001,
-            38567,
-            38568
-          ],
-          "dWr": -0.0111,
-          "dCounterWr": 0.1111,
-          "reason": "top_counter"
+          "reason": "baseline_live_aligned"
         }
       ],
       "gemPresets": [
@@ -570,39 +536,37 @@
           "gems": null
         },
         {
-          "id": "greedy_1v1",
+          "id": "peak_meta_truedmg",
           "gems": {
-            "29466": 1800265,
-            "29467": 1800265
+            "29467": 1800265,
+            "38566": 1800265,
+            "38567": 1800220
           },
           "labels": [
+            "御·幻羽神涤:真实伤害宝石Ⅴ",
             "宇·列卿如阳:真实伤害宝石Ⅴ",
-            "瀚·星火灼夜:真实伤害宝石Ⅴ"
+            "钺·破夜黎明:追命宝石Ⅴ"
           ]
         },
         {
-          "id": "alt_1v1",
+          "id": "greedy_1v1",
           "gems": {
             "29466": 1800265,
-            "29467": 1800006
+            "29467": 1800265,
+            "38566": 1800265
           },
           "labels": [
-            "宇·列卿如阳:冻伤宝石Lv6",
-            "瀚·星火灼夜:真实伤害宝石Ⅴ"
+            "御·幻羽神涤:真实伤害宝石Ⅴ",
+            "瀚·星火灼夜:真实伤害宝石Ⅴ",
+            "宇·列卿如阳:真实伤害宝石Ⅴ"
           ]
         },
         {
           "id": "team_pp_safe",
           "gems": {
             "29466": 1800305,
-            "29467": 1800265
-          }
-        },
-        {
-          "id": "team_sustain",
-          "gems": {
-            "29466": 1800205,
-            "29467": 1800265
+            "29467": 1800265,
+            "38566": 1800265
           }
         }
       ],

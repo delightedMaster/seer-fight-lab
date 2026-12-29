@@ -253,6 +253,9 @@ class _NodeWorker:
         pool_file: str | None = None,
         sparring_rate: float = 0.0,
         sparring_max: int = 2,
+        focus_ids: list[int] | str | None = None,
+        focus_rate: float = 0.0,
+        focus_max: int = 2,
         real_teams_file: str | None = None,
         real_teams_rate: float = 0.0,
         node_bin: str = "node",
@@ -303,6 +306,18 @@ class _NodeWorker:
             cmd.extend(["--build-profile", str(build_profile)])
         if pool_file:
             cmd.extend(["--pool-file", str(pool_file)])
+        if focus_ids:
+            focus_str = (
+                ",".join(str(int(x)) for x in focus_ids)
+                if isinstance(focus_ids, (list, tuple, set))
+                else str(focus_ids).strip()
+            )
+            if focus_str:
+                cmd.extend([
+                    "--focus-ids", focus_str,
+                    "--focus-rate", str(float(focus_rate)),
+                    "--focus-max", str(int(focus_max)),
+                ])
         if real_teams_file and real_teams_rate > 0.0:
             cmd.extend(["--real-teams-file", str(real_teams_file), "--real-teams-rate", str(float(real_teams_rate))])
         if binary:
@@ -403,6 +418,9 @@ class SeerVecEnv:
         pool_file: str | None = None,
         sparring_rate: float = 0.0,
         sparring_max: int = 2,
+        focus_ids: list[int] | str | None = None,
+        focus_rate: float = 0.0,
+        focus_max: int = 2,
         real_teams_file: str | None = None,
         real_teams_rate: float = 0.0,
         node_bin: str = "node",
@@ -425,6 +443,9 @@ class SeerVecEnv:
         self.pool_file = pool_file
         self.sparring_rate = float(sparring_rate)
         self.sparring_max = int(sparring_max)
+        self.focus_ids = focus_ids
+        self.focus_rate = float(focus_rate)
+        self.focus_max = int(focus_max)
         self.real_teams_file = real_teams_file
         self.real_teams_rate = float(real_teams_rate)
         self.binary = binary
@@ -448,6 +469,9 @@ class SeerVecEnv:
                 pool_file=pool_file,
                 sparring_rate=sparring_rate,
                 sparring_max=sparring_max,
+                focus_ids=focus_ids,
+                focus_rate=focus_rate,
+                focus_max=focus_max,
                 real_teams_file=real_teams_file,
                 real_teams_rate=real_teams_rate,
                 node_bin=node_bin,
@@ -475,8 +499,11 @@ class SeerVecEnv:
         pool_mode: str | None = None,
         sparring_rate: float | None = None,
         sparring_max: int | None = None,
+        focus_ids: list[int] | str | None = None,
+        focus_rate: float | None = None,
+        focus_max: int | None = None,
     ) -> None:
-        """Update pool sampling config (including per-env sparring rates & oracle-side1 mask) across all workers."""
+        """Update pool sampling config (including per-env sparring rates, focus warmup, & oracle-side1 mask) across all workers."""
         rates_list = (
             [float(x) for x in env_sparring_rates]
             if env_sparring_rates is not None
@@ -493,6 +520,12 @@ class SeerVecEnv:
             self.sparring_rate = float(sparring_rate)
         if sparring_max is not None:
             self.sparring_max = int(sparring_max)
+        if focus_ids is not None:
+            self.focus_ids = focus_ids
+        if focus_rate is not None:
+            self.focus_rate = float(focus_rate)
+        if focus_max is not None:
+            self.focus_max = int(focus_max)
 
         def _cfg(w_idx: int) -> None:
             payload: dict[str, Any] = {"cmd": "set_pool_config"}
@@ -502,6 +535,16 @@ class SeerVecEnv:
                 payload["sparring_rate"] = float(sparring_rate)
             if sparring_max is not None:
                 payload["sparring_max"] = int(sparring_max)
+            if focus_ids is not None:
+                payload["focus_ids"] = (
+                    [int(x) for x in focus_ids]
+                    if isinstance(focus_ids, (list, tuple, set))
+                    else str(focus_ids)
+                )
+            if focus_rate is not None:
+                payload["focus_rate"] = float(focus_rate)
+            if focus_max is not None:
+                payload["focus_max"] = int(focus_max)
             if rates_list is not None:
                 s = w_idx * self.envs_per_worker
                 e = s + self.envs_per_worker

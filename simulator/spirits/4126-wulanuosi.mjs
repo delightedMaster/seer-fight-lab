@@ -58,6 +58,16 @@ export const wulanuosiPlugin = defineSpirit({
     stayPrefixes: ['skill:869:'],
   },
 
+  observe(f, ctx, out) {
+    const ts = f.traitState;
+    out.s0 = (ts?.['uranus:bloodShield']?.n ?? 0) > 0 ? 1 : 0;
+    out.s1 = ts?.['uranus:paralyzeRound']?.n === 1 ? 1 : 0;
+    const side = ctx?.side ?? fighterSide(ctx?.state, f);
+    out.s2 = (side >= 0 && (ctx?.state?.sideState?.[side]?.pendingUranusPact ?? 0) > 0) ? 1 : 0;
+    const ramp = ts?.['skill:869:34599']?.n ?? 0;
+    out.s3 = Math.min(1, ramp / 6);
+  },
+
   rules: {
     // 神王血契：3 回合内使用攻击技能先制 +2
     [RULE_CHANNELS.PRIORITY_DELTA]: {

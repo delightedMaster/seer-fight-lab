@@ -182,12 +182,14 @@ class CaptureTranslator:
         battle: dict[str, Any],
         side: str = "player",
         obs_mode: str = "live",
+        obs_style: str = "legacy",
     ) -> dict[str, Any]:
         return self._rpc({
             "cmd": "encode_battle",
             "battle": battle,
             "side": side,
             "obs_mode": obs_mode,
+            "obs_style": str(obs_style),
         })
 
     def encode_live(
@@ -195,12 +197,14 @@ class CaptureTranslator:
         battle: dict[str, Any],
         side: str = "player",
         obs_mode: str = "live",
+        obs_style: str = "legacy",
     ) -> dict[str, Any]:
         return self._rpc({
             "cmd": "encode_live",
             "battle": battle,
             "side": side,
             "obs_mode": obs_mode,
+            "obs_style": str(obs_style),
         })
 
     def search_start(
@@ -211,6 +215,7 @@ class CaptureTranslator:
         battle: dict[str, Any] | None = None,
         side: str = "player",
         obs_mode: str = "live",
+        obs_style: str = "legacy",
         root_probs_self: list[float] | None = None,
         root_val: float | None = None,
     ) -> dict[str, Any]:
@@ -219,6 +224,7 @@ class CaptureTranslator:
             "options": options or {},
             "side": side,
             "obs_mode": obs_mode,
+            "obs_style": str(obs_style),
         }
         if snapshot_id is not None:
             payload["snapshot_id"] = str(snapshot_id)
@@ -256,6 +262,7 @@ class CaptureTranslator:
         *,
         rule_mode: str = "sports",
         obs_mode: str = "live",
+        obs_style: str = "legacy",
         num_worlds: int = 2,
         seed: int = 20261226,
         build_profile_path: str | None = None,
@@ -266,6 +273,7 @@ class CaptureTranslator:
             "team_b_ids": [int(x) for x in team_b_ids],
             "rule_mode": str(rule_mode),
             "obs_mode": str(obs_mode),
+            "obs_style": str(obs_style),
             "num_worlds": int(num_worlds),
             "seed": int(seed),
         }
@@ -280,6 +288,7 @@ class CaptureTranslator:
         *,
         rule_mode: str = "sports",
         obs_mode: str = "live",
+        obs_style: str = "legacy",
         num_worlds: int = 2,
         seed: int = 20261226,
         build_profile_path: str | None = None,
@@ -290,6 +299,7 @@ class CaptureTranslator:
             "team_b_ids": [int(x) for x in team_b_ids],
             "rule_mode": str(rule_mode),
             "obs_mode": str(obs_mode),
+            "obs_style": str(obs_style),
             "num_worlds": int(num_worlds),
             "seed": int(seed),
         }
@@ -315,6 +325,101 @@ class CaptureTranslator:
 
     def lead_1ply_cancel(self, session_id: int | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {"cmd": "lead_1ply_cancel"}
+        if session_id is not None:
+            payload["session_id"] = int(session_id)
+        return self._rpc(payload)
+
+    def pick_eval_turn0(
+        self,
+        teams_a: list[list[int]],
+        teams_b: list[list[int]],
+        *,
+        leads_a: list[list[int]] | None = None,
+        leads_b: list[list[int]] | None = None,
+        rule_mode: str = "sports",
+        obs_mode: str = "live",
+        obs_style: str = "legacy",
+        num_worlds: int = 2,
+        seed: int = 20261226,
+        build_profile_path: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cmd": "pick_eval_turn0",
+            "teams_a": [[int(x) for x in t] for t in teams_a],
+            "teams_b": [[int(x) for x in t] for t in teams_b],
+            "rule_mode": str(rule_mode),
+            "obs_mode": str(obs_mode),
+            "obs_style": str(obs_style),
+            "num_worlds": int(num_worlds),
+            "seed": int(seed),
+        }
+        if leads_a is not None:
+            payload["leads_a"] = [[int(x) for x in arr] for arr in leads_a]
+        if leads_b is not None:
+            payload["leads_b"] = [[int(x) for x in arr] for arr in leads_b]
+        if build_profile_path:
+            payload["build_profile_path"] = str(build_profile_path)
+        return self._rpc(payload)
+
+    def lead_mcts_start(
+        self,
+        team_a_ids: list[int],
+        team_b_ids: list[int],
+        pairs: list[tuple[int, int]] | list[list[int]],
+        *,
+        rule_mode: str = "sports",
+        obs_mode: str = "live",
+        obs_style: str = "legacy",
+        world_pairs: int = 1,
+        simulations: int = 96,
+        max_depth: int = 4,
+        wave_size: int = 16,
+        top_a: int = 4,
+        top_b: int = 4,
+        internal_top_a: int = 3,
+        internal_top_b: int = 3,
+        time_budget_ms: float = 6000.0,
+        seed: int = 20261226,
+        build_profile_path: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cmd": "lead_mcts_start",
+            "team_a_ids": [int(x) for x in team_a_ids],
+            "team_b_ids": [int(x) for x in team_b_ids],
+            "pairs": [[int(i), int(j)] for i, j in pairs],
+            "rule_mode": str(rule_mode),
+            "obs_mode": str(obs_mode),
+            "obs_style": str(obs_style),
+            "world_pairs": int(world_pairs),
+            "simulations": int(simulations),
+            "max_depth": int(max_depth),
+            "wave_size": int(wave_size),
+            "top_a": int(top_a),
+            "top_b": int(top_b),
+            "internal_top_a": int(internal_top_a),
+            "internal_top_b": int(internal_top_b),
+            "time_budget_ms": float(time_budget_ms),
+            "seed": int(seed),
+        }
+        if build_profile_path:
+            payload["build_profile_path"] = str(build_profile_path)
+        return self._rpc(payload)
+
+    def lead_mcts_step(
+        self,
+        session_id: int,
+        probs: list[list[float]],
+        values: list[float],
+    ) -> dict[str, Any]:
+        return self._rpc({
+            "cmd": "lead_mcts_step",
+            "session_id": int(session_id),
+            "probs": probs,
+            "values": values,
+        })
+
+    def lead_mcts_cancel(self, session_id: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"cmd": "lead_mcts_cancel"}
         if session_id is not None:
             payload["session_id"] = int(session_id)
         return self._rpc(payload)
@@ -457,6 +562,11 @@ class LiveAdvisorEngine:
     def has_wild_model(self) -> bool:
         return "wild" in self._models
 
+    @property
+    def active_obs_style(self) -> str:
+        st = str((self.meta or {}).get("obs_style") or "legacy").strip().lower()
+        return "pure" if st == "pure" else "legacy"
+
     def set_search_config(self, cfg: SearchConfig | str) -> SearchConfig:
         """Hot-update inference search preset/config at runtime (thread-safe)."""
         new_cfg = SearchConfig.from_preset(cfg) if isinstance(cfg, str) else cfg
@@ -499,11 +609,13 @@ class LiveAdvisorEngine:
                 "update": meta.get("update"),
                 "total_steps": meta.get("total_steps"),
                 "team_size": meta.get("team_size"),
+                "obs_style": str((meta or {}).get("obs_style") or "legacy"),
             }
             for mode, (_, meta, _, path) in self._models.items()
         }
         return {
             "rule_mode": self.active_rule_mode,
+            "obs_style": self.active_obs_style,
             "ckpt": str(self.ckpt_path),
             "update": self.meta.get("update"),
             "total_steps": self.meta.get("total_steps"),
@@ -633,6 +745,7 @@ class LiveAdvisorEngine:
                         battle=battle,
                         side=self.side,
                         obs_mode=self.obs_mode,
+                        obs_style=self.active_obs_style,
                         root_probs_self=root_probs_list,
                         root_val=float(val),
                     )
@@ -660,6 +773,7 @@ class LiveAdvisorEngine:
                     snapshot_id=t_res.get("snapshot_id"),
                     side=self.side,
                     obs_mode=self.obs_mode,
+                    obs_style=self.active_obs_style,
                     root_probs_self=root_probs_list,
                     root_val=float(val),
                 ),
@@ -724,7 +838,9 @@ class LiveAdvisorEngine:
             req_mode = rule_mode if rule_mode is not None else battle.get("rule_mode")
             if req_mode is not None and str(req_mode).strip():
                 self.set_rule_mode(req_mode)
-            t_res = self.translator.encode_live(battle, side=self.side, obs_mode=self.obs_mode)
+            t_res = self.translator.encode_live(
+                battle, side=self.side, obs_mode=self.obs_mode, obs_style=self.active_obs_style
+            )
             out: dict[str, Any] = {
                 "battle_id": t_res["battle_id"],
                 "snapshot_id": t_res.get("snapshot_id"),

@@ -60,6 +60,9 @@ const RULE_MODE = RULE_MODES[getStrArg('--rule-mode', 'sports')] ? getStrArg('--
 const POOL_MODE = normalizePoolMode(getStrArg('--pool-mode', POOL_MODES.CORE_VS_SPARRING));
 const SPARRING_RATE = Math.max(0, Math.min(1, getArg('--sparring-rate', 0)));
 const SPARRING_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--sparring-max', 2))));
+const FOCUS_IDS_RAW = getStrArg('--focus-ids', '');
+const FOCUS_RATE = Math.max(0, Math.min(1, getArg('--focus-rate', 0)));
+const FOCUS_MAX = Math.max(1, Math.min(6, Math.floor(getArg('--focus-max', 2))));
 const BUILD_MODE = normalizeBuildMode(getStrArg('--build-mode', 'fixed')); // 'fixed', 'random', or 'resist_only' (lock EV/mintmark, evolve resistance/suit/title)
 const OBS_MODE = getStrArg('--obs-mode', 'live') === 'full' ? 'full' : 'live'; // 'live' (real PvP Fog-of-War) or 'full'
 const OBS_STYLE = getStrArg('--obs-style', 'legacy') === 'pure' ? 'pure' : 'legacy'; // 'pure' strips handcrafted dmg/KO/switch-score heuristics
@@ -102,6 +105,27 @@ if (rosterLimitations.length > 0) {
 const moveById = new Map(data.moves.map(m => [m.ID, m]));
 const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
 const rosterById = new Map(roster.map(r => [r.id, r]));
+const _focusIdxById = new Map(roster.map((r, i) => [Number(r.id), i]));
+function parseFocusIndices(raw) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(/[,\s]+/).filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const id = Number(item);
+    if (!Number.isFinite(id) || seen.has(id)) continue;
+    const idx = _focusIdxById.get(id);
+    if (idx == null) continue;
+    if (RULE_MODE === 'sports' && roster[idx]?.limit === 'ban') continue;
+    seen.add(id);
+    out.push(idx);
+  }
+  return out;
+}
+let activeFocusIndices = parseFocusIndices(FOCUS_IDS_RAW);
+let activeFocusRate = FOCUS_RATE;
+let activeFocusMax = FOCUS_MAX;
 const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
 const searchCtx = {
   data,
@@ -298,6 +322,9 @@ function samplePairTeamsForEnv(envIdx, k) {
     poolMode: activePoolMode,
     sparringRate: envSparringRates[envIdx] ?? SPARRING_RATE,
     sparringMaxPerTeam: activeSparringMax,
+    focusIndices: activeFocusIndices,
+    focusRate: activeFocusRate,
+    focusMaxPerTeam: activeFocusMax,
     ruleMode: RULE_MODE,
     rand: nextRand,
     exclusiveGroups,
@@ -895,6 +922,10 @@ rl.on('line', async (line) => {
         pool_file: resolvedPoolFile,
         sparring_rate: SPARRING_RATE,
         sparring_max: activeSparringMax,
+        focus_ids: activeFocusIndices.map(i => roster[i].id),
+        focus_indices: activeFocusIndices,
+        focus_rate: activeFocusRate,
+        focus_max: activeFocusMax,
         core_indices: coreIndices,
         sparring_indices: sparringIndices,
         build_mode: BUILD_MODE,
@@ -946,6 +977,9 @@ rl.on('line', async (line) => {
     if (req.cmd === 'set_pool_config') {
       if (req.pool_mode != null) activePoolMode = normalizePoolMode(req.pool_mode);
       if (req.sparring_max != null) activeSparringMax = Math.max(1, Math.min(6, Math.floor(Number(req.sparring_max) || 2)));
+      if (req.focus_ids !== undefined) activeFocusIndices = parseFocusIndices(req.focus_ids);
+      if (req.focus_rate != null) activeFocusRate = Math.max(0, Math.min(1, Number(req.focus_rate) || 0));
+      if (req.focus_max != null) activeFocusMax = Math.max(1, Math.min(6, Math.floor(Number(req.focus_max) || 2)));
       if (req.sparring_rate != null) {
         const r = Math.max(0, Math.min(1, Number(req.sparring_rate) || 0));
         envSparringRates.fill(r);
@@ -968,6 +1002,9 @@ rl.on('line', async (line) => {
         pool_mode: activePoolMode,
         sparring_max: activeSparringMax,
         env_sparring_rates: Array.from(envSparringRates),
+        focus_ids: activeFocusIndices.map(i => roster[i].id),
+        focus_rate: activeFocusRate,
+        focus_max: activeFocusMax,
       });
       return;
     }

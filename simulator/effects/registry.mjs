@@ -1985,9 +1985,26 @@ export function attackMoveBlockedByAura(fighter, move, log, foe = null) {
   return false;
 }
 
-/** 效果 128：{0}回合内将受到的攻击伤害转化为自身体力。 */
+/** 效果 128/1043/1314/1343：{0}回合/次内将受到的攻击伤害转化为自身体力。 */
 export function convertAttackDamageActive(fighter) {
   return (fighter?.effects || []).some(effect => activeTurn(effect) && effect.spec?.op === 'convertAttackDamage');
+}
+
+/** 消耗一次次数型伤转体（如 1343 御·幻羽神涤 / 1314）；若有回合型伤转体（128/1043）则优先保留次数。 */
+export function consumeConvertAttackDamage(fighter) {
+  const list = fighter?.effects;
+  if (!Array.isArray(list) || !list.length) return false;
+  const active = list.filter(effect => activeTurn(effect) && effect.spec?.op === 'convertAttackDamage');
+  if (!active.length) return false;
+  // Prefer non-hit-limited (turn-based 128/1043) if present; otherwise consume 1 hit from the first hits-based effect.
+  if (active.some(effect => effect.hits == null)) return true;
+  const charged = active.find(effect => effect.hits > 0);
+  if (!charged) return false;
+  charged.hits -= 1;
+  if (charged.hits <= 0) {
+    fighter.effects = list.filter(e => e !== charged);
+  }
+  return true;
 }
 
 /**

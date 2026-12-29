@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadData, defaultDataRoot } from '../../data.mjs';
-import { createBattle, stepBattle, canUseMoveSlot } from '../../engine.mjs';
+import { createBattle, stepBattle, canUseMoveSlot, replayObservedTurn } from '../../engine.mjs';
 import { applyStatus, STATUS_DEFS } from '../../statuses.mjs';
 import {
   RULE_CHANNELS,
@@ -31,6 +31,7 @@ import {
   dihuangTaoBenchTarget,
   triggerTaoBenchLianzhu,
   applyStarEmperorBlessings,
+  reconcileDihuangRoleStats,
 } from '../../spirits/4950-dihuangzhirong.mjs';
 
 registerSpiritPlugin(dihuangzhirong4950, { replace: true });
@@ -445,4 +446,86 @@ test('4950 SE#2583 / #2584 / #2585 / #2586 / #2588 / #2589 / #1343 / #1616 & str
   void applyStarEmperorBlessings;
   void dihuangTaoBenchTarget;
   void triggerTaoBenchLianzhu;
+});
+
+test('4950 observed-replay: catches 0-red-damage pink/fixed lethal revive, skips convertAttackDamage, and reconciles 38567 role=0', () => {
+  // 1) Non-lead 4950 (starts role=1 帝皇之御, +100 spd) killed by 0-red-damage crit-blocked hit + pink/fixed dmg (377 -> 985)
+  const b1 = createBattle({
+    teams: [
+      [mkDummy(), mkDihuang({ stats: { hp: 985, atk: 512, def: 400, spAtk: 228, spDef: 400, spd: 570 } })],
+      [mkDihuang({ stats: { hp: 1005, atk: 512, def: 400, spAtk: 228, spDef: 400, spd: 570 } })],
+    ],
+    seed: 901,
+    mode: 'experimental',
+    challenger: 0,
+  }, data);
+  const dh = b1.teams[0][1];
+  b1.active[0] = 1;
+  b1.fighters[0] = dh;
+  assert.equal(dihuangRole(dh), 1, 'non-lead 4950 starts as role=1 (帝皇之御)');
+  const atkBefore = dh.stats.atk;
+  const spdBefore = dh.stats.spd;
+  dh.hp = 377;
+
+  replayObservedTurn(b1, {
+    round: 18,
+    skills: [{ side: 1, moveId: 38566, damage: 0, crit: true, targetHpAfter: 985 }],
+  }, data);
+  assert.equal(dh.traitState['dihuang:subDead']?.a, 1, '0-red-dmg pink/fixed lethal jump 377->985 must trigger subDead=1');
+  assert.equal(dihuangRole(dh), 0, 'revive must flip role 1 -> 0 (帝皇之钺)');
+  assert.equal(dh.stats.atk, atkBefore + 100, 'revive must shift +100 bonus to atk');
+  assert.equal(dh.stats.spd, spdBefore - 100, 'revive must remove +100 bonus from spd');
+
+  // 2) Negative test: SE#1343 convertAttackDamage healing 377->985 on 0-red-dmg hit must NOT false-positive revive
+  const b2 = createBattle({
+    teams: [
+      [mkDummy(), mkDihuang({ stats: { hp: 985, atk: 512, def: 400, spAtk: 228, spDef: 400, spd: 570 } })],
+      [mkDihuang({ stats: { hp: 1005, atk: 512, def: 400, spAtk: 228, spDef: 400, spd: 570 } })],
+    ],
+    seed: 902,
+    mode: 'experimental',
+    challenger: 0,
+  }, data);
+  const dh2 = b2.teams[0][1];
+  b2.active[0] = 1;
+  b2.fighters[0] = dh2;
+  dh2.hp = 377;
+  dh2.effects.push({ id: 1343, kind: 'turn', turns: null, hits: 1, spec: { op: 'convertAttackDamage' } });
+  replayObservedTurn(b2, {
+    round: 18,
+    skills: [{ side: 1, moveId: 38566, damage: 0, crit: false, targetHpAfter: 985 }],
+  }, data);
+  assert.notEqual(dh2.traitState['dihuang:subDead']?.a, 1, 'SE#1343 convertAttackDamage must not trigger false revive');
+  assert.equal(dihuangRole(dh2), 1, 'role remains 1 when healed by SE#1343');
+
+  // 3) Hard-evidence self-healing: 38567 dealing >0 red damage proves role=0 (SE#2589) even if role was stale=1
+  const b3 = createBattle({
+    teams: [
+      [mkDummy(), mkDihuang({ stats: { hp: 985, atk: 512, def: 400, spAtk: 228, spDef: 400, spd: 570 } })],
+      [mkDummy()],
+    ],
+    seed: 903,
+    mode: 'experimental',
+    challenger: 0,
+  }, data);
+  const dh3 = b3.teams[0][1];
+  b3.active[0] = 1;
+  b3.fighters[0] = dh3;
+  const atk3 = dh3.stats.atk;
+  const spd3 = dh3.stats.spd;
+  assert.equal(dihuangRole(dh3), 1);
+  replayObservedTurn(b3, {
+    round: 43,
+    skills: [{ side: 0, moveId: 38567, damage: 738, targetHpAfter: 262 }],
+  }, data);
+  assert.equal(dihuangRole(dh3), 0, '38567 dealing >0 damage must self-heal role to 0');
+  assert.equal(dh3.stats.atk, atk3 + 100);
+  assert.equal(dh3.stats.spd, spd3 - 100);
+
+  // 4) reconcileDihuangRoleStats aligns +100 atk/spd after hydration overwrites traitState
+  const prevRec = { k: 'counter', a: 1, p: 100, l: 0, b: 0, e: 0, n: 1 };
+  const fakeSim = { monsterId: 4950, stats: { atk: 512, spd: 670 }, traitState: { 'dihuang:role': { k: 'counter', a: 1, p: 100, l: 0, b: 0, e: 0, n: 0 } } };
+  assert.equal(reconcileDihuangRoleStats(fakeSim, prevRec), true);
+  assert.equal(fakeSim.stats.atk, 612);
+  assert.equal(fakeSim.stats.spd, 570);
 });

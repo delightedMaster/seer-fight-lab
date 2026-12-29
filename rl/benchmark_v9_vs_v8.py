@@ -53,7 +53,8 @@ def run_pure_nn_group(
     games: int,
     rule_mode: str,
     pool_mode: str,
-    build_mode: str,
+    pool_file: str | None = None,
+    build_mode: str = "resist_only",
     seed: int,
     workers: int,
     envs_per_worker: int,
@@ -72,6 +73,7 @@ def run_pure_nn_group(
         obs_style_0=obs_style_a,
         obs_style_1=obs_style_b,
         pool_mode=pool_mode,
+        pool_file=(str(Path(pool_file).resolve()) if pool_file else None),
         sparring_rate=0.0,
         binary=True,
     )
@@ -153,7 +155,8 @@ def run_mcts_group(
     games: int,
     rule_mode: str,
     pool_mode: str,
-    build_mode: str,
+    pool_file: str | None = None,
+    build_mode: str = "resist_only",
     preset_a: str,
     preset_b: str,
     prior_temp_a: float | None,
@@ -191,6 +194,7 @@ def run_mcts_group(
         obs_style_0=obs_style_a,
         obs_style_1=obs_style_b,
         pool_mode=pool_mode,
+        pool_file=(str(Path(pool_file).resolve()) if pool_file else None),
         sparring_rate=0.0,
         binary=True,
     )
@@ -309,16 +313,26 @@ def run_mcts_group(
     }
 
 
+DEFAULT_V9_BENCH = RL_DIR / "checkpoints_v9_zero" / "sports" / "v9_zero_allcore_ext_15p9m_6v6.pt"
+DEFAULT_V9_BENCH_LABEL = "V9-AllCore-15p9m"
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Two-group mirrored 6v6 arena: Pure NN + MCTS (mixed obs_style safe)")
     p.add_argument("--ckpt-a", type=str, required=True, help="Challenger checkpoint (e.g. V9-Zero)")
-    p.add_argument("--ckpt-b", type=str, required=True, help="Defender checkpoint (e.g. V8 Sports Champion)")
+    p.add_argument(
+        "--ckpt-b",
+        type=str,
+        default=str(DEFAULT_V9_BENCH),
+        help=f"Defender benchmark checkpoint (default: {DEFAULT_V9_BENCH.name})",
+    )
     p.add_argument("--label-a", type=str, default="V9-Zero")
-    p.add_argument("--label-b", type=str, default="V8-Champion")
+    p.add_argument("--label-b", type=str, default="", help="Defender label (auto-inferred from --ckpt-b when empty)")
     p.add_argument("--obs-style-a", type=str, default="", choices=["", "pure", "legacy"])
     p.add_argument("--obs-style-b", type=str, default="", choices=["", "pure", "legacy"])
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
     p.add_argument("--pool-mode", type=str, default="core", choices=["core", "all"])
+    p.add_argument("--pool-file", type=str, default="", help="Optional pool JSON (e.g. simulator/sports-all-core-pool.json)")
     p.add_argument("--build-mode", type=str, default="fixed", choices=["fixed", "resist_only", "random"])
     p.add_argument("--nn-games", type=int, default=200)
     p.add_argument("--mcts-games", type=int, default=64)
@@ -341,6 +355,8 @@ def main() -> None:
 
     ckpt_a = Path(args.ckpt_a)
     ckpt_b = Path(args.ckpt_b)
+    if not args.label_b:
+        args.label_b = DEFAULT_V9_BENCH_LABEL if ckpt_b.resolve() == DEFAULT_V9_BENCH.resolve() else ckpt_b.stem
     obs_a = args.obs_style_a or detect_obs_style(ckpt_a)
     obs_b = args.obs_style_b or detect_obs_style(ckpt_b)
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
@@ -373,7 +389,7 @@ def main() -> None:
             obs_style_a=obs_a, obs_style_b=obs_b,
             label_a=args.label_a, label_b=args.label_b,
             games=args.nn_games, rule_mode=args.rule_mode,
-            pool_mode=args.pool_mode, build_mode=args.build_mode,
+            pool_mode=args.pool_mode, pool_file=(args.pool_file or None), build_mode=args.build_mode,
             seed=args.seed, workers=args.nn_workers, envs_per_worker=args.nn_envs_per_worker,
             device=device, use_bf16=use_bf16,
         )
@@ -383,7 +399,7 @@ def main() -> None:
             obs_style_a=obs_a, obs_style_b=obs_b,
             label_a=args.label_a, label_b=args.label_b,
             games=args.mcts_games, rule_mode=args.rule_mode,
-            pool_mode=args.pool_mode, build_mode=args.build_mode,
+            pool_mode=args.pool_mode, pool_file=(args.pool_file or None), build_mode=args.build_mode,
             preset_a=args.preset_a, preset_b=args.preset_b,
             prior_temp_a=(args.prior_temp_a if args.prior_temp_a > 0 else None),
             prior_temp_b=(args.prior_temp_b if args.prior_temp_b > 0 else None),

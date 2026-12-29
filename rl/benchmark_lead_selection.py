@@ -164,7 +164,7 @@ def play_batched_6v6(
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Counterfactual 6v6 Lead-Swap A/B Benchmark")
-    p.add_argument("--ckpt", default=str(RL_DIR / "checkpoints_v8" / "r1_sports" / "v8_r1_sports_bc_tuned_6v6.pt"))
+    p.add_argument("--ckpt", default=str(RL_DIR / "checkpoints_v9_zero" / "sports" / "v9_zero_allcore_ext_15p9m_6v6.pt"))
     p.add_argument("--matrix", default=str(RL_DIR / "checkpoints_v6_67p" / "sports" / "matchup_67p_sports.json"))
     p.add_argument("--build-profile", default=str(RL_DIR / "checkpoints_v6_67p" / "sports" / "build_profile_sports.json"))
     p.add_argument("--real-teams", default=str(RL_DIR / "checkpoints_v8" / "r2_sports" / "real_data_merged" / "real_teams_sports.json"))
@@ -176,13 +176,16 @@ def main() -> None:
     p.add_argument("--battle-temp", type=float, default=0.35)
     p.add_argument("--seeds-per-pair", type=int, default=2)
     p.add_argument("--seed", type=int, default=20261226)
-    p.add_argument("--out", default=str(RL_DIR / "checkpoints_v8" / "lead_ab_benchmark.json"))
+    p.add_argument("--out", default=str(RL_DIR / "checkpoints_v9_zero" / "lead_ab_benchmark.json"))
     args = p.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_bf16 = bool(device.type == "cuda" and getattr(torch.cuda, "is_bf16_supported", lambda: False)())
     model, _meta = load_checkpoint(Path(args.ckpt), device)
     model.eval()
+    obs_style = str((_meta or {}).get("obs_style") or "legacy").strip().lower()
+    if obs_style not in ("pure", "legacy"):
+        obs_style = "legacy"
 
     # Load legacy 1v1 matchup matrix
     mat_raw = json.loads(Path(args.matrix).read_text(encoding="utf-8"))
@@ -201,6 +204,8 @@ def main() -> None:
         build_mode="resist_only",
         build_profile=args.build_profile,
         obs_mode="live",
+        obs_style=obs_style,
+        pool_mode="all",
         binary=True,
     )
     sim_roster = env.roster

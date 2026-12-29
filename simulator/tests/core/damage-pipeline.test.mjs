@@ -397,6 +397,31 @@ test('时点一览 §5.1: soul unconditional flatIncoming runs after REDUCE_PCT,
   assert.equal(pipeSuppressed.convertedToHeal, 0);
   assert.equal(pipeSuppressed.amount, 40, 'damageSuppress disables convertAttackDamage so shield absorbs 80 and 40 lands');
   assert.equal(targetConv.shield, 0);
+
+  // 4) 次数型伤转体 (如 1343 御·幻羽神涤 hits:1) 触发后必须消耗次数，第二次受击不再转体
+  const targetHitConv = {
+    name: 'T', hp: 500, maxHp: 1000, shield: 0, barrier: 0, traits: [],
+    effects: [{id: 1343, kind: 'turn', turns: null, hits: 1, spec: {op: 'convertAttackDamage'}}],
+  };
+  const pipeHit1 = runAttackDamagePipeline({
+    baseAmount: 150, self: selfPlain, target: targetHitConv, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeHit1.convertedToHeal, 150);
+  assert.equal(pipeHit1.amount, 0);
+  assert.equal(targetHitConv.effects.length, 0, 'hits=1 convertAttackDamage must be removed after 1 hit');
+  const pipeHit2 = runAttackDamagePipeline({
+    baseAmount: 150, self: selfPlain, target: targetHitConv, move, effects: [],
+    data: {types: TYPES}, state: {}, turn: 0, side: 0, order: [0, 1],
+    random: () => 0.5, log: () => {}, strike: {},
+    effectContext: () => ({incoming: 0, incomingMul: 1}),
+    emit, applySkillHook, applyBlockGuards, applyShieldGuards, damage: () => 0,
+  });
+  assert.equal(pipeHit2.convertedToHeal, 0, 'second attack must not convert to heal once hits=1 is spent');
+  assert.equal(pipeHit2.amount, 150);
 });
 
 test('时点一览 §5.1 早期管线: 衰弱 → 坚硬 → 犀牛(GUARD_DETECT) → 强袭/精神 → 通用增伤(AMP) → 额外增伤(AMP_EXTRA) 与减伤入算', () => {

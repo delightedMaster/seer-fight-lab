@@ -17,6 +17,10 @@ import {
   startLead1PlySession,
   stepLead1PlySession,
   cancelLead1PlySession,
+  evalPickTeamsTurn0,
+  startLeadMctsSession,
+  stepLeadMctsSession,
+  cancelLeadMctsSession,
 } from './lead_eval.mjs';
 import {
   GLOBAL_DIM,
@@ -82,6 +86,7 @@ function handleStdioCommand(req, state) {
     const res = translateBattleReplay(req.battle, ctx, {
       side: req.side || 'player',
       obsMode: req.obs_mode || 'live',
+      obsStyle: req.obs_style || 'legacy',
     });
     return {resp: {ok: true, ...res}};
   }
@@ -92,6 +97,7 @@ function handleStdioCommand(req, state) {
     const res = translateLiveSnapshot(req.battle, ctx, {
       side: req.side || 'player',
       obsMode: req.obs_mode || 'live',
+      obsStyle: req.obs_style || 'legacy',
     });
     return {resp: {ok: true, ...res}};
   }
@@ -102,6 +108,7 @@ function handleStdioCommand(req, state) {
       battle: req.battle || null,
       side: req.side || 'player',
       obsMode: req.obs_mode || 'live',
+      obsStyle: req.obs_style || 'legacy',
     });
     if (!live || live.phase === 'over' || live.phase === 'ready') {
       return {
@@ -174,6 +181,18 @@ function handleStdioCommand(req, state) {
   }
   if (req.cmd === 'lead_1ply_cancel') {
     return cancelLead1PlySession(state.defaultCtx, req);
+  }
+  if (req.cmd === 'pick_eval_turn0') {
+    return evalPickTeamsTurn0(state.defaultCtx, req);
+  }
+  if (req.cmd === 'lead_mcts_start') {
+    return startLeadMctsSession(state.defaultCtx, req);
+  }
+  if (req.cmd === 'lead_mcts_step') {
+    return stepLeadMctsSession(state.defaultCtx, req);
+  }
+  if (req.cmd === 'lead_mcts_cancel') {
+    return cancelLeadMctsSession(state.defaultCtx, req);
   }
   return {resp: {ok: false, error: `unknown cmd: ${req.cmd}`}};
 }

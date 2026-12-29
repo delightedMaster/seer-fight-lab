@@ -43,6 +43,19 @@ class LeadSelectionResult:
     elapsed_ms: float
     oov_cells: int = 0
     turn0_matrix: np.ndarray | None = None
+    mcts_refined_pairs: int = 0
+
+
+@dataclass
+class PickVerifyResult:
+    payoff_matrix: np.ndarray        # (Na, Nb) battle-model verified win prob in [0, 1]
+    nash_win_prob: float
+    pi_a: np.ndarray                 # (Na,) our Nash mix over candidate teams A
+    pi_b: np.ndarray                 # (Nb,) opp Nash mix over candidate teams B
+    best_idx_a: int
+    best_idx_b: int
+    elapsed_ms: float
+    oov_cells: int = 0
 
     def sample_nash_position(self, rng: np.random.Generator | None = None) -> int:
         p = np.asarray(self.pi_a, dtype=np.float64)
@@ -149,6 +162,11 @@ class BattleModelLeadEvaluator:
         num_worlds: int = 2,
         top_k: int = 3,
         max_batch_size: int = 512,
+        mcts_refine_k: int = 3,
+        mcts_sims: int = 96,
+        mcts_depth: int = 4,
+        mcts_world_pairs: int = 1,
+        mcts_budget_ms: float = 5500.0,
     ):
         if engine is None and ckpt_path is None:
             raise ValueError("BattleModelLeadEvaluator requires either `engine` or `ckpt_path`")
@@ -159,6 +177,11 @@ class BattleModelLeadEvaluator:
         self.num_worlds = max(1, int(num_worlds))
         self.top_k = max(1, min(6, int(top_k)))
         self.max_batch_size = max(32, int(max_batch_size))
+        self.mcts_refine_k = max(2, min(6, int(mcts_refine_k)))
+        self.mcts_sims = max(16, min(512, int(mcts_sims)))
+        self.mcts_depth = max(2, min(6, int(mcts_depth)))
+        self.mcts_world_pairs = max(1, min(3, int(mcts_world_pairs)))
+        self.mcts_budget_ms = max(500.0, float(mcts_budget_ms))
 
         if engine is None:
             req = str(device or "auto").strip().lower()
@@ -191,11 +214,13 @@ class BattleModelLeadEvaluator:
     def __exit__(self, *_: Any) -> None:
         self.close()
 
-    def _get_runtime(self, rule_mode: str) -> tuple[Any, CaptureTranslator, torch.device, bool]:
+    def _get_runtime(self, rule_mode: str) -> tuple[Any, CaptureTranslator, torch.device, bool, str]:
         if self._engine is not None:
             self._engine.set_rule_mode(rule_mode)
-            return self._engine.model, self._engine.translator, self._engine.device, self._engine.use_bf16
-        return self._model, self._translator, self._device, self._use_bf16
+            obs_style = str((getattr(self._engine, "meta", None) or {}).get("obs_style") or "legacy")
+            return self._engine.model, self._engine.translator, self._engine.device, self._engine.use_bf16, obs_style
+        obs_style = str((self._meta or {}).get("obs_style") or "legacy")
+        return self._model, self._translator, self._device, self._use_bf16, obs_style
 
     def evaluate_lead_matrix(
         self,
@@ -211,6 +236,11 @@ class BattleModelLeadEvaluator:
         seed: int = 20261226,
         build_profile_path: str | None = None,
         nash_iters: int = 200,
+        mcts_refine_k: int | None = None,
+        mcts_sims: int | None = None,
+        mcts_depth: int | None = None,
+        mcts_world_pairs: int | None = None,
+        mcts_budget_ms: float | None = None,
     ) -> LeadSelectionResult:
         """Compute exact Ka x Kb Lead payoff matrix and pure Zero-Sum Nash equilibrium."""
         t0 = time.perf_counter()
@@ -226,12 +256,12 @@ class BattleModelLeadEvaluator:
         if lock is not None:
             lock.acquire()
         try:
-            model, translator, device, use_bf16 = self._get_runtime(rule_mode)
+            model, translator, device, use_bf16, obs_style = self._get_runtime(rule_mode)
 
             if eff_mode == "turn0":
                 r0 = translator.lead_eval_turn0(
                     a_ids, b_ids,
-                    rule_mode=rule_mode, obs_mode=eff_obs,
+                    rule_mode=rule_mode, obs_mode=eff_obs, obs_style=obs_style,
                     num_worlds=eff_w, seed=seed,
                     build_profile_path=build_profile_path,
                 )
@@ -257,10 +287,10 @@ class BattleModelLeadEvaluator:
                     nash_iters=nash_iters,
                 )
 
-            # 1-Ply Turn-1 Simultaneous Nash Lookahead
+            # 1-Ply Turn-1 Simultaneous Nash Lookahead (also Stage 1 for `1ply_mcts`)
             r1 = translator.lead_1ply_start(
                 a_ids, b_ids,
-                rule_mode=rule_mode, obs_mode=eff_obs,
+                rule_mode=rule_mode, obs_mode=eff_obs, obs_style=obs_style,
                 num_worlds=eff_w, seed=seed,
                 build_profile_path=build_profile_path,
             )
@@ -323,14 +353,181 @@ class BattleModelLeadEvaluator:
                 fallback_matrix,
                 is_1ply=True,
             )
+
+            refined_pairs = 0
+            method_name = f"battle_1ply_{eff_obs}_nash"
+            if eff_mode in ("1ply_mcts", "mcts", "mcts_refine"):
+                # Stage 2: refine Top-K x Top-K Nash candidates with lockstep Light-MCTS
+                coarse = solve_lead_nash(L, method="coarse_1ply", nash_iters=nash_iters)
+                rk_a = min(ka, max(2, int(mcts_refine_k if mcts_refine_k is not None else self.mcts_refine_k)))
+                rk_b = min(kb, max(2, int(mcts_refine_k if mcts_refine_k is not None else self.mcts_refine_k)))
+                top_a_pos = list(coarse.ranked_positions[:rk_a])
+                # Rank opponent leads symmetrically by (pi_b, -E[L | pi_a, j])
+                ev_b_loss = coarse.pi_a @ L
+                top_b_pos = sorted(
+                    range(kb),
+                    key=lambda j: (round(float(coarse.pi_b[j]), 4), float(-ev_b_loss[j])),
+                    reverse=True,
+                )[:rk_b]
+
+                # Only refine in-vocab & sim-ready cells (leave OOV fallback cells untouched)
+                in_va = r1["in_vocab_a"]
+                in_vb = r1["in_vocab_b"]
+                sim_a = r1["sim_ready_a"]
+                sim_b = r1["sim_ready_b"]
+                refine_pairs = [
+                    (i, j)
+                    for i in top_a_pos
+                    for j in top_b_pos
+                    if (bool(in_va[i]) and bool(in_vb[j])) or (bool(sim_a[i]) and bool(sim_b[j]))
+                ]
+                if refine_pairs:
+                    step_res = translator.lead_mcts_start(
+                        a_ids, b_ids, refine_pairs,
+                        rule_mode=rule_mode,
+                        obs_mode=eff_obs,
+                        obs_style=obs_style,
+                        world_pairs=int(mcts_world_pairs if mcts_world_pairs is not None else self.mcts_world_pairs),
+                        simulations=int(mcts_sims if mcts_sims is not None else self.mcts_sims),
+                        max_depth=int(mcts_depth if mcts_depth is not None else self.mcts_depth),
+                        time_budget_ms=float(mcts_budget_ms if mcts_budget_ms is not None else self.mcts_budget_ms),
+                        seed=seed,
+                        build_profile_path=build_profile_path,
+                    )
+                    msid = step_res.get("session_id")
+                    try:
+                        while not step_res.get("done"):
+                            probs_w, vals_w = evaluate_obs_with_model(
+                                model, step_res["obs"], device,
+                                max_batch_size=self.max_batch_size, use_bf16=use_bf16,
+                            )
+                            step_res = translator.lead_mcts_step(int(msid), probs_w, vals_w)
+                    except Exception:
+                        if msid is not None:
+                            try:
+                                translator.lead_mcts_cancel(int(msid))
+                            except Exception:
+                                pass
+                        raise
+
+                    p_vals = step_res.get("pair_values") or []
+                    L_ref = L.copy()
+                    for (i, j), v_mcts in zip(refine_pairs, p_vals):
+                        v_clamped = float(np.clip(float(v_mcts), 0.001, 0.999))
+                        if bool(in_va[i]) and bool(in_vb[j]):
+                            L_ref[i, j] = v_clamped
+                        elif fallback_matrix is not None:
+                            L_ref[i, j] = 0.50 * v_clamped + 0.50 * float(fallback_matrix[i, j])
+                        else:
+                            L_ref[i, j] = v_clamped
+                    L = L_ref
+                    refined_pairs = len(refine_pairs)
+                    method_name = f"battle_1ply_mcts_{eff_obs}_nash"
+
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return solve_lead_nash(
+            res = solve_lead_nash(
                 L,
-                method=f"battle_1ply_{eff_obs}_nash",
+                method=method_name,
                 elapsed_ms=elapsed_ms,
                 oov_cells=oov_cells,
                 turn0_matrix=L0,
                 nash_iters=nash_iters,
+            )
+            res.mcts_refined_pairs = refined_pairs
+            return res
+        finally:
+            if lock is not None:
+                lock.release()
+
+    def evaluate_pick_teams(
+        self,
+        teams_a: Sequence[Sequence[int]],
+        teams_b: Sequence[Sequence[int]],
+        *,
+        rule_mode: str = "sports",
+        obs_mode: str | None = None,
+        num_worlds: int | None = None,
+        fallback_matrix: np.ndarray | None = None,
+        blend_with_fallback: float = 0.0,
+        seed: int = 20261226,
+        build_profile_path: str | None = None,
+        nash_iters: int = 160,
+    ) -> PickVerifyResult:
+        """Verify candidate Pick-6 teams (Na x Nb) via batched Battle-Model Turn-0 Lead-Nash.
+
+        Defaults to `obs_mode='full'` because in `live` FOW at Turn 0 the opponent's 5 bench
+        monsters are hidden, whereas Pick-6 verification compares explicit 6v6 candidate teams.
+        """
+        t0 = time.perf_counter()
+        eff_obs = "live" if str(obs_mode or "full").strip().lower() == "live" else "full"
+        eff_w = max(1, min(4, int(num_worlds if num_worlds is not None else self.num_worlds)))
+        ta_list = [[int(x) for x in t] for t in teams_a]
+        tb_list = [[int(x) for x in t] for t in teams_b]
+        na, nb = len(ta_list), len(tb_list)
+
+        lock = self._engine._lock if self._engine is not None else None
+        if lock is not None:
+            lock.acquire()
+        try:
+            model, translator, device, use_bf16, obs_style = self._get_runtime(rule_mode)
+            r0 = translator.pick_eval_turn0(
+                ta_list, tb_list,
+                rule_mode=rule_mode,
+                obs_mode=eff_obs,
+                obs_style=obs_style,
+                num_worlds=eff_w,
+                seed=seed,
+                build_profile_path=build_profile_path,
+            )
+            _, vals0 = evaluate_obs_with_model(
+                model, r0["obs"], device,
+                max_batch_size=self.max_batch_size, use_bf16=use_bf16,
+            )
+            lv = np.asarray(vals0, dtype=np.float64).reshape(-1, 2)
+            pair_wp = np.clip(0.5 * (1.0 + 0.5 * (lv[:, 0] - lv[:, 1])), 0.001, 0.999)
+
+            P = np.full((na, nb), 0.5, dtype=np.float64)
+            in_va = r0.get("in_vocab_a") or [True] * na
+            in_vb = r0.get("in_vocab_b") or [True] * nb
+            oov_cells = 0
+            fb = np.asarray(fallback_matrix, dtype=np.float64) if fallback_matrix is not None else None
+
+            for pm in r0["pair_meta"]:
+                ia, ib = int(pm["ia"]), int(pm["ib"])
+                la, lb = int(pm["la"]), int(pm["lb"])
+                off = int(pm["offset"])
+                cnt = eff_w * la * lb
+                L_mat = pair_wp[off : off + cnt].reshape(eff_w, la, lb).mean(axis=0)
+                v_lead_nash, _, _ = _solve_zero_sum_nash(L_mat, iters=60)
+                both_vocab = bool(in_va[ia]) and bool(in_vb[ib])
+                if not both_vocab:
+                    oov_cells += 1
+                    if fb is not None and fb.shape == (na, nb):
+                        P[ia, ib] = 0.5 * float(v_lead_nash) + 0.5 * float(fb[ia, ib])
+                    else:
+                        P[ia, ib] = float(v_lead_nash)
+                else:
+                    if fb is not None and fb.shape == (na, nb) and blend_with_fallback > 0.0:
+                        w_fb = float(np.clip(blend_with_fallback, 0.0, 1.0))
+                        P[ia, ib] = (1.0 - w_fb) * float(v_lead_nash) + w_fb * float(fb[ia, ib])
+                    else:
+                        P[ia, ib] = float(v_lead_nash)
+
+            v_nash, pi_a, pi_b = _solve_zero_sum_nash(P, iters=nash_iters)
+            ev_a = P @ pi_b
+            ev_b_loss = pi_a @ P
+            best_a = int(max(range(na), key=lambda i: (round(float(pi_a[i]), 4), float(ev_a[i]))))
+            best_b = int(max(range(nb), key=lambda j: (round(float(pi_b[j]), 4), float(-ev_b_loss[j]))))
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return PickVerifyResult(
+                payoff_matrix=P,
+                nash_win_prob=float(v_nash),
+                pi_a=pi_a,
+                pi_b=pi_b,
+                best_idx_a=best_a,
+                best_idx_b=best_b,
+                elapsed_ms=elapsed_ms,
+                oov_cells=oov_cells,
             )
         finally:
             if lock is not None:

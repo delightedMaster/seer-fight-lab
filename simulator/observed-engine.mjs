@@ -23,9 +23,12 @@ import {
   effectsHaveHook,
   statusMoveBlockedByAura,
   attackMoveBlockedByAura,
+  consumeConvertAttackDamage,
   clearPendingEffects,
   resolvePendingUnbeatenSkillEffects,
 } from './effects/registry.mjs';
+import { collectIncomingDefenseSpecs, consumeIncomingDefenseCharges } from './effects/conditional-defense.mjs';
+import { consumeIncomingHalfHit } from './effects/spec-op-handlers.mjs';
 import { resolveObservedZeroDamageBlock } from './damage-pipeline.mjs';
 import { emit, traitBlocks, traitCritImmunity } from './traits/index.mjs';
 import { RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleSum, runRuleHooks } from './kernel/rule-center.mjs';
@@ -553,6 +556,18 @@ export function createObservedEngine(deps) {
       const foeTurnIndex = movedFirst ? 1 : 0;
       const foeMovedFirst = !movedFirst;
       const moveSlot = (self.moves || []).find(sl => Number(sl.id) === Number(move.ID)) ?? null;
+      // Consume one-shot move-conversion states (e.g. 4911 aiou:duelConvertFifth, 4808 mxCharmed)
+      // identically to engine.mjs:3325; server packet `act.moveId` is already the final converted move.
+      queryRuleFirst(RULE_CHANNELS.CONVERT_SELECTED_MOVE, {
+        fighter: self,
+        foe: target,
+        move,
+        slot: moveSlot,
+        data,
+        canUseMoveSlot: () => true,
+        getMoveById,
+        log: noopLog,
+      });
       const ppBefore = moveSlot?.pp;
       const wuweiActiveObs = queryRuleAny(RULE_CHANNELS.FORCES_ZERO_PP_EXEC, { fighter: self, slot: moveSlot, state });
       const wuweiForceExecObs = wuweiActiveObs && (moveSlot?.pp ?? 1) === 0;
@@ -739,7 +754,7 @@ export function createObservedEngine(deps) {
         }
       }
 
-      // Consume hits-based incoming attack damage reduction auras (e.g. 1434 天造草昧 下1次减伤50%) when hit by an attack
+      // Consume hits-based incoming attack damage reduction / half-hit / convertAttackDamage auras when hit by an attack
       if ((cat === 1 || cat === 2) && Array.isArray(target.effects)) {
         const keep = [];
         for (const e of target.effects) {
@@ -751,6 +766,29 @@ export function createObservedEngine(deps) {
           }
         }
         target.effects = keep;
+        const obsDefenseSpecs = collectIncomingDefenseSpecs(target, 'attack', move);
+        if (obsDefenseSpecs.length) consumeIncomingDefenseCharges(target, obsDefenseSpecs);
+        consumeIncomingHalfHit(target, noopLog, null, false);
+        // Consume hits-based convertAttackDamage (e.g. 1343 御·幻羽神涤 / 1314) when an attack lands
+        if (!atkBlockedByAura) {
+          consumeConvertAttackDamage(target);
+        }
+        // Consume hits-based 2006 吸盔 on observed zero-damage block
+        if (dealt === 0 && !atkBlockedByAura) {
+          const fx2006 = (target.effects || []).find(e => !e.delay && e.id === 2006 && e.spec?.op === 'attackImmune' && e.hits != null && e.hits > 0);
+          if (fx2006) {
+            fx2006.hits -= 1;
+            if (fx2006.hits <= 0) target.effects = target.effects.filter(e => e !== fx2006);
+          }
+        }
+      }
+      // If real attack damage (>0) pierced through without ignoring attack immunity, Puni's 虚无 cannot still be armed.
+      if ((cat === 1 || cat === 2) && dealt > 0 && target.traitState?.puniXuwu > 0) {
+        const ignoreAtkImmObs = effects.some(e => e.id === 699)
+          || (self.effects || []).some(e => !e.delay && e.spec?.op === 'ignoreAttackImmune');
+        if (!ignoreAtkImmObs) {
+          target.traitState.puniXuwu = 0;
+        }
       }
 
       // Consume hit-effect suppression auras (2145 / 738 blockAttack / 4421 龙胆 / 4004 格劳瑞辉荣不泯)
@@ -840,7 +878,7 @@ export function createObservedEngine(deps) {
       });
       if (!hitEffectsDisabled && (cat === 1 || cat === 2)) {
         runRuleHooks(RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE, {
-          state, self, target, move, strike: null, log: noopLog, observed: true,
+          state, self, target, move, dealt, strike: null, log: noopLog, observed: true,
         });
       }
       if (self.hp > 0 && target.hp > 0) {
@@ -877,6 +915,8 @@ export function createObservedEngine(deps) {
           );
           resolveObservedZeroDamageBlock(target, self, {
             state,
+            move,
+            channel: 'attack',
             crit: Boolean(act.crit),
             allowCritGuard,
             ignoreAttackImmune,
@@ -1118,6 +1158,30 @@ export function createObservedEngine(deps) {
     runRuleHooks(RULE_CHANNELS.ON_ROUND_LIFECYCLE, { phase: 'postTick', state, fs, endOrder: fs, log: noopLog });
     tickUncertainties(state);
     syncShenhunStatusFlags(state);
+    // Mirror stepBattle round-end decay for 1-turn traitState guards BEFORE unbeatenEnd sets new ones.
+    for (let s = 0; s < 2; s++) {
+      const f = fs[s];
+      if (!f || f.hp <= 0) continue;
+      const ts = f.traitState;
+      if (!ts) continue;
+      const dg = ts['star:dialGuard'];
+      if (dg?.a === 1 && dg.l > 0) {
+        dg.l -= 1;
+        if (dg.l <= 0) dg.a = 0;
+      }
+      const bp = ts['uranus:bloodPact'];
+      if (bp?.n > 0) {
+        bp.b = 0;
+        bp.n -= 1;
+        if (bp.n <= 0) delete ts['uranus:bloodPact'];
+      }
+      const bsh = ts['uranus:bloodShield'];
+      if (bsh?.n > 0 && (f.turnsOnField ?? 1) >= 1) delete ts['uranus:bloodShield'];
+      const watch = ts['longyan:cureWatch'];
+      if (watch?.n === 1 && !f.statuses?.some(st => st.id === watch.a)) {
+        delete ts['longyan:cureWatch'];
+      }
+    }
     resolvePendingNotKoStatDrops(state, fs, fs, makeObsCtx, noopLog);
     runRoundTickTraitHooksPhase({ hook: 'unbeatenEnd', order: fs, fs, state, makeCtx: makeObsCtx });
     for (let s = 0; s < 2; s++) {

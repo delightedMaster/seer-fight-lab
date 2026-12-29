@@ -1271,6 +1271,12 @@ class LiveBPAdvisor:
     bags containing OOV monsters are still evaluated cleanly in <30ms.
     """
 
+    PURE_V9_SPORTS_BP_NET_PATH = (
+        Path(__file__).resolve().parent
+        / "checkpoints_v9_zero"
+        / "bp_net_v9_allcore_17p0m_res_sports_6v6.pt"
+    )
+
     def __init__(
         self,
         matrix_path: str | Path | None = None,
@@ -1282,6 +1288,15 @@ class LiveBPAdvisor:
         lead_mode: str = "1ply",
         lead_worlds: int = 2,
         lead_top_k: int = 3,
+        verify_pick_teams: bool = True,
+        pick_verify_top_a: int = 4,
+        pick_verify_top_b: int = 3,
+        pick_verify_blend: float = 0.0,
+        lead_mcts_refine_k: int = 3,
+        lead_mcts_sims: int = 96,
+        lead_mcts_depth: int = 4,
+        lead_mcts_world_pairs: int = 1,
+        lead_mcts_budget_ms: float = 5500.0,
     ):
         self.rule_mode = "wild" if str(rule_mode).lower() == "wild" else "sports"
         self.prior_blend = float(prior_blend)
@@ -1296,30 +1311,76 @@ class LiveBPAdvisor:
         self._raw_matrix: np.ndarray | None = None
         self._matrix_cache: dict[str, tuple[list[int], list[str], np.ndarray]] = {}
         self._rule_cache: dict[str, tuple[Path | None, dict[int, dict], MatchupModel | None, dict[int, int], int]] = {}
+        self._use_bp_net: bool = bool(use_bp_net)
+        self._explicit_bp_net_path: Path | None = Path(bp_net_path) if bp_net_path else None
+        self._bp_net_cache: dict[str, Any] = {}
+        self._battle_engine: Any = None
         self.bp_net: Any = None
         self.bp_net_path: Path | None = None
         self.lead_evaluator: Any = None
         self._lead_mode = str(lead_mode or "1ply").strip().lower()
         self._lead_worlds = max(1, int(lead_worlds))
         self._lead_top_k = max(1, min(6, int(lead_top_k)))
-        if use_bp_net:
-            try:
-                from bp_net import load_default_bp_net
-
-                self.bp_net = load_default_bp_net(bp_net_path)
-                if self.bp_net is not None:
-                    self.bp_net_path = self.bp_net.ckpt_path
-            except Exception:
-                self.bp_net = None
+        self.verify_pick_teams = bool(verify_pick_teams)
+        self.pick_verify_top_a = max(2, min(5, int(pick_verify_top_a)))
+        self.pick_verify_top_b = max(1, min(5, int(pick_verify_top_b)))
+        self.pick_verify_blend = float(np.clip(pick_verify_blend, 0.0, 1.0))
+        self._lead_mcts_refine_k = max(2, min(6, int(lead_mcts_refine_k)))
+        self._lead_mcts_sims = max(16, min(512, int(lead_mcts_sims)))
+        self._lead_mcts_depth = max(2, min(6, int(lead_mcts_depth)))
+        self._lead_mcts_world_pairs = max(1, min(3, int(lead_mcts_world_pairs)))
+        self._lead_mcts_budget_ms = max(500.0, float(lead_mcts_budget_ms))
         if battle_engine is not None:
             self.attach_battle_engine(battle_engine)
 
         self.set_rule_mode(self.rule_mode)
 
+    def _engine_uses_pure_obs_for_mode(self, mode: str) -> bool:
+        eng = self._battle_engine
+        if eng is None:
+            return False
+        models = getattr(eng, "_models", None)
+        if isinstance(models, dict) and mode in models:
+            try:
+                meta = models[mode][1]
+                if isinstance(meta, dict) and str(meta.get("obs_style") or "").lower() == "pure":
+                    return True
+            except Exception:
+                pass
+        if getattr(eng, "active_rule_mode", None) == mode:
+            if str(getattr(eng, "active_obs_style", "") or "").lower() == "pure":
+                return True
+        return False
+
+    def _refresh_bp_net(self) -> None:
+        if not self._use_bp_net:
+            self.bp_net = None
+            self.bp_net_path = None
+            return
+        target_path: Path | None
+        if self._explicit_bp_net_path is not None:
+            target_path = self._explicit_bp_net_path
+        elif self.rule_mode == "sports" and self._engine_uses_pure_obs_for_mode("sports") and self.PURE_V9_SPORTS_BP_NET_PATH.exists():
+            target_path = self.PURE_V9_SPORTS_BP_NET_PATH
+        else:
+            target_path = None
+        cache_key = str(target_path.resolve()) if target_path is not None else "__default__"
+        if cache_key not in self._bp_net_cache:
+            try:
+                from bp_net import load_default_bp_net
+
+                self._bp_net_cache[cache_key] = load_default_bp_net(target_path)
+            except Exception:
+                self._bp_net_cache[cache_key] = None
+        self.bp_net = self._bp_net_cache[cache_key]
+        self.bp_net_path = self.bp_net.ckpt_path if self.bp_net is not None else None
+
     def attach_battle_engine(self, battle_engine: Any) -> bool:
-        """Attach a live `LiveAdvisorEngine` to power Battle-Model 1-Ply 6x6 Lead Nash selection."""
+        """Attach a live `LiveAdvisorEngine` to power Battle-Model Pick-6 verify & Lead Nash selection."""
+        self._battle_engine = battle_engine
         if battle_engine is None:
             self.lead_evaluator = None
+            self._refresh_bp_net()
             return False
         try:
             from lead_selector import BattleModelLeadEvaluator
@@ -1330,10 +1391,17 @@ class LiveBPAdvisor:
                 obs_mode="live",
                 num_worlds=self._lead_worlds,
                 top_k=self._lead_top_k,
+                mcts_refine_k=self._lead_mcts_refine_k,
+                mcts_sims=self._lead_mcts_sims,
+                mcts_depth=self._lead_mcts_depth,
+                mcts_world_pairs=self._lead_mcts_world_pairs,
+                mcts_budget_ms=self._lead_mcts_budget_ms,
             )
+            self._refresh_bp_net()
             return True
         except Exception:
             self.lead_evaluator = None
+            self._refresh_bp_net()
             return False
 
     def _load_raw_matrix(self, path: Path | None) -> tuple[list[int], list[str], np.ndarray | None]:
@@ -1385,6 +1453,7 @@ class LiveBPAdvisor:
             self._raw_mids, self._raw_mnames, self._raw_matrix = self._load_raw_matrix(self.matrix_path)
         else:
             self._raw_mids, self._raw_mnames, self._raw_matrix = [], [], None
+        self._refresh_bp_net()
         return norm
 
     def _oov_strength_and_bonus(self, pet_id: int) -> tuple[float, float, str]:
@@ -1530,8 +1599,12 @@ class LiveBPAdvisor:
             "rival_user_id": int(bp_snap.get("rival_user_id") or 0),
             "ready": False,
             "bp_model": "bp_net_6v6" if self.bp_net is not None else "legacy_matrix",
+            "bp_net_name": (self.bp_net.ckpt_path.stem if self.bp_net is not None else ""),
+            "pick_verified": False,
+            "pick_verify_ms": 0.0,
             "lead_model": "legacy_matrix",
             "lead_elapsed_ms": 0.0,
+            "lead_mcts_refined_pairs": 0,
             "nash_win_prob": None,
             "oov_counts": {"self_meta": 0, "self_unknown": 0, "opp_meta": 0, "opp_unknown": 0},
             "base_roster_size": self.base_roster_size,
@@ -1751,6 +1824,41 @@ class LiveBPAdvisor:
         ordered_b = list(pick_res.ordered_team_b)
         opp_lead_idx = int(pick_res.best_lead_b)
 
+        # Optional Stage-2 Pick-6 Battle-Model Verification over BP-Net's top Nash support teams
+        if (
+            use_battle_lead
+            and forced_lead is None
+            and self.verify_pick_teams
+            and self.lead_evaluator is not None
+            and len(pick_res.top_picks_a) >= 2
+            and len(pick_res.top_picks_b) >= 1
+        ):
+            try:
+                cand_a = [list(t) for t, _, _ in pick_res.top_picks_a[: self.pick_verify_top_a]]
+                cand_b = [list(t) for t, _, _ in pick_res.top_picks_b[: self.pick_verify_top_b]]
+                teams_a_ids = [[int(meta_map[m]["pet_id"]) for m in t] for t in cand_a]
+                teams_b_ids = [[int(meta_map[m]["pet_id"]) for m in t] for t in cand_b]
+                fb_pick = dyn_model.eval_pick_matrix(
+                    np.asarray(cand_a, dtype=np.int32),
+                    np.asarray(cand_b, dtype=np.int32),
+                )
+                pv = self.lead_evaluator.evaluate_pick_teams(
+                    teams_a_ids,
+                    teams_b_ids,
+                    rule_mode=self.rule_mode,
+                    fallback_matrix=fb_pick,
+                    blend_with_fallback=self.pick_verify_blend,
+                )
+                ordered_a = list(cand_a[pv.best_idx_a])
+                ordered_b = list(cand_b[pv.best_idx_b])
+                opp_lead_idx = ordered_b[0]
+                out["pick_verified"] = True
+                out["pick_verify_ms"] = round(float(pv.elapsed_ms), 2)
+                out["nash_win_prob"] = round(float(pv.nash_win_prob), 4)
+            except Exception:
+                pass
+
+        pre_lead_ordered_a = list(ordered_a)
         lead_res = None
         if (
             use_battle_lead
@@ -1773,8 +1881,8 @@ class LiveBPAdvisor:
                 lead_res = None
 
         if lead_res is not None:
-            best_a_idx = ordered_a[lead_res.best_pos]
-            ordered_a = self._order_team_with_lead(ordered_a, best_a_idx, meta_map)
+            best_a_idx = pre_lead_ordered_a[lead_res.best_pos]
+            ordered_a = self._order_team_with_lead(pre_lead_ordered_a, best_a_idx, meta_map)
             b_order = sorted(
                 range(len(ordered_b)),
                 key=lambda j: (round(float(lead_res.pi_b[j]), 4), float(-(lead_res.pi_a @ lead_res.payoff_matrix)[j])),
@@ -1784,10 +1892,11 @@ class LiveBPAdvisor:
             ordered_b = self._order_team_with_lead(ordered_b, opp_lead_idx, meta_map)
             out["lead_model"] = lead_res.method
             out["lead_elapsed_ms"] = round(float(lead_res.elapsed_ms), 2)
+            out["lead_mcts_refined_pairs"] = int(lead_res.mcts_refined_pairs)
 
             starters_out = []
             # Map lead_res positions back to original pre-reordered ordered_a indices
-            orig_a = list(pick_res.ordered_team_a)
+            orig_a = pre_lead_ordered_a
             for pos in lead_res.ranked_positions[:3]:
                 idx = orig_a[pos]
                 starters_out.append(

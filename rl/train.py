@@ -788,6 +788,9 @@ def train(args: argparse.Namespace) -> None:
                     pool_file=args.pool_file,
                     sparring_rate=0.0,
                     sparring_max=args.sparring_max,
+                    focus_ids=(args.focus_ids or None),
+                    focus_rate=float(args.focus_rate),
+                    focus_max=int(args.focus_max),
                     privileged_obs=use_priv_critic,
                     fp16_obs=bool(args.fp16_obs and use_amp and device.type == "cuda"),
                 )
@@ -1620,6 +1623,38 @@ def train(args: argparse.Namespace) -> None:
 
         cur_ent_coef = float(args.ent_coef)
         cur_slot = 0
+        start_games_snapshot = int(total_games)
+        focus_active_ids = [int(x) for x in env0.info.get("focus_ids", [])]
+        focus_base_rate = float(args.focus_rate) if focus_active_ids else 0.0
+        focus_games_budget = max(0, int(args.focus_games))
+        cur_focus_rate = focus_base_rate
+        focus_done_logged = False
+        if focus_base_rate > 0.0:
+            focus_names = [
+                f"{env0.roster[i]['id']}:{env0.roster[i]['name']}"
+                for i in env0.info.get("focus_indices", [])
+            ]
+            budget_txt = f"{focus_games_budget:,}g (80% steady + 20% linear anneal -> 0)" if focus_games_budget > 0 else "constant"
+            print(
+                f"[seer-rl] 6v6 Focus-Spirit Warmup active: rate={focus_base_rate:.2f}, max={args.focus_max}/team, "
+                f"budget={budget_txt} | targets({len(focus_names)})={', '.join(focus_names)}",
+                flush=True,
+            )
+
+        def _focus_rate_for_games(games_now: int) -> float:
+            if focus_base_rate <= 0.0:
+                return 0.0
+            if focus_games_budget <= 0:
+                return focus_base_rate
+            elapsed_g = max(0, games_now - start_games_snapshot)
+            if elapsed_g >= focus_games_budget:
+                return 0.0
+            anneal_start = int(focus_games_budget * 0.8)
+            if elapsed_g <= anneal_start:
+                return focus_base_rate
+            rem_frac = (focus_games_budget - elapsed_g) / max(1, focus_games_budget - anneal_start)
+            return max(0.0, focus_base_rate * rem_frac)
+
         for update in range(start_update, args.updates + 1):
             progress = (update - 1) / max(1, args.updates)
             frac = 1.0 - progress
@@ -1668,6 +1703,21 @@ def train(args: argparse.Namespace) -> None:
             for m_i, snap_idx in enumerate(batch["snaps"]):
                 w_cnt, l_cnt, d_cnt = batch["pfsp_stats"][m_i]
                 league.update_wr(snap_idx, w_cnt, l_cnt, d_cnt)
+
+            # Safe sync point (all Node workers idle between rollouts): anneal 6v6 focus warmup rate if configured
+            if focus_base_rate > 0.0 and focus_games_budget > 0 and cur_focus_rate > 0.0:
+                next_focus_rate = _focus_rate_for_games(total_games)
+                if (next_focus_rate == 0.0 and cur_focus_rate > 0.0) or abs(next_focus_rate - cur_focus_rate) >= 0.02:
+                    for e in envs:
+                        e.set_pool_config(focus_rate=next_focus_rate)
+                    cur_focus_rate = next_focus_rate
+                    if cur_focus_rate == 0.0 and not focus_done_logged:
+                        focus_done_logged = True
+                        print(
+                            f"[seer-rl] 6v6 Focus-Spirit Warmup complete at +{total_games - start_games_snapshot:,}g "
+                            f"(total={total_games:,}g) -> switched to uniform full-pool sampling (focus_rate=0.00)",
+                            flush=True,
+                        )
 
             will_stop_after_upd = (ckpt_dir / "EARLY_STOP").exists() or (
                 args.target_games > 0 and total_games >= args.target_games
@@ -2141,6 +2191,10 @@ def main() -> None:
     p.add_argument("--pool-file", type=str, default=None, help="Optional JSON overriding core/sparring roles (auto-loads simulator/wild-pool.json in wild mode if present)")
     p.add_argument("--sparring-rate", type=float, default=0.0, help="Probability (0..1) of injecting sparring opponents on Side B in non-SP envs (0=pure core)")
     p.add_argument("--sparring-max", type=int, default=2, help="Max sparring monsters injected per opponent team")
+    p.add_argument("--focus-ids", type=str, default="", help="Comma-separated monster IDs for 6v6 warmup oversampling (e.g. newly added + newly unbanned spirits)")
+    p.add_argument("--focus-rate", type=float, default=0.0, help="Per-team probability (0..1) of injecting 1..focus_max focus spirits during warmup (0=off)")
+    p.add_argument("--focus-max", type=int, default=2, help="Max focus spirits injected per team when focus warmup triggers")
+    p.add_argument("--focus-games", type=int, default=0, help="Warmup game horizon for --focus-rate (0=constant; >0 holds 80%% then linearly anneals to 0.0 over final 20%%)")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--envs-per-worker", type=int, default=16)
     p.add_argument("--rollout-steps", type=int, default=None, help="Rollout length (default: 64 for team battles, 32 for 1v1)")

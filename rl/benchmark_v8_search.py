@@ -67,13 +67,21 @@ def build_cfg(preset: str, worlds: int, sims: int, depth: int) -> SearchConfig:
     return cfg
 
 
+def _detect_obs_style(ckpt_path: Path) -> str:
+    raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    meta = raw.get("meta") or {}
+    st = str(meta.get("obs_style") or "legacy").strip().lower()
+    return st if st in ("pure", "legacy") else "legacy"
+
+
 def main() -> None:
-    p = argparse.ArgumentParser(description="Mirrored 6v6 Live-FOW V8 vs V7 search/checkpoint A/B benchmark")
-    p.add_argument("--ckpt", type=str, default="rl/checkpoints_v7_flywheel/sports_r7_kl/flywheel_r7_kl_sports_bc_6v6.pt")
+    p = argparse.ArgumentParser(description="Mirrored 6v6 Live-FOW search/checkpoint A/B benchmark")
+    p.add_argument("--ckpt", type=str, default=str(RL_DIR / "checkpoints_v9_zero" / "sports" / "v9_zero_allcore_ext_15p9m_6v6.pt"))
     p.add_argument("--ckpt-b", type=str, default="", help="Optional second checkpoint for Side B (defaults to --ckpt)")
     p.add_argument("--label-a", type=str, default="", help="Optional display label for Side A")
     p.add_argument("--label-b", type=str, default="", help="Optional display label for Side B")
     p.add_argument("--rule-mode", type=str, default="sports", choices=["sports", "wild"])
+    p.add_argument("--pool-mode", type=str, default="all", choices=["all", "core", "core_vs_sparring"])
     p.add_argument("--build-profile", type=str, default="", help="Optional build profile JSON for resist_only")
     p.add_argument("--preset-a", type=str, default="v8_clean")
     p.add_argument("--preset-b", type=str, default="v7_base")
@@ -106,9 +114,11 @@ def main() -> None:
     ckpt_a_path = Path(args.ckpt)
     ckpt_b_path = Path(args.ckpt_b) if args.ckpt_b else ckpt_a_path
     dual_model = ckpt_b_path.resolve() != ckpt_a_path.resolve()
+    obs_a = _detect_obs_style(ckpt_a_path)
+    obs_b = _detect_obs_style(ckpt_b_path) if dual_model else obs_a
 
     print(
-        f"[v8-bench] {name_a} vs {name_b} | mode={args.rule_mode} dual_ckpt={dual_model} | "
+        f"[search-bench] {name_a}({obs_a}) vs {name_b}({obs_b}) | mode={args.rule_mode} pool={args.pool_mode} dual_ckpt={dual_model} | "
         f"games={args.games} seed={args.seed} | "
         f"workers={args.workers}x{args.envs_per_worker} device={device}(bf16={use_bf16})",
         flush=True,
@@ -121,7 +131,10 @@ def main() -> None:
         rule_mode=args.rule_mode,
         build_mode="resist_only",
         obs_mode="live",
-        pool_mode="core_vs_sparring",
+        obs_style=obs_a,
+        obs_style_0=obs_a,
+        obs_style_1=obs_b,
+        pool_mode=args.pool_mode,
         sparring_rate=0.0,
         binary=True,
     )

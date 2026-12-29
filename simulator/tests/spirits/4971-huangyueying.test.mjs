@@ -249,6 +249,12 @@ test('4971 天机 / 洞天机 / 变天机: foe entry grant, team-shared non-same
   assert.ok(sShared.fighters[1].statuses.some((st) => st.id === 7), 'teammate shares Tianji non-STAB fear');
   assert.equal(getTeamTianji(sShared, 0), 1, 'consumes 2 Tianji (1 for 0-dmg, 1 for fear)');
 
+  // 2b) Regression (live server capture): Fire foe using Fire STAB move (Type 2 === attacker.type, !== defender.type 13)
+  // WITHOUT 洞天机 must NOT trigger Tianji (0 Tianji consumed, normal damage dealt)
+  const sStab = stepBattle(cloneBattleState(s0), [91004, 91002], mini);
+  assert.ok(sStab.fighters[0].hp < 1200, 'same-type STAB move (moveType === attacker.type) must NOT be blocked by Tianji without 洞天机');
+  assert.equal(getTeamTianji(sStab, 0), 3, 'same-type STAB move must NOT consume Tianji');
+
   // 3) OFF_FIELD_BLOCKED prevents bench 4971 from granting Tianji on foe switch-in and prevents non-4971 teammate from using Tianji
   const offRule = 'test:4971:offFieldBlocked';
   registerRule(RULE_CHANNELS.OFF_FIELD_BLOCKED, offRule, () => true);
@@ -260,7 +266,8 @@ test('4971 天机 / 洞天机 / 变天机: foe entry grant, team-shared non-same
     assert.equal(resGrant, false, 'OFF_FIELD_BLOCKED must block bench 4971 foe-entry Tianji grant');
     assert.equal(getTeamTianji(sOff, 0), beforeTianji);
 
-    const sBlockedTeam = stepBattle(sOff, [91004, 91002], mini);
+    // Non-STAB Water move (91003) would normally trigger Tianji, but OFF_FIELD_BLOCKED blocks non-4971 teammate from using it
+    const sBlockedTeam = stepBattle(sOff, [91004, 91003], mini);
     assert.ok(sBlockedTeam.fighters[0].hp < 1200, 'OFF_FIELD_BLOCKED must block non-4971 teammate from triggering Tianji');
   } finally {
     unregisterRule(RULE_CHANNELS.OFF_FIELD_BLOCKED, offRule);

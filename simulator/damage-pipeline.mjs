@@ -8,7 +8,7 @@
 // 任何次数型减伤（811 / 1202 / 1265 等）与次数免伤均不被消耗。
 import {incomingWeaknessMultiplier, incomingExtraStatusAmpMultipliers, isFireTypeId, hasKuangbao} from './statuses.mjs';
 import {characteristicHardnessMul, characteristicOffenseMul} from './equipment/characteristics.mjs';
-import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive, effectsHaveHook} from './effects/registry.mjs';
+import {auraOutgoingEntries, attackDamageFloor, convertAttackDamageActive, consumeConvertAttackDamage, effectsHaveHook} from './effects/registry.mjs';
 import {RULE_CHANNELS, queryRuleAny, queryRuleFirst, queryRuleMax, queryRuleSum, queryRuleFactors, runRuleHooks, applyRuleDamageCaps, hasBattleRule} from './kernel/rule-center.mjs';
 import {runRegisteredSpecOp} from './kernel/spec-op-registry.mjs';
 import {canEmitTraitHook} from './traits/index.mjs';
@@ -169,14 +169,17 @@ export function foeReductionAuraMul(auraEntries) {
 export function resolveObservedZeroDamageBlock(
   target,
   attacker,
-  { state, crit = false, allowCritGuard = true, ignoreAttackImmune = false, log = () => {}, random = () => 0.5, clearRound = null, ctx = null } = {},
+  { state, move = null, channel = 'attack', crit = false, allowCritGuard = true, ignoreAttackImmune = false, log = () => {}, random = () => 0.5, clearRound = null, ctx = null } = {},
 ) {
   const blocked = queryRuleAny(RULE_CHANNELS.INTERCEPT_ATTACK_BLOCK, {
     target,
     attacker,
+    move,
+    channel,
     amount: 1,
     state,
     crit: Boolean(crit),
+    ignoreAttackImmune: Boolean(ignoreAttackImmune),
     canReflect: false,
     log,
     ctx,
@@ -606,6 +609,7 @@ export function runAttackDamagePipeline({
       }
       // 规范挡伤时点·伤转体（时点一览 §5.1 第 20 步）：早于护盾结算，不被无视攻击免疫穿透，可被水王四泪/挡伤失效穿透
       if (amount > 0 && convertAttackDamageActive(target)) {
+        consumeConvertAttackDamage(target);
         convertedToHeal = amount;
         amount = 0;
         blocked = true;

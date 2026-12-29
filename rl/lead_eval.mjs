@@ -53,6 +53,7 @@ import {
 import {
   acquireObsWaveBuffer,
   releaseObsWaveBuffer,
+  createSearchSession,
 } from './online_search.mjs';
 
 const RL_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -236,7 +237,7 @@ function sampleWorldConfigsForTeam(teamIds, coverage, ctx, buildProfile, worldSe
   return out;
 }
 
-function buildEncCtx(ctx, teamSize, obsMode) {
+function buildEncCtx(ctx, teamSize, obsMode, obsStyle = 'legacy') {
   return {
     data: ctx.data,
     monsterVocab: ctx.monsterVocab,
@@ -246,6 +247,7 @@ function buildEncCtx(ctx, teamSize, obsMode) {
     publicMoveIdsByMonster: ctx.publicMoveIdsByMonster,
     teamSize,
     obsMode: obsMode === 'full' ? 'full' : 'live',
+    obsStyle: String(obsStyle || 'legacy').toLowerCase() === 'pure' ? 'pure' : 'legacy',
   };
 }
 
@@ -260,6 +262,7 @@ function createTurn0States(ctx, req) {
   const teamSize = Math.max(ka, kb);
   const ruleMode = String(req.rule_mode || 'sports').toLowerCase() === 'wild' ? 'wild' : 'sports';
   const obsMode = String(req.obs_mode || 'live').toLowerCase() === 'full' ? 'full' : 'live';
+  const obsStyle = String(req.obs_style || 'legacy').toLowerCase() === 'pure' ? 'pure' : 'legacy';
   const numWorlds = Math.max(1, Math.min(8, Number(req.num_worlds) || 2));
   const baseSeed = ((Number(req.seed) || 20261226) >>> 0) || 1;
   const buildProfile = loadBuildProfile(ruleMode, req.build_profile_path || '');
@@ -269,7 +272,7 @@ function createTurn0States(ctx, req) {
   const orderA = Array.from({length: ka}, (_, i) => orderIndicesWithLead(teamAIds, i));
   const orderB = Array.from({length: kb}, (_, j) => orderIndicesWithLead(teamBIds, j));
 
-  const encCtx = buildEncCtx(ctx, teamSize, obsMode);
+  const encCtx = buildEncCtx(ctx, teamSize, obsMode, obsStyle);
   const totalPairs = numWorlds * ka * kb;
   const states = new Array(totalPairs);
   const liveMems = new Array(totalPairs);
@@ -517,6 +520,415 @@ export function cancelLead1PlySession(ctx, req) {
     ctx._leadSessions?.delete(Number(req.session_id));
   } else {
     ctx._leadSessions?.clear();
+  }
+  return {resp: {ok: true}, binBuf: null};
+}
+
+/**
+ * Single-wave Turn-0 symmetric evaluation across `Na x Nb` candidate 6v6 team pairs
+ * (for Battle-Model Pick-6 online verification).
+ * Packs all `(ta, tb, w, lead_a, lead_b, side)` states into ONE binary `ObsWaveBuffer`.
+ */
+export function evalPickTeamsTurn0(ctx, req) {
+  const teamsA = (req.teams_a || []).map(t => t.map(Number));
+  const teamsB = (req.teams_b || []).map(t => t.map(Number));
+  const na = teamsA.length;
+  const nb = teamsB.length;
+  if (na < 1 || nb < 1) {
+    throw new Error(`Invalid candidate team counts for pick_eval_turn0: na=${na}, nb=${nb}`);
+  }
+  const ka = teamsA[0].length;
+  const kb = teamsB[0].length;
+  const teamSize = Math.max(ka, kb);
+  const ruleMode = String(req.rule_mode || 'sports').toLowerCase() === 'wild' ? 'wild' : 'sports';
+  const obsMode = String(req.obs_mode || 'live').toLowerCase() === 'full' ? 'full' : 'live';
+  const obsStyle = String(req.obs_style || 'legacy').toLowerCase() === 'pure' ? 'pure' : 'legacy';
+  const numWorlds = Math.max(1, Math.min(4, Number(req.num_worlds) || 2));
+  const baseSeed = ((Number(req.seed) || 20261226) >>> 0) || 1;
+  const buildProfile = loadBuildProfile(ruleMode, req.build_profile_path || '');
+  const encCtx = buildEncCtx(ctx, teamSize, obsMode, obsStyle);
+
+  const leadsA = Array.isArray(req.leads_a) && req.leads_a.length === na
+    ? req.leads_a.map(arr => arr.map(Number))
+    : teamsA.map(t => Array.from({length: t.length}, (_, i) => i));
+  const leadsB = Array.isArray(req.leads_b) && req.leads_b.length === nb
+    ? req.leads_b.map(arr => arr.map(Number))
+    : teamsB.map(t => Array.from({length: t.length}, (_, j) => j));
+
+  const covAList = teamsA.map(t => resolveTeamCoverage(t, ctx));
+  const covBList = teamsB.map(t => resolveTeamCoverage(t, ctx));
+
+  // Pre-sample world configs per unique team & pairWorldIdx for strict CRN
+  const uniqueWorldPairs = numWorlds >= 2 ? Math.ceil(numWorlds / 2) : numWorlds;
+  const cfgsAByW = Array.from({length: uniqueWorldPairs}, (_, pw) => {
+    const ws = ((baseSeed + pw * 1000003) >>> 0) || 1;
+    return teamsA.map((t, idx) => sampleWorldConfigsForTeam(t, covAList[idx], ctx, buildProfile, ws));
+  });
+  const cfgsBByW = Array.from({length: uniqueWorldPairs}, (_, pw) => {
+    const ws = ((baseSeed + pw * 1000003) >>> 0) || 1;
+    return teamsB.map((t, idx) => sampleWorldConfigsForTeam(t, covBList[idx], ctx, buildProfile, ws));
+  });
+
+  // Compute total state pairs
+  let totalPairs = 0;
+  const pairMeta = [];
+  for (let ia = 0; ia < na; ia++) {
+    for (let ib = 0; ib < nb; ib++) {
+      const la = leadsA[ia];
+      const lb = leadsB[ib];
+      pairMeta.push({ia, ib, la: la.length, lb: lb.length, offset: totalPairs});
+      totalPairs += numWorlds * la.length * lb.length;
+    }
+  }
+
+  const wb = acquireObsWaveBuffer(teamSize);
+  const {views, buf} = wb.prepare(totalPairs * 2);
+  let pIdx = 0;
+  for (let ia = 0; ia < na; ia++) {
+    const tA = teamsA[ia];
+    const la = leadsA[ia];
+    const ordAList = la.map(pos => orderIndicesWithLead(tA, pos));
+    for (let ib = 0; ib < nb; ib++) {
+      const tB = teamsB[ib];
+      const lb = leadsB[ib];
+      const ordBList = lb.map(pos => orderIndicesWithLead(tB, pos));
+      for (let w = 0; w < numWorlds; w++) {
+        const pw = numWorlds >= 2 ? (w >> 1) : w;
+        const swapped = numWorlds >= 2 && (w & 1) === 1;
+        const sideA = swapped ? 1 : 0;
+        const sideB = swapped ? 0 : 1;
+        const cfgsA = cfgsAByW[pw][ia];
+        const cfgsB = cfgsBByW[pw][ib];
+        for (let li = 0; li < la.length; li++) {
+          const teamACfgs = ordAList[li].map(pos => cfgsA[pos]);
+          const leadAId = tA[la[li]];
+          for (let lj = 0; lj < lb.length; lj++) {
+            const teamBCfgs = ordBList[lj].map(pos => cfgsB[pos]);
+            const leadBId = tB[lb[lj]];
+            const pairSeed = hashPairSeed(baseSeed, pw, tA, leadAId, tB, leadBId);
+            const st = createBattle({
+              seed: pairSeed,
+              mode: 'experimental',
+              skipLimitations: true,
+              teams: swapped ? [teamBCfgs, teamACfgs] : [teamACfgs, teamBCfgs],
+            }, ctx.data);
+            const mem = obsMode === 'live' ? createLiveMemory(st) : [null, null];
+            encodeObservationInto(st, sideA, encCtx, views, pIdx * 2, mem[sideA]);
+            encodeObservationInto(st, sideB, encCtx, views, pIdx * 2 + 1, mem[sideB]);
+            pIdx++;
+          }
+        }
+      }
+    }
+  }
+  const outBuf = Buffer.from(buf);
+  releaseObsWaveBuffer(teamSize, wb);
+
+  return {
+    resp: {
+      ok: true,
+      na,
+      nb,
+      num_worlds: numWorlds,
+      pair_meta: pairMeta,
+      in_vocab_a: covAList.map(c => c.inVocab.every(Boolean)),
+      in_vocab_b: covBList.map(c => c.inVocab.every(Boolean)),
+      obs_bin: true,
+      obs_n: totalPairs * 2,
+      obs_dims: dimsForTeamSize(teamSize),
+    },
+    binBuf: outBuf,
+  };
+}
+
+function packSubSessionWaves(activeEntries, teamSize) {
+  let totalObs = 0;
+  for (const e of activeEntries) totalObs += e.waveObs.length;
+  if (totalObs === 0) return {outBuf: null, totalObs: 0};
+
+  const numFighters = numFightersForTeamSize(teamSize);
+  const numActions = numActionsForTeamSize(teamSize);
+  const fStride = numFighters * FIGHTER_DIM;
+  const aStride = numActions * ACTION_DIM;
+  const hStride = HISTORY_LEN * HISTORY_DIM;
+  const hIdStride = HISTORY_LEN * HISTORY_ID_DIM;
+
+  const wb = acquireObsWaveBuffer(teamSize);
+  const {views, buf} = wb.prepare(totalObs);
+  let cursor = 0;
+  for (const e of activeEntries) {
+    const arr = e.waveObs;
+    for (let k = 0; k < arr.length; k++) {
+      const o = arr[k];
+      views.global.set(o.global, cursor * GLOBAL_DIM);
+      views.fighters.set(o.fighters, cursor * fStride);
+      views.fighterIds.set(o.fighterIds, cursor * numFighters);
+      views.actions.set(o.actions, cursor * aStride);
+      views.moveIds.set(o.moveIds, cursor * numActions);
+      views.mask.set(o.mask, cursor * numActions);
+      views.needAction[cursor] = o.needAction[0];
+      views.history.set(o.history, cursor * hStride);
+      views.historyIds.set(o.historyIds, cursor * hIdStride);
+      cursor++;
+    }
+  }
+  const outBuf = Buffer.from(buf);
+  releaseObsWaveBuffer(teamSize, wb);
+  return {outBuf, totalObs};
+}
+
+function finalizeLeadMctsResponse(sess) {
+  const numPairs = sess.pairs.length;
+  const sumWp = new Float64Array(numPairs);
+  const cntWp = new Int32Array(numPairs);
+  let totalSims = 0;
+  for (const sub of sess.subs) {
+    try { sub.session.cancel?.(); } catch {}
+    if (sub.result) {
+      const rawWp = Number(sub.result.nash_win_prob ?? sub.result.win_prob ?? 0.5);
+      const wpForA = sub.perspective === 'B' ? (1.0 - rawWp) : rawWp;
+      sumWp[sub.pairIdx] += wpForA;
+      cntWp[sub.pairIdx] += 1;
+      totalSims += Number(sub.result.stats?.simulations ?? 0);
+    }
+  }
+  const pairValues = [];
+  for (let p = 0; p < numPairs; p++) {
+    pairValues.push(cntWp[p] > 0 ? (sumWp[p] / cntWp[p]) : 0.5);
+  }
+  return {
+    resp: {
+      ok: true,
+      session_id: null,
+      done: true,
+      pairs: sess.pairs,
+      pair_values: pairValues,
+      stats: {
+        total_sessions: sess.subs.length,
+        total_sims: totalSims,
+        waves: sess.waves,
+        elapsed_ms: Number((performance.now() - sess.startedMs).toFixed(2)),
+      },
+    },
+    binBuf: null,
+  };
+}
+
+/**
+ * Lockstep batched Light-MCTS refinement for selected `(leadA_i, leadB_j)` opening pairs.
+ * Runs strictly mirrored CRN sessions per pair:
+ *   - perspective 'A': teams=[A, B], sideIdx=0 -> wp_A
+ *   - perspective 'B': teams=[B, A], sideIdx=0 -> 1 - wp_B
+ * Averaging guarantees exact antisymmetry `L(A, B) + L(B, A)^T == 1.0`.
+ */
+export function startLeadMctsSession(ctx, req) {
+  const startedMs = performance.now();
+  const teamAIds = (req.team_a_ids || []).map(Number);
+  const teamBIds = (req.team_b_ids || []).map(Number);
+  const ka = teamAIds.length;
+  const kb = teamBIds.length;
+  const teamSize = Math.max(ka, kb);
+  const pairs = (req.pairs || []).map(([i, j]) => [Number(i), Number(j)]);
+  if (!pairs.length) {
+    return {resp: {ok: true, session_id: null, done: true, pairs: [], pair_values: [], stats: {}}, binBuf: null};
+  }
+
+  const ruleMode = String(req.rule_mode || 'sports').toLowerCase() === 'wild' ? 'wild' : 'sports';
+  const obsMode = String(req.obs_mode || 'live').toLowerCase() === 'full' ? 'full' : 'live';
+  const obsStyle = String(req.obs_style || 'legacy').toLowerCase() === 'pure' ? 'pure' : 'legacy';
+  const worldPairs = Math.max(1, Math.min(3, Number(req.world_pairs) || 1));
+  const simulations = Math.max(16, Math.min(512, Number(req.simulations) || 96));
+  const maxDepth = Math.max(2, Math.min(6, Number(req.max_depth) || 4));
+  const waveSize = Math.max(4, Math.min(64, Number(req.wave_size) || 16));
+  const topA = Math.max(2, Math.min(8, Number(req.top_a) || 4));
+  const topB = Math.max(2, Math.min(8, Number(req.top_b) || 4));
+  const internalTopA = Math.max(2, Math.min(6, Number(req.internal_top_a) || 3));
+  const internalTopB = Math.max(2, Math.min(6, Number(req.internal_top_b) || 3));
+  const timeBudgetMs = Math.max(500, Math.min(30000, Number(req.time_budget_ms) || 6000));
+  const baseSeed = ((Number(req.seed) || 20261226) >>> 0) || 1;
+  const buildProfile = loadBuildProfile(ruleMode, req.build_profile_path || '');
+  const encCtx = buildEncCtx(ctx, teamSize, obsMode, obsStyle);
+
+  const covA = resolveTeamCoverage(teamAIds, ctx);
+  const covB = resolveTeamCoverage(teamBIds, ctx);
+  const orderA = Array.from({length: ka}, (_, i) => orderIndicesWithLead(teamAIds, i));
+  const orderB = Array.from({length: kb}, (_, j) => orderIndicesWithLead(teamBIds, j));
+
+  const subs = [];
+  for (let pw = 0; pw < worldPairs; pw++) {
+    const ws = ((baseSeed + pw * 1000003) >>> 0) || 1;
+    const cfgsA = sampleWorldConfigsForTeam(teamAIds, covA, ctx, buildProfile, ws);
+    const cfgsB = sampleWorldConfigsForTeam(teamBIds, covB, ctx, buildProfile, ws);
+    for (let pIdx = 0; pIdx < pairs.length; pIdx++) {
+      const [i, j] = pairs[pIdx];
+      const teamACfgs = orderA[i].map(pos => cfgsA[pos]);
+      const teamBCfgs = orderB[j].map(pos => cfgsB[pos]);
+      const pairSeed = hashPairSeed(baseSeed, pw, teamAIds, teamAIds[i], teamBIds, teamBIds[j]);
+
+      for (const perspective of ['A', 'B']) {
+        const swapped = perspective === 'B';
+        const st = createBattle({
+          seed: pairSeed,
+          mode: 'experimental',
+          skipLimitations: true,
+          teams: swapped ? [teamBCfgs, teamACfgs] : [teamACfgs, teamBCfgs],
+        }, ctx.data);
+        const mem = obsMode === 'live' ? createLiveMemory(st) : [null, null];
+        const mctsSess = createSearchSession(st, mem[0], 0, ctx, {
+          mode: 'mcts',
+          numWorlds: 1,
+          simulations,
+          waveSize,
+          maxDepth,
+          topA,
+          topB,
+          internalTopA,
+          internalTopB,
+          depth2TopA: 2,
+          depth2TopB: 2,
+          cPuctRoot: 0.70,
+          cPuct: 0.85,
+          priorWeight: 0.22,
+          temp: 0.06,
+          nashWeight: 0.65,
+          riskWeight: 0.15,
+          meanRoll: true,
+          strictLiveFow: true,
+          obsMode,
+          encCtx,
+          stateIsHydrated: false,
+          binaryWave: false,
+          packedObs: true,
+          earlyStop: true,
+          timeBudgetMs,
+          seed: pairSeed,
+        });
+        const out = mctsSess.start();
+        subs.push({
+          pairIdx: pIdx,
+          perspective,
+          session: mctsSess,
+          done: Boolean(out.done),
+          result: out.done ? out.result : null,
+          waveObs: (!out.done && Array.isArray(out.obs)) ? out.obs : [],
+        });
+      }
+    }
+  }
+
+  const active = subs.filter(s => !s.done && s.waveObs.length > 0);
+  const sess = {
+    startedMs,
+    timeBudgetMs,
+    teamSize,
+    dims: dimsForTeamSize(teamSize),
+    pairs,
+    subs,
+    active,
+    waves: 1,
+  };
+  if (!active.length) {
+    return finalizeLeadMctsResponse(sess);
+  }
+
+  ctx._leadMctsSessions ??= new Map();
+  const sid = (ctx._nextLeadMctsId = (ctx._nextLeadMctsId || 0) + 1);
+  if (ctx._leadMctsSessions.size >= 4) {
+    const oldest = ctx._leadMctsSessions.keys().next().value;
+    const oldSess = ctx._leadMctsSessions.get(oldest);
+    if (oldSess) {
+      for (const s of oldSess.subs) { try { s.session.cancel?.(); } catch {} }
+    }
+    ctx._leadMctsSessions.delete(oldest);
+  }
+  ctx._leadMctsSessions.set(sid, sess);
+
+  const {outBuf, totalObs} = packSubSessionWaves(active, teamSize);
+  return {
+    resp: {
+      ok: true,
+      session_id: sid,
+      done: false,
+      obs_bin: true,
+      obs_n: totalObs,
+      obs_dims: sess.dims,
+    },
+    binBuf: outBuf,
+  };
+}
+
+export function stepLeadMctsSession(ctx, req) {
+  const sid = Number(req.session_id);
+  const sess = ctx._leadMctsSessions?.get(sid);
+  if (!sess) {
+    return {resp: {ok: false, error: `unknown lead_mcts session_id: ${sid}`}, binBuf: null};
+  }
+
+  const probsAll = req.probs || [];
+  const valuesAll = req.values || [];
+  let cursor = 0;
+  const timedOut = (performance.now() - sess.startedMs) >= sess.timeBudgetMs;
+
+  const nextActive = [];
+  for (const sub of sess.active) {
+    const n = sub.waveObs.length;
+    const subProbs = probsAll.slice(cursor, cursor + n);
+    const subVals = valuesAll.slice(cursor, cursor + n);
+    cursor += n;
+    sub.waveObs = [];
+
+    const out = sub.session.advance({probs: subProbs, values: subVals});
+    if (out.done || timedOut) {
+      if (out.done) {
+        sub.done = true;
+        sub.result = out.result;
+      } else {
+        // Let MCTS finalize cleanly on budget expiry by stepping once more? Instead cancel if not done
+        sub.done = true;
+        sub.result = out.result || null;
+        try { sub.session.cancel?.(); } catch {}
+      }
+    } else if (Array.isArray(out.obs) && out.obs.length > 0) {
+      sub.waveObs = out.obs;
+      nextActive.push(sub);
+    } else {
+      sub.done = true;
+    }
+  }
+  sess.active = nextActive;
+  sess.waves++;
+
+  if (!nextActive.length || timedOut) {
+    ctx._leadMctsSessions.delete(sid);
+    return finalizeLeadMctsResponse(sess);
+  }
+
+  const {outBuf, totalObs} = packSubSessionWaves(nextActive, sess.teamSize);
+  return {
+    resp: {
+      ok: true,
+      session_id: sid,
+      done: false,
+      obs_bin: true,
+      obs_n: totalObs,
+      obs_dims: sess.dims,
+    },
+    binBuf: outBuf,
+  };
+}
+
+export function cancelLeadMctsSession(ctx, req) {
+  if (req.session_id != null) {
+    const s = ctx._leadMctsSessions?.get(Number(req.session_id));
+    if (s) {
+      for (const sub of s.subs) { try { sub.session.cancel?.(); } catch {} }
+    }
+    ctx._leadMctsSessions?.delete(Number(req.session_id));
+  } else if (ctx._leadMctsSessions) {
+    for (const s of ctx._leadMctsSessions.values()) {
+      for (const sub of s.subs) { try { sub.session.cancel?.(); } catch {} }
+    }
+    ctx._leadMctsSessions.clear();
   }
   return {resp: {ok: true}, binBuf: null};
 }

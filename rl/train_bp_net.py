@@ -154,6 +154,12 @@ def collect_pure_nn_6v6_games(
     workers: int = 20,
     envs_per_worker: int = 4,
     seed: int = 20261401,
+    obs_style: str | None = None,
+    build_mode: str = "resist_only",
+    pool_mode: str = "core_vs_sparring",
+    pool_file: Path | None = None,
+    sparring_rate: float = 0.45,
+    real_teams_rate: float = 0.35,
 ) -> list[tuple[list[int], int, list[int], int, int, float, float]]:
     """Fast GPU Pure-NN 6v6 self-play generator for exact `(teamA_6, leadA, teamB_6, leadB) -> outcome`."""
     if target_games <= 0:
@@ -163,23 +169,39 @@ def collect_pure_nn_6v6_games(
     mode_int = 1 if rule_mode == "wild" else 0
     t0 = time.perf_counter()
 
+    eff_obs_style = obs_style
+    if not eff_obs_style:
+        try:
+            raw_ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            eff_obs_style = str((raw_ckpt.get("meta") or {}).get("obs_style") or "legacy")
+        except Exception:
+            eff_obs_style = "legacy"
+    print(
+        f"[bp-gen {rule_mode}] ckpt={ckpt_path.name} obs_style={eff_obs_style} build_mode={build_mode} "
+        f"pool={pool_mode} spar={sparring_rate:.2f} real={real_teams_rate:.2f} target={target_games:,}",
+        flush=True,
+    )
+
     env_kwargs: dict[str, Any] = dict(
         num_workers=workers,
         envs_per_worker=envs_per_worker,
         team_size=6,
         rule_mode=rule_mode,
-        build_mode="resist_only",
+        build_mode=build_mode,
         obs_mode="live",
-        pool_mode="core_vs_sparring",
-        sparring_rate=0.45,
+        obs_style=eff_obs_style,
+        pool_mode=pool_mode,
+        sparring_rate=float(sparring_rate),
         sparring_max=2,
         binary=True,
     )
-    if build_profile and build_profile.exists():
+    if build_profile and build_profile.exists() and build_mode != "fixed":
         env_kwargs["build_profile"] = str(build_profile)
-    if real_teams_file and real_teams_file.exists():
+    if pool_file and pool_file.exists():
+        env_kwargs["pool_file"] = str(pool_file.resolve())
+    if real_teams_file and real_teams_file.exists() and real_teams_rate > 0.0:
         env_kwargs["real_teams_file"] = str(real_teams_file)
-        env_kwargs["real_teams_rate"] = 0.35
+        env_kwargs["real_teams_rate"] = float(real_teams_rate)
 
     records: list[tuple[list[int], int, list[int], int, int, float, float]] = []
     with SeerVecEnv(**env_kwargs) as env:
@@ -303,59 +325,107 @@ def main() -> None:
     p.add_argument("--batch-size", type=int, default=512)
     p.add_argument("--lr", type=float, default=1.2e-3)
     p.add_argument("--weight-decay", type=float, default=1.5e-2)
+    p.add_argument("--dropout", type=float, default=0.12)
     p.add_argument("--oov-drop-prob", type=float, default=0.08)
     p.add_argument("--seed", type=int, default=20261400)
+    p.add_argument("--skip-mcts-npz", action="store_true", help="Skip historical V7/V8 MCTS .npz archives (train solely on freshly generated games)")
+    p.add_argument("--pure-selfplay", action="store_true", help="Zero ladder priors (no meta-bp-7d features, symmetric pool_mode=all, no real_teams, no OOV dropout)")
+    p.add_argument("--main-effect-residual", action="store_true", help="Use anti-hallucination additive main-effect + L2-regularized synergy residual head")
+    p.add_argument("--res-l2", type=float, default=0.08, help="L2 penalty weight on residual synergy logit when --main-effect-residual is enabled")
+    p.add_argument("--from-cache", type=str, default="", help="Load pre-generated games directly from a cached .npz file instead of rolling out new games")
+    p.add_argument("--build-mode", type=str, default="resist_only", choices=["fixed", "resist_only", "random"])
+    p.add_argument("--pool-file", type=str, default="", help="Optional pool JSON (e.g. simulator/sports-all-core-pool.json)")
     p.add_argument("--out", type=str, default=str(DEFAULT_BP_NET_PATH))
     p.add_argument("--cache-games", type=str, default=str(RL_DIR / "checkpoints_v8" / "bp_games_cache.npz"))
     args = p.parse_args()
+
+    if args.pure_selfplay:
+        args.oov_drop_prob = 0.0
+        args.skip_mcts_npz = True
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     rng = np.random.default_rng(args.seed)
 
-    # 1. Extract MCTS 6v6 games from all local flywheel .npz archives
-    records = extract_mcts_games_from_npz([
-        str(RL_DIR / "checkpoints_v7_flywheel" / "**" / "*.npz"),
-        str(RL_DIR / "checkpoints_v8" / "**" / "*.npz"),
-    ])
+    records: list[tuple[list[int], int, list[int], int, int, float, float]] = []
+    if args.from_cache:
+        cp = Path(args.from_cache)
+        with np.load(cp, allow_pickle=False) as d:
+            sm = d["sorted_mids"].tolist()
+            a_arr = d["a_ids"]
+            b_arr = d["b_ids"]
+            la_c = d["lead_a"]
+            lb_c = d["lead_b"]
+            md_c = d["mode"]
+            y_c = d["y"]
+            w_c = d["w"]
+            for i in range(len(y_c)):
+                ta = [int(sm[int(v) - 1]) for v in a_arr[i].tolist() if int(v) > 0]
+                tb = [int(sm[int(v) - 1]) for v in b_arr[i].tolist() if int(v) > 0]
+                if len(ta) == 6 and len(tb) == 6:
+                    records.append((ta, int(la_c[i]), tb, int(lb_c[i]), int(md_c[i]), float(y_c[i]), float(w_c[i])))
+        print(f"[bp-data] Loaded {len(records):,} games from cache {cp}", flush=True)
+    else:
+        # 1. Extract MCTS 6v6 games from all local flywheel .npz archives
+        if args.skip_mcts_npz:
+            print("[bp-data] Skipping historical V7/V8 MCTS .npz archives (--skip-mcts-npz)", flush=True)
+        else:
+            records = extract_mcts_games_from_npz([
+                str(RL_DIR / "checkpoints_v7_flywheel" / "**" / "*.npz"),
+                str(RL_DIR / "checkpoints_v8" / "**" / "*.npz"),
+            ])
 
-    # 2. Generate fresh Pure-NN 6v6 self-play games for dense 6v6 synergy & lead coverage
-    sp_ckpt = Path(args.sports_ckpt)
-    if not sp_ckpt.exists():
-        sp_ckpt = RL_DIR / "checkpoints_v8" / "r1_sports" / "v8_r1_sports_bc_tuned_6v6.pt"
-    if not sp_ckpt.exists():
-        sp_ckpt = RL_DIR / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt"
+        # 2. Generate fresh Pure-NN 6v6 self-play games for dense 6v6 synergy & lead coverage
+        sp_ckpt = Path(args.sports_ckpt)
+        if not sp_ckpt.exists():
+            sp_ckpt = RL_DIR / "checkpoints_v8" / "r1_sports" / "v8_r1_sports_bc_tuned_6v6.pt"
+        if not sp_ckpt.exists():
+            sp_ckpt = RL_DIR / "checkpoints_v6_67p" / "sports" / "champion_6v6.pt"
 
-    wd_ckpt = Path(args.wild_ckpt)
-    if not wd_ckpt.exists():
-        wd_ckpt = RL_DIR / "checkpoints_v6_67p" / "wild" / "champion_6v6.pt"
+        wd_ckpt = Path(args.wild_ckpt)
+        if not wd_ckpt.exists():
+            wd_ckpt = RL_DIR / "checkpoints_v6_67p" / "wild" / "champion_6v6.pt"
 
-    if args.gen_sports_games > 0:
-        records.extend(
-            collect_pure_nn_6v6_games(
-                sp_ckpt,
-                "sports",
-                RL_DIR / "checkpoints_v6_67p" / "sports" / "build_profile_sports.json",
-                RL_DIR / "checkpoints_v7_flywheel" / "real_data_r8_king" / "real_teams_sports.json",
-                target_games=args.gen_sports_games,
-                workers=args.workers,
-                envs_per_worker=args.envs_per_worker,
-                seed=args.seed + 11,
+        eff_pool = "all" if args.pure_selfplay else "core_vs_sparring"
+        eff_spar = 0.0 if args.pure_selfplay else 0.45
+        eff_real = 0.0 if args.pure_selfplay else 0.35
+
+        if args.gen_sports_games > 0:
+            records.extend(
+                collect_pure_nn_6v6_games(
+                    sp_ckpt,
+                    "sports",
+                    RL_DIR / "checkpoints_v6_67p" / "sports" / "build_profile_sports.json",
+                    RL_DIR / "checkpoints_v7_flywheel" / "real_data_r8_king" / "real_teams_sports.json",
+                    target_games=args.gen_sports_games,
+                    workers=args.workers,
+                    envs_per_worker=args.envs_per_worker,
+                    seed=args.seed + 11,
+                    build_mode=args.build_mode,
+                    pool_mode=eff_pool,
+                    pool_file=(Path(args.pool_file) if args.pool_file else None),
+                    sparring_rate=eff_spar,
+                    real_teams_rate=eff_real,
+                )
             )
-        )
-    if args.gen_wild_games > 0:
-        records.extend(
-            collect_pure_nn_6v6_games(
-                wd_ckpt,
-                "wild",
-                RL_DIR / "checkpoints_v6_67p" / "wild" / "build_profile_wild.json",
-                RL_DIR / "checkpoints_v7_flywheel" / "real_data_r8_king" / "real_teams_wild.json",
-                target_games=args.gen_wild_games,
-                workers=args.workers,
-                envs_per_worker=args.envs_per_worker,
-                seed=args.seed + 29,
+        if args.gen_wild_games > 0:
+            records.extend(
+                collect_pure_nn_6v6_games(
+                    wd_ckpt,
+                    "wild",
+                    RL_DIR / "checkpoints_v6_67p" / "wild" / "build_profile_wild.json",
+                    RL_DIR / "checkpoints_v7_flywheel" / "real_data_r8_king" / "real_teams_wild.json",
+                    target_games=args.gen_wild_games,
+                    workers=args.workers,
+                    envs_per_worker=args.envs_per_worker,
+                    seed=args.seed + 29,
+                    build_mode=args.build_mode,
+                    pool_mode=eff_pool,
+                    pool_file=(Path(args.pool_file) if args.pool_file else None),
+                    sparring_rate=eff_spar,
+                    real_teams_rate=eff_real,
+                )
             )
-        )
 
     if len(records) < 500:
         raise RuntimeError(f"Too few 6v6 games collected ({len(records)})")
@@ -399,6 +469,7 @@ def main() -> None:
             a_feats[i, s_idx] = build_monster_feature_row(
                 in_vocab=True, meta_wr=wr, ban_share=bs, limit=mi.get("limit"),
                 is_lead=False, rule_mode=mode_str, valid=True,
+                pure_selfplay=bool(args.pure_selfplay),
             )
         for s_idx, mid in enumerate(tb):
             b_ids[i, s_idx] = id_to_vocab[mid]
@@ -409,9 +480,10 @@ def main() -> None:
             b_feats[i, s_idx] = build_monster_feature_row(
                 in_vocab=True, meta_wr=wr, ban_share=bs, limit=mi.get("limit"),
                 is_lead=False, rule_mode=mode_str, valid=True,
+                pure_selfplay=bool(args.pure_selfplay),
             )
 
-    if args.cache_games:
+    if args.cache_games and not args.from_cache:
         cache_p = Path(args.cache_games)
         cache_p.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
@@ -442,7 +514,8 @@ def main() -> None:
         nhead=args.nhead,
         num_layers=args.layers,
         ff_dim=args.d_model * 2,
-        dropout=0.12,
+        dropout=float(args.dropout),
+        main_effect_residual=bool(args.main_effect_residual),
     ).to(device)
     n_params = sum(param.numel() for param in model.parameters())
     print(
@@ -556,22 +629,31 @@ def main() -> None:
                     bf[..., 1] = bf[..., 1].masked_fill(drop_b, 0.0)
 
             # 1) Lead-agnostic team-vs-team BCE (primary Ban-3 / Pick-6 objective)
-            logits_team = model(ai, af, bi, bf, md)
+            za = model.encode_teams(ai, af, md)
+            zb = model.encode_teams(bi, bf, md)
+            main_t, res_t = model.score_embeddings_decomposed(za, zb)
+            logits_team = main_t + res_t
             loss_team = (F.binary_cross_entropy_with_logits(logits_team, yy, reduction="none") * ww).sum() / ww.sum().clamp(min=1e-6)
+            res_pen = (res_t.pow(2).mean()) if args.main_effect_residual and args.res_l2 > 0.0 else 0.0
 
             # 2) Lead-conditioned BCE (for exact 6x6 Lead selection)
             has_both_leads = (la >= 0) & (lb >= 0)
             if bool(has_both_leads.any()):
                 af_l = _apply_leads(af[has_both_leads], la[has_both_leads])
                 bf_l = _apply_leads(bf[has_both_leads], lb[has_both_leads])
-                logits_lead = model(ai[has_both_leads], af_l, bi[has_both_leads], bf_l, md[has_both_leads])
+                za_l = model.encode_teams(ai[has_both_leads], af_l, md[has_both_leads])
+                zb_l = model.encode_teams(bi[has_both_leads], bf_l, md[has_both_leads])
+                main_l, res_l = model.score_embeddings_decomposed(za_l, zb_l)
+                logits_lead = main_l + res_l
                 ww_l = ww[has_both_leads]
                 loss_lead = (
                     F.binary_cross_entropy_with_logits(logits_lead, yy[has_both_leads], reduction="none") * ww_l
                 ).sum() / ww_l.sum().clamp(min=1e-6)
-                loss = 0.65 * loss_team + 0.35 * loss_lead
+                if args.main_effect_residual and args.res_l2 > 0.0:
+                    res_pen = 0.65 * res_pen + 0.35 * res_l.pow(2).mean()
+                loss = 0.65 * loss_team + 0.35 * loss_lead + float(args.res_l2) * res_pen
             else:
-                loss = loss_team
+                loss = loss_team + float(args.res_l2) * res_pen
 
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -619,10 +701,13 @@ def main() -> None:
             "nhead": args.nhead,
             "num_layers": args.layers,
             "ff_dim": args.d_model * 2,
+            "pure_selfplay": bool(args.pure_selfplay),
+            "main_effect_residual": bool(args.main_effect_residual),
         },
         "id_to_vocab": {str(k): int(v) for k, v in id_to_vocab.items()},
         "meta": {
             "trained_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "pure_selfplay": bool(args.pure_selfplay),
             "total_games": int(N),
             "sports_games": int((mode_arr == 0).sum()),
             "wild_games": int((mode_arr == 1).sum()),

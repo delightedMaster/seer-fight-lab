@@ -305,12 +305,12 @@ class TestPeakBPEngine(unittest.TestCase):
             self.assertFalse(legacy_net.use_slot_emb)
             self.assertFalse(legacy_net.use_history)
 
-        # End-to-end binary SeerVecEnv check: carries H=6 history & 173-dim fighter obs into new model
+        # End-to-end binary SeerVecEnv check: carries H=6 history & 183-dim fighter obs into new model
         from env import SeerVecEnv
         with SeerVecEnv(num_workers=1, envs_per_worker=2, team_size=6, obs_mode="live", binary=True) as env:
             obs0, _ = env.reset()
-            self.assertEqual(obs0.global_feat.shape, (2, 46))
-            self.assertEqual(obs0.fighters.shape, (2, 12, 173))
+            self.assertEqual(obs0.global_feat.shape, (2, 48))
+            self.assertEqual(obs0.fighters.shape, (2, 12, 183))
             self.assertIsNotNone(obs0.history)
             self.assertEqual(obs0.history.shape, (2, 6, 20))
             self.assertEqual(obs0.history_ids.shape, (2, 6, 4))
@@ -542,6 +542,47 @@ class TestPeakBPEngine(unittest.TestCase):
             self.assertIn("lead_nash_prob", res["recommended_starters"][0])
         finally:
             engine.close()
+
+    def test_pure_selfplay_bp_net_ignores_ladder_priors(self) -> None:
+        from bp_net import build_monster_feature_row
+
+        f_hi = build_monster_feature_row(
+            in_vocab=True, meta_wr=0.90, ban_share=0.95, limit="限2",
+            is_lead=False, rule_mode="sports", valid=True, pure_selfplay=True,
+        )
+        f_lo = build_monster_feature_row(
+            in_vocab=True, meta_wr=0.10, ban_share=0.00, limit=None,
+            is_lead=False, rule_mode="sports", valid=True, pure_selfplay=True,
+        )
+        self.assertEqual(f_hi, f_lo)
+        self.assertEqual(f_hi[2:6], [0.0, 0.0, 0.0, 0.0])
+
+    def test_pick_verify_and_lead_1ply_mcts_symmetry(self) -> None:
+        from advisor_config import DEFAULT_CKPT
+        from lead_selector import BattleModelLeadEvaluator
+
+        ckpt = Path(DEFAULT_CKPT)
+        if not ckpt.exists():
+            self.skipTest(f"Default battle checkpoint missing: {ckpt}")
+
+        t_a = [3788, 4354, 3577, 3586, 3673, 3613]
+        t_b = [3788, 3432, 4354, 3586, 3673, 3613]
+        with BattleModelLeadEvaluator(
+            ckpt_path=ckpt, device="cpu", mode="1ply_mcts", obs_mode="live",
+            num_worlds=2, top_k=3, mcts_refine_k=2, mcts_sims=32, mcts_depth=3, mcts_world_pairs=1,
+        ) as ev:
+            r_ab = ev.evaluate_lead_matrix(t_a, t_b, rule_mode="sports", seed=20261226)
+            r_ba = ev.evaluate_lead_matrix(t_b, t_a, rule_mode="sports", seed=20261226)
+            self.assertEqual(r_ab.method, "battle_1ply_mcts_live_nash")
+            self.assertEqual(r_ab.mcts_refined_pairs, 4)
+            self.assertLess(float(np.max(np.abs(r_ab.payoff_matrix + r_ba.payoff_matrix.T - 1.0))), 1e-4)
+
+            cands_a = [t_a, [3788, 4354, 3577, 3586, 3432, 3613]]
+            cands_b = [t_b, [3788, 3432, 3577, 3586, 3673, 3613]]
+            pv_ab = ev.evaluate_pick_teams(cands_a, cands_b, rule_mode="sports", seed=20261226)
+            pv_ba = ev.evaluate_pick_teams(cands_b, cands_a, rule_mode="sports", seed=20261226)
+            self.assertEqual(pv_ab.payoff_matrix.shape, (2, 2))
+            self.assertLess(float(np.max(np.abs(pv_ab.payoff_matrix + pv_ba.payoff_matrix.T - 1.0))), 1e-4)
 
 
 if __name__ == "__main__":

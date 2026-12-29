@@ -143,6 +143,16 @@ export function detectFoeDamageImmunityTypes(foe, state = null) {
     || hasTraitOp(foe, 'younasiTurnStart')
     || hasPassiveTraitText(foe, 'attackImmune')
     || hasPassiveTraitText(foe, 'shield')) add('immuneAttack');
+  // 现代插件精灵魂印原生伤害免疫（4950 副位非空免致命伤害、3711 宁界之律免非同系攻伤、13311 圣光灵神SP 神魂之器/免致死）
+  if (foe.monsterId === 4950 && foe.traits?.length > 0 && foe.traitState?.['dihuang:subDead']?.a !== 1) {
+    add('immuneAttack');
+  }
+  if (foe.monsterId === 3711 && (foe.traitState?.['counter:ningjie']?.n ?? 0) > 0) {
+    add('immuneAttack');
+  }
+  if (foe.monsterId === 13311 && foe.traits?.length > 0) {
+    add('immuneAttack');
+  }
   if (hasPassiveTraitText(foe, 'immuneFixed')) add('immuneFixed');
   if (hasPassiveTraitText(foe, 'immunePercent')) add('immunePercent');
   if (hasPassiveTraitText(foe, 'immunePink')) { add('immuneFixed'); add('immunePercent'); }
@@ -171,11 +181,17 @@ export function detectFoeDamageImmunityTypes(foe, state = null) {
 
   if (state) {
     const fSide = findSide(state, foe);
+    // 4971 黄月英天机衍生：对方持有天机点数时视作具有攻击伤害免疫衍生
+    if (fSide >= 0 && (state.sideState?.[fSide]?.tianji ?? 0) > 0) {
+      add('immuneAttack');
+    }
     try {
-      const qPink = { fighter: foe, source: null, channel: 'fixed', state, fSide, log: null };
-      const qFull = { fighter: foe, source: null, channel: 'fixed', state, fSide, meta: {}, log: null };
-      if (queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, qPink) || queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, qFull)) {
+      const qFixed = { fighter: foe, source: null, channel: 'fixed', state, fSide, meta: {}, log: null };
+      const qPercent = { fighter: foe, source: null, channel: 'percent', state, fSide, meta: {}, log: null };
+      if (queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, qFixed) || queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, qFixed)) {
         add('immuneFixed');
+      }
+      if (queryRuleAny(RULE_CHANNELS.IMMUNE_PINK, qPercent) || queryRuleAny(RULE_CHANNELS.FULL_PINK_RESIST, qPercent)) {
         add('immunePercent');
       }
     } catch { /* rule queries must never break immunity detection */ }
@@ -353,12 +369,22 @@ export const huanyuan4258 = defineSpirit({
   slug: 'huanyuan',
   name: '环·源',
   soulId: 'effectIcon:2139',
-  coreMoveIds: [35189, 27680, 27681, 35287, 38515],
+  coreMoveIds: [35189, 35285, 27681, 35283, 38515, 27680, 35287],
   soulTextIncludes: ['5架执行者', '源式崩坏'],
   families: ['meta-huanyuan-4258'],
   assumptions: [
     '环·源觉醒/进阶（2139）：5 架执行者、源式崩坏与源式光垒/阵列相关魂印（boss无效）',
   ],
+
+  observe(f, ctx, out) {
+    const state = ctx?.state;
+    const side = ctx?.side ?? findSide(state, f);
+    const execs = side >= 0 ? huanyuanExecutorCount(state, side) : (f.traitState?.huanyuanExecCount ?? 0);
+    out.s0 = Math.min(1, execs / 5);
+    out.s1 = huanyuanHasExecImmunityThisTurn(f, state) ? 1 : 0;
+    out.s2 = side >= 0 ? Math.min(1, (state?.huanyuanArrayCd?.[side] ?? 0) / 4) : 0;
+    out.s3 = side >= 0 && state?.huanyuanTransferred?.[side] ? 1 : 0;
+  },
 
   rules: {
     // S1-1：≥1 架执行者时环·源所有攻击技能必中

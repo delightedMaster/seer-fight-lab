@@ -40,7 +40,9 @@ export const SWITCH_CLEARED_SERVER_TRAIT_KEYS = [
   'leiyi:awaken',
   'iceCurseTurns',
   'aiou:duel',
+  'aiou:duelConvertFifth',
   'aiou:duelDefeat',
+  'keleifudeConstructs',
   'yingzhengJunlinTurns',
   'sate:dust',
   'glThunder',
@@ -65,7 +67,9 @@ export const ABSENCE_CLEARED_TRAIT_KEYS = [
   'iceCurseTurns',
   'xy:marks',
   'aiou:duel',
+  'aiou:duelConvertFifth',
   'aiou:duelDefeat',
+  'keleifudeConstructs',
   'sate:dust',
   'yingzhengJunlinTurns',
   'glRongguang',
@@ -344,6 +348,14 @@ export function translateStatusesAndEffects(statusList, signsList, maxHp, fighte
           traitState['xituo:destinyShelter'] = {k: 'mark', a: 1, p: 0, l: 1, b: 0, e: 0};
         }
         continue;
+      case 93: {
+        const constructs = [];
+        for (let bit = 0; bit < 4; bit++) {
+          if ((lv & (1 << bit)) !== 0) constructs.push(bit + 1);
+        }
+        traitState.keleifudeConstructs = constructs;
+        continue;
+      }
       case 97:
         traitState['lusiwang:starSea'] = {k: 'turns', a: 1, p: 0, l: Math.max(1, dur), b: 0, e: 0};
         continue;
@@ -738,6 +750,16 @@ export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAll
         delete fighter.traitState['wuxin:scales'];
         delete fighter._serverTs['wuxin:scales'];
         fighter._serverClearedTraitKeys.add('wuxin:scales');
+      }
+      if (!('aiou:duel' in traitState)) {
+        delete fighter.traitState['aiou:duelConvertFifth'];
+        delete fighter._serverTs['aiou:duelConvertFifth'];
+        fighter._serverClearedTraitKeys.add('aiou:duelConvertFifth');
+      }
+      if (fighter.monsterId === 4644 && !('keleifudeConstructs' in traitState)) {
+        delete fighter.traitState.keleifudeConstructs;
+        delete fighter._serverTs.keleifudeConstructs;
+        fighter._serverClearedTraitKeys.add('keleifudeConstructs');
       }
     }
     const prevZyLd = fighter.monsterId === 4421 ? Number(fighter.traitState?.['zy:ld']?.n ?? 0) : 0;

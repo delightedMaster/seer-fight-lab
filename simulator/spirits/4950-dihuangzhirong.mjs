@@ -238,6 +238,30 @@ function swapRole(fighter, log = null) {
   return nextRole;
 }
 
+/**
+ * 实盘/MCTS 克隆体同步 `lf.traitState['dihuang:role']` 后对齐 +100 攻/速面板：
+ * `createBattle()` 启动时会按开局首发与否给 `sf.stats` 加上初始主位的 +100（钺+攻 / 御+速），
+ * 当后续回放/复活把 `dihuang:role` 切到另一角色时，必须把这 +100 从旧主位挪到新主位。
+ */
+export function reconcileDihuangRoleStats(fighter, prevRoleRec) {
+  if (!fighter || fighter.monsterId !== DIHUANG_ID || !fighter.stats) return false;
+  const nextRec = fighter.traitState?.['dihuang:role'];
+  if (!prevRoleRec || !nextRec) return false;
+  const prevRole = prevRoleRec.n === 1 ? 1 : 0;
+  const nextRole = nextRec.n === 1 ? 1 : 0;
+  if (prevRole === nextRole) return false;
+  const bonus = Number(prevRoleRec.p ?? nextRec.p ?? 100);
+  if (!(bonus > 0)) return false;
+  if (prevRole === 0) {
+    fighter.stats.atk = Math.max(1, (fighter.stats.atk ?? 0) - bonus);
+    fighter.stats.spd = (fighter.stats.spd ?? 0) + bonus;
+  } else {
+    fighter.stats.spd = Math.max(1, (fighter.stats.spd ?? 0) - bonus);
+    fighter.stats.atk = (fighter.stats.atk ?? 0) + bonus;
+  }
+  return true;
+}
+
 // =================== 单文件插件注册 ===================
 
 export const dihuangzhirong4950 = defineSpirit({
@@ -355,20 +379,37 @@ export const dihuangzhirong4950 = defineSpirit({
       priority: 20,
       fn: ({ attacker, state }) => isPvpBattle(state) && hasDihuangSoul(attacker) && !isSubDead(attacker),
     },
-    // Observed-replay probe: 4950 两命（红伤+粉伤/吸取合计致死主位，副位即时接管并回满血 maxHp）
+    // Observed-replay probe: 4950 两命（红伤或粉/固/真伤致死主位，副位即时接管并回满血 maxHp）
     [RULE_CHANNELS.OBSERVED_LETHAL_PROBE]: {
       priority: 20,
       fn: ({ target, dealt, targetHpBefore, targetHpAfter }) => {
         if (target?.monsterId !== DIHUANG_ID) return false;
         if (isSubDead(target)) return false;
-        return (
-          dealt > 0
-          && targetHpBefore > 0
+        if (!(targetHpBefore > 0) || targetHpAfter == null || targetHpAfter < target.maxHp) return false;
+        const redLethal = dealt > 0
           && (target.shield ?? 0) < dealt
-          && dealt >= Math.floor(targetHpBefore * 0.5)
-          && targetHpAfter != null
-          && targetHpAfter >= target.maxHp
-        );
+          && dealt >= Math.floor(targetHpBefore * 0.5);
+        // 暴击被副位免伤(damage=0)但随后粉伤/固伤/真伤击杀主位时，HP 会从低血量直接回满至 maxHp；
+        // 需排除 SE#1343 convertAttackDamage（将受击伤害转化为体力恢复）的伪回满。
+        const hasConvertDmg = (target.effects || []).some((e) => e?.spec?.op === 'convertAttackDamage');
+        const pinkOrTrueLethal = !hasConvertDmg
+          && targetHpBefore < target.maxHp
+          && (targetHpAfter - targetHpBefore) >= Math.floor(target.maxHp * 0.2);
+        return redLethal || pinkOrTrueLethal;
+      },
+    },
+    // Observed-replay 硬事实自愈：SE#2589 规定帝皇之御主位时 38567（钺·破夜黎明）无法造成攻击伤害；
+    // 若实盘观测到 38567 打出 >0 红伤，则必然已处于帝皇之钺主位（role=0），即时纠偏主位与 +100 攻/速。
+    [RULE_CHANNELS.ON_BEFORE_ATTACK_STRIKE]: {
+      priority: 20,
+      fn: ({ self, move, dealt, log, observed }) => {
+        if (!observed || self?.monsterId !== DIHUANG_ID) return false;
+        if (Number(move?.ID ?? move?.id) !== 38567 || !(dealt > 0)) return false;
+        if (dihuangRole(self) !== 0) {
+          swapRole(self, log);
+          return true;
+        }
+        return false;
       },
     },
   },

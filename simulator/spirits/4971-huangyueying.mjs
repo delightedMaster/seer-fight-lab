@@ -387,7 +387,9 @@ export const huangyueying4971 = defineSpirit({
           && isLowestPpAttackMove(attacker, slot)
           && getDongtianji(defender) > 0;
         const moveType = strike?.overrideMoveType ?? move?.Type;
-        if ((moveType !== defender.type || lowestPpAtk) && spendTeamTianji(state, defSide, 1)) {
+        // 实机验证（2026.12.25 巅峰实录 + 3711 宁界之律一致）：「非同系攻击技能」指技能系别与攻击方自身系别不一致（moveType !== attacker.type），
+        // 非与防守方比较；墨录涕零心 SE#2626 改对手为暗影系正是为了令对手全攻技变为非同系且非本系以同时触发 0 伤与害怕。
+        if ((Number(moveType) !== Number(attacker.type) || lowestPpAtk) && spendTeamTianji(state, defSide, 1)) {
           if (strike) strike._tianjiNullified = true;
           if (!Array.isArray(attacker.effects)) attacker.effects = [];
           attacker.effects.push({

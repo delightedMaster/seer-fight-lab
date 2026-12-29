@@ -1359,16 +1359,19 @@
       "moves": {
         "regular": [
           35189,
-          27680,
+          35285,
           27681,
-          35287
+          35283
         ],
         "fifth": 38515
       },
-      "alternatives": [],
+      "alternatives": [
+        27680,
+        35287
+      ],
       "skillStones": [],
       "build": {
-        "archetype": "atk_spd"
+        "archetype": "atk_hp_hp"
       },
       "gems": {},
       "resistance": {
@@ -1381,7 +1384,7 @@
         "primary": "睡眠",
         "secondary": "疲惫"
       },
-      "characteristic": null
+      "characteristic": "jianying"
     },
     "4354": {
       "id": 4354,
@@ -1946,12 +1949,7 @@
       "build": {
         "archetype": "wuwei_sum",
         "allowedArchetypes": [
-          "wuwei_sum",
-          "atk_spd",
-          "atk_spd_atk",
-          "atk_hp",
-          "atk_hp_hp",
-          "bulk"
+          "wuwei_sum"
         ]
       },
       "gems": {},
@@ -2791,26 +2789,9 @@
         38565,
         38569
       ],
-      "skillStones": [
-        {
-          "slot": 2,
-          "stoneKey": "jixie_s",
-          "replacesMoveId": 29467,
-          "stoneMoveId": 903001,
-          "default": true,
-          "note": "top_overall"
-        },
-        {
-          "slot": 2,
-          "stoneKey": "shenmi_s",
-          "replacesMoveId": 29467,
-          "stoneMoveId": 907001,
-          "default": false,
-          "note": "top_counter"
-        }
-      ],
+      "skillStones": [],
       "build": {
-        "archetype": "atk_spd_atk"
+        "archetype": "atk_spd"
       },
       "gems": {},
       "resistance": {

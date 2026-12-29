@@ -78,10 +78,11 @@ export function normalizeRosterRole(role) {
 }
 
 /**
- * Load an optional independent core/sparring role override file (e.g. `simulator/wild-pool.json`).
+ * Load an optional independent core/sparring role & seasonal rule override file (e.g. `simulator/wild-pool.json`).
  * Supported schemas:
  *   - `{ "core": [4186, 5000], "sparring": [3407], "defaultRole": "sparring" }`
  *   - `{ "roles": { "4186": "core", "3407": "sparring" }, "buildLock": { "4186": false } }`
+ *   - Seasonal rule overrides: `{ "ban": [4950], "unban": [3311], "limit2": [4971], "limit3": [4258], "limits": { "3311": "限2" } }`
  */
 export function loadPoolRoleOverrides(poolFile = null, ruleMode = 'sports') {
   const candidate = poolFile
@@ -94,6 +95,7 @@ export function loadPoolRoleOverrides(poolFile = null, ruleMode = 'sports') {
   const raw = JSON.parse(fs.readFileSync(candidate, 'utf8'));
   const roleById = new Map();
   const buildLockById = new Map();
+  const limitById = new Map();
   if (Array.isArray(raw?.core)) {
     for (const id of raw.core) roleById.set(Number(id), ROSTER_ROLES.CORE);
   }
@@ -110,8 +112,26 @@ export function loadPoolRoleOverrides(poolFile = null, ruleMode = 'sports') {
       if (v === true || v === false) buildLockById.set(Number(k), v);
     }
   }
+  if (Array.isArray(raw?.unban)) {
+    for (const id of raw.unban) limitById.set(Number(id), null);
+  }
+  if (Array.isArray(raw?.limit3)) {
+    for (const id of raw.limit3) limitById.set(Number(id), '限3');
+  }
+  if (Array.isArray(raw?.limit2)) {
+    for (const id of raw.limit2) limitById.set(Number(id), '限2');
+  }
+  if (Array.isArray(raw?.ban)) {
+    for (const id of raw.ban) limitById.set(Number(id), 'ban');
+  }
+  if (raw?.limits && typeof raw.limits === 'object') {
+    for (const [k, v] of Object.entries(raw.limits)) {
+      const norm = v == null || v === '' || v === 'none' || v === 'unban' ? null : String(v);
+      limitById.set(Number(k), norm);
+    }
+  }
   const defaultRole = raw?.defaultRole != null ? normalizeRosterRole(raw.defaultRole) : null;
-  return {path: candidate, roleById, buildLockById, defaultRole};
+  return {path: candidate, roleById, buildLockById, limitById, defaultRole};
 }
 
 export function resolveRosterRoleForMode(entry, ruleMode = 'sports', poolOverrides = null) {
@@ -226,6 +246,9 @@ export function sampleLegalTeamIndices(
     sparringIndices = null,
     sparringRate = 0,
     sparringMaxPerTeam = 2,
+    focusIndices = null,
+    focusRate = 0,
+    focusMaxPerTeam = 2,
   } = {},
 ) {
   const isSports = ruleMode === 'sports';
@@ -236,6 +259,9 @@ export function sampleLegalTeamIndices(
     : Array.from({length: roster.length}, (_, i) => i).filter(isAllowedInMode);
   const sparPool = Array.isArray(sparringIndices) && sparringIndices.length
     ? sparringIndices.filter(isAllowedInMode)
+    : [];
+  const focusPool = Array.isArray(focusIndices) && focusIndices.length
+    ? focusIndices.filter(isAllowedInMode)
     : [];
 
   const out = [];
@@ -262,14 +288,28 @@ export function sampleLegalTeamIndices(
     return pick;
   };
 
+  // Optional 6v6 focus-spirit warmup injection (e.g. newly added or newly unbanned spirits):
+  // with probability `focusRate`, seed 1..focusMaxPerTeam focus pets first (respecting 限2/限3 & exclusives).
+  const fRate = Math.max(0, Math.min(1, Number(focusRate) || 0));
+  let injectedAny = false;
+  if (fRate > 0 && focusPool.length > 0 && rand() < fRate) {
+    const maxFocus = Math.max(1, Math.min(Number(focusMaxPerTeam) || 1, focusPool.length, teamSize));
+    const nFocus = 1 + Math.floor(rand() * maxFocus);
+    const localFocus = [...focusPool];
+    for (let f = 0; f < nFocus && out.length < teamSize && localFocus.length > 0; f++) {
+      if (pickOneFrom(localFocus) != null) injectedAny = true;
+    }
+  }
+
   // Optional opponent-side sparring injection: with probability `sparringRate`, seed 1..K sparring pets first.
   const rate = Math.max(0, Math.min(1, Number(sparringRate) || 0));
   if (rate > 0 && sparPool.length > 0 && rand() < rate) {
-    const maxSpar = Math.max(1, Math.min(Number(sparringMaxPerTeam) || 1, sparPool.length, teamSize));
-    const nSpar = 1 + Math.floor(rand() * maxSpar);
-    const localSpar = [...sparPool];
+    const maxSpar = Math.max(1, Math.min(Number(sparringMaxPerTeam) || 1, sparPool.length, teamSize - out.length));
+    const nSpar = maxSpar > 0 ? (1 + Math.floor(rand() * maxSpar)) : 0;
+    const chosenFocus = new Set(out);
+    const localSpar = sparPool.filter(idx => !chosenFocus.has(idx));
     for (let s = 0; s < nSpar && out.length < teamSize && localSpar.length > 0; s++) {
-      pickOneFrom(localSpar);
+      if (pickOneFrom(localSpar) != null) injectedAny = true;
     }
   }
 
@@ -287,8 +327,8 @@ export function sampleLegalTeamIndices(
     }
   }
 
-  // Shuffle so injected sparring monsters appear equally across lead (slot 0) and bench slots.
-  if (out.length > 1 && rate > 0 && sparPool.length > 0) {
+  // Shuffle so injected focus/sparring monsters appear equally across lead (slot 0) and bench slots.
+  if (out.length > 1 && injectedAny) {
     for (let i = out.length - 1; i > 0; i--) {
       const j = Math.floor(rand() * (i + 1));
       [out[i], out[j]] = [out[j], out[i]];
@@ -302,6 +342,7 @@ export function sampleLegalTeamIndices(
  *   - 'core': both Side A and Side B sample strictly from coreIndices
  *   - 'core_vs_sparring': Side A strictly coreIndices; Side B injects sparringIndices at `sparringRate`
  *   - 'all': both sides sample uniformly from the full READY roster
+ * Optional `focusIndices` + `focusRate` symmetrically oversamples newly added/unbanned spirits on BOTH sides.
  */
 export function sampleMatchupTeams(
   roster,
@@ -312,6 +353,9 @@ export function sampleMatchupTeams(
     poolMode = POOL_MODES.CORE_VS_SPARRING,
     sparringRate = 0,
     sparringMaxPerTeam = 2,
+    focusIndices = null,
+    focusRate = 0,
+    focusMaxPerTeam = 2,
     ruleMode = 'sports',
     rand = Math.random,
     exclusiveGroups = EXCLUSIVE_GROUPS,
@@ -321,11 +365,12 @@ export function sampleMatchupTeams(
   const allIdx = Array.from({length: roster.length}, (_, i) => i);
   const core = Array.isArray(coreIndices) && coreIndices.length ? coreIndices : allIdx;
   const spar = Array.isArray(sparringIndices) ? sparringIndices : [];
+  const focusOpts = {focusIndices, focusRate, focusMaxPerTeam};
 
   if (mode === POOL_MODES.ALL) {
     return [
-      sampleLegalTeamIndices(roster, teamSize, {ruleMode, rand, exclusiveGroups, allowedIndices: allIdx}),
-      sampleLegalTeamIndices(roster, teamSize, {ruleMode, rand, exclusiveGroups, allowedIndices: allIdx}),
+      sampleLegalTeamIndices(roster, teamSize, {ruleMode, rand, exclusiveGroups, allowedIndices: allIdx, ...focusOpts}),
+      sampleLegalTeamIndices(roster, teamSize, {ruleMode, rand, exclusiveGroups, allowedIndices: allIdx, ...focusOpts}),
     ];
   }
   const teamA = sampleLegalTeamIndices(roster, teamSize, {
@@ -333,6 +378,7 @@ export function sampleMatchupTeams(
     rand,
     exclusiveGroups,
     allowedIndices: core,
+    ...focusOpts,
   });
   const effRate = mode === POOL_MODES.CORE_VS_SPARRING ? Math.max(0, Math.min(1, Number(sparringRate) || 0)) : 0;
   const teamB = sampleLegalTeamIndices(roster, teamSize, {
@@ -343,6 +389,7 @@ export function sampleMatchupTeams(
     sparringIndices: spar,
     sparringRate: effRate,
     sparringMaxPerTeam,
+    ...focusOpts,
   });
   return [teamA, teamB];
 }
@@ -378,13 +425,16 @@ export function loadReadyRoster(data = null, options = {}) {
 
     const role = resolveRosterRoleForMode(entry, ruleMode, poolOverrides);
     const buildLock = resolveBuildLockForMode(entry, ruleMode, poolOverrides);
+    const limit = poolOverrides?.limitById?.has(Number(entry.id))
+      ? poolOverrides.limitById.get(Number(entry.id))
+      : (entry.limit ?? null);
     const roleSpec = {role, ...(buildLock !== undefined ? {buildLock} : {})};
     const defaultArchetype = defaultOrAllowedArchetypeFor(entry.id, roleSpec);
     const baseEntry = {
       rank: entry.rank,
       id: entry.id,
       name: mon.DefName,
-      limit: entry.limit ?? null,
+      limit,
       tier: entry.tier ?? null,
       role,
       ...(buildLock !== undefined ? {buildLock} : {}),

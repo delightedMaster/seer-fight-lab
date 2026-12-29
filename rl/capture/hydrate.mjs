@@ -16,6 +16,7 @@ import {
   markObservedInitialEffects,
 } from '../../simulator/engine.mjs';
 import {isMoveStoneMoveId} from '../../simulator/equipment/index.mjs';
+import {reconcileDihuangRoleStats} from '../../simulator/spirits/4950-dihuangzhirong.mjs';
 import {AUTH_SIGN_EFFECT_OPS, reconcileTreeSeaOwner} from './protocol.mjs';
 import {findPetSlot, isActionFailed} from './normalize.mjs';
 
@@ -460,7 +461,9 @@ export function hydrateSimState(live, ctx, seed) {
         for (const ck of lf._serverClearedTraitKeys) delete sf.traitState[ck];
       }
       if (lf.traitState && Object.keys(lf.traitState).length) {
+        const prevDihuangRole = sf.traitState?.['dihuang:role'] ? {...sf.traitState['dihuang:role']} : null;
         sf.traitState = {...(sf.traitState || {}), ...structuredClone(lf.traitState)};
+        reconcileDihuangRoleStats(sf, prevDihuangRole);
       }
       if (s === sideIdx && Array.isArray(lf.moves) && lf.moves.length) {
         const liveById = new Map(lf.moves.map(m => [Number(m.id), m]));

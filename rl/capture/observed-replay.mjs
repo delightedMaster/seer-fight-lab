@@ -94,12 +94,12 @@ export function storeLiveSnapshot(ctx, entry) {
  * Resolve a live snapshot entry for search/simulation, preferring explicit `snapshotId`
  * over implicit `ctx._lastLive` to prevent cross-turn/concurrent races.
  */
-export function resolveLiveSnapshot(ctx, {snapshotId = null, battle = null, side = 'player', obsMode = 'live'} = {}) {
+export function resolveLiveSnapshot(ctx, {snapshotId = null, battle = null, side = 'player', obsMode = 'live', obsStyle = 'legacy'} = {}) {
   if (snapshotId && ctx._liveSnapshots?.has(snapshotId)) {
     return ctx._liveSnapshots.get(snapshotId);
   }
   if (battle) {
-    translateLiveSnapshot(battle, ctx, {side, obsMode});
+    translateLiveSnapshot(battle, ctx, {side, obsMode, obsStyle});
     return ctx._lastLive || null;
   }
   return ctx._lastLive || null;
@@ -122,7 +122,7 @@ function makeReplayBattleKey(battle, side, obsMode, teams, active) {
   return `${battle.battle_id ?? 0}|${side}|${obsMode}|${battle.be_challenged ?? 0}|${active[0]},${active[1]}|${tSig(0)}|${tSig(1)}`;
 }
 
-function buildEncCtx(ctx, K, obsMode) {
+function buildEncCtx(ctx, K, obsMode, obsStyle = 'legacy') {
   return {
     data: ctx.data,
     monsterVocab: ctx.monsterVocab,
@@ -132,10 +132,11 @@ function buildEncCtx(ctx, K, obsMode) {
     publicMoveIdsByMonster: ctx.publicMoveIdsByMonster,
     teamSize: K,
     obsMode,
+    obsStyle: String(obsStyle || 'legacy').toLowerCase() === 'pure' ? 'pure' : 'legacy',
   };
 }
 
-function initBattleTranslation(battle, ctx, {side = 'player', obsMode = 'live', requireStartedForStarterMeta = false} = {}) {
+function initBattleTranslation(battle, ctx, {side = 'player', obsMode = 'live', obsStyle = 'legacy', requireStartedForStarterMeta = false} = {}) {
   const sideIdx = side === 'enemy' ? 1 : 0;
   const foeIdx = 1 - sideIdx;
   const pInfo = battle.players.player;
@@ -201,7 +202,7 @@ function initBattleTranslation(battle, ctx, {side = 'player', obsMode = 'live', 
     hasStarted,
     liveView,
     state,
-    encCtx: buildEncCtx(ctx, K, obsMode),
+    encCtx: buildEncCtx(ctx, K, obsMode, obsStyle),
   };
 }
 
@@ -517,11 +518,11 @@ function applyPreTurnForcedSwitch(turnRec, ti, {
 /**
  * Reconstruct decision-point observations sequentially across all turns of a captured battle.
  */
-export function translateBattleReplay(rawBattle, ctx, {side = 'player', obsMode = 'live', onTurnAudit = null, skipEncode = false} = {}) {
+export function translateBattleReplay(rawBattle, ctx, {side = 'player', obsMode = 'live', obsStyle = 'legacy', onTurnAudit = null, skipEncode = false} = {}) {
   const battle = normalizeBattleSnapshot(rawBattle);
   const {
     sideIdx, foeIdx, pPets, ePets, K, liveView, state, encCtx,
-  } = initBattleTranslation(battle, ctx, {side, obsMode, requireStartedForStarterMeta: false});
+  } = initBattleTranslation(battle, ctx, {side, obsMode, obsStyle, requireStartedForStarterMeta: false});
   state._battleHasSigns = (battle.turns || []).some(
     t => Array.isArray(t?.state?.player?.signs) || Array.isArray(t?.state?.enemy?.signs),
   );
@@ -632,11 +633,11 @@ export function translateBattleReplay(rawBattle, ctx, {side = 'player', obsMode 
  * Translate a live BattleTracker / packet-sender snapshot into the single current
  * decision-point observation, HUD summary, and explicit `snapshot_id` for MCTS/search.
  */
-export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode = 'live'} = {}) {
+export function translateLiveSnapshot(rawBattle, ctx, {side = 'player', obsMode = 'live', obsStyle = 'legacy'} = {}) {
   const battle = normalizeBattleSnapshot(rawBattle);
   const {
     sideIdx, foeIdx, pInfo, eInfo, pPets, ePets, K, hasStarted, liveView, state, encCtx,
-  } = initBattleTranslation(battle, ctx, {side, obsMode, requireStartedForStarterMeta: true});
+  } = initBattleTranslation(battle, ctx, {side, obsMode, obsStyle, requireStartedForStarterMeta: true});
 
   const turns = battle.turns;
   state._battleHasSigns = turns.some(
