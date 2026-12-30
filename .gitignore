@@ -1,9 +1,18 @@
-# 用户下载的游戏客户端，仅用于本地研究。
+# 用户本地外部数据目录与第三方运行环境，不提交至公开仓库。
 /Seer/
-/repair/python-packages/
+/repair/
 
-# 客户端提取与解码数据存放在独立的私密数据仓库 seer-data-lab，不作为本项目源码提交。
+# 外部结构化配置数据目录，不作为本项目源码提交。
 /data/
+
+# 本地审计与全图鉴衍生快照产物，不提交至公开仓库。
+/docs/soul-coverage.json
+/docs/skill-coverage.json
+/docs/skill-limitations.json
+/docs/status-catalog.json
+/docs/status-inflict-candidates.json
+/docs/type-mechanics-validation.json
+/rl/chongju_pet_pools.json
 
 # 本地环境与运行产物。
 *.log
@@ -37,4 +46,3 @@ __pycache__/
 /rl/chongju_deep_stats*.json
 /rl/chongju_model_eval*.json
 /rl/chongju_battles*/
-/repair/runtime-check*.txt

@@ -626,9 +626,19 @@ test('real Worker partitions reproduce soul battle strategy including fallback m
 });
 
 describe('soul-families', () => {
-const snapshot=JSON.parse(fs.readFileSync(new URL('../../../docs/soul-coverage.json',import.meta.url),'utf8'));
+const SYNTHETIC_SUPPORTED = [
+  {monsterId: 2479, id: 'effectIcon:23', description: '减少20%来自雄性精灵的攻击伤害'},
+  {monsterId: 2479, id: 'effectIcon:24', description: '减少25%来自雄性精灵的攻击伤害'},
+  {monsterId: 2496, id: 'effectIcon:26', description: '满体力时100%概率免疫异常状态'},
+  {monsterId: 2496, id: 'effectIcon:28', description: '满体力时100%免疫异常状态，满体力时100%概率免疫能力下降状态'},
+  {monsterId: 2570, id: 'effectIcon:66', description: '每次攻击6%使对手流血'},
+  {monsterId: 2591, id: 'effectIcon:73', description: '每次攻击6%使对手烧伤'},
+  {monsterId: 2907, id: 'effectIcon:328', description: '30%概率打出致命一击'},
+  {monsterId: 3050, id: 'effectIcon:411', description: '每个战斗阶段结束时{吸取}对手150点{体力}'},
+  {monsterId: 3251, id: 'effectIcon:573', description: '战斗阶段结束时若对手不处于能力提升状态则{吸取}对手最大{体力}的1/3（BOSS无效）'},
+];
 const byIcon=new Map();
-for(const row of snapshot.supported){
+for(const row of SYNTHETIC_SUPPORTED){
   const id=Number(row.id.split(':')[1]);
   if(!byIcon.has(id))byIcon.set(id,{Id:id,tips:row.description,petId:[]});
   byIcon.get(id).petId.push(row.monsterId);
@@ -647,7 +657,7 @@ function fixture(entry, {gender, hp, seed=11}={}) {
   const state=createBattle(initial,data);if(hp!=null)state.fighters[0].hp=hp;
   return {state,initial,data};
 }
-const entry=id=>snapshot.supported.find(d=>d.id==='effectIcon:'+id);
+const entry=id=>SYNTHETIC_SUPPORTED.find(d=>d.id==='effectIcon:'+id);
 
 test('the same mechanism compiles for new ids, pets and numeric parameters without a whitelist',()=>{
   const c=buildSoulCatalog([{Id:9001,petId:[1001,1002],tips:'受到的所有攻击伤害减少23%'}],[]);
@@ -754,11 +764,11 @@ test('timed drains heal nominal drain amount independently and preserve stat-up 
   assert.equal(stepBattle(state,[3,3],conditional.data).fighters[0].hp,500);
 });
 
-test('coverage snapshot includes only fully supported variants and each survives clone/ten-round/JSON replay checks',()=>{
+test('synthetic supported soul fixtures survive clone/ten-round/JSON replay checks',()=>{
   const report=soulCoverage(catalog);
-  assert.equal(report.supportedPets,snapshot.supportedPets);assert.equal(report.supportedVariants,snapshot.supportedVariants);
+  assert.equal(report.supportedVariants,SYNTHETIC_SUPPORTED.length);
   assert.equal(report.calibratedVariants,0);
-  for(const entry of snapshot.supported){
+  for(const entry of SYNTHETIC_SUPPORTED){
     const x=fixture(entry,{gender:'male'});let state=x.state;const actions=[];
     for(let turn=0;turn<10&&!state.result;turn++){
       const action=turn%3===0?[1,3]:turn%3===1?[3,3]:[{type:'item',item:'hp'},{type:'item',item:'pp'}];

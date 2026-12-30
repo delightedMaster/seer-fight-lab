@@ -68,6 +68,35 @@ def read_text_auto(path: Path) -> str:
     return raw.decode("gb18030", errors="replace")
 
 
+def _build_pet_pools_from_monsters(monsters: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    def _collect(sources: list[Any]) -> list[int]:
+        ids: list[int] = []
+        seen: set[int] = set()
+        def _walk(node: Any) -> None:
+            if isinstance(node, list):
+                for item in node:
+                    _walk(item)
+            elif isinstance(node, dict):
+                mid = node.get("ID")
+                if isinstance(mid, int) and mid not in seen:
+                    seen.add(mid)
+                    ids.append(mid)
+                for val in node.values():
+                    if isinstance(val, (list, dict)):
+                        _walk(val)
+        for src in sources:
+            _walk(src)
+        return ids
+
+    pools: dict[str, dict[str, Any]] = {}
+    for m in monsters:
+        fifth = _collect([m.get("ExtraMoves"), m.get("SpExtraMoves")])
+        fifth_set = set(fifth)
+        regular = [mid for mid in _collect([m.get("LearnableMoves"), m.get("Move")]) if mid not in fifth_set]
+        pools[str(m["ID"])] = {"name": m.get("DefName", ""), "regular": regular, "fifth": fifth}
+    return pools
+
+
 class NameMaps:
     def __init__(self) -> None:
         self.monsters = json.loads((REPO_ROOT / "data" / "client-decoded" / "monsters.json").read_text(encoding="utf-8"))["data"]["Monsters"]["Monster"]
@@ -78,7 +107,11 @@ class NameMaps:
         self.move_by_name: dict[str, list[int]] = defaultdict(list)
         for m in self.moves:
             self.move_by_name[m["Name"]].append(m["ID"])
-        self.pools = json.loads((RL_DIR / "chongju_pet_pools.json").read_text(encoding="utf-8"))
+        pools_file = RL_DIR / "chongju_pet_pools.json"
+        if pools_file.exists():
+            self.pools = json.loads(pools_file.read_text(encoding="utf-8"))
+        else:
+            self.pools = _build_pet_pools_from_monsters(self.monsters)
         self._cache: dict[tuple[str, int], int] = {}
 
     def pet_id(self, name: str) -> int:

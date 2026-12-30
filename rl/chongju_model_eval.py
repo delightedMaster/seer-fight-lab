@@ -48,11 +48,43 @@ def clean_skill(name: str) -> str:
     return re.sub(r"【.*?】", "", name or "").strip()
 
 
+def _build_pet_pools_from_monsters(monsters: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    def _collect(sources: list[Any]) -> list[int]:
+        ids: list[int] = []
+        seen: set[int] = set()
+        def _walk(node: Any) -> None:
+            if isinstance(node, list):
+                for item in node:
+                    _walk(item)
+            elif isinstance(node, dict):
+                mid = node.get("ID")
+                if isinstance(mid, int) and mid not in seen:
+                    seen.add(mid)
+                    ids.append(mid)
+                for val in node.values():
+                    if isinstance(val, (list, dict)):
+                        _walk(val)
+        for src in sources:
+            _walk(src)
+        return ids
+
+    pools: dict[str, dict[str, Any]] = {}
+    for m in monsters:
+        fifth = _collect([m.get("ExtraMoves"), m.get("SpExtraMoves")])
+        fifth_set = set(fifth)
+        regular = [mid for mid in _collect([m.get("LearnableMoves"), m.get("Move")]) if mid not in fifth_set]
+        pools[str(m["ID"])] = {"name": m.get("DefName", ""), "regular": regular, "fifth": fifth}
+    return pools
+
+
 class ReplayConverter:
-    def __init__(self, data_root: Path, pools_path: Path, meta_top20_path: Path, monster_vocab: set[int]) -> None:
+    def __init__(self, data_root: Path, pools_path: Path | None, meta_top20_path: Path, monster_vocab: set[int]) -> None:
         self.monsters = json.loads((data_root / "monsters.json").read_text(encoding="utf-8"))["data"]["Monsters"]["Monster"]
         self.moves = json.loads((data_root / "moves.json").read_text(encoding="utf-8"))["data"]["MovesTbl"]["Moves"]["Move"]
-        self.pools = json.loads(pools_path.read_text(encoding="utf-8"))
+        if pools_path is not None and pools_path.exists():
+            self.pools = json.loads(pools_path.read_text(encoding="utf-8"))
+        else:
+            self.pools = _build_pet_pools_from_monsters(self.monsters)
         self.meta_by_id = {int(e["id"]): e for e in json.loads(meta_top20_path.read_text(encoding="utf-8"))["monsters"]}
         self.monster_vocab = monster_vocab
         self.mon_type = {m["ID"]: m.get("Type", 1) for m in self.monsters}

@@ -36,4 +36,4 @@
 4. **旧版通用魂印文法批量测试**：
    - 不再编写面向非巅峰/冷门精灵的 `souls-generic-*` 批量测试。
 5. **RL 历史训练版本与离线工具测试**：
-   - 不再为一次性/阶段性训练脚本或离线分析/辅助工具编写单测（如 `test_train_v*`、`test_analyze_chongju`、`test_evolve_builds`、`test_real_ladder_flywheel`、`test_auto_clicker`）。
+   - 不再为一次性/阶段性训练脚本或离线分析工具编写单测（如 `test_train_v*`、`test_analyze_chongju`、`test_evolve_builds`、`test_real_ladder_flywheel`）。

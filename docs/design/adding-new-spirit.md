@@ -33,21 +33,21 @@ flowchart TD
 | 默认配置与配招建议 | `simulator/spirit-loadouts.json` | **必选（进池时填写）** | **单一事实来源**：4+1 默认配招、备选技能 `alternatives`、技能石 `skillStones`、刷法 `build.archetype`、宝石 `gems`、特性 `characteristic`、抗性 `resistance`，以及可选的 `guide` 人工建议文本。`rl/roster.mjs`、`rl/builds.mjs` 与 `simulator/equipment/characteristics.mjs` 直接读取该表 |
 | 单精灵插件 | `simulator/spirits/<id>-<slug>.mjs` | **必选** | 用 `defineSpirit` + `registerSpiritPlugin` 收拢该精灵全部逻辑 |
 | 插件入口 | `simulator/spirits/index.mjs` | **必选** | 追加 1 行 `import './<id>-<slug>.mjs';` |
-| 实机对拍与门禁 | `npm run audit:live` / `audit:static` / `audit:meta` | **必选** | 用实战回放对拍与 6v6 fuzz 替代单精灵手写回归测试（见 [testing-policy.md](testing-policy.md)） |
+| 实机对拍与门禁 | `npm run audit:live` / `audit:static` / `audit:meta` | **必选** | 用对局回放对拍与 6v6 fuzz 替代单精灵手写回归测试（见 [testing-policy.md](testing-policy.md)） |
 | RL / 实机 HUD | `rl/encoder.mjs`、`rl/translate.mjs`（新增专属流派时再改 `rl/builds.mjs` 的 `BUILD_ARCHETYPES`） | 可选 | 若该精灵进入 RL 训练池或实机对拍，补充 FOW 观测与实机 `buff_id` 翻译；默认配装不再需要手改 `rl/builds.mjs` |
 
 ---
 
 ## 二、分步实操指南
 
-### Step 1：核对原始数据、实战回放与机制文档
+### Step 1：核对配置数据、对局回放与机制文档
 
-1. **查客户端原始数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及全部核心/战术技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数（`bossEffective` 严格按解包语义标定：`0` = `boss有效`、`1` = `boss无效`、`2` = `部分有效`）。
-2. **查实战回放并沉淀精灵机制文档（`docs/mechanics-reference/monsters/<精灵名>.md`）**：
-   - 先检索 `seer-fight-record/captures/`（或 `SEER_CAPTURES_DIR`）中是否已有该精灵的实战对局回放，逐回合核对先手权、锁伤/护盾/套装先后顺序、能力等级变化、异常转移与回合末扣血数值，将验证结果按规范沉淀为该精灵机制文档并更新 [docs/mechanics-reference/README.md](../mechanics-reference/README.md)（样板见 [腐坏幽魔·克劳里菲.md](../mechanics-reference/monsters/腐坏幽魔·克劳里菲.md)）。
+1. **查本地配置数据（`data/`）**：确认精灵 `ID`、是否为进阶/觉醒形态（`isAdv`）、魂印 `effectIcon` ID 与全文、以及全部核心/战术技能的 `Move ID`、`SideEffect` 列表与 `SideEffectArg` 参数（`bossEffective` 按规则语义标定：`0` = `boss有效`、`1` = `boss无效`、`2` = `部分有效`）。
+2. **查对局回放并沉淀精灵机制文档（`docs/mechanics-reference/monsters/<精灵名>.md`）**：
+   - 先检索本地对局回放目录（`SEER_CAPTURES_DIR`）中是否已有该精灵的实战录像，逐回合核对先手权、锁伤/护盾/套装先后顺序、能力等级变化、异常转移与回合末扣血数值，将验证结果按规范沉淀为该精灵机制文档并更新 [docs/mechanics-reference/README.md](../mechanics-reference/README.md)（样板见 [腐坏幽魔·克劳里菲.md](../mechanics-reference/monsters/腐坏幽魔·克劳里菲.md)）。
    - 精灵机制文档必须包含**三项标准收口章节**：
      - **「魂印与核心技能原子效果拆解与模拟器对账表」**：将魂印每条子句（`S1`/`S2`…）与核心技能的每个 `SE#` + 参数（`M1-1`/`M1-2`…）逐行拆解为原子条目，写明触发条件与原子效果、对齐《时点一览》的精确生效时点、绑定侧/伤害通道/`bossEffective` 标定，并逐行对照 `simulator/` 源码标注代码行号与状态（`✅ 一致` / `⚠️ 偏差` / `❌ 漏实现`）；
-     - **「实战回放时点核验总表」**：逐条列明核验机制、实机录像文件名与回合、实测数值/现象及实锤结论（严禁臆造回合或数值，并核对 `preP`/`preE` 排除前任遗留印记；无抓包的边界统一显式标注`未在现有录像中出现，按规则资料/导图推断，待实战复核`）；
+     - **「实战回放时点核验总表」**：逐条列明核验机制、对局录像文件名与回合、实测数值/现象及实锤结论（严禁臆造回合或数值，并核对 `preP`/`preE` 排除前任遗留印记；无录像覆盖的边界统一显式标注`未在现有录像中出现，按规则资料与导图推断，待实战复核`）；
      - **「节点执行顺序总览」**：按单回合标准时点树列出该精灵全部魂印、技能词条、快照点、绑定对象（`bind: 'self'` / `'foe'` / `sideState`）与受击侧拦截顺序，作为写插件与审视内核通道的直接蓝图。
    - **偏差同步入账**：对账发现的新偏差（或跨精灵共性缺陷）同步登记至 [模拟器机制偏差审计总账](../mechanics-reference/simulator-mechanics-gap-audit.md)，并在编写新精灵插件前先自查总账第 1 节的 `SYS-01`～`SYS-13` 系统性共性红线（如 `customSkillAura` 施法当回合触发、吃月亮按实际回血量、`SE#1239`/`1290` 通道、`AMP_EXTRA` `{extra: true}`、`skillEffect` vs `afterAttack`、可传承次免挂 `sideState`、`actingSpeed` 接入、`resolveStatusEnd` 清理异常、`!m.vanished` 与 `isOffFieldTargetBlocked` 守卫等），避免复现同类老坑。
 3. **查内核通道与现有效果共享边界**：
@@ -319,7 +319,7 @@ import './4999-demo.mjs';
 
 1. **默认配置** — 已由 Step 2b 的 `simulator/spirit-loadouts.json` 提供（配招、刷法 archetype、宝石、特性、抗性）；`rl/builds.mjs` 会自动读取，**无需再手改该文件的按精灵映射**。只有新增通用 5 套之外的专属刷法时，才需在 `rl/builds.mjs` 的 `BUILD_ARCHETYPES` 中补充 resolver。
 2. **RL 观测与条件先制** — [rl/encoder.mjs](../../rl/encoder.mjs)：仅暴露**实机战场可见**状态（遵守 Fog-of-War 原则）；条件先制同步至 `effPrio`。
-3. **实战回放 `buff_id` 翻译** — [rl/translate.mjs](../../rl/translate.mjs)：将实机 `buff_id` / `signId` 映射到 `fighter.traitState` 或 `fighter.effects`，保证 `hydrateSimState` 准确还原。
+3. **对局状态 `buff_id` 翻译** — [rl/translate.mjs](../../rl/translate.mjs)：将状态快照中的 `buff_id` / `signId` 映射到 `fighter.traitState` 或 `fighter.effects`，保证 `hydrateSimState` 准确还原。
 
 ---
 

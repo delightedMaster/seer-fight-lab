@@ -2,7 +2,7 @@
 
 本项目面向赛尔号对战机制研究，构建了一套涵盖 **1v1 至 6v6 团队战斗引擎**、**同时行动博弈求解器（纳什均衡 / 多回合搜索 / SM-MCTS）**、**深度强化学习训练与 BP 决策框架（Entity Transformer + MaskablePPO / PFSP / R-NaD / MCTS 飞轮蒸馏）** 以及 **实时局势辅助悬浮窗** 的全离线对战仿真实验室。
 
-项目基于静态配置解码与机制时点核对，致力于还原赛尔号真实的红/粉/真伤结算、异常状态、装备/宝石/特性与精灵魂印体系，并在此基础上研究同时行动非完全信息博弈（Simultaneous-Move Imperfect-Information Game）下的出招、切宠、BP 与配装最优策略。
+项目基于公开规则资料与机制时点核对，致力于还原赛尔号真实的红/粉/真伤结算、异常状态、装备/宝石/特性与精灵魂印体系，并在此基础上研究同时行动非完全信息博弈（Simultaneous-Move Imperfect-Information Game）下的出招、切宠、BP 与配装最优策略。
 
 > **引擎规则版本**：`base-lab-0.15` · **魂印规则版本**：`soul-rules-11`  
 > **巅峰精锐池**：**76 只**全单文件插件（`simulator/spirits/` **76/76**，支持 `sports-all-core-pool.json` 全核 76 宠池与 `core_vs_sparring` 分层池）  
@@ -64,7 +64,7 @@
 
 4. **低延迟实时军师与辅助悬浮窗（`rl/advise.py`、`rl/overlay_advisor.py`）**
    - 支持 `.pt` / ONNX 双模式（`sports` + `wild`）推理，并可叠加 `mcts_v8_parallel`（6 核 12 世界 3600 模拟 + 信念/piKL-Hedge）/ `mcts_parallel` / `mcts_fast` 在线树搜索与 OOV 1-ply 重排。
-   - 提供 Windows 置顶不抢焦点的实时辅助悬浮窗（`启动AI悬浮窗.cmd`），消费本地 `127.0.0.1:17788` NDJSON 战局快照流，显示推荐招式、换人建议、敌方抗性与回合状态（默认只读展示，支持可选的本地点击辅助）。
+   - 提供 Windows 置顶不抢焦点的只读实时参考悬浮窗（`启动AI悬浮窗.cmd`），消费本地 `127.0.0.1:17788` NDJSON 战局快照流，展示推荐招式、换人建议、敌方抗性与回合状态（纯只读信息展示，不含任何自动点击或模拟输入功能）。
 
 ---
 
@@ -82,9 +82,9 @@
 
 | 依赖项 | 是否必需 | 说明 |
 |---|---|---|
-| **本地解码数据目录** | 绝大多数功能必需 | Web 实验室、RL 训练/桥接、悬浮窗及审计脚本均需要兼容 `client-decoded/*.json` 格式的数据（见下文目录约定）；仅少数合成数据核心单测可脱离数据运行。 |
+| **本地外部数据目录** | 绝大多数功能必需 | Web 实验室、RL 训练/桥接、悬浮窗及审计脚本均需要用户自行准备符合目录约定的本地结构化配置 JSON（见下文约定）；仅少数合成数据核心单测可脱离数据运行。 |
 | **预训练模型权重（`.pt` / `.onnx`）** | 悬浮窗 / 推理必需 | 仓库源码不含权重文件，已将 **[V9-Zero All-Core 17.0M (`v9-zero-allcore-17m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)**、**[V8 Champion (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)** 及历史 `v7-r6-800` 权重发布到 GitHub Releases，下载即用。 |
-| **实时战局抓包流** | 仅悬浮窗实时模式必需 | `overlay_advisor.py` 默认连接 `127.0.0.1:17788` 读取 NDJSON 战局快照流；抓包端不属于本公开仓库，需自行提供（离线回放可直接用 `--replay battle_*.json`）。 |
+| **本地战局状态快照流** | 仅悬浮窗实时模式必需 | `overlay_advisor.py` 默认连接 `127.0.0.1:17788` 读取标准 NDJSON 战局快照流；数据采集端不属于本公开仓库，需自行提供（离线回放可直接用 `--replay battle_*.json`）。 |
 
 ---
 
@@ -98,7 +98,7 @@
 2. 仓库根目录下的 `./data/`
 3. 同级目录 `../seer-data-lab/`（仅作本地默认回退）
 
-目录中需要包含以下 JSON 结构（`data` 根节点与客户端解码表保持一致）：
+目录中需要包含以下 JSON 结构（`data` 根节点按标准表结构组织）：
 
 ```text
 <SEER_DATA_DIR>/
@@ -116,7 +116,7 @@
     └── supplemental-effects.json  # 可选（补充副作用）
 ```
 
-> 说明：公开仓库如 `resource/` + `version.json` 形式的原始 H5 JSON 不能直接挂载，需先转换为上述 `client-decoded/*.json` 结构。
+> 说明：本仓库不提供任何数据提取或转换工具，上述外部数据需用户按目录约定自行准备。
 
 ### 2. 启动本地 Web 战斗实验室与运行测试
 
@@ -159,18 +159,18 @@ uv run python advise.py --onnx checkpoints/policy_6v6.onnx --a "..." --b "..."
 
 ### 4. 启动实时 AI 悬浮窗
 
-悬浮窗**需要同时具备**：① 本地数据目录（`./data/` 或 `SEER_DATA_DIR`）、② 模型权重（`.pt`）、③ 实时模式下的抓包快照流（`127.0.0.1:17788` NDJSON；无抓包端时可用 `--replay` 离线回放）。
+悬浮窗**需要同时具备**：① 本地数据目录（`./data/` 或 `SEER_DATA_DIR`）、② 模型权重（`.pt`）、③ 实时模式下的本地战局快照流（`127.0.0.1:17788` NDJSON；无外部数据流时可用 `--replay` 离线回放）。
 
 从 [GitHub Releases (`v9-zero-allcore-17m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)（竞技最新 V9-Zero 17.0M + 残差 BP 网）及 [GitHub Releases (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)（V8 竞技/狂野权重）下载模型文件，推荐通过参数显式指定路径（或将竞技/狂野模型放入 `rl/checkpoints_v6_67p/{sports,wild}/champion_6v6.pt` 供默认自动发现）：
 
 ```bash
 cd rl
-# 实时模式（连接本地抓包快照流 127.0.0.1:17788，支持自动识别 V9 pure / V8 legacy 观测风格）
+# 实时模式（连接本地战局快照流 127.0.0.1:17788，支持自动识别 V9 pure / V8 legacy 观测风格）
 uv run python overlay_advisor.py \
   --ckpt checkpoints_v9_zero/sports/v9_zero_allcore_ext_17p0m_6v6.pt \
   --wild-ckpt checkpoints_v8/r1_wild/v8_r1_wild_bc_tuned_6v6.pt
 
-# 离线回放验证（无需抓包端）
+# 离线回放验证（无需外部快照流）
 uv run python overlay_advisor.py \
   --ckpt checkpoints_v9_zero/sports/v9_zero_allcore_ext_17p0m_6v6.pt \
   --replay path/to/battle_*.json
@@ -216,14 +216,13 @@ seer-fight-lab/
 │   ├── evolve_builds.py / screen_gems_1v1.mjs      # 套装/称号/抗性/宝石双层协同演化
 │   ├── advisor_config.py / capture_translator.py / translate.mjs / overlay_advisor.py  # 实时推理与悬浮窗
 │   └── advise.py / eval*.py / benchmark_4way.py / test_*.py  # 推理、评测与 Python 单测
-├── docs/                       # 机制参考手册、设计文档、逆向笔记与覆盖审计
+├── docs/                       # 机制参考手册、设计文档、规则核对与社区调研
 │   ├── README.md               # 文档总目录导航
 │   ├── moveset-guide.md        # 76 只巅峰精灵配招与养成速查（自动生成）
 │   ├── mechanics-reference/    # 时点一览、术语详解、套装与精灵时点文档
 │   ├── design/                 # 精灵接入、测试规范与规则设计文档
 │   ├── research/               # 战斗机制核对与社区项目对比调研
 │   └── screenshots/            # 模拟器界面预览截图
-├── repair/                     # 本地客户端配置静态提取、解码与校验工具脚本
 ├── 启动战斗模拟器.cmd            # Windows 一键启动 Web 实验室
 ├── 启动AI悬浮窗.cmd              # Windows 一键启动实时 AI 决策悬浮窗
 └── package.json                # Node.js 脚本与测试套件定义
@@ -303,7 +302,7 @@ flowchart TD
 |---|---|---|
 | `npm run test:unit` | 核心 / 副作用 / 魂印 / Meta / RL 桥接测试集合 | **22 个测试文件**（含部分调用 `loadData()` 的测试） |
 | `npm test` | 全量回归测试（含 24 个单精灵专项套件） | **49 个测试文件**（47 个 `simulator/tests/` + `rl/bridge.test.mjs` + `rl/challenger-search.test.mjs`） |
-| `npm run audit` | 全图鉴技能覆盖审计（依赖本地 `data/`） | 按当前挂载的 `client-decoded/` 版本实时统计 |
+| `npm run audit` | 全图鉴技能覆盖审计（依赖本地 `data/`） | 按当前挂载的本地数据实时统计（结果仅输出至本地忽略文件） |
 | `npm run audit:souls` | 全图鉴魂印匹配与覆盖统计（依赖本地 `data/`） | 按当前挂载的 `effectIcon` / `petEffectIcon` 统计 |
 | `npm run audit:meta` | 巅峰精锐池（76 只）技能与魂印完整性核查（依赖本地 `data/`） | Batch 1–15 深度覆盖 |
 | `npm run bench` | 策略求解器矩阵与多回合搜索性能基准 | 正常运行 |
@@ -318,16 +317,16 @@ flowchart TD
 - **[巅峰精灵配招与养成速查（自动生成）(docs/moveset-guide.md)](docs/moveset-guide.md)** — 单一事实来源 `simulator/spirit-loadouts.json`
 - **[战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md)** — 回合时点一览、术语详解、套装与精灵时点文档
 - **架构与设计**：[V9-Zero 纯博弈路线手册](docs/design/v9-zero-flywheel-playbook.md) · [V8 MCTS-First 架构设计](docs/design/v8-mcts-first-architecture.md) · [新精灵接入指南](docs/design/adding-new-spirit.md) · [测试规范](docs/design/testing-policy.md) · [回合类绑定](docs/design/round-binding.md) · [异常状态目录](docs/design/status-catalog.md)
-- **逆向与调研**：[战斗机制核对](docs/research/battle-mechanism-findings.md) · [社区项目对比](docs/research/community-projects-survey.md)
+- **机制核对与调研**：[战斗机制核对](docs/research/battle-mechanism-findings.md) · [社区项目对比](docs/research/community-projects-survey.md)
 
 ---
 
 ## 技术声明与免责
 
-1. 本项目仅用于游戏战斗机制研究、博弈论与强化学习算法实验，**不提供任何游戏私服、内存读写/修改或网络协议绕过功能**。
-2. 实时辅助悬浮窗（`rl/overlay_advisor.py`）默认以只读信息展示与策略参考为主，同时包含可选的本地界面点击辅助模块（`rl/auto_clicker.py`），仅供个人学习与测试，使用产生的一切后果由使用者自行承担。
+1. 本项目仅用于游戏战斗机制研究、博弈论与强化学习算法实验，**不提供任何游戏私服、公开规则与结构化配置/修改、内存读写、网络协议绕过或自动点击/外挂功能**。
+2. 实时参考悬浮窗（`rl/overlay_advisor.py`）为**纯只读**信息展示与策略参考工具，不向游戏窗口发送任何模拟键鼠输入，仅供个人学习与离线复盘研究。
 3. 本仓库不包含任何受版权保护的游戏原始资源或静态数据表；所引用的机制名称、技能概念及相关素材版权均归上海淘米网络科技有限公司所有。
-4. 实验室内的伤害公式、时点先后与效果结算基于静态分析、社区资料与测试校准，不保证与官方正式服 100% 一致；欢迎通过 Issue 反馈规则差异与测试案例。
+4. 实验室内的伤害公式、时点先后与效果结算基于公开社区资料与测试校准，不保证与官方正式服 100% 一致；欢迎通过 Issue 反馈规则差异与测试案例。
 
 ---
 

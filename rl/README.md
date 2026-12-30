@@ -56,9 +56,9 @@ See [`docs/design/v8-mcts-first-architecture.md`](../docs/design/v8-mcts-first-a
 
 Running `overlay_advisor.py` (or `启动AI悬浮窗.cmd`) requires three external inputs not bundled inside the source tree:
 
-1. **Local decoded game data (`client-decoded/*.json`)** — Configure via `SEER_DATA_DIR` (any folder name) or place under `./data/` (sibling `../seer-data-lab/` is only a local fallback). Required by `translate.mjs` → `observed-replay.mjs`.
+1. **Local external data directory (`SEER_DATA_DIR` / `./data/`)** — User-supplied structured JSON files following the expected directory layout (sibling `../seer-data-lab/` is only a local fallback). Required by `translate.mjs` → `observed-replay.mjs`.
 2. **Model checkpoint(s)** — Download `v9-zero-allcore-17m` (latest sports) and/or `v8-champion` from [Releases](https://github.com/delightedMaster/seer-fight-lab/releases), then pass `--ckpt` (and optional `--wild-ckpt`).
-3. **Live battle snapshot stream (live mode only)** — Reads NDJSON battle snapshots over TCP from `127.0.0.1:17788` (configurable via `--host` / `--port`). The capture client is not part of this public repository. For offline verification without a capture client, use `--replay battle_*.json`.
+3. **Local battle snapshot stream (live mode only)** — Reads NDJSON battle snapshots over TCP from `127.0.0.1:17788` (configurable via `--host` / `--port`). Any external producer is outside this repository. For offline verification, use `--replay battle_*.json`.
 
 ---
 
@@ -150,7 +150,7 @@ uv run python overlay_advisor.py \
   --ckpt checkpoints_v6_67p/sports/champion_6v6.pt \
   --wild-ckpt checkpoints_v6_67p/wild/champion_6v6.pt
 
-# Offline battle JSON replay (no capture client required)
+# Offline battle JSON replay (no live snapshot stream required)
 uv run python overlay_advisor.py \
   --ckpt checkpoints_v6_67p/sports/champion_6v6.pt \
   --replay path/to/battle_*.json
