@@ -275,11 +275,25 @@ flowchart TD
 |---|---|---|
 | **单回合矩阵纳什求解** | [simulator/strategy.mjs](simulator/strategy.mjs) | 1v1 单回合混合策略均衡与反制下界 |
 | **多回合期望搜索 / SM-MCTS** | [simulator/strategy-search.mjs](simulator/strategy-search.mjs)、[simulator/strategy-mcts.mjs](simulator/strategy-mcts.mjs) | 1v1 深度主线规划、变招分支分析 |
-| **2-ply 巅峰博弈教师** | [rl/teacher.mjs](rl/teacher.mjs) | 6v6 团队战术基准与蒸馏数据源 |
-| **Entity Transformer + PPO / 飞轮蒸馏** | [rl/model.py](rl/model.py)、[rl/train.py](rl/train.py)、[rl/online_mcts.mjs](rl/online_mcts.mjs) | 1v1–6v6 迷雾实战决策、PFSP 联赛自博弈与在线搜索增强 |
-| **BP 与配置协同演化** | [rl/recommend_bag.py](rl/recommend_bag.py)、[rl/evolve_builds.py](rl/evolve_builds.py) | 12-Ban-3-Pick-6 阵容优化、首发选择与套装/抗性演化 |
+| **2-ply 巅峰博弈教师** | [rl/teacher.mjs](rl/teacher.mjs) | 6v6 团队战术基准与历史蒸馏数据源 |
+| **Entity Transformer + PPO / R-NaD / MCTS** | [rl/model.py](rl/model.py)、[rl/train.py](rl/train.py)、[rl/online_mcts.mjs](rl/online_mcts.mjs) | 1v1–6v6 迷雾实战决策、全核纯自博弈与多核在线搜索增强 |
+| **BP 与配置协同演化** | [rl/bp_engine.py](rl/bp_engine.py)、[rl/recommend_bag.py](rl/recommend_bag.py)、[rl/evolve_builds.py](rl/evolve_builds.py) | 12-Ban-3-Pick-6 残差 BP 求解、首发纳什与套装/抗性演化 |
 
-关于神经网络特征维度、Release 模型评测指标、训练脚本与悬浮窗依赖，请参阅 **[rl/README.md](rl/README.md)**。
+### 历史版本（V6 / V7 / V8）与 V9-Zero 的核心差异
+
+| 维度 | 历史版本（V6 / V7） | V8（MCTS-First 飞轮体系） | V9-Zero（纯博弈全核自博弈） |
+|---|---|---|---|
+| **冷启动与先验** | 依赖 `teacher.mjs` BC 冷启动 + DAgger + PBRS 塑形奖励 | 继承 V7 权重 + 实机失误复盘（Blunder Replay）+ PCR MCTS 飞轮 + 短程 PPO Sweetspot | **零教师 / 零人类棋谱 / 零静态 bot / 零 PBRS 塑形（`shaping=0`）**，完全从零自博弈 |
+| **观测编码（`obs_style`）** | `legacy`（`42/163` → `46/171`），含手写伤害估算与换宠启发打分 | `legacy`（`46/171`），沿用历史启发特征 | **`pure`（`48/183/34`）**：剥离手写启发打分先验，仅保留精确克制倍率、STAB、插件化隐状态与实机合法观测量 |
+| **网络头与价值训练** | 单 Policy + 单标量 Value Head | 引入 KataGo 风格 **5 辅助头**（`WDL` / `Margin` / `Uncertainty` / `MLH` / `Q-aux`） | 沿用 V8 多头主干，新增 **特权 Critic 蒸馏（`privileged_critic` + `live_val_distill=0.5`）** 与全视野价值校准 |
+| **自博弈与探索机制** | 常规 MaskablePPO + 固定/轻量 KL 锚定 | 飞轮后强 KL 约束的短程 PPO（易受旧策略惯性限制） | **千万局级高速纯自博弈**（17.0M+ 局）：永久 PFSP 联赛池 + **零死 KL 移动 R-NaD（`kl_coef=0, rnad_eta=0.03`）** + 自适应目标熵 |
+| **精灵池与配装** | `core_vs_sparring` 分层池（~38 核心 + 38 陪练） | `core_vs_sparring` 分层池（陪练宠带配装限制） | **全核 76/76 精灵池**（`sports-all-core-pool.json`，`pool_mode=all` + `build_mode=resist_only`），零陪练让步 |
+| **在线搜索与 BP** | `mcts_fast` / `mcts` 基础树搜索 + 1v1 胜率矩阵 BP | `mcts_v8_parallel`（6 核 12 世界 3600 模拟 + 信念采样 + Depth-1 均衡 + piKL-Hedge）+ V8 BP SetTransformer | 兼容 `mcts_v8_parallel` & 无剪枝 `pure_nash`；升级 **主效应残差 BP SetTransformer** + Pick-6 校验 + 1-ply MCTS 首发纳什 |
+| **镜像实测定位** | 历史基线（`v7-r6-800`） | 历史最强飞轮冠军（`v8-champion`） | 全核 76 宠盲测 **Pure NN 对 V8 达 79.50%（`+235.4 Elo`）**，带 MCTS 达 **62.50%（`+88.7 Elo`）**，已替代 V8 成为新基准 |
+
+> 说明：V8 与 V9 权重格式互相兼容，推理端（`capture_translator.py`）和评测端（`benchmark_v9_vs_v8.py`）会自动根据 checkpoint 元数据识别 `obs_style`（`pure` / `legacy`）并对齐维度。
+
+关于神经网络特征维度、Release 模型评测指标、训练脚本与悬浮窗依赖，请参阅 **[rl/README.md](rl/README.md)**；演进细节见 [V8 架构设计](docs/design/v8-mcts-first-architecture.md) 与 [V9-Zero 纯博弈执行手册](docs/design/v9-zero-flywheel-playbook.md)。
 
 ---
 
@@ -303,7 +317,7 @@ flowchart TD
 - **[强化学习与实时决策指南 (rl/README.md)](rl/README.md)** — 最新特征维度、V9-Zero / V8 Release 模型、训练流水线与悬浮窗前置依赖
 - **[巅峰精灵配招与养成速查（自动生成）(docs/moveset-guide.md)](docs/moveset-guide.md)** — 单一事实来源 `simulator/spirit-loadouts.json`
 - **[战斗机制与时点速查手册 (docs/mechanics-reference/README.md)](docs/mechanics-reference/README.md)** — 回合时点一览、术语详解、套装与精灵时点文档
-- **架构与设计**：[新精灵接入指南](docs/design/adding-new-spirit.md) · [测试规范](docs/design/testing-policy.md) · [回合类绑定](docs/design/round-binding.md) · [异常状态目录](docs/design/status-catalog.md)
+- **架构与设计**：[V9-Zero 纯博弈路线手册](docs/design/v9-zero-flywheel-playbook.md) · [V8 MCTS-First 架构设计](docs/design/v8-mcts-first-architecture.md) · [新精灵接入指南](docs/design/adding-new-spirit.md) · [测试规范](docs/design/testing-policy.md) · [回合类绑定](docs/design/round-binding.md) · [异常状态目录](docs/design/status-catalog.md)
 - **逆向与调研**：[战斗机制核对](docs/research/battle-mechanism-findings.md) · [社区项目对比](docs/research/community-projects-survey.md)
 
 ---

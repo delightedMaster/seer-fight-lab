@@ -37,6 +37,19 @@ Earlier V7 R6 800 dual-mode checkpoints (`flywheel_r6_sports_bc_6v6.pt`, `flywhe
 - Model architecture: `SeerEntityTransformer` (`d_model=256`, `layers=4`, `nhead=8`, `dim_feedforward=1024`, `history_len=6`, `history_dim=20`, `use_v8_heads=True` for V8/V9).
 - `capture_translator.py` and `benchmark_v9_vs_v8.py` automatically detect checkpoint `obs_style` (`pure` vs `legacy`) and slice/align dimensions cleanly.
 
+### Legacy Versions (V6 / V7 / V8) vs V9-Zero
+
+| Aspect | V6 / V7 (`v7-r6-800`) | V8 (`v8-champion`) | V9-Zero (`v9-zero-allcore-17m`) |
+|---|---|---|---|
+| **Training Paradigm** | Teacher BC + DAgger + PBRS shaping + PPO + MCTS flywheel | V7 warm-start + Blunder Replay + PCR MCTS flywheel + short PPO Sweetspot | **Zero-teacher, zero-shaping (`shaping=0`) pure self-play** (17.0M+ games) with R-NaD (`kl_coef=0, rnad_eta=0.03`), Permanent PFSP League & adaptive target entropy |
+| **Observation Style & Dims** | `legacy` (`42/163` → `46/171`), includes hand-crafted damage & switch heuristic scores | `legacy` (`46/171`), keeps hand-crafted heuristic prior channels | **`pure` (`48/183/34`)**: strips heuristic damage/switch priors, keeps exact type effectiveness, STAB, plugin hidden states & legally observable live facts |
+| **Value & Auxiliary Heads** | Single policy + scalar value head | KataGo-style **5-head** (`WDL`, `Margin`, `Uncertainty`, `MLH`, `Q-aux`) | V8 multi-head backbone + **Privileged Critic distillation** (`privileged_critic`, `live_val_distill=0.5`) |
+| **Spirit Pool** | `core_vs_sparring` (~38 core + 38 sparring) | `core_vs_sparring` (sparring build handicap) | **All-Core 76/76 spirits** (`simulator/sports-all-core-pool.json`, `pool_mode=all`, `build_mode=resist_only`) |
+| **BP & Search** | 1v1 matchup matrix + `mcts_fast` | V8 BP SetTransformer + `mcts_v8_parallel` (6-core, belief weighting, Depth-1 eq, piKL-Hedge) | **Main-Effect Residual BP SetTransformer** + Pick-6 verify + 1-ply MCTS Lead Nash; compatible with `mcts_v8_parallel` & unpruned `pure_nash` |
+| **Measured Strength** | Historical baseline | Best pre-Zero flywheel champion | **79.50% Pure NN (`+235.4 Elo`)** & up to **62.50% MCTS (`+88.7 Elo`)** vs V8 Sports Champ; now the default benchmark anchor |
+
+See [`docs/design/v8-mcts-first-architecture.md`](../docs/design/v8-mcts-first-architecture.md) and [`docs/design/v9-zero-flywheel-playbook.md`](../docs/design/v9-zero-flywheel-playbook.md) for full design rationale and ablation logs.
+
 ---
 
 ## External Prerequisites for Live Overlay
