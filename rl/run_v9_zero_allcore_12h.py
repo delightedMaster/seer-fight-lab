@@ -198,6 +198,7 @@ def main() -> None:
     p.add_argument("--hours", type=float, default=12.0)
     p.add_argument("--until", type=str, default="", help="Optional exact deadline 'YYYY-MM-DD HH:MM:SS'")
     p.add_argument("--block-games", type=int, default=1_500_000)
+    p.add_argument("--max-blocks", type=int, default=0, help="Optional max number of blocks (0=unlimited until deadline)")
     p.add_argument("--nn-games", type=int, default=200)
     p.add_argument("--mcts-games", type=int, default=64)
     p.add_argument("--workers", type=int, default=24)
@@ -274,6 +275,8 @@ def main() -> None:
     block_idx = 0
     early_stop_file = save_dir / "EARLY_STOP"
     while time.time() + 180.0 < deadline:
+        if args.max_blocks > 0 and block_idx >= args.max_blocks:
+            break
         block_idx += 1
         if early_stop_file.exists():
             try:

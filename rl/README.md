@@ -6,17 +6,36 @@ Architecture inspired by **Pokémon Showdown (`poke-env` + `Metamon`)**, **Alpha
 
 ---
 
-## Pretrained Release Models (V7 R6 800)
+## Pretrained Release Models (V9-Zero All-Core 17.0M & V8 Champion)
 
-The repository does not commit `.pt` / `.onnx` weights to Git history. Latest checkpoints trained via self-play flywheel + `mcts_fast` distillation (from PPO `e800` / `u800` anchors) are published on **[GitHub Releases (`v7-r6-800`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800)**:
+The repository does not commit `.pt` / `.onnx` weights to Git history. Pretrained checkpoints are published on GitHub Releases:
 
-| Mode | Release Asset | Default Auto-Discovery Path | H2H vs PPO e800/u800 (1024g) | Core Score (Teacher / Teacher-d1 / Heuristic / PeakScript, 256g) |
-|---|---|---|---|---|
-| `sports` (竞技) | `flywheel_r6_sports_bc_6v6.pt` | `rl/checkpoints_v6_67p/sports/champion_6v6.pt` | **52.98%** (483W/119D/422L) | 54.30% / 53.52% / 87.11% / 94.92% |
-| `wild` (狂野) | `flywheel_r6_wild_bc_6v6.pt` | `rl/checkpoints_v6_67p/wild/champion_6v6.pt` | **50.83%** (471W/99D/454L) | 50.00% / 52.73% / 82.03% / 93.75% |
+### 1. V9-Zero All-Core 17.0M — Latest ([`v9-zero-allcore-17m`](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m))
 
-- Model architecture: `SeerEntityTransformer` (`d_model=256`, `layers=4`, `nhead=8`, `dim_feedforward=1024`, `history_len=6`, `history_dim=20`).
-- Checkpoint input dims: `global=42, fighter=163, action=34`, `monster_vocab_size=77`, `move_vocab_size=381`. Newer `encoder.mjs` outputs (`46 / 171 / 34`) are automatically sliced and aligned by `adapt_obs_batch()` in `capture_translator.py`.
+Zero-teacher pure game-theoretic self-play (`obs_style=pure`, R-NaD + Permanent PFSP League + Privileged Critic Distillation) trained on all **76/76** READY Peak spirits (`pool_mode=all`, `build_mode=resist_only`, `GLOBAL_DIM=48`, `FIGHTER_DIM=183`, `ACTION_DIM=34`, V8 multi-head architecture):
+
+| Release Asset | Role | Trained Games | vs V8 Sports Champ (Pure NN, 200g) | vs V8 Sports Champ (MCTS `v8_clean`, 64g) | Notes |
+|---|---|---|---|---|---|
+| `v9_zero_allcore_ext_17p0m_6v6.pt` | `sports` 最新 17.0M 权重 | 16,966,715 (`upd11312`) | **79.50%** (156W/6D/38L, **`+235.4 Elo`**) | **59.38%** (35W/6D/23L, `+65.9 Elo`) | MCTS vs Pure NN (48g): **57.29%** (`+51.0 Elo`) |
+| `v9_zero_allcore_ext_15p9m_6v6.pt` | `sports` 最佳综合 15.9M | 15,856,585 (`upd10608`) | **79.25%** (157W/3D/40L, **`+232.8 Elo`**) | **62.50%** (40W/0D/24L, **`+88.7 Elo`**) | Highest Combo vs V8 (**70.87%**) |
+| `bp_net_v9_allcore_17p0m_res_sports_6v6.pt` | `sports` 残差 BP 网络 | 60,000 games | — | — | Main-Effect Residual BP SetTransformer |
+
+### 2. V8 Champion ([`v8-champion`](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion))
+
+V8 multi-head architecture (WDL + Margin + Uncertainty + MLH + Q-aux, `obs_style=legacy`):
+
+| Release Asset | Mode / Role | Notes |
+|---|---|---|
+| `v8_r2_sports_ppo_champion_6v6.pt` | `sports` (竞技 R2 PPO Sweetspot 冠军) | V8 sports champion & historical benchmark defender |
+| `v8_r1_wild_bc_tuned_6v6.pt` | `wild` (狂野 R1 Flywheel BC) | V8 multi-head wild checkpoint |
+| `bp_net_v8_6v6.pt` | 6v6 BP SetTransformer | Trained on 49,372 games |
+
+### 3. Legacy Archive ([`v7-r6-800`](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800))
+
+Earlier V7 R6 800 dual-mode checkpoints (`flywheel_r6_sports_bc_6v6.pt`, `flywheel_r6_wild_bc_6v6.pt`, dims `42 / 163 / 34`) remain archived for reference.
+
+- Model architecture: `SeerEntityTransformer` (`d_model=256`, `layers=4`, `nhead=8`, `dim_feedforward=1024`, `history_len=6`, `history_dim=20`, `use_v8_heads=True` for V8/V9).
+- `capture_translator.py` and `benchmark_v9_vs_v8.py` automatically detect checkpoint `obs_style` (`pure` vs `legacy`) and slice/align dimensions cleanly.
 
 ---
 
@@ -25,7 +44,7 @@ The repository does not commit `.pt` / `.onnx` weights to Git history. Latest ch
 Running `overlay_advisor.py` (or `启动AI悬浮窗.cmd`) requires three external inputs not bundled inside the source tree:
 
 1. **Local decoded game data (`client-decoded/*.json`)** — Configure via `SEER_DATA_DIR` (any folder name) or place under `./data/` (sibling `../seer-data-lab/` is only a local fallback). Required by `translate.mjs` → `observed-replay.mjs`.
-2. **Model checkpoint(s)** — Download `v7-r6-800` from [Releases](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v7-r6-800) into the default paths above, or pass `--ckpt` (and optional `--wild-ckpt`).
+2. **Model checkpoint(s)** — Download `v9-zero-allcore-17m` (latest sports) and/or `v8-champion` from [Releases](https://github.com/delightedMaster/seer-fight-lab/releases), then pass `--ckpt` (and optional `--wild-ckpt`).
 3. **Live battle snapshot stream (live mode only)** — Reads NDJSON battle snapshots over TCP from `127.0.0.1:17788` (configurable via `--host` / `--port`). The capture client is not part of this public repository. For offline verification without a capture client, use `--replay battle_*.json`.
 
 ---
@@ -34,9 +53,9 @@ Running `overlay_advisor.py` (or `启动AI悬浮窗.cmd`) requires three externa
 
 ### 1. Environment Bridge & Observation Encoding
 - **[roster.mjs](roster.mjs)** & **[builds.mjs](builds.mjs)** — Loads the **76-monster Peak meta roster** (`simulator/meta-top20.json`: 38 core slots [including 3 ban slots kept in core] + 38 sparring spirits, `#3311`/`#13311` mutually exclusive), dense `monsterVocab` / `moveVocab` indices, and per-monster archetype/build pools.
-- **[encoder.mjs](encoder.mjs)** — Entity-Token observation encoder supporting `teamSize = 1..6` and both `oracle` and `live` (fog-of-war) modes (49-round cap):
-  - `global [46]` (legacy checkpoint dim `42` supported): round progress, remaining rounds, challenger identity, active HP & speed ratios, team alive counts/HP, forced-switch phase flags, rule/environment/BP context, and turn telemetry.
-  - `fighters [2*K, 171]` + `fighter_ids [2*K]` (legacy `163` supported): all self & foe team slots (active flag, HP/maxHP, shields/barriers, panel stats, 6 stat stages, guards/auras, all 39 modeled abnormal status channels, soul/counter states, equipment/resistance features, and BP slot embeddings).
+- **[encoder.mjs](encoder.mjs)** — Entity-Token observation encoder supporting `teamSize = 1..6`, `oracle` / `live` (fog-of-war) modes, and `pure` (V9-Zero) / `legacy` (V8/V7) observation styles (49-round cap):
+  - `global [48]` (legacy checkpoint dims `46` / `42` supported): round progress, remaining rounds, challenger identity, active HP & speed ratios, team alive counts/HP, forced-switch phase flags, rule/environment/BP context, and turn telemetry.
+  - `fighters [2*K, 183]` + `fighter_ids [2*K]` (legacy `171` / `163` supported): all self & foe team slots (active flag, HP/maxHP, shields/barriers, panel stats, 6 stat stages, guards/auras, all 39 modeled abnormal status channels, plugin-driven soul/counter states, equipment/resistance features, and BP slot embeddings).
   - `actions [7 or 7+K, 34]` + `move_ids` + `mask`: 4 regular moves + 5th move + HP/PP potions + (in team mode) `K` **slot-bound switch candidates** with pre-computed switch-in type matchup, damage preview, and defensive risk features.
   - `history [H=6, 20]` + `history_ids [H=6, 4]`: rolling 6-turn public combat history (including skill-fail/miss channels).
 - **[live-memory.mjs](live-memory.mjs)** — Real-battle fog-of-war tracker for `--obs-mode live`. Persists only legally observable information (revealed opponent slots, last-seen HP/maxHP, revealed moves, equal-priority speed comparisons, and public neutral baseline stats without leaking hidden builds).
@@ -44,7 +63,7 @@ Running `overlay_advisor.py` (or `启动AI悬浮窗.cmd`) requires three externa
 
 ### 2. Policy Network, Online Search & Training Pipeline
 - **[model.py](model.py)** — Pre-Norm `SeerEntityTransformer` (`d_model=256`, `layers=4`, `heads=8`, `4x FFN`) over dynamic fighter, action, and `H=6` history tokens, with slot-bound switch scoring, Candidate Scoring Policy Head, Global Value Head, backward-compatible checkpoint adapter, and ONNX export.
-- **[online_search.mjs](online_search.mjs)** / **[online_mcts.mjs](online_mcts.mjs)** / **[search_engine.py](search_engine.py)** — Unified online FOW search engine (`off`, `1ply`, `mcts_fast`, `mcts`, `mcts_deep`, etc.; HUD defaults to `mcts_fast`).
+- **[online_search.mjs](online_search.mjs)** / **[online_mcts.mjs](online_mcts.mjs)** / **[search_engine.py](search_engine.py)** — Unified online FOW search engine (`off`, `1ply`, `mcts_fast`, `mcts`, `mcts_deep`, `mcts_parallel`, `mcts_v8`, `mcts_v8_parallel` [6-core / 12-world / 3600-sim with Bayesian belief weighting, Depth-1 equilibrium & piKL-Hedge], and `pure_nash`).
 - **[teacher.mjs](teacher.mjs)** & **[teacher-batch-worker.mjs](teacher-batch-worker.mjs)** — Parallel 2-ply Nash game-theoretic teacher bot for 6v6 Peak battles.
 - **[collect_teacher_data.py](collect_teacher_data.py)** / **[collect_dagger_data.py](collect_dagger_data.py)** / **[collect_alpha_flywheel.py](collect_alpha_flywheel.py)** / **[train_bc.py](train_bc.py)** — Distillation, DAgger, and iterative MCTS self-play flywheel data collection & BC training.
 - **[train.py](train.py)** — MaskablePPO + GAE with Permanent PFSP League Pool, R-NaD Moving KL Regularization, Double-Buffer Rollout Collection, Async Evaluation, and zero-gradient masking on forced-switch wait turns.

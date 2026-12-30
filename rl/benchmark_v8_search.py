@@ -189,9 +189,9 @@ def main() -> None:
                     for pos, k in enumerate(act_ids):
                         act0[k] = int(a0_np[pos])
                         act1[k] = int(a1_np[pos])
-                        if bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
+                        if cfg_a.enabled and bool(obs0.need_action[k]) and int(obs0.mask[k].sum()) > 1:
                             reqs_a.append((int(k), 0, p0_np[pos], float(v0_np[pos]), opts_a))
-                        if bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
+                        if cfg_b.enabled and bool(obs1.need_action[k]) and int(obs1.mask[k].sum()) > 1:
                             reqs_b.append((int(k), 1, p1_np[pos], float(v1_np[pos]), opts_b))
 
                     sr_map: dict[tuple[int, int], dict[str, Any]] = {}
@@ -241,11 +241,15 @@ def main() -> None:
 
                 done_g = w + d + l
                 sc = (w + 0.5 * d) / max(1, done_g)
+                sim_a_m = float(np.mean(sims_a_rec)) if sims_a_rec else 0.0
+                sim_b_m = float(np.mean(sims_b_rec)) if sims_b_rec else 0.0
+                md_a_m = float(np.mean(maxd_a_rec)) if maxd_a_rec else 0.0
+                md_b_m = float(np.mean(maxd_b_rec)) if maxd_b_rec else 0.0
                 print(
                     f"[{name_a} vs {name_b}] {done_g:3d}/{args.games}g | "
                     f"{sc*100:5.2f}% (W{w:2d}/D{d:2d}/L{l:2d}, Elo={elo_diff(sc):+5.1f}) | "
-                    f"sim={np.mean(sims_a_rec):.0f}/{np.mean(sims_b_rec):.0f} "
-                    f"maxD={np.mean(maxd_a_rec):.2f}/{np.mean(maxd_b_rec):.2f} | "
+                    f"sim={sim_a_m:.0f}/{sim_b_m:.0f} "
+                    f"maxD={md_a_m:.2f}/{md_b_m:.2f} | "
                     f"{time.perf_counter()-t0:.0f}s",
                     flush=True,
                 )
