@@ -1274,7 +1274,7 @@ class LiveBPAdvisor:
     PURE_V9_SPORTS_BP_NET_PATH = (
         Path(__file__).resolve().parent
         / "checkpoints_v9_zero"
-        / "bp_net_v9_allcore_17p0m_res_sports_6v6.pt"
+        / "bp_net_v9_allcore_24p5m_res_sports_6v6.pt"
     )
 
     def __init__(

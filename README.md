@@ -6,7 +6,7 @@
 
 > **引擎规则版本**：`base-lab-0.15` · **魂印规则版本**：`soul-rules-11`  
 > **巅峰精锐池**：**76 只**全单文件插件（`simulator/spirits/` **76/76**，支持 `sports-all-core-pool.json` 全核 76 宠池与 `core_vs_sparring` 分层池）  
-> **预训练模型**：最新全核自博弈权重 **[V9-Zero All-Core 17.0M (`v9-zero-allcore-17m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)** 与 **[V8 Champion (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)** 已发布至 GitHub Releases  
+> **预训练模型**：最新全核自博弈权重 **[V9-Zero All-Core 24.5M (`v9-zero-allcore-24p5m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-24p5m)** 与 **[V8 Champion (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)** 已发布至 GitHub Releases  
 > **运行环境**：战斗引擎与 Web 实验室仅需 **Node.js 18+**（零 npm 外部依赖）；强化学习与实时辅助模块使用 **Python 3.11+（`uv` / PyTorch / ONNX Runtime）**。
 
 ---
@@ -39,7 +39,7 @@
 - **V8 多头飞轮 + V9-Zero 纯博弈全核自博弈（`rl/`）**：
   - 观测编码器 `rl/encoder.mjs` 升级至 `GLOBAL_DIM = 48` / `FIGHTER_DIM = 183`（含插件化通用状态与全 39 类建模异常）/ `ACTION_DIM = 34` / `HISTORY_DIM = 20`，支持 `obs_style=pure`（V9-Zero 纯博弈特征）与 `obs_style=legacy`（V8/V7 向后兼容）自动识别与混合对阵。
   - **V8 体系（[Release `v8-champion`](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)）**：引入 KataGo 风格多辅助头（WDL / Margin / Uncertainty / MLH / Q-aux）、`mcts_v8` / `mcts_v8_parallel`（6 核 12 世界 3600 模拟 + 贝叶斯信念采样 + Depth-1 联立均衡 + piKL-Hedge），并完成竞技 R2 PPO Sweetspot 冠军、狂野 R1 BC 与 BP SetTransformer。
-  - **V9-Zero 全核自博弈（[Release `v9-zero-allcore-17m`](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)）**：零教师先验纯自博弈 R-NaD + 特权 Critic 蒸馏 + 全核 76 宠训练至 **17.0M 局**（`v9_zero_allcore_ext_17p0m_6v6.pt`），实机迷雾 6v6 镜像评测中纯 NN 对 V8 竞技冠军达 **79.50%（`+235.4 Elo`）**，叠加 MCTS 仍有 **57.29%（`+51.0 Elo`）** 净增益；配套 **主效应残差 BP SetTransformer**（`bp_net_v9_allcore_17p0m_res_sports_6v6.pt`）与 1-ply MCTS 首发纳什求解。
+  - **V9-Zero 全核自博弈（[Release `v9-zero-allcore-24p5m`](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-24p5m)）**：零教师先验纯自博弈 R-NaD + 特权 Critic 蒸馏 + 全核 76 宠训练至 **24.5M 局**（`v9_zero_allcore_ext_24p5m_6v6.pt`）；此前 `17.0M` 已在实机迷雾 6v6 镜像评测中对 V8 竞技冠军达 **79.50%（`+235.4 Elo`）**，续训至 `24.5M` 后在 15,000 局（6 版本全循环）大样本评测中 5 战全胜，进一步相对 `17.0M` 提升 **`+30.6 BT-Elo`**（直面 `55.10%` Pure NN、MCTS `v8_clean` 达 **59.38% / `+65.9 Elo`**）；配套 **24.5M 主效应残差 BP SetTransformer**（`bp_net_v9_allcore_24p5m_res_sports_6v6.pt`，60k 局自博弈，`AUC = 0.7095`，Lead-Aware `AUC = 0.7102`，`Brier = 0.2050`）与 1-ply MCTS 首发纳什求解。
 - **模块化测试体系**：
   - 测试套件位于 `simulator/tests/{core,effects,souls,meta,spirits}/`（共 **47 个** JS 测试文件 + `rl/bridge.test.mjs` / `rl/challenger-search.test.mjs`，外加 `rl/` 下 **3 个** Python 单测文件）。
 
@@ -83,7 +83,7 @@
 | 依赖项 | 是否必需 | 说明 |
 |---|---|---|
 | **本地外部数据目录** | 绝大多数功能必需 | Web 实验室、RL 训练/桥接、悬浮窗及审计脚本均需要用户自行准备符合目录约定的本地结构化配置 JSON（见下文约定）；仅少数合成数据核心单测可脱离数据运行。 |
-| **预训练模型权重（`.pt` / `.onnx`）** | 悬浮窗 / 推理必需 | 仓库源码不含权重文件，已将 **[V9-Zero All-Core 17.0M (`v9-zero-allcore-17m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)**、**[V8 Champion (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)** 及历史 `v7-r6-800` 权重发布到 GitHub Releases，下载即用。 |
+| **预训练模型权重（`.pt` / `.onnx`）** | 悬浮窗 / 推理必需 | 仓库源码不含权重文件，已将 **[V9-Zero All-Core 24.5M (`v9-zero-allcore-24p5m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-24p5m)**、**[V9-Zero 17.0M (`v9-zero-allcore-17m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)**、**[V8 Champion (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)** 及历史 `v7-r6-800` 权重发布到 GitHub Releases，下载即用。 |
 | **本地战局状态快照流** | 仅悬浮窗实时模式必需 | `overlay_advisor.py` 默认连接 `127.0.0.1:17788` 读取标准 NDJSON 战局快照流；数据采集端不属于本公开仓库，需自行提供（离线回放可直接用 `--replay battle_*.json`）。 |
 
 ---
@@ -161,18 +161,18 @@ uv run python advise.py --onnx checkpoints/policy_6v6.onnx --a "..." --b "..."
 
 悬浮窗**需要同时具备**：① 本地数据目录（`./data/` 或 `SEER_DATA_DIR`）、② 模型权重（`.pt`）、③ 实时模式下的本地战局快照流（`127.0.0.1:17788` NDJSON；无外部数据流时可用 `--replay` 离线回放）。
 
-从 [GitHub Releases (`v9-zero-allcore-17m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-17m)（竞技最新 V9-Zero 17.0M + 残差 BP 网）及 [GitHub Releases (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)（V8 竞技/狂野权重）下载模型文件，推荐通过参数显式指定路径（或将竞技/狂野模型放入 `rl/checkpoints_v6_67p/{sports,wild}/champion_6v6.pt` 供默认自动发现）：
+从 [GitHub Releases (`v9-zero-allcore-24p5m`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v9-zero-allcore-24p5m)（竞技最新 V9-Zero 24.5M + 残差 BP 网）及 [GitHub Releases (`v8-champion`)](https://github.com/delightedMaster/seer-fight-lab/releases/tag/v8-champion)（V8 竞技/狂野权重）下载模型文件，推荐通过参数显式指定路径（或将竞技/狂野模型放入 `rl/checkpoints_v6_67p/{sports,wild}/champion_6v6.pt` 供默认自动发现）：
 
 ```bash
 cd rl
 # 实时模式（连接本地战局快照流 127.0.0.1:17788，支持自动识别 V9 pure / V8 legacy 观测风格）
 uv run python overlay_advisor.py \
-  --ckpt checkpoints_v9_zero/sports/v9_zero_allcore_ext_17p0m_6v6.pt \
+  --ckpt checkpoints_v9_zero/sports/v9_zero_allcore_ext_24p5m_6v6.pt \
   --wild-ckpt checkpoints_v8/r1_wild/v8_r1_wild_bc_tuned_6v6.pt
 
 # 离线回放验证（无需外部快照流）
 uv run python overlay_advisor.py \
-  --ckpt checkpoints_v9_zero/sports/v9_zero_allcore_ext_17p0m_6v6.pt \
+  --ckpt checkpoints_v9_zero/sports/v9_zero_allcore_ext_24p5m_6v6.pt \
   --replay path/to/battle_*.json
 ```
 
@@ -285,10 +285,10 @@ flowchart TD
 | **冷启动与先验** | 依赖 `teacher.mjs` BC 冷启动 + DAgger + PBRS 塑形奖励 | 继承 V7 权重 + 实机失误复盘（Blunder Replay）+ PCR MCTS 飞轮 + 短程 PPO Sweetspot | **零教师 / 零人类棋谱 / 零静态 bot / 零 PBRS 塑形（`shaping=0`）**，完全从零自博弈 |
 | **观测编码（`obs_style`）** | `legacy`（`42/163` → `46/171`），含手写伤害估算与换宠启发打分 | `legacy`（`46/171`），沿用历史启发特征 | **`pure`（`48/183/34`）**：剥离手写启发打分先验，仅保留精确克制倍率、STAB、插件化隐状态与实机合法观测量 |
 | **网络头与价值训练** | 单 Policy + 单标量 Value Head | 引入 KataGo 风格 **5 辅助头**（`WDL` / `Margin` / `Uncertainty` / `MLH` / `Q-aux`） | 沿用 V8 多头主干，新增 **特权 Critic 蒸馏（`privileged_critic` + `live_val_distill=0.5`）** 与全视野价值校准 |
-| **自博弈与探索机制** | 常规 MaskablePPO + 固定/轻量 KL 锚定 | 飞轮后强 KL 约束的短程 PPO（易受旧策略惯性限制） | **千万局级高速纯自博弈**（17.0M+ 局）：永久 PFSP 联赛池 + **零死 KL 移动 R-NaD（`kl_coef=0, rnad_eta=0.03`）** + 自适应目标熵 |
+| **自博弈与探索机制** | 常规 MaskablePPO + 固定/轻量 KL 锚定 | 飞轮后强 KL 约束的短程 PPO（易受旧策略惯性限制） | **千万局级高速纯自博弈**（24.5M+ 局）：永久 PFSP 联赛池 + **零死 KL 移动 R-NaD（`kl_coef=0, rnad_eta=0.03`）** + 自适应目标熵 |
 | **精灵池与配装** | `core_vs_sparring` 分层池（~38 核心 + 38 陪练） | `core_vs_sparring` 分层池（陪练宠带配装限制） | **全核 76/76 精灵池**（`sports-all-core-pool.json`，`pool_mode=all` + `build_mode=resist_only`），零陪练让步 |
-| **在线搜索与 BP** | `mcts_fast` / `mcts` 基础树搜索 + 1v1 胜率矩阵 BP | `mcts_v8_parallel`（6 核 12 世界 3600 模拟 + 信念采样 + Depth-1 均衡 + piKL-Hedge）+ V8 BP SetTransformer | 兼容 `mcts_v8_parallel` & 无剪枝 `pure_nash`；升级 **主效应残差 BP SetTransformer** + Pick-6 校验 + 1-ply MCTS 首发纳什 |
-| **镜像实测定位** | 历史基线（`v7-r6-800`） | 历史最强飞轮冠军（`v8-champion`） | 全核 76 宠盲测 **Pure NN 对 V8 达 79.50%（`+235.4 Elo`）**，带 MCTS 达 **62.50%（`+88.7 Elo`）**，已替代 V8 成为新基准 |
+| **在线搜索与 BP** | `mcts_fast` / `mcts` 基础树搜索 + 1v1 胜率矩阵 BP | `mcts_v8_parallel`（6 核 12 世界 3600 模拟 + 信念采样 + Depth-1 均衡 + piKL-Hedge）+ V8 BP SetTransformer | 兼容 `mcts_v8_parallel` & 无剪枝 `pure_nash`；升级 **主效应残差 BP SetTransformer（AUC 0.7095 / Lead-Aware 0.7102）** + Pick-6 校验 + 1-ply MCTS 首发纳什 |
+| **镜像实测定位** | 历史基线（`v7-r6-800`） | 历史最强飞轮冠军（`v8-champion`） | `17.0M` 已对 V8 达 **79.50% Pure NN（`+235.4 Elo`）**；**`24.5M`** 相对 `17.0M` 再涨 **`+30.6 BT-Elo` Pure NN（15,000 局全循环 5 战全胜）** 与 **`+65.9 Elo` MCTS** |
 
 > 说明：V8 与 V9 权重格式互相兼容，推理端（`capture_translator.py`）和评测端（`benchmark_v9_vs_v8.py`）会自动根据 checkpoint 元数据识别 `obs_style`（`pure` / `legacy`）并对齐维度。
 

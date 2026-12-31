@@ -169,8 +169,8 @@ def summarize_ab(scores: list[float], disagree: list[bool], label: str) -> dict[
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Mirrored A/B benchmark for Pick-6 Battle Verify & Lead 1Ply-MCTS")
-    p.add_argument("--ckpt", default=str(RL_DIR / "checkpoints_v9_zero" / "sports" / "v9_zero_allcore_ext_15p9m_6v6.pt"))
-    p.add_argument("--bp-ckpt", default=str(RL_DIR / "checkpoints_v9_zero" / "bp_net_v9_allcore_14p4m_res_sports_6v6.pt"))
+    p.add_argument("--ckpt", default=str(RL_DIR / "checkpoints_v9_zero" / "sports" / "v9_zero_allcore_ext_24p5m_6v6.pt"))
+    p.add_argument("--bp-ckpt", default=str(RL_DIR / "checkpoints_v9_zero" / "bp_net_v9_allcore_24p5m_res_sports_6v6.pt"))
     p.add_argument("--pick-pairs", type=int, default=60)
     p.add_argument("--lead-pairs", type=int, default=50)
     p.add_argument("--mcts-sims", type=int, default=96)
