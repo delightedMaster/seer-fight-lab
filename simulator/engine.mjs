@@ -3200,6 +3200,9 @@ function resolveVoluntarySwitchesAndTurnStart(rt, actions, selected, options, ev
   planRec.order = order;
   planRec.firstSide = firstSide;
   planRec.acted = state._roundActed;
+  state._lastTurnFirstSide = firstSide;
+  state._lastTurnBothForcedFirst = Boolean(!anyGaveUp && bothForcedFirst(priority[0], priority[1]));
+  state._lastTurnBothItems = Boolean(bothItems);
   for (let k = 0; k < 2; k++) {
     const idx = firstOrder[k];
     const f = fs[idx], foe = fs[1 - idx];

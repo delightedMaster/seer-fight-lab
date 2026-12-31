@@ -621,6 +621,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
         buildConfigsForIndices(teamBIdx, buildPair?.[1] ?? null, randB),
       ],
     }, data);
+    if (OBS_MODE === 'live') state.challengerKnown = false;
     if (LEAD_1V1) state.maxRounds = LEAD_1V1_MAX_ROUNDS;
     envs[idx] = state;
     envMeta[idx] = {teamAIdx, teamBIdx, seed: s};
@@ -645,6 +646,7 @@ function resetOne(idx, spec = null, seed = null, buildPair = null) {
     skipLimitations: !CHECK_LIMITATIONS,
     fighters: [cfgA, cfgB],
   }, data);
+  if (OBS_MODE === 'live') state.challengerKnown = false;
   envs[idx] = state;
   envMeta[idx] = {aIdx, bIdx, seed: s};
   liveMemories[idx] = createLiveMemory(state);

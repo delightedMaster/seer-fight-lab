@@ -1660,3 +1660,50 @@ test('strict live Fog-of-War blocks enemy PP/bench-HP/4661-fifth/characteristic/
   }
   assert.ok(clearedPatterns.size >= 2, 'randomPpClear stratifies cleared opponent move pairs across existing MCTS worlds');
 });
+
+test('live-memory records true side-1-faster actingOrder/speedRel and unlocks challengerKnown on both-items tiebreak', async () => {
+  const {createBattle, stepBattle} = await import('../simulator/engine.mjs');
+  const {loadData} = await import('../simulator/data.mjs');
+  const {createLiveMemory, updateLiveMemory} = await import('./live-memory.mjs');
+  const {encodeObservation} = await import('./encoder.mjs');
+  const {loadReadyRoster} = await import('./roster.mjs');
+
+  const data = loadData();
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+  const {roster, monsterVocab, moveVocab} = loadReadyRoster(data);
+  const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
+  const c0 = structuredClone(roster[0].config);
+  const c1 = structuredClone(roster[1].config);
+
+  const st = createBattle({seed: 7, mode: 'experimental', teams: [[c0], [c1]], challenger: 0}, data);
+  st.challengerKnown = false;
+  st.fighters[0].stats.spd = 220;
+  st.fighters[1].stats.spd = 550;
+  st.fighters[0].stages.spd = 0;
+  st.fighters[1].stages.spd = 0;
+  const mem = createLiveMemory(st);
+  const encCtx = {data, monsterVocab, moveVocab, moveById, monsterById, publicMoveIdsByMonster, teamSize: 1, obsMode: 'live'};
+
+  // Before tiebreak, challenger is unknown (global[2] = 0.5)
+  assert.equal(encodeObservation(st, 0, encCtx, mem[0]).global[2], 0.5);
+
+  // Side 1 faster on equal-priority moves must set firstSide=1, speedRel=-1 for side 0 and +1 for side 1
+  const m0 = st.fighters[0].moves.find(m => (moveById.get(m.id)?.Priority ?? 0) === 0).id;
+  const m1 = st.fighters[1].moves.find(m => (moveById.get(m.id)?.Priority ?? 0) === 0).id;
+  const st1 = stepBattle(st, [m0, m1], data, undefined, {silent: true});
+  updateLiveMemory(mem, st, [m0, m1], st1, data, moveById);
+  assert.equal(st1._lastTurnFirstSide, 1, 'faster side 1 must act first');
+  assert.equal(mem[0].speedRel.get('0:0'), -1, 'side 0 legally infers it is slower (-1)');
+  assert.equal(mem[0].lastTurn.selfWentFirst, -1, 'side 0 lastTurn.selfWentFirst = -1');
+  assert.equal(mem[1].speedRel.get('0:0'), 1, 'side 1 legally infers it is faster (+1)');
+  assert.equal(mem[1].lastTurn.selfWentFirst, 1, 'side 1 lastTurn.selfWentFirst = +1');
+  assert.equal(st1.challengerKnown, false, 'normal speed race must not unlock challengerKnown');
+
+  // Both sides using items resolves by challenger order -> unlocks challengerKnown=true
+  const st2 = stepBattle(st1, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], data, undefined, {silent: true});
+  updateLiveMemory(mem, st1, [{type: 'item', item: 'pp'}, {type: 'item', item: 'pp'}], st2, data, moveById);
+  assert.equal(st2.challengerKnown, true, 'both-items tiebreak legally reveals challenger');
+  assert.equal(encodeObservation(st2, 0, encCtx, mem[0]).global[2], 1.0, 'side 0 now sees true challenger=1');
+  assert.equal(encodeObservation(st2, 1, encCtx, mem[1]).global[2], 0.0, 'side 1 now sees true challenger=0');
+});

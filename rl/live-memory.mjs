@@ -12,7 +12,7 @@
  *   - Public neutral species baseline stats (computed strictly from public monster base stats,
  *     NEVER leaking hidden EV/nature/title/goggle builds!)
  */
-import {actingOrder, isTeamBattle} from '../simulator/engine.mjs';
+import {isTeamBattle} from '../simulator/engine.mjs';
 
 export const HISTORY_LEN = 6;
 
@@ -221,13 +221,7 @@ export function capturePreStepSnapshot(prevState, engActions, data, moveById) {
   const f1 = prevState.fighters[1];
 
   let firstSide = -1;
-  if (isMove0 && isMove1) {
-    try {
-      firstSide = actingOrder(prevState, [eng0, eng1], data)[0];
-    } catch {
-      firstSide = -1;
-    }
-  } else if (isSwitch0 && !isSwitch1) {
+  if (isSwitch0 && !isSwitch1) {
     firstSide = 0;
   } else if (isSwitch1 && !isSwitch0) {
     firstSide = 1;
@@ -254,7 +248,7 @@ export function capturePreStepSnapshot(prevState, engActions, data, moveById) {
     aliveBefore0: (f0?.hp ?? 0) > 0,
     aliveBefore1: (f1?.hp ?? 0) > 0,
     firstSide,
-    equalPrioRace: (isMove0 && isMove1 && prio0 === prio1 && firstSide >= 0) ? 1 : 0,
+    equalPrioRace: (isMove0 && isMove1 && prio0 === prio1) ? 1 : 0,
     hpShieldBefore0: (f0?.hp ?? 0) + (f0?.shield ?? 0),
     hpShieldBefore1: (f1?.hp ?? 0) + (f1?.shield ?? 0),
     maxHpBefore0: Math.max(1, f0?.maxHp ?? 1),
@@ -275,6 +269,16 @@ export function commitPostStepMemory(mem, snap, nextState) {
     return;
   }
 
+  const resolvedFirstSide = (nextState._lastTurnFirstSide === 0 || nextState._lastTurnFirstSide === 1)
+    ? nextState._lastTurnFirstSide
+    : snap.firstSide;
+  const equalPrioRace = (snap.equalPrioRace && resolvedFirstSide >= 0 && !nextState._lastTurnBothForcedFirst) ? 1 : 0;
+  if (
+    nextState.challengerKnown === false
+    && (nextState._lastTurnBothForcedFirst || nextState._lastTurnBothItems)
+  ) {
+    nextState.challengerKnown = true;
+  }
   const hasTeams = snap.hasTeams;
   const fAfter0 = hasTeams ? nextState.teams[0][snap.actBefore0] : nextState.fighters[0];
   const fAfter1 = hasTeams ? nextState.teams[1][snap.actBefore1] : nextState.fighters[1];
@@ -347,10 +351,10 @@ export function commitPostStepMemory(mem, snap, nextState) {
       }
     }
 
-    if (snap.equalPrioRace) {
+    if (equalPrioRace) {
       const mySpdStage = side === 0 ? snap.spdStage0 : snap.spdStage1;
       const foeSpdStage = side === 0 ? snap.spdStage1 : snap.spdStage0;
-      const selfFaster = snap.firstSide === side;
+      const selfFaster = resolvedFirstSide === side;
       let newVal = 0;
       if (selfFaster && mySpdStage <= foeSpdStage) newVal = 1;
       else if (!selfFaster && mySpdStage >= foeSpdStage) newVal = -1;
@@ -375,13 +379,13 @@ export function commitPostStepMemory(mem, snap, nextState) {
     syncActiveFoe(view, nextState, side);
 
     const cat = foeMv ? Number(foeMv.Category) : 0;
-    const selfWentFirst = snap.firstSide < 0 ? 0 : (snap.firstSide === side ? 1 : -1);
+    const selfWentFirst = resolvedFirstSide < 0 ? 0 : (resolvedFirstSide === side ? 1 : -1);
     const foeDmgRatio = Math.min(2, foeDmgDealt / myMaxHp);
     const selfDmgRatio = Math.min(2, selfDmgDealt / foeMaxHp);
     view.lastTurn = {
       hasPrev: 1,
       selfWentFirst,
-      equalPrioRace: snap.equalPrioRace,
+      equalPrioRace,
       foePhys: cat === 1 ? 1 : 0,
       foeSpec: cat === 2 ? 1 : 0,
       foeStatus: cat === 4 ? 1 : 0,
@@ -407,7 +411,7 @@ export function commitPostStepMemory(mem, snap, nextState) {
       myMoveId: typeof myEng === 'number' ? myEng : 0,
       foeMoveId: typeof foeEng === 'number' ? foeEng : 0,
       selfWentFirst,
-      equalPrioRace: snap.equalPrioRace,
+      equalPrioRace,
       selfDmgRatio,
       foeDmgRatio,
       selfDied: myAliveBefore && (myAfter?.hp ?? 0) <= 0 ? 1 : 0,
