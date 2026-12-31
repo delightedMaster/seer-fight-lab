@@ -1449,3 +1449,214 @@ test('6v6 seasonal pool overrides (ban/unban/limit2/limit3) and focus-spirit war
     if (fs.existsSync(tmpPool)) fs.unlinkSync(tmpPool);
   }
 });
+
+test('strict live Fog-of-War blocks enemy PP/bench-HP/4661-fifth/characteristic/hidden-effects/challenger/OOV-stat leaks', async () => {
+  const {encodeObservation, encodeObservationInto, encodeOracleFromLiveInto, GLOBAL_DIM, FIGHTER_DIM, ACTION_DIM, HISTORY_LEN, HISTORY_DIM, HISTORY_ID_DIM} = await import('./encoder.mjs');
+  const {createLiveMemory} = await import('./live-memory.mjs');
+  const {createBattle} = await import('../simulator/engine.mjs');
+  const {createTranslatorContext, translateLiveSnapshot} = await import('./translate.mjs');
+  const {sampleDeterminizedWorlds} = await import('./online_search.mjs');
+
+  const ctx = createTranslatorContext();
+
+  // 1) Packet-level FOW: opponent previously-cast skill PP cleared to 0 in 2505,
+  //    4661 uncast evolved fifth skill in 2505, and revealed benched foe live HP change in changehps
+  //    must NOT leak in obsMode='live' (bench death hp===0 remains publicly visible).
+  const battle = {
+    battle_id: 7788,
+    be_challenged: 0,
+    players: {
+      player: {
+        user_id: 1,
+        suit: {id: 447, name: '晨曦之星战甲'},
+        pets: [
+          {
+            pet_id: 3577, name: '光之惩戒·英卡洛斯', level: 100, hp: 1000, max_hp: 1000, catch_time: 1001,
+            skills: [{id: 31844, pp: 20}, {id: 26032, pp: 5}, {id: 31845, pp: 5}, {id: 31846, pp: 5}, {id: 31847, pp: 5}],
+          },
+          {
+            pet_id: 3788, name: '混元天尊', level: 100, hp: 1100, max_hp: 1100, catch_time: 1002,
+            skills: [{id: 32907, pp: 20}, {id: 26542, pp: 5}, {id: 26543, pp: 5}, {id: 32911, pp: 5}, {id: 32912, pp: 5}],
+          },
+          {
+            pet_id: 3056, name: '圣甲·盖亚', level: 100, hp: 1000, max_hp: 1000, catch_time: 1003,
+            skills: [{id: 27869, pp: 20}, {id: 17118, pp: 5}, {id: 27870, pp: 5}, {id: 27871, pp: 5}, {id: 27872, pp: 5}],
+          },
+        ],
+      },
+      enemy: {
+        user_id: 2,
+        suit: {id: 462, name: '影翼裁决'},
+        pets: [
+          {pet_id: 3673, name: '艾夏拉', level: 100, hp: 1080, max_hp: 1080, catch_time: 2001, skills: []},
+          {pet_id: 4661, name: '无为觉者', level: 100, hp: 1050, max_hp: 1050, catch_time: 2002, skills: []},
+          {pet_id: 3788, name: '混元天尊', level: 100, hp: 1100, max_hp: 1100, catch_time: 2003, skills: []},
+        ],
+      },
+    },
+    events: [{type: 'battle_begin', player_pet: 3577, enemy_pet: 3673}],
+    turns: [
+      {
+        turn: 1,
+        actions: [
+          {action_type: 'skill', side: 'player', skill_id: 31844, damage: 500, priority: 3},
+          {action_type: 'skill', side: 'enemy', skill_id: 26275, damage: 0, priority: 0},
+        ],
+        hp: {player: {pet_id: 3577, hp: 1000, max_hp: 1000}, enemy: {pet_id: 3673, hp: 580, max_hp: 1080}},
+        state: {
+          player: {pet_id: 3577, hp: 1000, max_hp: 1000},
+          enemy: {
+            pet_id: 3673, hp: 580, max_hp: 1080,
+            // Server 2505 reports 26275 randomly cleared to 0 PP right after turn 1
+            skills: [{id: 26275, pp: 0}, {id: 32341, pp: 5}],
+          },
+        },
+      },
+      {
+        turn: 2,
+        actions: [
+          {action_type: 'switch', side: 'enemy', to_pet_id: 4661, to_catch_time: 2002, hp: 1050, max_hp: 1050},
+          {action_type: 'skill', side: 'player', skill_id: 31844, damage: 100, priority: 3},
+        ],
+        hp: {player: {pet_id: 3577, hp: 1000, max_hp: 1000}, enemy: {pet_id: 4661, hp: 950, max_hp: 1050}},
+        state: {
+          player: {pet_id: 3577, hp: 1000, max_hp: 1000},
+          enemy: {
+            pet_id: 4661, hp: 950, max_hp: 1050,
+            // Server 2505 contains uncast evolved fifth skill 13742 (tier 4)
+            skills: [{id: 37457, pp: 10}, {id: 13742, pp: 5}],
+            // Server 2505 changehps reports benched 3673 healed off-field (580 -> 900) and unseen 3788 died (0)
+            bench_hp: [
+              {id: 2001, hp: 900, max_hp: 1080},
+              {id: 2003, hp: 0, max_hp: 1100},
+            ],
+          },
+        },
+      },
+    ],
+    _live: {trigger: 'turn_end', turn: 2},
+  };
+
+  const res = translateLiveSnapshot(battle, ctx, {side: 'player', obsMode: 'live'});
+  const live = ctx._lastLive;
+  const foe0 = live.state.teams[1][0];
+  const foe1 = live.state.teams[1][1];
+  const foe2 = live.state.teams[1][2];
+
+  // Enemy 3673 previously cast 26275 (MaxPP=5 -> 4); server 2505 pp=0 must NOT leak!
+  const castMove = foe0.moves.find(m => m.id === 26275);
+  assert.ok(castMove, 'previously cast enemy move is recorded');
+  assert.equal(castMove.pp, 4, 'live FOW must not leak server 2505 PP clear onto previously cast enemy move');
+  assert.equal(foe0.moves.some(m => m.id === 32341), false, 'uncast enemy move from 2505 must not leak');
+
+  // Enemy 4661 uncast evolved fifth skill 13742 in 2505 must NOT leak wuwei:guali!
+  assert.equal(foe1.traitState?.['wuwei:guali']?.n ?? 0, 0, 'live FOW must not peek uncast 4661 fifth move ID from 2505');
+
+  // Enemy benched 3673 off-field heal in changehps must NOT overwrite lastSeenHp (stays 580),
+  // while bench death (hp===0) on slot 2 IS publicly visible.
+  assert.equal(live.liveView.lastSeenHp[0], 580, 'live FOW must not leak benched foe off-field HP changes');
+  assert.equal(foe2.hp, 0, 'benched foe death (hp===0) remains publicly visible');
+  assert.equal(live.liveView.lastSeenHp[2], 0, 'benched foe death zeroes lastSeenHp');
+
+  // Peak challenger unknown -> global[2] must be neutral 0.5 in live mode
+  assert.equal(live.state.challengerKnown, false);
+  assert.equal(res.obs.global[2], 0.5, 'unknown Peak challenger must encode as neutral 0.5 in live obs');
+
+  // 2) Encoder FOW: hidden opponent characteristic (坚硬/强袭/精神) and hidden effects (45/51/mirrorStage)
+  //    must NOT leak into live action previews, and encodeOracleFromLiveInto must still match oracle bit-identically.
+  const {data, roster, monsterVocab, moveVocab} = loadReadyRoster();
+  const moveById = new Map(data.moves.map(m => [m.ID, m]));
+  const monsterById = new Map(data.monsters.map(m => [m.ID, m]));
+  const publicMoveIdsByMonster = new Map(roster.map(r => [r.id, r.moveIds]));
+  const baseCfgA = structuredClone(roster[0].config);
+  const baseCfgB = structuredClone(roster[1].config);
+
+  const stPlain = createBattle({seed: 91, mode: 'experimental', teams: [[baseCfgA], [baseCfgB]], challenger: 0}, data);
+  const stHidden = createBattle({seed: 91, mode: 'experimental', teams: [[baseCfgA], [baseCfgB]], challenger: 0}, data);
+  stPlain.challengerKnown = false;
+  stHidden.challengerKnown = false;
+  stHidden.fighters[1].characteristic = 'jianying';
+  stHidden.fighters[1].effects.push(
+    {id: 45, kind: 'turn', turns: 2, spec: {op: 'copyAtk'}},
+    {id: 9999, kind: 'turn', turns: 2, spec: {op: 'mirrorStage'}},
+  );
+  const [lvPlain] = createLiveMemory(stPlain);
+  const [lvHidden] = createLiveMemory(stHidden);
+  const encCtxLive = {data, monsterVocab, moveVocab, moveById, monsterById, publicMoveIdsByMonster, teamSize: 1, obsMode: 'live'};
+  const encCtxOracle = {...encCtxLive, obsMode: 'oracle'};
+
+  const oPlain = encodeObservation(stPlain, 0, encCtxLive, lvPlain);
+  const oHidden = encodeObservation(stHidden, 0, encCtxLive, lvHidden);
+  assert.deepEqual(oPlain.actions, oHidden.actions, 'opponent hidden characteristic & hidden effects must not leak into live action previews');
+  assert.equal(oPlain.global[2], 0.5, 'live obs masks unknown challenger to 0.5');
+
+  // Verify encodeOracleFromLiveInto matches direct oracle encoding (including global[2] = 1 for challenger=0, side=0)
+  const mkViews = () => ({
+    global: new Float32Array(GLOBAL_DIM),
+    fighters: new Float32Array(2 * FIGHTER_DIM),
+    fighterIds: new Int32Array(2),
+    actions: new Float32Array(7 * ACTION_DIM),
+    moveIds: new Int32Array(7),
+    mask: new Uint8Array(7),
+    needAction: new Uint8Array(1),
+    history: new Float32Array(HISTORY_LEN * HISTORY_DIM),
+    historyIds: new Int32Array(HISTORY_LEN * HISTORY_ID_DIM),
+    _preZeroed: false,
+  });
+  const liveV = mkViews();
+  const oracleFromLiveV = mkViews();
+  const oracleDirectV = mkViews();
+  encodeObservationInto(stHidden, 0, encCtxLive, liveV, 0, lvHidden);
+  encodeOracleFromLiveInto(stHidden, 0, encCtxOracle, liveV, oracleFromLiveV, 0, lvHidden);
+  encodeObservationInto(stHidden, 0, encCtxOracle, oracleDirectV, 0, lvHidden);
+  assert.equal(liveV.global[2], 0.5);
+  assert.equal(oracleFromLiveV.global[2], 1.0);
+  assert.deepEqual(Array.from(oracleFromLiveV.global), Array.from(oracleDirectV.global), 'encodeOracleFromLiveInto global must match direct oracle');
+
+  // 3) OOV revealed opponent in sampleDeterminizedWorlds must NOT leak hidden foeF.stats
+  const oovMon = data.monsters.find(m => !ctx.rosterById.has(m.ID) && m.LearnableMoves?.Move?.length >= 4);
+  if (oovMon) {
+    const fakeState = structuredClone(live.state);
+    fakeState.teams[1] = [{
+      ...fakeState.teams[1][0],
+      monsterId: oovMon.ID,
+      stats: {atk: 999, def: 999, spAtk: 999, spDef: 999, spd: 999},
+    }];
+    fakeState.teams[0] = [fakeState.teams[0][0]];
+    fakeState.active = [0, 0];
+    fakeState.fighters = [fakeState.teams[0][0], fakeState.teams[1][0]];
+    const oovLv = {
+      K: 1, revealed: [true], lastSeenHp: [1000], lastSeenMaxHp: [1000],
+      revealedMoves: [new Set()], selfCastCounts: [0], foeCastCounts: [0],
+      speedRel: new Map(), history: [], lastTurn: null,
+    };
+    const worlds = sampleDeterminizedWorlds(fakeState, oovLv, 0, ctx, {numWorlds: 2, strictLiveFow: true, stateIsHydrated: false, seed: 42});
+    assert.ok(worlds[0].sim.fighters[1].stats.atk < 900, 'OOV opponent determinization must use public neutral stats, not hidden foeF.stats');
+  }
+
+  // 4) Public opponent PP sync into MCTS worlds + zero-extra-world randomPpClear worldline:
+  //    - 3673 cast 26275 once in Turn 1 (MaxPP=5 -> 4), switched to bench in Turn 2 -> MCTS remembers pp=4 on bench slot 0!
+  //    - Attaching a randomPpClear(clears=2) uncertainty on active foe 4661 keeps exact numWorlds=4 while clearing 2 moves per world.
+  live.state.uncertainties = [{
+    key: 'randomPpClear:1:1',
+    kind: 'randomPpClear',
+    side: 1,
+    slot: 1,
+    outcomes: [{value: 0, p: 0.2}, {value: 1, p: 0.2}, {value: 2, p: 0.2}, {value: 3, p: 0.2}, {value: 4, p: 0.2}],
+    meta: {clears: 2, excludedIds: []},
+  }];
+  const ppWorlds = sampleDeterminizedWorlds(live.state, live.liveView, 0, ctx, {
+    numWorlds: 4, strictLiveFow: true, stateIsHydrated: false, seed: 2026,
+  });
+  assert.equal(ppWorlds.length, 4, 'randomPpClear must not multiply numWorlds');
+  const benchFoe0Move = ppWorlds[0].sim.teams[1][0].moves.find(m => m.id === 26275);
+  assert.ok(benchFoe0Move, 'revealed bench foe 3673 includes previously cast 26275');
+  assert.equal(benchFoe0Move.pp, 4, 'MCTS syncs publicly observed cast PP (5 - 1 = 4) without peeking 2505 pp=0');
+  const clearedPatterns = new Set();
+  for (const w of ppWorlds) {
+    const zIds = w.sim.teams[1][1].moves.filter(m => m.pp === 0 && m.maxPp !== 0).map(m => m.id);
+    assert.equal(zIds.length, 2, 'each MCTS world clears exactly 2 opponent moves under randomPpClear(clears=2)');
+    clearedPatterns.add(zIds.join(','));
+  }
+  assert.ok(clearedPatterns.size >= 2, 'randomPpClear stratifies cleared opponent move pairs across existing MCTS worlds');
+});

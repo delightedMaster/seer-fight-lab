@@ -69,6 +69,7 @@ import {
   capturePreStepSnapshot,
   cloneLiveView,
   commitPostStepMemory,
+  getPublicNeutralStats,
 } from './live-memory.mjs';
 import {
   allowedArchetypesFor,
@@ -611,6 +612,7 @@ function buildFoeLiveView(sim, selfLiveView, sideIdx) {
     lastSeenHp,
     lastSeenMaxHp,
     revealedMoves,
+    foeMoveCasts: Array.from({length: K}, () => new Map()),
     selfCastCounts: [...(selfLiveView?.foeCastCounts || new Array(foeTeam.length).fill(0))],
     foeCastCounts: [...(selfLiveView?.selfCastCounts || new Array(K).fill(0))],
     speedRel,
@@ -758,18 +760,20 @@ function sampleRevealedFoeConfig(foeF, slotIdx, myTeam, liveView, ctx, rng, worl
     return cfg;
   }
 
-  // Fallback for non-roster playable monsters (OOV yet supported in simulator)
+  // Fallback for non-roster playable monsters (OOV yet supported in simulator):
+  // strictly use public neutral species stats so hidden EV/nature panels never leak under FOW.
+  const pubStats = getPublicNeutralStats(mon);
   const cfg = {
     monsterId: monId,
     level: Number(foeF?.level || 100),
     moveIds,
     stats: {
       hp: Math.max(1, Number(liveView?.lastSeenMaxHp?.[slotIdx] || foeF?.maxHp || 1000)),
-      atk: Math.max(1, Number(foeF?.stats?.atk || 380)),
-      def: Math.max(1, Number(foeF?.stats?.def || 320)),
-      spAtk: Math.max(1, Number(foeF?.stats?.spAtk || 380)),
-      spDef: Math.max(1, Number(foeF?.stats?.spDef || 320)),
-      spd: Math.max(1, Number(foeF?.stats?.spd || 340)),
+      atk: Math.max(1, Number(pubStats.atk || 380)),
+      def: Math.max(1, Number(pubStats.def || 320)),
+      spAtk: Math.max(1, Number(pubStats.spAtk || 380)),
+      spDef: Math.max(1, Number(pubStats.spDef || 320)),
+      spd: Math.max(1, Number(pubStats.spd || 340)),
     },
   };
   if (suitId) cfg.equipment = {suit: suitId};
@@ -900,6 +904,35 @@ function syncFoeRuntimeState(sf, lf, isActive, strictLiveFow, liveView, slotIdx,
   if (isActive && lf.type) {
     if (sf.type && Number(lf.type) !== Number(sf.type)) sf.baseType ??= sf.type;
     sf.type = Number(lf.type);
+  }
+
+  // Sync strictly public opponent PP (observed cast deductions + deterministic public PP drains/refills,
+  // NEVER reading hidden server 2505 opponent PP; partial random PP clears are applied later via worldlines).
+  if (Array.isArray(sf.moves) && sf.moves.length) {
+    const castMap = liveView?.foeMoveCasts?.[slotIdx] ?? null;
+    const pubPp = lf?._publicPpById ?? null;
+    const lastHist = liveView?.history?.[0] ?? null;
+    const recentFoeMoveId = (lastHist && lastHist.valid && lastHist.foeActKind === 0 && lastHist.foeSlot === slotIdx)
+      ? Number(lastHist.foeMoveId ?? 0)
+      : 0;
+    for (const sm of sf.moves) {
+      if (!sm || sm.maxPp === 0) continue;
+      const cap = sm.maxPp ?? sm.pp ?? 5;
+      let pp = cap;
+      const casts = castMap ? Number(castMap.get(sm.id) || 0) : 0;
+      if (casts > 0) {
+        pp = Math.max(0, cap - casts);
+      }
+      if (pubPp && Object.prototype.hasOwnProperty.call(pubPp, sm.id)) {
+        pp = Math.max(0, Math.min(pp, Number(pubPp[sm.id])));
+      }
+      // Safety floor: only when opponent exceeded public MaxPP casts (casts > cap, e.g. hidden PP-keep gem /
+      // unmodeled PP recovery), keep 1 PP so search never treats a demonstrably usable move as illegal.
+      if (pp === 0 && casts > cap && recentFoeMoveId && Number(sm.id) === recentFoeMoveId && sf.monsterId !== 4661 && !sm.freePp) {
+        pp = 1;
+      }
+      sm.pp = pp;
+    }
   }
 
   // Preserve deterministic once-per-battle flags, plus bench-persistent visible traits for revealed foes!

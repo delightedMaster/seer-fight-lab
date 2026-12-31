@@ -203,3 +203,67 @@ test('normalizeWorldWeights / weightedAverageWorlds handle non-equal, missing, a
   assert.ok(Math.abs(weightedAverageWorlds(weighted, w => (w.weight === 0.2 ? NaN : 1)) - 1) < 1e-12);
   assert.equal(weightedAverageWorlds([], () => 1, {fallback: -1}), -1);
 });
+
+test('randomPpClear worldline: observed partial clear stratifies across worlds, skips self, and excludes proven-usable moves', async () => {
+  const {clearMoveSlotsPp} = await import('../../effects/ops.mjs');
+  const {getUncertaintyHandler} = await import('../../kernel/worldline.mjs');
+
+  const mkSim = () => {
+    const f0 = {monsterId: 11, name: 'Self', moves: [{id: 1, pp: 5}, {id: 2, pp: 5}, {id: 3, pp: 5}, {id: 4, pp: 5}, {id: 5, pp: 5}]};
+    const f1 = {monsterId: 22, name: 'Foe', moves: [{id: 101, pp: 5}, {id: 102, pp: 5}, {id: 103, pp: 5}, {id: 104, pp: 5}, {id: 105, pp: 5}]};
+    return {round: 1, rng: 77, active: [0, 0], teams: [[f0], [f1]], fighters: [f0, f1], uncertainties: []};
+  };
+
+  // Observed partial clear (2 of 5 moves) records randomPpClear without mutating target moves in place
+  const obsState = mkSim();
+  const recorded = [];
+  clearMoveSlotsPp(obsState.fighters[1], [obsState.fighters[1].moves[0], obsState.fighters[1].moves[1]], {
+    observed: true,
+    state: obsState,
+    self: obsState.fighters[0],
+    recordUncertainty: (kind, fields) => {
+      const f = {kind, ...fields};
+      obsState.uncertainties = obsState.uncertainties.filter(e => e.key !== f.key);
+      obsState.uncertainties.push(f);
+      recorded.push(f);
+    },
+  });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].kind, 'randomPpClear');
+  assert.equal(recorded[0].meta.clears, 2);
+  assert.ok(obsState.fighters[1].moves.every(m => m.pp === 5), 'observed partial clear must not fake-zero a deterministic slot');
+
+  // Evidence callback: foe casting 101 proves 101 was NOT cleared
+  const handler = getUncertaintyHandler('randomPpClear');
+  handler.onObservedAction({
+    state: obsState,
+    fact: obsState.uncertainties[0],
+    act: {moveId: 101},
+    self: obsState.fighters[1],
+    selfSide: 1,
+    selfSlot: 0,
+  });
+  assert.deepEqual(obsState.uncertainties[0].meta.excludedIds, [101]);
+
+  // Materialize across W=4 existing worlds: each world clears exactly 2 non-101 moves, never touching self
+  const worlds = splitUncertaintyWorlds(obsState.uncertainties, 4);
+  const clearedSets = new Set();
+  for (const w of worlds) {
+    const sim = mkSim();
+    applyWorldlineAssignment(sim, w, {sideIdx: 0, foeIdx: 1, worldIndex: w.index, seed: 1234 + w.index});
+    const zeroed = sim.fighters[1].moves.filter(m => m.pp === 0).map(m => m.id);
+    assert.equal(zeroed.length, 2, 'each world clears exact count=2 moves');
+    assert.equal(zeroed.includes(101), false, 'proven-usable move 101 must never be cleared');
+    clearedSets.add(zeroed.join(','));
+  }
+  assert.ok(clearedSets.size >= 2, 'stratified worlds must diversify cleared move combinations');
+
+  // Self-side fact is skipped during materialization (own skill bar / 2505 PP is authoritative)
+  const selfSim = mkSim();
+  const selfWorlds = splitUncertaintyWorlds([{
+    key: 'randomPpClear:0:0', kind: 'randomPpClear', side: 0, slot: 0,
+    outcomes: [{value: 0, p: 0.5}, {value: 1, p: 0.5}], meta: {clears: 2, excludedIds: []},
+  }], 2);
+  applyWorldlineAssignment(selfSim, selfWorlds[0], {sideIdx: 0, foeIdx: 1, worldIndex: 0, seed: 1});
+  assert.ok(selfSim.fighters[0].moves.every(m => m.pp === 5), 'self side must skip randomPpClear materialization');
+});

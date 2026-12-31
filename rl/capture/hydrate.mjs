@@ -18,7 +18,7 @@ import {
 import {isMoveStoneMoveId} from '../../simulator/equipment/index.mjs';
 import {reconcileDihuangRoleStats} from '../../simulator/spirits/4950-dihuangzhirong.mjs';
 import {AUTH_SIGN_EFFECT_OPS, reconcileTreeSeaOwner} from './protocol.mjs';
-import {findPetSlot, isActionFailed} from './normalize.mjs';
+import {findPetSlot, isActionFailed, resolveActionIndex} from './normalize.mjs';
 
 export function buildSimFighterConfig(liveF, isSelf, ctx) {
   const rawId = Number(liveF?.monsterId ?? 0);
@@ -148,11 +148,12 @@ export function createObservedReplaySim(state, sideIdx, ctx) {
   return sim;
 }
 
-export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx) {
+export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx, opts = null) {
   const switches = [];
   const postSkillSwitches = [];
   const skills = [];
   const itemSides = [];
+  const ppItemSides = [];
   const itemHpAfter = [null, null];
   const switchSeenSides = new Set();
   for (const a of turnRec.actions || []) {
@@ -186,6 +187,9 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       }
     } else if (a.action_type === 'item') {
       if (!itemSides.includes(sIdx)) itemSides.push(sIdx);
+      if (resolveActionIndex(state.teams[sIdx], state.active[sIdx], a, ctx?.moveById) === 6 && !ppItemSides.includes(sIdx)) {
+        ppItemSides.push(sIdx);
+      }
       if (a.hp != null && Number.isFinite(Number(a.hp))) {
         itemHpAfter[sIdx] = Number(a.hp);
       }
@@ -259,6 +263,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
     const hasAuthType = Boolean(snapElemType > 0 || actType > 0 || f._hasAuthType);
     if (actType > 0) f.type = actType;
     const authEffects = (f.effects || []).filter(e => e && !e.inferredFromHistory);
+    const syncServerMoves = !opts || opts.obsMode !== 'live' || sIdx === opts.sideIdx;
     endSnapshots[sIdx] = {
       hp: f.hp,
       maxHp: f.maxHp,
@@ -269,7 +274,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
       statuses: f.statuses,
       type: f.type,
       hasAuthType,
-      moves: Array.isArray(f.moves) ? f.moves.map(m => ({id: m.id, pp: m.pp, maxPp: m.maxPp})) : null,
+      moves: (syncServerMoves && Array.isArray(f.moves)) ? f.moves.map(m => ({id: m.id, pp: m.pp, maxPp: m.maxPp})) : null,
       effects: authEffects,
       traitState: f._serverTs && Object.keys(f._serverTs).length ? structuredClone(f._serverTs) : null,
       clearedTraitKeys: f._serverClearedTraitKeys?.size ? [...f._serverClearedTraitKeys] : null,
@@ -290,6 +295,7 @@ export function buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, c
     switches,
     postSkillSwitches,
     itemSides,
+    ppItemSides,
     itemHpAfter,
     skills,
     endSnapshots,
@@ -322,6 +328,13 @@ export function syncReplayStateToLiveState(replaySim, state) {
             lf.traitState[tk] = structuredClone(tv);
           }
         }
+      }
+      if (Array.isArray(sf.moves)) {
+        const pubPp = {};
+        for (const sm of sf.moves) {
+          if (sm && sm.id > 0 && typeof sm.pp === 'number') pubPp[Number(sm.id)] = Math.max(0, Number(sm.pp));
+        }
+        lf._publicPpById = pubPp;
       }
       if (Array.isArray(sf.moves) && Array.isArray(lf.moves)) {
         const simById = new Map(sf.moves.map(m => [Number(m.id), m]));

@@ -149,8 +149,8 @@ function initBattleTranslation(battle, ctx, {side = 'player', obsMode = 'live', 
   const eSuit = toSuitId(eInfo);
 
   const teams = [
-    pPets.map(p => makeFighter(p, pSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: true, forceFullHp: true})),
-    ePets.map(p => makeFighter(p, eSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: false, forceFullHp: true})),
+    pPets.map(p => makeFighter(p, pSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: sideIdx === 0 || obsMode !== 'live', forceFullHp: true})),
+    ePets.map(p => makeFighter(p, eSuit, {data: ctx.data, monsterById: ctx.monsterById, revealed: sideIdx === 1 || obsMode !== 'live', forceFullHp: true})),
   ];
 
   const beginEv = battle._beginEv;
@@ -230,12 +230,19 @@ function updateTurnMemory(liveView, turnRec, teams, activeBefore, ctx, side = 'p
     liveView.selfCastCounts[mySlotBefore] += 1;
   }
   if (foeSkill?.skill_id) {
+    const fSid = Number(foeSkill.skill_id);
     if (liveView.revealedMoves[foeSlotBefore]) {
-      liveView.revealedMoves[foeSlotBefore].add(Number(foeSkill.skill_id));
+      liveView.revealedMoves[foeSlotBefore].add(fSid);
+    }
+    if (liveView.foeMoveCasts?.[foeSlotBefore]) {
+      const cm = liveView.foeMoveCasts[foeSlotBefore];
+      cm.set(fSid, (cm.get(fSid) ?? 0) + 1);
     }
     if (liveView.foeCastCounts && foeSlotBefore < liveView.foeCastCounts.length) {
       liveView.foeCastCounts[foeSlotBefore] += 1;
     }
+  } else if (foeItem && resolveActionIndex(teams[foeIdx], foeSlotBefore, foeItem, moveById) === 6) {
+    liveView.foeMoveCasts?.[foeSlotBefore]?.clear();
   }
   if (foeSw) {
     const newSlot = findPetSlot(teams[foeIdx], {
@@ -376,6 +383,14 @@ function advanceObservedTurn(turnRec, ti, {
           liveView.lastSeenMaxHp[slot] = state.teams[sIdx][slot].maxHp;
         }
       }
+    } else if (a.action_type === 'item') {
+      const sIdx = a.side === 'enemy' ? 1 : 0;
+      const f = state.teams[sIdx][state.active[sIdx]];
+      if (f && sIdx === foeIdx && resolveActionIndex(state.teams[sIdx], state.active[sIdx], a, ctx.moveById) === 6) {
+        for (const mv of f.moves || []) {
+          if (mv && mv.maxPp !== 0) mv.pp = Math.min(mv.maxPp ?? 5, (mv.pp ?? 0) + 20);
+        }
+      }
     } else if (a.action_type === 'skill') {
       const sIdx = a.side === 'enemy' ? 1 : 0;
       const f = state.teams[sIdx][state.active[sIdx]];
@@ -390,7 +405,9 @@ function advanceObservedTurn(turnRec, ti, {
         if (sIdx === foeIdx && !f.moves.some(m => m.id === sid)) {
           const mon = ctx.monsterById.get(f.monsterId);
           const isFifth = mon ? new Set(skillPools(mon).fifth).has(sid) : false;
-          f.moves.push({id: sid, pp: 5, fifth: isFifth});
+          const mvDef = ctx.moveById?.get(sid);
+          const maxPp = Math.max(1, Number(mvDef?.MaxPP ?? 5));
+          f.moves.push({id: sid, pp: Math.max(0, maxPp - 1), maxPp, fifth: isFifth});
         }
       }
     }
@@ -421,7 +438,7 @@ function advanceObservedTurn(turnRec, ti, {
     });
     const benchList = extractBenchHpForSide(turnRec, sName, snap);
     if (benchList) {
-      applyBenchHpList(state.teams[sIdx], benchList, liveView, sIdx === foeIdx);
+      applyBenchHpList(state.teams[sIdx], benchList, liveView, sIdx === foeIdx, obsMode === 'live');
     }
     if (f) {
       f.turnsOnField = (f.turnsOnField ?? 0) + 1;
@@ -453,7 +470,7 @@ function advanceObservedTurn(turnRec, ti, {
 
   state.round = Number(turnRec.turn ?? ti + 1);
   if (replaySim && shouldReplaySim) {
-    const obsInput = buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx);
+    const obsInput = buildObservedTurnInput(turnRec, state, activeBefore, hpBefore, ctx, {sideIdx, obsMode});
     if (onTurnAudit) {
       onTurnAudit({turnRec, replaySim, liveState: state, obsInput, activeBefore, hpBefore, ctx});
     }

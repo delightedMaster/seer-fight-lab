@@ -528,27 +528,25 @@ export function applyServerLockedSkills(fighter, lockedSkills) {
 export function syncMovesFromServer(fighter, serverSkills, monsterById, {revealAllMoves = true, lockedSkills = null} = {}) {
   const clean = validSkills(serverSkills);
   if (!fighter || !clean.length) return;
-  const mon = monsterById.get(fighter.monsterId) ?? null;
-  if (revealAllMoves) {
-    const prevById = new Map((fighter.moves || []).map(m => [Number(m.id), m]));
-    const nextMoves = tagMovesWithFifth(clean, mon);
-    for (const mv of nextMoves) {
-      const prev = prevById.get(Number(mv.id));
-      if (prev) {
-        if (prev.maxPp === 0) mv.maxPp = 0;
-        if (prev.locked) mv.locked = true;
-        if (prev.freePp) mv.freePp = true;
-      }
-    }
-    fighter.moves = nextMoves;
-    if (lockedSkills) applyServerLockedSkills(fighter, lockedSkills);
+  if (!revealAllMoves) {
+    // Live Fog-of-War: never read opponent skill IDs or server PP from 2505/2407,
+    // even for moves the opponent has previously cast (hides random PP clears, PP potions,
+    // PP-saving gems/souls, and unrevealed moveset slots).
     return;
   }
-  if (!fighter.moves?.length) return;
-  const ppById = new Map(clean.map(sk => [Number(sk.id), Math.max(0, Number(sk.pp ?? 0))]));
-  for (const mv of fighter.moves) {
-    if (ppById.has(mv.id)) mv.pp = ppById.get(mv.id);
+  const mon = monsterById.get(fighter.monsterId) ?? null;
+  const prevById = new Map((fighter.moves || []).map(m => [Number(m.id), m]));
+  const nextMoves = tagMovesWithFifth(clean, mon);
+  for (const mv of nextMoves) {
+    const prev = prevById.get(Number(mv.id));
+    if (prev) {
+      if (prev.maxPp === 0) mv.maxPp = 0;
+      if (prev.locked) mv.locked = true;
+      if (prev.freePp) mv.freePp = true;
+    }
   }
+  fighter.moves = nextMoves;
+  if (lockedSkills) applyServerLockedSkills(fighter, lockedSkills);
 }
 
 export function makeFighter(pet, suitId, {data, monsterById, revealed = true, forceFullHp = false} = {}) {
@@ -831,7 +829,7 @@ export function applyPetSnapshot(fighter, snap, petMeta, monsterById, {revealAll
         ? snap.locked_skills
         : (revealAllMoves ? [0, 0, 0, 0, 0] : null);
       syncMovesFromServer(fighter, snap.skills, monsterById, {revealAllMoves, lockedSkills: effectiveLocked});
-      if (fighter.monsterId === 4661) {
+      if (revealAllMoves && fighter.monsterId === 4661) {
         const evolved = validSkills(snap.skills).find(sk => WUWEI_EVOLVED_FIFTH_IDS.has(Number(sk.id)));
         if (evolved) {
           const tier = clampInt(Number(evolved.id) - 13738, 1, 6);
@@ -874,7 +872,7 @@ export function clearSwitchedOutState(f) {
   }
 }
 
-export function applyBenchHpList(team, benchList, liveView, isFoe) {
+export function applyBenchHpList(team, benchList, liveView, isFoe, liveFow = true) {
   if (!Array.isArray(benchList) || !benchList.length) return;
   for (const b of benchList) {
     const ct = Number(b.catch_time ?? b.id ?? 0);
@@ -884,6 +882,15 @@ export function applyBenchHpList(team, benchList, liveView, isFoe) {
     const f = team[slot];
     const maxHp = Number(b.max_hp ?? 0);
     const hp = Math.max(0, Number(b.hp ?? f.hp));
+    if (isFoe && liveFow) {
+      // Live Fog-of-War: only bench death (Pokéball gray-out, hp === 0) is publicly observable;
+      // never leak live server bench HP changes (off-field heals / chip damage) from 2505 changehps.
+      if (hp === 0) {
+        f.hp = 0;
+        if (liveView) liveView.lastSeenHp[slot] = 0;
+      }
+      continue;
+    }
     if (maxHp > 0) {
       if (f.monsterId === 3739 && (f.tempMaxHp || 0) > 0) {
         const {baseMaxHp} = splitTreeSeaBaseMaxHp(maxHp, f.tempMaxHp, f.initMaxHp);

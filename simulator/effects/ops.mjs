@@ -6,6 +6,7 @@ import {createDamageResult} from '../damage-result.mjs';
 import {fighterSide as findFighterSide, effectiveMaxHpOf} from '../traits/spirit-helpers.mjs';
 import {RULE_CHANNELS, hasBattleRule, queryRuleAny, runRuleHooks} from '../kernel/rule-center.mjs';
 import {BATTLE_EVENTS, emitBattleEvent} from '../kernel/event-center.mjs';
+import {registerUncertaintyKind} from '../kernel/worldline.mjs';
 export {effectiveMaxHpOf};
 import {
   applyPinkOutgoingAmp,
@@ -597,14 +598,83 @@ export function syncBenchGuard(state, snap, log) {
   return snapshotBenchResources(state);
 }
 
+const RANDOM_PP_CLEAR_OUTCOMES = [
+  {value: 0, p: 0.2},
+  {value: 1, p: 0.2},
+  {value: 2, p: 0.2},
+  {value: 3, p: 0.2},
+  {value: 4, p: 0.2},
+];
+
+// Lightweight zero-extra-world belief for partial random PP clears against an opponent.
+// Piggybacks on existing `numWorlds` via stratified primary slot index + deterministic secondary draw.
+registerUncertaintyKind('randomPpClear', {
+  lifecycle: {tickTurns: false, clearOnSwitchOut: false},
+  onObservedAction({state, fact, act, self, selfSide, selfSlot}) {
+    if (fact.side !== selfSide || fact.slot !== selfSlot) return undefined;
+    const moveId = Number(act?.moveId ?? 0);
+    if (!moveId) return undefined;
+    const slot = (self?.moves || []).find(m => Number(m?.id) === moveId);
+    // Free-PP moves and zero-PP forced-execution rules (e.g. #4661) can execute at 0 PP, so skip exclusion.
+    if (slot?.freePp || queryRuleAny(RULE_CHANNELS.FORCES_ZERO_PP_EXEC, {fighter: self, slot, state})) return undefined;
+    fact.meta ??= {};
+    const excl = Array.isArray(fact.meta.excludedIds) ? fact.meta.excludedIds : (fact.meta.excludedIds = []);
+    if (!excl.includes(moveId)) excl.push(moveId);
+    if (Number(fact.meta.clears ?? 0) <= 0) return {drop: true};
+    return undefined;
+  },
+  materialize(sim, value, fact, context = {}) {
+    // Self PP is already authoritative from own skill bar / 2505; only apply to opponent side.
+    if (context.sideIdx != null && Number(fact.side) === Number(context.sideIdx)) return;
+    const side = Number(fact.side);
+    const slot = fact.slot != null ? Number(fact.slot) : (sim.active?.[side] ?? 0);
+    const fighter = sim.teams?.[side]?.[slot] ?? sim.fighters?.[side];
+    if (!fighter || !Array.isArray(fighter.moves) || !fighter.moves.length) return;
+    const clears = Math.max(0, Math.min(5, Number(fact.meta?.clears ?? 1)));
+    if (!clears) return;
+    const excluded = new Set((fact.meta?.excludedIds || []).map(Number));
+    const eligible = fighter.moves.filter(m => m && m.pp > 0 && !excluded.has(Number(m.id)));
+    if (!eligible.length) return;
+    if (clears >= eligible.length) {
+      for (const m of eligible) m.pp = 0;
+      return;
+    }
+    const n = eligible.length;
+    const vNum = Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : 0;
+    const primaryIdx = ((vNum % n) + n) % n;
+    eligible[primaryIdx].pp = 0;
+    if (clears > 1) {
+      const rest = eligible.filter((_, i) => i !== primaryIdx);
+      let h = ((((context.seed ?? sim.rng ?? 1) >>> 0) ^ Math.imul(((context.worldIndex ?? 0) + 1) >>> 0, 2654435761)) >>> 0) || 1;
+      for (let c = 1; c < clears && rest.length > 0; c++) {
+        h = (Math.imul(h ^ (h >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
+        const pick = h % rest.length;
+        rest[pick].pp = 0;
+        rest.splice(pick, 1);
+      }
+    }
+  },
+});
+
 export function clearMoveSlotsPp(target, slots, ctx) {
+  let tSide = -1;
   if (ctx?.state?.teams) {
-    const tSide = findFighterSide(ctx.state, target);
+    tSide = findFighterSide(ctx.state, target);
     if (tSide >= 0 && target !== ctx.state.fighters?.[tSide] && isBenchProtected(ctx.state, tSide, { channel: 'pp' })) {
       ctx?.log?.(`场下保护生效，阻止了 ${target.name} 场下 PP 被清除`);
       return false;
     }
+  } else if (ctx?.state?.fighters) {
+    tSide = ctx.state.fighters.indexOf(target);
   }
+  const positiveMoves = (target?.moves || []).filter(m => m && m.pp > 0);
+  const requestedPositive = (slots || []).filter(s => s && s.pp > 0);
+  const isObservedPartialClear = Boolean(
+    ctx?.observed
+    && ctx?.state
+    && requestedPositive.length > 0
+    && requestedPositive.length < positiveMoves.length,
+  );
   let changed = false;
   const pvp = (ctx?.state?.boss ?? 0) === 0;
   const turnsOnField = target.turnsOnField ?? ctx?.state?.round ?? 1;
@@ -612,44 +682,82 @@ export function clearMoveSlotsPp(target, slots, ctx) {
   const random = ctx?.random ?? Math.random;
   const qhLayers = Math.max(0, Math.min(4, target?.traitState?.['counter:qionghua']?.n ?? 0));
   let qhTriggered = false;
-  for (const slot of slots) {
-    if (slot.pp <= 0) continue;
-    let keep = 0;
-    let keepByGem = false;
-    let keepByQh = false;
-    let keepByJin = false;
-    if (pvp && slot.gemId) {
-      const gem = gemById(slot.gemId, gemsData);
-      for (const eff of gem?.skillEffects ?? []) {
-        const rule = GEM_PP_KEEP[eff.id];
-        if (rule && turnsOnField <= rule.rounds && random() * 100 < rule.chancePct) {
-          const gKeep = Math.min(slot.pp, rule.keepPp);
-          if (gKeep > keep) { keep = gKeep; keepByGem = true; }
+  if (isObservedPartialClear) {
+    // Under live Fog-of-War, partial random PP clear must NOT fabricate a deterministic slot choice;
+    // still fire side-effect hooks (e.g. 4930 金之肃革 / 3711 琼华之庇), then record a lightweight
+    // stratified uncertainty fact if PP was not protected from being zeroed.
+    if (qhLayers > 0) qhTriggered = true;
+    let protectedFromZero = qhLayers > 0;
+    if (ctx?.onClearPpKeep) {
+      for (const slot of requestedPositive) {
+        if (ctx.onClearPpKeep(target, slot) > 0) protectedFromZero = true;
+      }
+    }
+    changed = true;
+    if (!protectedFromZero && typeof ctx.recordUncertainty === 'function' && tSide >= 0) {
+      const team = ctx.state.teams?.[tSide];
+      const tSlot = Array.isArray(team) ? team.indexOf(target) : (ctx.state.active?.[tSide] ?? 0);
+      const slotIdx = tSlot >= 0 ? tSlot : (ctx.state.active?.[tSide] ?? 0);
+      const key = `randomPpClear:${tSide}:${slotIdx}`;
+      const existing = (ctx.state.uncertainties || []).find(e => e && e.key === key);
+      const prevClears = Number(existing?.meta?.clears ?? 0);
+      const totalClears = Math.min(5, prevClears + requestedPositive.length);
+      ctx.recordUncertainty('randomPpClear', {
+        key,
+        side: tSide,
+        slot: slotIdx,
+        outcomes: RANDOM_PP_CLEAR_OUTCOMES,
+        meta: {clears: totalClears, excludedIds: []},
+      });
+    }
+  } else {
+    for (const slot of slots) {
+      if (slot.pp <= 0) continue;
+      let keep = 0;
+      let keepByGem = false;
+      let keepByQh = false;
+      let keepByJin = false;
+      if (pvp && slot.gemId) {
+        const gem = gemById(slot.gemId, gemsData);
+        for (const eff of gem?.skillEffects ?? []) {
+          const rule = GEM_PP_KEEP[eff.id];
+          if (rule && turnsOnField <= rule.rounds && random() * 100 < rule.chancePct) {
+            const gKeep = Math.min(slot.pp, rule.keepPp);
+            if (gKeep > keep) { keep = gKeep; keepByGem = true; }
+          }
         }
       }
-    }
-    if (qhLayers > 0) {
-      const qKeep = Math.min(slot.pp, qhLayers);
-      if (qKeep > 0) {
-        if (qKeep >= keep) { keep = qKeep; keepByQh = true; keepByGem = false; }
-        qhTriggered = true;
+      if (qhLayers > 0) {
+        const qKeep = Math.min(slot.pp, qhLayers);
+        if (qKeep > 0) {
+          if (qKeep >= keep) { keep = qKeep; keepByQh = true; keepByGem = false; }
+          qhTriggered = true;
+        }
+      }
+      const jinKeep = ctx?.onClearPpKeep ? ctx.onClearPpKeep(target, slot) : 0;
+      if (jinKeep > keep) {
+        keep = jinKeep;
+        keepByJin = true;
+        keepByQh = false;
+        keepByGem = false;
+      }
+      if (keep > 0) {
+        if (slot.pp > keep) { slot.pp = keep; changed = true; }
+        if (keepByJin) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发「金之肃革」，保留 ${slot.pp} 点 PP`);
+        else if (keepByQh) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发琼华之庇，保留 ${slot.pp} 点 PP`);
+        else if (keepByGem) ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
+      } else {
+        slot.pp = 0;
+        changed = true;
       }
     }
-    const jinKeep = ctx?.onClearPpKeep ? ctx.onClearPpKeep(target, slot) : 0;
-    if (jinKeep > keep) {
-      keep = jinKeep;
-      keepByJin = true;
-      keepByQh = false;
-      keepByGem = false;
-    }
-    if (keep > 0) {
-      if (slot.pp > keep) { slot.pp = keep; changed = true; }
-      if (keepByJin) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发「金之肃革」，保留 ${slot.pp} 点 PP`);
-      else if (keepByQh) ctx?.log?.(`${target.name} 的 ${slot.name || slot.id} 触发琼华之庇，保留 ${slot.pp} 点 PP`);
-      else if (keepByGem) ctx?.log?.(`${target.name} 的 ${slot.name} 触发活力保留宝石，保留 ${slot.pp} 点 PP`);
-    } else {
-      slot.pp = 0;
-      changed = true;
+    // Full deterministic clear supersedes any prior partial randomPpClear uncertainty on this slot.
+    if (ctx?.observed && changed && tSide >= 0 && Array.isArray(ctx.state?.uncertainties)) {
+      const team = ctx.state.teams?.[tSide];
+      const tSlot = Array.isArray(team) ? team.indexOf(target) : (ctx.state.active?.[tSide] ?? 0);
+      const slotIdx = tSlot >= 0 ? tSlot : (ctx.state.active?.[tSide] ?? 0);
+      const key = `randomPpClear:${tSide}:${slotIdx}`;
+      ctx.state.uncertainties = ctx.state.uncertainties.filter(e => e && e.key !== key);
     }
   }
   if (qhTriggered) {

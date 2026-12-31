@@ -530,6 +530,24 @@ export function createObservedEngine(deps) {
         }
       }
     }
+    // Apply publicly observed PP-potion refills (and clear any prior randomPpClear uncertainty on that slot).
+    const ppItemSides = Array.isArray(observedTurn.ppItemSides) ? observedTurn.ppItemSides : null;
+    if (ppItemSides && ppItemSides.length) {
+      for (const s of ppItemSides) {
+        const f = fs[s];
+        if (!f || f.hp <= 0) continue;
+        for (const sl of f.moves || []) {
+          if (!sl || sl.maxPp === 0) continue;
+          const cap = sl.maxPp ?? 5;
+          sl.pp = Math.min(cap, (sl.pp ?? 0) + 20);
+        }
+        const slotIdx = state.active?.[s] ?? 0;
+        const ppKey = `randomPpClear:${s}:${slotIdx}`;
+        if (Array.isArray(state.uncertainties) && state.uncertainties.length) {
+          state.uncertainties = state.uncertainties.filter(e => e && e.key !== ppKey);
+        }
+      }
+    }
 
     // 3) Chronological skill actions
     const prevInBattlePhase = state.inBattlePhase;
@@ -618,6 +636,11 @@ export function createObservedEngine(deps) {
 
       // Collapse uncertain beliefs if this observed action provides decisive evidence
       collapseUncertaintiesOnSkill(state, act, sIdx, foeIdx, cat, dealt);
+
+      // Public PP consumption for the observed skill cast (self side still reconciles exact 2505 PP at turn end).
+      if (moveSlot && !moveSlot.freePp && moveSlot.pp > 0) {
+        moveSlot.pp = Math.max(0, moveSlot.pp - 1);
+      }
 
       const finishObservedFailedAction = () => {
         // 4125 洪荒·列奥尼达：即使本次技能被无效/未命中，仍记录上次使用技能类别以供下回合先制+1

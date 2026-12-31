@@ -1307,6 +1307,34 @@ const _foeProxy = {
   moves: null,
 };
 
+const _scratchPublicFoeEffects = [];
+const PUBLIC_FOE_EFFECT_OPS = new Set([
+  'immuneStatus',
+  'immuneStatusCharges',
+  'liangjie',
+  'weiqie',
+  'wuzhu',
+  'dihuangTao',
+  'bafangZhenwudi',
+  'moonNight',
+  'switchBlock',
+  'blockAttackStatusAndStatDown',
+]);
+
+function filterPublicFoeEffects(effects) {
+  _scratchPublicFoeEffects.length = 0;
+  if (!Array.isArray(effects) || !effects.length) return _scratchPublicFoeEffects;
+  for (let i = 0; i < effects.length; i++) {
+    const e = effects[i];
+    if (!e) continue;
+    const op = e.spec?.op;
+    if (e.id === 48 || e.immuneStatus || e.signId != null || (op && PUBLIC_FOE_EFFECT_OPS.has(op))) {
+      _scratchPublicFoeEffects.push(e);
+    }
+  }
+  return _scratchPublicFoeEffects;
+}
+
 function populateFoeProxy(foe, pubStats, proxyMoves) {
   _foeProxy.monsterId = foe.monsterId;
   _foeProxy.type = foe.type;
@@ -1317,9 +1345,10 @@ function populateFoeProxy(foe, pubStats, proxyMoves) {
   _foeProxy.stats = pubStats;
   _foeProxy.stages = foe.stages;
   _foeProxy.statuses = foe.statuses;
-  _foeProxy.effects = foe.effects;
+  _foeProxy.effects = filterPublicFoeEffects(foe.effects);
   _foeProxy.traitState = foe.traitState;
-  _foeProxy.characteristic = foe.characteristic;
+  // Live Fog-of-War: opponent's hidden characteristic (坚硬/强袭/精神/精准) is not observable.
+  _foeProxy.characteristic = undefined;
   _foeProxy.highAtk = foe.highAtk;
   _foeProxy.traits = foe.traits;
   _foeProxy.soul = foe.soul;
@@ -1405,13 +1434,13 @@ function encodeActionsSection(
     if (!e) continue;
     const t = e.turns;
     const turnsOk = t == null || t > 0;
-    if (t > 0) {
+    if (!isLive && t > 0) {
       if (e.id === 45) foeHasEffect45 = true;
       else if (e.id === 51) foeHasEffect51 = true;
     }
     if (!e.delay && turnsOk) {
       if (e.id === 48 || e.spec?.op === 'immuneStatus') foeHasStatImmFx = true;
-      else if (e.spec?.op === 'mirrorStage') foeHasMirrorStage = true;
+      else if (!isLive && e.spec?.op === 'mirrorStage') foeHasMirrorStage = true;
     }
   }
 
@@ -1424,12 +1453,12 @@ function encodeActionsSection(
   // Hoist active foe & self preview invariants ONCE outside all 65 move/switch damage previews!
   const foeStateArg = (previewFoe === _foeProxy && foe.monsterId === 4258) ? null : state;
   const foeSubjugated = hasSubjugated(foe);
-  const foeAtkBaseMult = foeSubjugated ? 0 : computeAttackerBaseMult(foe);
-  const foeDefBaseMult = computeDefenderBaseMult(foe);
+  const foeAtkBaseMult = foeSubjugated ? 0 : computeAttackerBaseMult(previewFoe);
+  const foeDefBaseMult = computeDefenderBaseMult(previewFoe);
   const foeDialGuard = (foe.traitState?.['star:dialGuard']?.l ?? 0) > 0;
-  const foeHardMul = fastHardnessMul(foe);
-  const foeOff1 = fastOffenseMul1(foe);
-  const foeOff2 = fastOffenseMul2(foe);
+  const foeHardMul = isLive ? 1 : fastHardnessMul(foe);
+  const foeOff1 = isLive ? 1 : fastOffenseMul1(foe);
+  const foeOff2 = isLive ? 1 : fastOffenseMul2(foe);
   const foePosStage = foeHasPosStage;
   const foeWeiyue = foe.monsterId === 4510 && foe.traitState?.['weiyue:yongjun']?.a === 1;
   const foeXingliSh = foe.monsterId === 4840 && (foe.shield ?? 0) > 0;
@@ -1907,7 +1936,9 @@ export function encodeObservationInto(
 
   gOut[gBase + 0] = clamp(round / maxRounds, 0, 1);
   gOut[gBase + 1] = clamp((maxRounds - round) / maxRounds, 0, 1);
-  gOut[gBase + 2] = (state.challenger ?? 0) === side ? 1 : 0;
+  gOut[gBase + 2] = (isLive && state.challengerKnown === false)
+    ? 0.5
+    : ((state.challenger ?? 0) === side ? 1 : 0);
   gOut[gBase + 3] = clamp((state.prevRoundFixedDmg ?? 0) * 0.001, 0, 2);
   gOut[gBase + 4] = clamp(self.hp / (self.maxHp > 1 ? self.maxHp : 1) - foe.hp / (foe.maxHp > 1 ? foe.maxHp : 1), -1, 1);
   gOut[gBase + 5] = obsSpeedRel;
@@ -2139,6 +2170,7 @@ export function encodeOracleFromLiveInto(
     if (f.hp > 0) foeHpSum += f.hp / (f.maxHp > 1 ? f.maxHp : 1);
     if (f.monsterId === 4800) foeWujiKnown = 1;
   }
+  gOut[gBase + 2] = (state.challenger ?? 0) === side ? 1 : 0;
   gOut[gBase + 5] = obsSpeedRel;
   gOut[gBase + 6] = clamp(selfSpd / (foeSpdRef > 1 ? foeSpdRef : 1) - 1, -1, 1);
   gOut[gBase + 10] = foeHpSum / (K > 1 ? K : 1);

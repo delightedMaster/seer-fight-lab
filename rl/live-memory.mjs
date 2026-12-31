@@ -85,6 +85,7 @@ export function createInitialLiveView(K, selfTeam, foeTeam, {obsMode = 'live', a
     lastSeenHp: foeTeam.map(f => f.maxHp),
     lastSeenMaxHp: foeTeam.map(f => f.maxHp),
     revealedMoves: Array.from({length: foeTeam.length}, () => new Set()),
+    foeMoveCasts: Array.from({length: foeTeam.length}, () => new Map()),
     selfCastCounts: new Array(selfTeam.length).fill(0),
     foeCastCounts: new Array(foeTeam.length).fill(0),
     speedRel: new Map(),
@@ -108,7 +109,11 @@ export function cloneLiveView(lv) {
   const revMoves = lv.revealedMoves;
   const len = revMoves ? revMoves.length : 0;
   const fullMask = len > 0 ? ((1 << len) - 1) : 0;
+  const foeMoveCasts = lv.foeMoveCasts;
+  const castsLen = foeMoveCasts ? foeMoveCasts.length : 0;
+  const fullCastsMask = castsLen > 0 ? ((1 << castsLen) - 1) : 0;
   lv._cowRevMask = fullMask;
+  lv._cowCastsMask = fullCastsMask;
   lv._cowSpeedRel = true;
   return {
     K: lv.K,
@@ -116,12 +121,14 @@ export function cloneLiveView(lv) {
     lastSeenHp: lv.lastSeenHp.slice(),
     lastSeenMaxHp: lv.lastSeenMaxHp.slice(),
     revealedMoves: revMoves ? revMoves.slice() : [],
+    foeMoveCasts: foeMoveCasts ? foeMoveCasts.slice() : [],
     selfCastCounts: lv.selfCastCounts ? lv.selfCastCounts.slice() : [],
     foeCastCounts: lv.foeCastCounts ? lv.foeCastCounts.slice() : [],
     speedRel: lv.speedRel || new Map(),
     history: lv.history ? lv.history.slice() : [],
     lastTurn: lv.lastTurn || null,
     _cowRevMask: fullMask,
+    _cowCastsMask: fullCastsMask,
     _cowSpeedRel: true,
   };
 }
@@ -137,6 +144,7 @@ function createSideView(state, viewerSide) {
   const lastSeenHp = new Array(K).fill(0);
   const lastSeenMaxHp = new Array(K).fill(1);
   const revealedMoves = Array.from({length: K}, () => new Set());
+  const foeMoveCasts = Array.from({length: K}, () => new Map());
   const selfCastCounts = new Array(K).fill(0);
   const foeCastCounts = new Array(K).fill(0);
   // Map key `${mySlot}:${foeSlot}` -> +1 (self faster at equal stage), -1 (self slower), 0 (unknown)
@@ -154,6 +162,7 @@ function createSideView(state, viewerSide) {
     lastSeenHp,
     lastSeenMaxHp,
     revealedMoves,
+    foeMoveCasts,
     selfCastCounts,
     foeCastCounts,
     speedRel,
@@ -312,8 +321,29 @@ export function commitPostStepMemory(mem, snap, nextState) {
           revSet.add(foeEng);
         }
       }
+      if (view.foeMoveCasts && foeSlotBefore < view.foeMoveCasts.length) {
+        let castMap = view.foeMoveCasts[foeSlotBefore];
+        const cBit = 1 << foeSlotBefore;
+        if ((view._cowCastsMask & cBit) !== 0) {
+          castMap = new Map(castMap);
+          view.foeMoveCasts[foeSlotBefore] = castMap;
+          view._cowCastsMask &= ~cBit;
+        }
+        castMap.set(foeEng, (castMap.get(foeEng) ?? 0) + 1);
+      }
       if (view.foeCastCounts && foeSlotBefore < view.foeCastCounts.length) {
         view.foeCastCounts[foeSlotBefore] += 1;
+      }
+    } else if (foeIsItem && foeEng?.item === 'pp' && view.foeMoveCasts && foeSlotBefore < view.foeMoveCasts.length) {
+      const castMap = view.foeMoveCasts[foeSlotBefore];
+      if (castMap && castMap.size > 0) {
+        const cBit = 1 << foeSlotBefore;
+        if ((view._cowCastsMask & cBit) !== 0) {
+          view.foeMoveCasts[foeSlotBefore] = new Map();
+          view._cowCastsMask &= ~cBit;
+        } else {
+          castMap.clear();
+        }
       }
     }
 
